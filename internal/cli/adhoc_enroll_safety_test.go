@@ -13,6 +13,7 @@ import (
 	"wefthq.dev/weft/internal/daemon/dispatch"
 	"wefthq.dev/weft/internal/daemon/dispatch/admissionstore"
 	"wefthq.dev/weft/internal/testutil/adhoclegacy"
+	"wefthq.dev/weft/internal/testutil/cliartifact"
 	"wefthq.dev/weft/internal/worker/runtimepath"
 )
 
@@ -121,9 +122,11 @@ func TestAdhocEnrollPreEnrollmentClone(t *testing.T) {
 
 func TestAdhocEnrollLegacy(t *testing.T) {
 	base := captureFixtureInputs()
-	t.Parallel()
+	cliartifact.ParallelProcessParent(t)
+	base = enrollmentInputsWithDriver(t, base)
 	for _, block := range []string{"none", "grant", "binding", "pending", "uncertain", "process"} {
 		t.Run(block, func(t *testing.T) {
+			cliartifact.ParallelProcess(t)
 			f := newB1EnrollmentFixture(t, base)
 			path := filepath.Join(f.root, ".weft", "daemon.db")
 			if e := os.MkdirAll(filepath.Dir(path), 0700); e != nil {

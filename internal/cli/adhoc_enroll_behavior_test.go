@@ -13,6 +13,7 @@ import (
 	"strings"
 	"testing"
 	"wefthq.dev/weft/internal/daemon/adhoclease"
+	"wefthq.dev/weft/internal/testutil/cliartifact"
 	"wefthq.dev/weft/internal/worker/runtimepath"
 )
 
@@ -62,9 +63,11 @@ func TestAdhocEnrollRotateTwice(t *testing.T) {
 
 func TestAdhocEnrollPartialRefuses(t *testing.T) {
 	base := captureFixtureInputs()
-	t.Parallel()
+	cliartifact.ParallelProcessParent(t)
+	base = enrollmentInputsWithDriver(t, base)
 	for _, part := range []string{"witness", "key", "lock", "anchor", "corrupt_witness", "unknown_schema", "current_key_id"} {
 		t.Run(part, func(t *testing.T) {
+			cliartifact.ParallelProcess(t)
 			f := newEnrollmentFixtureExplicit(t, base)
 			cfg := f.seed(t)
 			switch part {

@@ -12,6 +12,7 @@ import (
 	"wefthq.dev/weft/core/plugin/daemonproto"
 	"wefthq.dev/weft/internal/daemon/adhoclease"
 	"wefthq.dev/weft/internal/daemon/dispatch/admissionstore"
+	"wefthq.dev/weft/internal/testutil/cliartifact"
 )
 
 func enrollmentGrant(t *testing.T, f enrollmentFixture, s *adhoclease.Store, key, task string) adhoclease.Grant {
@@ -77,9 +78,11 @@ func TestAdhocEnrollRotateDrainPersists(t *testing.T) {
 }
 func TestAdhocEnrollRotateIndependentBlockers(t *testing.T) {
 	base := captureFixtureInputs()
-	t.Parallel()
+	cliartifact.ParallelProcessParent(t)
+	base = enrollmentInputsWithDriver(t, base)
 	for _, block := range []string{"binding", "closed_without_guard", "unresolved"} {
 		t.Run(block, func(t *testing.T) {
+			cliartifact.ParallelProcess(t)
 			f := newEnrollmentFixtureExplicit(t, base)
 			cfg := f.seed(t)
 			first := f.enroll(t)

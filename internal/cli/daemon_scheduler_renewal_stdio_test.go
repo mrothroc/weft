@@ -6,7 +6,6 @@ import (
 	"errors"
 	"log/slog"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"sync"
 	"sync/atomic"
@@ -126,35 +125,11 @@ type stdioRenewalSnapshot struct {
 
 func buildSchedulerRenewalStdioHelper(t *testing.T) string {
 	t.Helper()
-	root, err := filepath.Abs(filepath.Join("..", ".."))
-	if err != nil {
-		t.Fatal(err)
+	overlay := map[string][]byte{
+		"plugins/weft-local/pluginserver/renewal_stdio_probe_test.go": []byte(schedulerRenewalStdioHelper),
 	}
-	dir := t.TempDir()
-	source := filepath.Join(dir, "probe_test.go")
-	if err = os.WriteFile(source, []byte(schedulerRenewalStdioHelper), 0600); err != nil {
-		t.Fatal(err)
-	}
-	overlay, err := json.Marshal(map[string]any{"Replace": map[string]string{filepath.Join(root, "plugins", "weft-local", "pluginserver", "renewal_stdio_probe_test.go"): source}})
-	if err != nil {
-		t.Fatal(err)
-	}
-	path := filepath.Join(dir, "overlay.json")
-	if err = os.WriteFile(path, overlay, 0600); err != nil {
-		t.Fatal(err)
-	}
-	binary := filepath.Join(dir, "renewal-plugin")
-	build := exec.CommandContext(t.Context(), "go", "test", "-c", "-overlay", path, "-o", binary, "./plugins/weft-local/pluginserver")
-	build.Dir = root
-	if out, err := cliartifact.RunSharedCompile(t.Context(), build); err != nil {
-		t.Fatalf("build real stdio renewal helper: %v\n%s", err, out)
-	}
-	// Pay the first-exec scan before starting the handshake budget.
-	warm := exec.CommandContext(t.Context(), binary, "-test.run=^$")
-	if out, err := warm.CombinedOutput(); err != nil {
-		t.Fatalf("warm stdio helper: %v\n%s", err, out)
-	}
-	return binary
+	// The probes share the read-only binary and its first-exec warmup.
+	return cliartifact.SharedArtifact(t, "./plugins/weft-local/pluginserver", []string{"test", "-c"}, overlay, []string{"-test.run=^$"})
 }
 
 type schedulerStdioProbe struct {

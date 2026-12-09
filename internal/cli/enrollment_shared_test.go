@@ -7,6 +7,7 @@ import (
 	"testing"
 	"wefthq.dev/weft/internal/daemon/adhoclease"
 	"wefthq.dev/weft/internal/daemon/dispatch/admissionstore"
+	"wefthq.dev/weft/internal/testutil/cliartifact"
 	"wefthq.dev/weft/internal/testutil/enrollmenttest"
 )
 
@@ -26,6 +27,16 @@ func newEnrollmentFixtureExplicit(t *testing.T, base ...fixtureInputs) explicitE
 	}
 	f := enrollmenttest.NewFixture(t, inputs...)
 	return explicitEnrollmentFixture{root: f.Root, inputs: fixtureInputs{f.Inputs.Inputs}}
+}
+
+func enrollmentInputsWithDriver(t *testing.T, base fixtureInputs) fixtureInputs {
+	t.Helper()
+	if base.Getenv("GO_WEFT_ENROLL_TEST_BINARY") != "" {
+		return base
+	}
+	// Resolve the shared default once. Each child still verifies the executable.
+	driver := cliartifact.RequiredCLIExecutable(t)
+	return fixtureEnvironment(base, "GO_WEFT_ENROLL_TEST_BINARY", driver)
 }
 func (f *explicitEnrollmentFixture) setenv(k, v string) {
 	f.inputs = fixtureEnvironment(f.inputs, k, v)
