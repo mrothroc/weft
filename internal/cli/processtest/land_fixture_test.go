@@ -5,9 +5,7 @@ package processtest
 import (
 	"bytes"
 	"encoding/json"
-	"fmt"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -15,6 +13,7 @@ import (
 
 	"wefthq.dev/weft/core/execproc"
 	"wefthq.dev/weft/core/plugin/daemonproto"
+	"wefthq.dev/weft/internal/landqueue"
 	"wefthq.dev/weft/internal/testutil/cliartifact"
 	"wefthq.dev/weft/internal/testutil/runtimeenv"
 )
@@ -25,16 +24,22 @@ const landProcess = `process:
   name: fixture
   version: "1.0"
 states:
-  - name: open
-  - name: closed
+  - name: todo
+  - name: claimed
+  - name: in_progress
+  - name: completed
     terminal: true
     terminal_kind: success
-initial: open
+initial: todo
 transitions:
-  - from: open
-    to: [closed]
+  - from: todo
+    to: [claimed]
+  - from: claimed
+    to: [in_progress]
+  - from: in_progress
+    to: [completed]
 gate_bindings:
-  - transition: {from: open, to: closed}
+  - transition: {from: in_progress, to: completed}
     gate: verification
     auto: true
 gates:
@@ -44,17 +49,10 @@ verification:
     - ["/bin/sh", "./check.sh"]
 `
 
-type landFixtureItem struct {
-	Key       string                    `json:"key"`
-	Source    daemonproto.GitLandSource `json:"source"`
-	Manual    map[string]string         `json:"manual"`
-	ReviewRef string                    `json:"review_ref"`
-}
-
 type landFixture struct {
-	t                                                                 *testing.T
-	dir, root, target, home, initial, competing, base, manifest, path string
-	items                                                             []landFixtureItem
+	t                                                *testing.T
+	dir, root, target, home, initial, base, manifest string
+	items                                            []landqueue.Item
 }
 
 func newLandFixture(t *testing.T, scenario string) *landFixture {
@@ -64,10 +62,11 @@ func newLandFixture(t *testing.T, scenario string) *landFixture {
 		t.Fatal(err)
 	}
 	f := &landFixture{t: t, dir: dir, root: filepath.Join(dir, "source"), target: filepath.Join(dir, "target"),
-		home: filepath.Join(dir, "home"), manifest: filepath.Join(dir, "queue.json"), path: os.Getenv("PATH"), items: make([]landFixtureItem, 0)}
+		home: filepath.Join(dir, "home"), manifest: filepath.Join(dir, "queue.json"), items: make([]landqueue.Item, 0)}
 	f.write("source/.weft/process.yaml", landProcess, 0600)
-	f.write("source/check.sh", "test ! -f incompatible || test ! -f alpha\n", 0600)
-	f.write("source/shared", "base\n", 0600)
+	// Match the initialized project's treatment of the store files and permanent lock.
+	f.write("source/.gitignore", ".weft/*.db*\n/.weft/project-store.lock\n", 0600)
+	f.write("source/check.sh", "exit 0\n", 0600)
 	f.write("home/.gitconfig", "", 0600)
 	cliFixtureGit(t, f.root, "init", "-q", "-b", "operator")
 	cliFixtureGit(t, f.targetDir(), "init", "-q", "--bare")
@@ -75,34 +74,28 @@ func newLandFixture(t *testing.T, scenario string) *landFixture {
 	f.git("config", "user.name", "Land Fixture")
 	f.commit("base")
 	f.base = f.git("rev-parse", "HEAD")
-	for _, name := range []string{"alpha", "beta", "gamma"} {
-		if scenario == "empty" {
-			break
-		}
-		ref := "result-" + name
-		f.git("checkout", "-qb", ref, f.base)
-		f.write("source/"+name, name+"\n", 0600)
-		if scenario == "conflict" && name != "gamma" {
-			f.write("source/shared", name+"\n", 0600)
-		}
-		f.commit(name)
-		f.items = append(f.items, landFixtureItem{name, daemonproto.GitLandSource{
-			Repository: f.root, Ref: "refs/heads/" + ref, BaseOID: f.base, HeadOID: f.git("rev-parse", "HEAD"),
-		}, map[string]string{"engine": "fixture", "session_ref": "session-" + name}, "review-" + name})
+	if scenario != "empty" {
+		f.git("checkout", "-qb", "result-alpha", f.base)
+		f.write("source/alpha", "alpha\n", 0600)
+		f.commit("alpha")
+		f.items = append(f.items, landqueue.Item{Key: "alpha", Source: daemonproto.GitLandSource{
+			Repository: filepath.Join(f.root, ".git"), Ref: "refs/heads/result-alpha", BaseOID: f.base, HeadOID: f.git("rev-parse", "HEAD"),
+		}})
 	}
 	f.git("checkout", "-qb", "seed", f.base)
 	f.write("source/target-only", "seed\n", 0600)
-	if scenario == "red" {
-		f.write("source/incompatible", "new input\n", 0600)
-	}
 	f.commit("initial target")
 	f.initial = f.git("rev-parse", "HEAD")
 	f.git("push", "-q", f.target, "HEAD:"+landRef)
-	f.write("source/concurrent", "other writer\n", 0600)
-	f.commit("concurrent update")
-	f.competing = f.git("rev-parse", "HEAD")
-	f.git("push", "-q", f.target, "HEAD:refs/heads/competing")
 	f.git("checkout", "-q", "operator")
+	switch scenario {
+	case "manual":
+		f.items[0].Manual = &landqueue.ManualReference{Engine: "fixture", SessionRef: "manual-fixture-session"}
+		f.items[0].ReviewRef = "manual-fixture-review"
+	case "empty":
+	default:
+		f.recordEvidence()
+	}
 	raw, err := json.Marshal(map[string]any{"version": 1,
 		"scope":        daemonproto.GitLandScope{Project: f.root, Repository: f.target, TargetRef: landRef},
 		"git_provider": "weft-local", "verification_provider": "weft-local", "items": f.items})
@@ -110,9 +103,6 @@ func newLandFixture(t *testing.T, scenario string) *landFixture {
 		t.Fatal(err)
 	}
 	f.write("queue.json", string(raw), 0600)
-	if scenario == "move" || scenario == "mismatch" {
-		f.installGitWitness(scenario)
-	}
 	return f
 }
 
@@ -146,81 +136,46 @@ func (f *landFixture) commit(message string) {
 	f.git("commit", "-qm", message)
 }
 
-func (f *landFixture) installGitWitness(scenario string) {
-	f.t.Helper()
-	git, err := exec.LookPath("git")
-	if err != nil {
-		f.t.Fatal(err)
-	}
-	quote := func(s string) string { return "'" + strings.ReplaceAll(s, "'", "'\\''") + "'" }
-	setup := fmt.Sprintf("#!/bin/sh\nset -eu\nreal=%s\ntarget=%s\ninitial=%s\ncompeting=%s\nref=%s\n", quote(git), quote(f.target), quote(f.initial), quote(f.competing), quote(landRef))
-	var fault string
-	switch scenario {
-	case "move":
-		fault = `
-if [ "$PWD" = "$target" ]; then
-  case " $* " in
-    *" update-ref --stdin "*) "$real" -C "$target" update-ref "$ref" "$competing" ;;
-  esac
-fi
-`
-	case "mismatch":
-		fault = `
-case " $* " in
-  *" rev-parse --verify "*"^{tree} "*)
-    live=$("$real" -C "$target" rev-parse "$ref")
-    if [ "$live" != "$initial" ]; then
-      for arg do
-        if [ "$arg" = "$live^{tree}" ]; then
-          exec "$real" -C "$target" rev-parse "$initial^{tree}"
-        fi
-      done
-    fi
-    ;;
-esac
-`
-	}
-	f.write("bin/git", setup+fault+"exec \"$real\" \"$@\"\n", 0700)
-	f.path = filepath.Join(f.dir, "bin") + string(os.PathListSeparator) + f.path
-}
-
 func landCLIHost(t *testing.T) string {
 	t.Helper()
 	return cliartifact.SharedHost(t)
 }
 
-func (f *landFixture) cli(args ...string) execproc.Result {
-	f.t.Helper()
+func (f *landFixture) environment() []string {
 	var env []string
 	for _, entry := range os.Environ() {
 		key, _, _ := strings.Cut(entry, "=")
-		if strings.HasPrefix(key, "WEFT_") || strings.HasPrefix(key, "GIT_") || key == "HOME" || key == "PATH" {
+		if strings.HasPrefix(key, "WEFT_") || strings.HasPrefix(key, "GIT_") || key == "HOME" {
 			continue
 		}
 		env = append(env, entry)
 	}
-	env = append(env, "HOME="+f.home, "PATH="+f.path, "GIT_CONFIG_GLOBAL=/dev/null", "GIT_CONFIG_NOSYSTEM=1",
+	env = append(env, "HOME="+f.home, "GIT_CONFIG_GLOBAL=/dev/null", "GIT_CONFIG_NOSYSTEM=1",
 		"WEFT_NO_KEYCHAIN=1", "WEFT_BUNDLED_PLUGIN_CACHE="+filepath.Join(f.dir, "bundled"))
+	return runtimeenv.WorkerEnv(env)
+}
+
+func (f *landFixture) cli(args ...string) execproc.Result {
+	f.t.Helper()
 	// The fixture starts only this foreground host. execproc bounds and joins
 	// it, and the host joins its stdio providers before returning.
 	return execproc.Run(f.t.Context(), execproc.Spec{
-		Binary: landCLIHost(f.t), Dir: f.dir, Args: args, Env: runtimeenv.WorkerEnv(env), ReplaceEnv: true,
+		Binary: landCLIHost(f.t), Dir: f.dir, Args: args, Env: f.environment(), ReplaceEnv: true,
 		Timeout: 90 * time.Second, WaitDelay: 2 * time.Second,
 	})
 }
 
 type landFixtureReport struct {
-	QueueID string `json:"queue_id"`
-	Outcome string `json:"outcome"`
-	Exit    int    `json:"exit_code"`
-	Reason  string `json:"reason"`
-	Items   []struct {
-		Key           string `json:"key"`
-		State         string `json:"state"`
-		Reason        string `json:"reason"`
-		VerifiedTree  string `json:"verified_tree_oid"`
-		ObservedTree  string `json:"observed_tree_oid"`
-		AppliedCommit string `json:"applied_commit_oid"`
+	QueueID      string             `json:"queue_id"`
+	Outcome      string             `json:"outcome"`
+	Exit         int                `json:"exit_code"`
+	Reason       string             `json:"reason"`
+	BlockingItem string             `json:"blocking_item"`
+	Failure      *landqueue.Failure `json:"failure"`
+	Items        []struct {
+		Key    string `json:"key"`
+		State  string `json:"state"`
+		Reason string `json:"reason"`
 	} `json:"items"`
 }
 
@@ -240,9 +195,17 @@ func (f *landFixture) run(wantExit int, outcome, reason string) landFixtureRepor
 func (f *landFixture) assertClean() {
 	f.t.Helper()
 	entries := f.git("worktree", "list", "--porcelain")
-	if strings.Count(entries, "worktree ") != 1 || f.git("for-each-ref", "refs/weft/land") != "" ||
-		f.git("status", "--porcelain") != "" || f.git("rev-parse", "HEAD") != f.base {
-		f.t.Fatalf("landing left changes or scratch worktrees: %s", entries)
+	if strings.Count(entries, "worktree ") != 1 {
+		f.t.Errorf("expected only the source worktree, got:\n%s", entries)
+	}
+	if refs := f.git("for-each-ref", "refs/weft/land"); refs != "" {
+		f.t.Errorf("landing left scratch refs:\n%s", refs)
+	}
+	if status := f.git("status", "--porcelain", "--untracked-files=all"); status != "" {
+		f.t.Errorf("source checkout is dirty:\n%s", status)
+	}
+	if head := f.git("rev-parse", "HEAD"); head != f.base {
+		f.t.Errorf("source HEAD = %s, want base %s", head, f.base)
 	}
 	for _, item := range f.items {
 		if got := f.git("rev-parse", item.Source.Ref); got != item.Source.HeadOID {

@@ -40,7 +40,7 @@ func invoke[T any](ctx context.Context, router *plugin.ComponentRouter, componen
 	return decode(response.Result)
 }
 
-func callGit[Q, R any](ctx context.Context, router *plugin.ComponentRouter, method string, req Q,
+func callLand[Q, R any](ctx context.Context, router *plugin.ComponentRouter, component, method string, req Q,
 	check func(json.RawMessage) (Q, error), decode func(json.RawMessage, Q) (R, error)) (R, error) {
 	var zero R
 	raw, err := json.Marshal(req)
@@ -52,20 +52,64 @@ func callGit[Q, R any](ctx context.Context, router *plugin.ComponentRouter, meth
 	}
 	call, cancel := context.WithTimeout(ctx, 3*time.Minute)
 	defer cancel()
-	return invoke(call, router, wire.ComponentGitHost, method, req, func(raw json.RawMessage) (R, error) { return decode(raw, req) })
+	return invoke(call, router, component, method, req, func(raw json.RawMessage) (R, error) { return decode(raw, req) })
 }
 
 func (g GitClient) ReadTarget(ctx context.Context, r wire.GitLandReadTargetRequest) (wire.GitLandReadTargetResponse, error) {
-	return callGit(ctx, g.Router, wire.MethodGitLandReadTarget, r, wire.DecodeGitLandReadTargetRequest, wire.DecodeGitLandReadTargetResponse)
+	return callLand(ctx, g.Router, wire.ComponentGitHost, wire.MethodGitLandReadTarget, r, wire.DecodeGitLandReadTargetRequest, wire.DecodeGitLandReadTargetResponse)
 }
 func (g GitClient) Prepare(ctx context.Context, r wire.GitLandPrepareRequest) (wire.GitLandPrepareResponse, error) {
-	return callGit(ctx, g.Router, wire.MethodGitLandPrepare, r, wire.DecodeGitLandPrepareRequest, wire.DecodeGitLandPrepareResponse)
+	return callLand(ctx, g.Router, wire.ComponentGitHost, wire.MethodGitLandPrepare, r, wire.DecodeGitLandPrepareRequest, wire.DecodeGitLandPrepareResponse)
 }
 func (g GitClient) Apply(ctx context.Context, r wire.GitLandApplyRequest) (wire.GitLandApplyResponse, error) {
-	return callGit(ctx, g.Router, wire.MethodGitLandApply, r, wire.DecodeGitLandApplyRequest, wire.DecodeGitLandApplyResponse)
+	return callLand(ctx, g.Router, wire.ComponentGitHost, wire.MethodGitLandApply, r, wire.DecodeGitLandApplyRequest, wire.DecodeGitLandApplyResponse)
 }
 func (g GitClient) Release(ctx context.Context, r wire.GitLandReleaseRequest) (wire.GitLandReleaseResponse, error) {
-	return callGit(ctx, g.CleanupRouter, wire.MethodGitLandRelease, r, wire.DecodeGitLandReleaseRequest, wire.DecodeGitLandReleaseResponse)
+	return callLand(ctx, g.CleanupRouter, wire.ComponentGitHost, wire.MethodGitLandRelease, r, wire.DecodeGitLandReleaseRequest, wire.DecodeGitLandReleaseResponse)
+}
+
+// AdmissionClient calls the active landing policy through its pinned storage binding.
+type AdmissionClient struct {
+	Router *plugin.ComponentRouter
+	Scope  wire.GitLandScope
+}
+
+func (a AdmissionClient) Review(ctx context.Context, item Item, engine EngineEvidence) (wire.LandAdmitResponse, error) {
+	r := wire.LandAdmitRequest{
+		Scope: a.Scope, ItemKey: item.Key, Source: engine.Source, RunEvidence: engine.Run,
+		OwnerInput: item.OwnerInput, ReviewRef: item.ReviewRef,
+	}
+	return callLand(ctx, a.Router, "storage", wire.MethodLandAdmit, r, wire.DecodeLandAdmitRequest, wire.DecodeLandAdmitResponse)
+}
+
+// CheckVerification compares the completion evidence to the policy pinned by
+// the Git owner. On recheck, the queue supplies the target it just read.
+func (a AdmissionClient) CheckVerification(ctx context.Context, item Item, engine EngineEvidence, targetOID string) (string, *Failure) {
+	if targetOID == "" {
+		target, err := (GitClient{Router: a.Router}).ReadTarget(ctx, wire.GitLandReadTargetRequest{Scope: a.Scope})
+		if err != nil {
+			return "", gitFailure(ctx, err, Reason(wire.GitLandTargetUnavailable))
+		}
+		targetOID = target.CommitOID
+	}
+	req := wire.LandVerificationReceiptRequest{Scope: a.Scope, Source: engine.Source, TargetOID: targetOID}
+	for _, result := range engine.GateResults {
+		if len(result.Evidence) != 0 {
+			req.Evidence = append(req.Evidence, wire.LandGateEvidence{Gate: result.GateName, Payload: result.Evidence})
+		}
+	}
+	call, cancel := context.WithTimeout(ctx, 30*time.Second)
+	defer cancel()
+	decision, err := invoke(call, a.Router, "gates", wire.MethodLandVerificationReceipt, req, wire.DecodeLandVerificationReceiptDecision)
+	if err != nil {
+		return "", refusal(ProviderUnavailable, item, fmt.Sprintf("verification evidence: %v", err),
+			"restore the pinned verification provider and retry admission")
+	}
+	if !decision.Accepted {
+		return "", refusal(MissingEngineEvidence, item, "verification evidence: "+decision.Detail,
+			"retain the target's required policy, run its commands at the result head, and resubmit the settled run")
+	}
+	return targetOID, nil
 }
 
 type VerificationClient struct {

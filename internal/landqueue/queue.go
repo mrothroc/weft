@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"time"
 
@@ -41,9 +42,12 @@ type Identity struct {
 }
 
 type Admission struct {
-	Source    wire.GitLandSource `json:"source"`
-	Reference string             `json:"reference,omitempty"`
-	Subject   string             `json:"subject,omitempty"`
+	Source                wire.GitLandSource `json:"source"`
+	Reference             string             `json:"reference,omitempty"`
+	Subject               string             `json:"subject,omitempty"`
+	PolicyReference       string             `json:"policy_reference,omitempty"`
+	ReviewReference       string             `json:"review_reference,omitempty"`
+	VerificationTargetOID string             `json:"verification_target_oid,omitempty"`
 	// OwnerInput is opaque, provider-owned metadata copied from the manifest
 	// item. The host neither decodes nor interprets it.
 	OwnerInput json.RawMessage `json:"owner_input,omitempty"`
@@ -58,9 +62,10 @@ type Settlement struct {
 }
 
 type Ports struct {
-	Admit     func(context.Context, Item) (Admission, *Failure)
-	CheckHold func(context.Context, wire.GitLandScope) *Failure
-	Settle    func(context.Context, Item, Admission, Entry) (Settlement, *Failure)
+	Admit         func(context.Context, Item) (Admission, *Failure)
+	AdmitAtTarget func(context.Context, Item, string) (Admission, *Failure)
+	CheckHold     func(context.Context, wire.GitLandScope) *Failure
+	Settle        func(context.Context, Item, Admission, Entry) (Settlement, *Failure)
 }
 
 type Coordinator struct {
@@ -114,20 +119,15 @@ func (c Coordinator) admit(ctx context.Context, j *Journal) (int, *Failure) {
 	seen := make(map[delivery]bool, len(j.Items))
 	for i, item := range j.Manifest.Items {
 		e := &j.Items[i]
+		if c.Ports.Admit == nil {
+			return i, refusal(ProviderUnavailable, item, "no admission policy is configured", "configure the admission owner and resume the queue")
+		}
 		if e.Admission.Source == (wire.GitLandSource{}) {
-			if c.Ports.Admit != nil {
-				admission, f := c.Ports.Admit(ctx, item)
-				if f != nil {
-					return i, f
-				}
-				e.Admission = admission
-			} else {
-				if item.Run != nil {
-					return i, fail(Refused, ProviderUnavailable, "an admission policy adapter is required", "submit explicit manual items or configure the admission owner")
-				}
-				// A manual result carries its opaque owner input to the policy owner.
-				e.Admission = Admission{Source: item.Source, OwnerInput: item.OwnerInput}
+			admission, f := c.Ports.Admit(ctx, item)
+			if f != nil {
+				return i, f
 			}
+			e.Admission = admission
 		}
 		s := e.Admission.Source
 		k := delivery{s.Repository, s.BaseOID, s.HeadOID}
@@ -197,6 +197,19 @@ func (c Coordinator) runItem(ctx context.Context, dir *os.Root, j *Journal, item
 	if err != nil {
 		return gitFailure(ctx, err, Reason(wire.GitLandFailed)), nil
 	}
+	// The target can change after preflight, including through a preceding item.
+	// A saved admission without a pin also needs a fresh check before a new write.
+	if c.Ports.AdmitAtTarget != nil && e.Admission.VerificationTargetOID != target.CommitOID {
+		admission, failure := c.Ports.AdmitAtTarget(ctx, item, target.CommitOID)
+		if failure != nil {
+			return failure, nil
+		}
+		if admission.Source != e.Admission.Source || admission.VerificationTargetOID != target.CommitOID {
+			return refusal(MissingEngineEvidence, item, "verification recheck did not bind the same delivery to the observed target",
+				"resubmit the settled delivery and its verification receipt"), nil
+		}
+		e.Admission = admission
+	}
 	id, err := NewID()
 	if err != nil {
 		return journalFailure(err), nil
@@ -236,32 +249,52 @@ func (c Coordinator) runItem(ctx context.Context, dir *os.Root, j *Journal, item
 	if e.Verifying || !verification.Passed || verification.Digest == "" {
 		return fail(Stopped, VerificationUnavailable, "verification did not return a drained green verdict", "inspect verifier evidence"), nil
 	}
-	if f = c.admitEffect(ctx, scope); f != nil {
+	if f = c.apply(ctx, dir, j, e, prep); f != nil {
 		return f, nil
-	}
-	request := wire.GitLandApplyRequest{GitLandPrepareRequest: prep.GitLandPrepareRequest,
-		CandidateOID: prep.CandidateOID, VerifiedTreeOID: prep.CandidateTreeOID, WorkspaceHandle: prep.WorkspaceHandle}
-	e.Write = &request
-	if err = j.Save(dir); err != nil {
-		e.Write = nil
-		return journalFailure(err), nil
-	}
-	receipt, err := c.Git.Apply(ctx, request)
-	if err != nil {
-		f = gitFailure(ctx, err, Reason(wire.GitLandWriteUnconfirmed))
-		if f.Reason != Reason(wire.GitLandWriteUnconfirmed) {
-			e.Write = nil
-		}
-		return f, nil
-	}
-	e.Receipt = &receipt
-	if err = j.Save(dir); err != nil {
-		return journalFailure(err), nil
 	}
 	if f = c.confirm(ctx, dir, j, e); f != nil {
 		return f, nil
 	}
 	return c.settle(ctx, dir, j, item, e), nil
+}
+
+// apply holds the target effect lock from the final hold check through the
+// durable write outcome. Preparation, verification and read-back run outside it.
+func (c Coordinator) apply(ctx context.Context, dir *os.Root, j *Journal, e *Entry, prep wire.GitLandPrepareResponse) *Failure {
+	unlock, err := lockTargetEffect(ctx, dir, j.Manifest.Scope)
+	if err != nil {
+		if ctx.Err() != nil {
+			return fail(Stopped, Interrupted, "", "resume the journal when ready")
+		}
+		return journalFailure(fmt.Errorf("lock target effect: %w", err))
+	}
+	defer unlock()
+	if f := c.admitEffect(ctx, j.Manifest.Scope); f != nil {
+		return f
+	}
+	request := wire.GitLandApplyRequest{GitLandPrepareRequest: prep.GitLandPrepareRequest,
+		CandidateOID: prep.CandidateOID, VerifiedTreeOID: prep.CandidateTreeOID, WorkspaceHandle: prep.WorkspaceHandle}
+	e.Write = &request
+	if err := j.Save(dir); err != nil {
+		e.Write = nil
+		return journalFailure(err)
+	}
+	receipt, err := c.Git.Apply(ctx, request)
+	if err != nil {
+		f := gitFailure(ctx, err, Reason(wire.GitLandWriteUnconfirmed))
+		if f.Reason != Reason(wire.GitLandWriteUnconfirmed) {
+			e.Write = nil
+			if saveErr := j.Save(dir); saveErr != nil {
+				return journalFailure(saveErr)
+			}
+		}
+		return f
+	}
+	e.Receipt = &receipt
+	if err = j.Save(dir); err != nil {
+		return journalFailure(err)
+	}
+	return nil
 }
 
 func (c Coordinator) confirm(ctx context.Context, dir *os.Root, j *Journal, e *Entry) *Failure {

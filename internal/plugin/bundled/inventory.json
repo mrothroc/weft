@@ -87,13 +87,13 @@
     },
     {
       "path": "staged/weft-local/plugin.yaml",
-      "size_bytes": 23407,
-      "sha256": "12590304993e66d856453a2093bb9abb9c1c910cc4c96cca09ac742dd5a8bec8"
+      "size_bytes": 23605,
+      "sha256": "b94935a8b406d6b1e8a98ced12a2242fce5e4fb11054cbdd5487dc0e8f4356e0"
     },
     {
       "path": "staged/weft-local/schemas/code.json",
-      "size_bytes": 6288,
-      "sha256": "db984f22d61795bff109d47519483216f72d5a07daaddabb678acb373001c3c1"
+      "size_bytes": 6812,
+      "sha256": "c2878cbc4a95d0dab78a08c723b46842d34bcbc12ab5935af02a7edeb76764e4"
     },
     {
       "path": "staged/weft-local/schemas/decisions.json",
@@ -196,5 +196,5 @@
       "sha256": "5e8142ef17b8ae4c5e51b52da33fcc2e66065599532b46ab9901221c74c39192"
     }
   ],
-  "aggregate_size_bytes": 432651
+  "aggregate_size_bytes": 433373
 }

@@ -2,7 +2,9 @@ package runstate
 
 import (
 	"context"
+	"crypto/sha256"
 	"database/sql"
+	"encoding/hex"
 	"errors"
 	"os"
 	"path/filepath"
@@ -26,25 +28,7 @@ func (s *Store) InspectEngineFailure(ctx context.Context, runID string) (uint64,
 // result does not certify that the provider accepted a terminal report.
 func (s *Store) InspectTerminal(ctx context.Context, runID string) (executor.TerminalInspection, error) {
 	var none executor.TerminalInspection
-	if !filepath.IsAbs(s.path) {
-		return none, errors.New("run-state locator must be absolute")
-	}
-	if _, err := os.Stat(s.path); errors.Is(err, os.ErrNotExist) {
-		return none, nil
-	} else if err != nil {
-		return none, err
-	}
-	db, err := sql.Open("sqlite", s.connectionURI("ro"))
-	if err != nil {
-		return none, err
-	}
-	defer func() { _ = db.Close() }()
-	if err := checkReadSchema(ctx, db); errors.Is(err, ErrNotFound) {
-		return none, nil
-	} else if err != nil {
-		return none, err
-	}
-	state, err := load(ctx, db, runID)
+	state, err := s.inspectRunState(ctx, runID)
 	if errors.Is(err, ErrNotFound) {
 		return none, nil
 	}
@@ -71,4 +55,52 @@ func (s *Store) InspectTerminal(ctx context.Context, runID string) (executor.Ter
 		}
 	}
 	return inspection, nil
+}
+
+// InspectLandingAuthor attributes an existing stage visit to the confirmed
+// receipt's acquisition. Flat runs and attempts without recorded visits have
+// no stage attribution.
+func (s *Store) InspectLandingAuthor(ctx context.Context, source string, binding executor.LeaseBinding) (string, error) {
+	state, err := s.inspectRunState(ctx, binding.Run.RunID)
+	if errors.Is(err, ErrNotFound) {
+		return "", nil
+	}
+	if err != nil {
+		return "", err
+	}
+	sum := sha256.Sum256([]byte(binding.Lease.Token))
+	fingerprint := hex.EncodeToString(sum[:])
+	for _, visit := range state.StageVisits {
+		if visit.Attempt != binding.Run.Attempt {
+			continue
+		}
+		if state.Context.ScopeID != source || state.Context.Subject.TaskRef != binding.TaskID ||
+			visit.Generation != binding.Lease.Generation || visit.ExecutionID != binding.ExecutionID ||
+			visit.GrantFingerprint != fingerprint {
+			return "", executor.ErrContinuityBindingMismatch
+		}
+		return state.Context.AuthorRef, nil
+	}
+	return "", nil
+}
+
+func (s *Store) inspectRunState(ctx context.Context, runID string) (executor.RunState, error) {
+	var none executor.RunState
+	if !filepath.IsAbs(s.path) {
+		return none, errors.New("run-state locator must be absolute")
+	}
+	if _, err := os.Stat(s.path); errors.Is(err, os.ErrNotExist) {
+		return none, ErrNotFound
+	} else if err != nil {
+		return none, err
+	}
+	db, err := sql.Open("sqlite", s.connectionURI("ro"))
+	if err != nil {
+		return none, err
+	}
+	defer func() { _ = db.Close() }()
+	if err := checkReadSchema(ctx, db); err != nil {
+		return none, err
+	}
+	return load(ctx, db, runID)
 }

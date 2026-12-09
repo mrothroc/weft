@@ -29,6 +29,7 @@ import (
 type landVerification struct{ plugin *weftlocal.Plugin }
 
 func (l landVerification) register(r *Registry) {
+	r.Register("gates", wire.MethodLandVerificationReceipt, bridgeHandlerErrors(l.verifyReceipt))
 	register := func(method string, handler func(context.Context, wire.LandVerificationRequest) (any, error)) {
 		r.Register("gates", method, bridgeHandlerErrors(func(ctx context.Context, raw json.RawMessage) (json.RawMessage, error) {
 			req, err := wire.DecodeLandVerificationRequest(raw)

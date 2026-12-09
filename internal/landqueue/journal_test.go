@@ -28,7 +28,7 @@ func TestLandJournalResume(t *testing.T) {
 		Project: "/project", Repository: "target", TargetRef: "refs/heads/main",
 	}, GitProvider: "git", VerificationProvider: "verify", Items: []Item{item}})
 	git := &lostReceiptGit{queueGit: queueGit{target: base}}
-	c := Coordinator{Git: git, Verifier: queueGreen{}}
+	c := Coordinator{Git: git, Verifier: queueGreen{}, Ports: Ports{Admit: admitFixture}}
 	first := c.Run(t.Context(), dir, j)
 	if first.Outcome != Stopped || first.Reason != Reason(wire.GitLandWriteUnconfirmed) || len(git.applied) != 1 || len(git.released) != 1 {
 		t.Fatalf("lost acknowledgement: %+v, writes %d, releases %d", first, len(git.applied), len(git.released))

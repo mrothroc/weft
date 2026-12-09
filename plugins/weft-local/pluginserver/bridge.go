@@ -183,6 +183,7 @@ func RegisterStorageHandlers(r *Registry, p *weftlocal.Plugin) ([]string, error)
 		return nil, fmt.Errorf("RegisterStorageHandlers: %w", err)
 	}
 	registerLegacyStoreMigration(r, p)
+	registerLandAdmission(r, p)
 	return []string{"storage"}, nil
 }
 

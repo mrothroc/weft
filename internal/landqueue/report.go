@@ -31,6 +31,15 @@ const (
 	JournalUnavailable      Reason = "journal-unavailable"
 )
 
+// Admission and hold reasons. They are registered in the generated reason
+// reference below and consumed by the admission policy and hold store.
+const (
+	MissingEngineEvidence Reason = "missing-engine-evidence"
+	MissingReviewVerdict  Reason = "missing-review-verdict"
+	ReviewNotApproved     Reason = "review-not-approved"
+	Held                  Reason = "held"
+)
+
 var outcomes = []struct {
 	outcome Outcome
 	code    int
@@ -63,7 +72,7 @@ var reasons = []struct {
 		Reason(wire.GitLandFailed), Reason(wire.GitLandWriteUnconfirmed), ReadbackUnconfirmed, TreeMismatch, Reason(wire.GitLandCleanupUnconfirmed),
 	}},
 	{"Verification", []Reason{VerificationRed, VerificationUnavailable, Reason(wire.GitLandCandidateChanged)}},
-	{"Admission and hold", []Reason{"missing-engine-evidence", "missing-review-verdict", "review-not-approved", "held"}},
+	{"Admission and hold", []Reason{MissingEngineEvidence, MissingReviewVerdict, ReviewNotApproved, Held}},
 	{"Completion flags and unnamed disposition", []Reason{"completion-refused", "completion-unconfirmed", "flag-audit-unconfirmed", "no-task-named"}},
 	{"Orchestration stops", []Reason{Interrupted, JournalUnavailable}},
 }

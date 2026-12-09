@@ -9,7 +9,8 @@
     "guidance": true,
     "project_id": true,
     "release_id": true,
-    "root": true
+    "root": true,
+    "task_id": true
   },
   "code.status": {
     "action": true,

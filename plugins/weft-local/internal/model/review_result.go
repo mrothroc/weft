@@ -82,3 +82,8 @@ type CreateReviewResult struct {
 	SourceSHA    string  `json:"source_sha,omitempty"`
 	Tags         string  `json:"tags,omitempty"`
 }
+
+// HasTaskCodeEvidence identifies evidence reserved for the task code reviewer.
+func (r CreateReviewResult) HasTaskCodeEvidence() bool {
+	return r.TaskID != "" && r.ReviewType == ReviewTypeCode && r.EvidenceJSON != ""
+}

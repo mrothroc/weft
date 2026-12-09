@@ -64,6 +64,10 @@ func Decode(raw string) (Evidence, error) {
 	err := json.Unmarshal([]byte(raw), &e)
 	return e, err
 }
+func validReviewRoot(root string) bool {
+	return filepath.IsAbs(root) && filepath.Clean(root) == root
+}
+
 func (e Evidence) Validate(project, release string) error {
 	if e.Version != Version {
 		return fmt.Errorf("unsupported evidence version %d", e.Version)
@@ -80,7 +84,7 @@ func (e Evidence) Validate(project, release string) error {
 	if e.ProjectID != project || e.ReleaseID != release || e.AttemptID == "" {
 		return errors.New("code review scope/attempt mismatch")
 	}
-	if !filepath.IsAbs(e.Root) || filepath.Clean(e.Root) != e.Root || !validHex(e.Commit, 40, 64) {
+	if !validReviewRoot(e.Root) || !validHex(e.Commit, 40, 64) {
 		return errors.New("missing or invalid review root/commit")
 	}
 	if math.IsNaN(e.Score) || math.IsInf(e.Score, 0) {

@@ -50,6 +50,14 @@ func Load(dir *os.Root, id, project string) (*Journal, error) {
 	if !validID(id) {
 		return nil, errors.New("invalid queue id")
 	}
+	j, err := readJournal(dir, id)
+	if err != nil {
+		return nil, err
+	}
+	return j, j.Manifest.validate(project)
+}
+
+func readJournal(dir *os.Root, id string) (*Journal, error) {
 	file, err := dir.Open(id + ".json")
 	if err != nil {
 		return nil, err
@@ -66,15 +74,20 @@ func Load(dir *os.Root, id, project string) (*Journal, error) {
 	if j.ID != id || j.Version != 1 || len(j.Items) != len(j.Manifest.Items) {
 		return nil, errors.New("journal identity or item count does not match")
 	}
-	return &j, j.Manifest.validate(project)
+	return &j, nil
+}
+
+func targetKey(scope wire.GitLandScope) string {
+	raw, _ := json.Marshal(scope)
+	return fmt.Sprintf("%x", sha256.Sum256(raw))
+}
+
+func lockTargetEffect(ctx context.Context, dir *os.Root, scope wire.GitLandScope) (func(), error) {
+	return maintenance.LockCoordinatorFile(ctx, dir, "effect-"+targetKey(scope)+".lock")
 }
 
 func Lock(ctx context.Context, dir *os.Root, scope wire.GitLandScope) (func(), error) {
-	raw, err := json.Marshal(scope)
-	if err != nil {
-		return nil, err
-	}
-	name := fmt.Sprintf("target-%x.lock", sha256.Sum256(raw))
+	name := "target-" + targetKey(scope) + ".lock"
 	lockCtx, cancel := context.WithTimeout(ctx, 250*time.Millisecond)
 	defer cancel()
 	return maintenance.LockCoordinatorFile(lockCtx, dir, name)
@@ -89,16 +102,20 @@ func (j *Journal) Save(dir *os.Root) error {
 	if len(data) > journalLimit {
 		return errors.New("landing journal exceeds its size bound")
 	}
-	temp, err := NewID()
+	return saveRecord(dir, j.ID+".json", ".queue-", data)
+}
+
+func saveRecord(dir *os.Root, name, tempPrefix string, data []byte) error {
+	id, err := NewID()
 	if err != nil {
 		return err
 	}
-	name := ".queue-" + temp
-	file, err := dir.OpenFile(name, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
+	temp := tempPrefix + id
+	file, err := dir.OpenFile(temp, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
 	if err != nil {
 		return err
 	}
-	defer func() { _ = dir.Remove(name) }()
+	defer func() { _ = dir.Remove(temp) }()
 	_, err = file.Write(data)
 	if err == nil {
 		err = file.Sync()
@@ -106,7 +123,7 @@ func (j *Journal) Save(dir *os.Root) error {
 	if err = errors.Join(err, file.Close()); err != nil {
 		return err
 	}
-	if err = dir.Rename(name, j.ID+".json"); err != nil {
+	if err = dir.Rename(temp, name); err != nil {
 		return err
 	}
 	fd, err := dir.Open(".")

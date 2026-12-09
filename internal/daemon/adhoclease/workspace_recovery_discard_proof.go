@@ -13,23 +13,27 @@ import (
 )
 
 func (s *Store) inspectionDiscardReady(ctx context.Context, g Grant, op Operation) error {
-	if err := s.check(ctx, g, Recovery); err != nil {
+	return s.checkInspectionDiscardReady(ctx, s.db, g, op)
+}
+
+func (s *Store) checkInspectionDiscardReady(ctx context.Context, q rowReader, g Grant, op Operation) error {
+	if _, err := s.checkGrant(ctx, q, g, Recovery); err != nil {
 		return err
 	}
 	var active int
-	if err := s.db.QueryRowContext(ctx, "SELECT count(*) FROM adhoc_grants WHERE run_id=? AND state NOT IN "+GrantReleasedStatesSQL(), g.Run.RunID).Scan(&active); err != nil {
+	if err := q.QueryRowContext(ctx, "SELECT count(*) FROM adhoc_grants WHERE run_id=? AND state NOT IN "+GrantReleasedStatesSQL(), g.Run.RunID).Scan(&active); err != nil {
 		return err
 	}
 	if active != 0 {
 		return ErrConflict
 	}
-	if err := s.recoveryReady(ctx, g, op); err != nil {
+	if err := recoveryReadyExcept(ctx, q, g, op, ""); err != nil {
 		return err
 	}
-	if err := s.unresolvedReferences(ctx, s.db, g.Run.Lease.Token); err != nil {
+	if err := s.unresolvedReferences(ctx, q, g.Run.Lease.Token); err != nil {
 		return err
 	}
-	return s.workspaceAttachmentsClosed(ctx, g)
+	return workspaceAttachmentsClosed(ctx, q, g)
 }
 
 type discardDrainEvidence struct {
@@ -40,16 +44,16 @@ type discardDrainEvidence struct {
 }
 
 func (s *Store) inspectionDiscardDrain(ctx context.Context, g Grant, r executor.WorktreeRecord, settled bool) (discardDrainEvidence, error) {
-	summary, err := s.readWorkspaceDrain(ctx, g, settled)
+	summary, err := readWorkspaceDrain(ctx, s.db, g, settled)
 	if err == nil && summary == (discardDrainEvidence{}) && (r.ExternalEffect == nil || r.ExternalEffect.Status != "unstarted") {
 		err = ErrConflict
 	}
 	return summary, err
 }
 
-func (s *Store) readWorkspaceDrain(ctx context.Context, g Grant, settled bool) (discardDrainEvidence, error) {
+func readWorkspaceDrain(ctx context.Context, q workspaceReceiptQuery, g Grant, settled bool) (discardDrainEvidence, error) {
 	var summary discardDrainEvidence
-	rows, err := s.db.QueryContext(ctx, `SELECT d.execution_id,d.phase,d.drain_receipt,(`+unresolvedDrainWhere(false)+`)
+	rows, err := q.QueryContext(ctx, `SELECT d.execution_id,d.phase,d.drain_receipt,(`+unresolvedDrainWhere(false)+`)
 FROM adhoc_execution_drains d WHERE d.lease_token=?`, g.Run.Lease.Token)
 	if err != nil {
 		return summary, err
@@ -93,29 +97,29 @@ FROM adhoc_execution_drains d WHERE d.lease_token=?`, g.Run.Lease.Token)
 	return summary, nil
 }
 
-func (s *Store) confirmedWorkspaceTerminal(ctx context.Context, g Grant) (Operation, error) {
+func (s *Store) confirmedWorkspaceTerminal(ctx context.Context, q rowReader, g Grant) (Operation, error) {
 	var op Operation
-	if err := s.db.QueryRowContext(ctx, `
+	if err := q.QueryRowContext(ctx, `
 SELECT o.operation_id,o.kind,o.request_digest,o.payload
 FROM adhoc_grants g JOIN adhoc_operations o ON o.operation_id=g.terminal_operation_id AND o.lease_token=g.lease_token
 WHERE g.lease_token=? AND o.state='confirmed'`, g.Run.Lease.Token).Scan(&op.ID, &op.Kind, &op.Digest, &op.Payload); errors.Is(err, sql.ErrNoRows) {
-		return op, s.missingWorkspaceTerminal(ctx, g)
+		return op, missingWorkspaceTerminal(ctx, q, g)
 	} else if err != nil {
 		return op, err
 	}
 	if !terminal(op.Kind) {
 		return op, ErrConflict
 	}
-	_, err := s.ReadReceipt(ctx, g, op)
+	_, err := s.readReceipt(ctx, q, g, op)
 	return op, err
 }
 
 func (s *Store) inspectionDiscardTerminal(ctx context.Context, g Grant, r executor.WorktreeRecord) (Operation, *executor.WorkspaceResultRef, bool, error) {
-	op, err := s.confirmedWorkspaceTerminal(ctx, g)
+	op, err := s.confirmedWorkspaceTerminal(ctx, s.db, g)
 	if err != nil {
 		return op, nil, false, err
 	}
-	command, err := s.inspectionDiscardCommand(ctx, g, op)
+	command, err := inspectionDiscardCommand(ctx, s.db, g, op)
 	if err != nil {
 		return op, nil, false, err
 	}
@@ -145,11 +149,17 @@ func (s *Store) inspectionDiscardTerminal(ctx context.Context, g Grant, r execut
 	return op, ref, dirtyResult, nil
 }
 
-func (s *Store) inspectionDiscardCommand(ctx context.Context, g Grant, op Operation) (daemonproto.TaskAdhocCommand, error) {
-	var command daemonproto.TaskAdhocCommand
+type workspaceTerminalCommand struct {
+	daemonproto.TaskAdhocCommand
+	ownerScope *daemonproto.AdhocEffectScope
+	actor      string
+}
+
+func inspectionDiscardCommand(ctx context.Context, q rowReader, g Grant, op Operation) (workspaceTerminalCommand, error) {
+	var command workspaceTerminalCommand
 	if g.TaskRef != "" {
 		var request, outcome []byte
-		if err := s.db.QueryRowContext(ctx, `
+		if err := q.QueryRowContext(ctx, `
 SELECT r.request,r.outcome FROM adhoc_issued_references r
 JOIN adhoc_task_bindings b ON b.binding_id=r.binding_id AND b.lease_token=r.lease_token
 WHERE r.lease_token=? AND r.operation_id=? AND r.outcome_kind='receipt' AND b.task_ref=? AND b.phase='closed'`, g.Run.Lease.Token, op.ID, g.TaskRef).Scan(&request, &outcome); err != nil {
@@ -181,9 +191,14 @@ WHERE r.lease_token=? AND r.operation_id=? AND r.outcome_kind='receipt' AND b.ta
 		if receipt.Receipt.Phase != "closing" {
 			return command, ErrConflict
 		}
-		return daemonproto.DecodeTaskAdhocCommand(issued.Operation.Command)
+		command.ownerScope = &issued.Operation.Scope
+		command.actor = issued.Operation.ActorID
+		command.TaskAdhocCommand, err = daemonproto.DecodeTaskAdhocCommand(issued.Operation.Command)
+		return command, err
 	}
-	return localTerminalCommand(op)
+	var err error
+	command.TaskAdhocCommand, err = localTerminalCommand(op)
+	return command, err
 }
 
 // InspectDirtyWorkspaceDiscard observes eligibility through the original host
@@ -193,7 +208,7 @@ func (a *EffectAttachment) InspectDirtyWorkspaceDiscard(ctx context.Context, rec
 		return false, nil
 	}
 	s := a.store
-	g, err := s.historicalGrant(ctx, record.LeaseToken)
+	g, err := historicalGrant(ctx, s.db, record.LeaseToken)
 	if err != nil || !inspectionDiscardGrantMatches(g, record) {
 		return false, nil
 	}

@@ -302,6 +302,10 @@ func (*Store) Receipt(g Grant, op Operation) Receipt {
 // ReadReceipt is exact read-only reconciliation, even after expiry. It cannot
 // retry an effect, restore a stream or choose a replacement terminal outcome.
 func (s *Store) ReadReceipt(ctx context.Context, g Grant, op Operation) (Receipt, error) {
+	return s.readReceipt(ctx, s.db, g, op)
+}
+
+func (s *Store) readReceipt(ctx context.Context, q rowReader, g Grant, op Operation) (Receipt, error) {
 	predicate, args, err := s.identity(g)
 	if err != nil {
 		return Receipt{}, err
@@ -310,17 +314,17 @@ func (s *Store) ReadReceipt(ctx context.Context, g Grant, op Operation) (Receipt
 		return Receipt{}, err
 	}
 	var exists int
-	if err = s.db.QueryRowContext(ctx, "SELECT count(*) FROM adhoc_grants WHERE "+predicate, args...).Scan(&exists); err != nil {
+	if err = q.QueryRowContext(ctx, "SELECT count(*) FROM adhoc_grants WHERE "+predicate, args...).Scan(&exists); err != nil {
 		return Receipt{}, err
 	}
 	if exists != 1 {
 		return Receipt{}, ErrConflict
 	}
-	if err := verifyOperation(ctx, s.db, g, op); err != nil {
+	if err := verifyOperation(ctx, q, g, op); err != nil {
 		return Receipt{}, err
 	}
 	var raw []byte
-	if err := s.db.QueryRowContext(ctx, "SELECT receipt FROM adhoc_operations WHERE operation_id=? AND state='confirmed'", op.ID).Scan(&raw); err != nil {
+	if err := q.QueryRowContext(ctx, "SELECT receipt FROM adhoc_operations WHERE operation_id=? AND state='confirmed'", op.ID).Scan(&raw); err != nil {
 		return Receipt{}, err
 	}
 	var receipt Receipt
@@ -410,12 +414,12 @@ func (s *Store) ApplyLocal(ctx context.Context, g Grant, op Operation) error {
 // Recovery never treats an expired lease as proof of process or operation drain.
 // No execution row means this grant never entered the launch-record boundary.
 func (s *Store) recoveryReady(ctx context.Context, g Grant, op Operation) error {
-	return s.recoveryReadyExcept(ctx, g, op, "")
+	return recoveryReadyExcept(ctx, s.db, g, op, "")
 }
 
-func (s *Store) recoveryReadyExcept(ctx context.Context, g Grant, op Operation, auditID string) error {
+func recoveryReadyExcept(ctx context.Context, q rowReader, g Grant, op Operation, auditID string) error {
 	var holds int
-	err := s.db.QueryRowContext(ctx, `SELECT
+	err := q.QueryRowContext(ctx, `SELECT
  (SELECT count(*) FROM adhoc_execution_drains d WHERE d.lease_token=? AND `+unresolvedDrainWhere(false)+`) +
  (SELECT count(*) FROM adhoc_operations WHERE lease_token=? AND state IN ('pending','uncertain') AND operation_id<>? AND (?='' OR operation_id<>?))`, g.Run.Lease.Token, g.Run.Lease.Token, op.ID, auditID, auditID).Scan(&holds)
 	if err != nil {

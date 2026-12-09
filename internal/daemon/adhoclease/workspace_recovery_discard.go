@@ -116,7 +116,7 @@ func (a *EffectAttachment) DiscardInspectionWorkspace(ctx context.Context, req W
 	if err != nil {
 		return zero, err
 	}
-	g, err = s.historicalGrant(ctx, record.LeaseToken)
+	g, err = historicalGrant(ctx, s.db, record.LeaseToken)
 	if err != nil {
 		return zero, err
 	}
@@ -298,7 +298,7 @@ func (s *Store) readInspectionDiscard(ctx context.Context, id string, req Worksp
 	if op.Kind != "reconcile" || intent.Action != discardInspectionAction || intent.WorkspaceDiscardRequest != req || intent.Actor != actor {
 		return g, op, intent, state, ErrConflict
 	}
-	g, err = s.historicalGrant(ctx, token)
+	g, err = historicalGrant(ctx, s.db, token)
 	if err == nil {
 		err = verifyOperation(ctx, s.db, g, op)
 	}

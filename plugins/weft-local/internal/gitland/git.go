@@ -62,8 +62,14 @@ func resolveEndpoint(ctx context.Context, project, repository string, target boo
 		if err != nil || root != repository {
 			return endpoint{}, refuse(reason, "repository path is not canonical")
 		}
-		if !target && root == project {
-			return endpoint{root, true}, nil
+		if !target {
+			if root == project {
+				return endpoint{project, true}, nil
+			}
+			// Retained results identify the source by its canonical Git common directory.
+			if common, err := executor.WorktreeCommonDirectory(ctx, project); err == nil && root == common {
+				return endpoint{project, true}, nil
+			}
 		}
 		if bare, err := git(ctx, root, "rev-parse", "--is-bare-repository"); err != nil || bare != "true" {
 			return endpoint{}, refuse(reason, "a direct repository outside the source checkout must be bare")

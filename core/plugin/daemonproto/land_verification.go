@@ -5,10 +5,52 @@ import (
 )
 
 const (
-	LandVerificationCapability   = "landing:verification-v1"
-	MethodLandVerificationPlan   = "land_verification_plan"
-	MethodLandVerificationStatus = "land_verification_status"
+	LandVerificationCapability    = "landing:verification-v1"
+	MethodLandVerificationPlan    = "land_verification_plan"
+	MethodLandVerificationStatus  = "land_verification_status"
+	MethodLandVerificationReceipt = "land_verification_receipt"
 )
+
+// LandVerificationReceiptRequest carries evaluated gate evidence from the
+// confirmed completion for Source. Only the gates owner interprets its payload.
+type LandVerificationReceiptRequest struct {
+	Scope     GitLandScope       `json:"scope"`
+	Source    GitLandSource      `json:"source"`
+	TargetOID string             `json:"target_oid,omitempty"`
+	Evidence  []LandGateEvidence `json:"evidence,omitempty"`
+}
+
+type LandGateEvidence struct {
+	Gate    string          `json:"gate"`
+	Payload json.RawMessage `json:"payload"`
+}
+
+type LandVerificationReceiptDecision struct {
+	Accepted bool   `json:"accepted"`
+	Detail   string `json:"detail,omitempty"`
+}
+
+func DecodeLandVerificationReceiptRequest(raw json.RawMessage) (LandVerificationReceiptRequest, error) {
+	return decodeGitLand(raw, func(req LandVerificationReceiptRequest) bool {
+		s := req.Source
+		if !req.Scope.valid() || !gitLandText(s.Repository) || !gitLandRef(s.Ref) || !gitLandOID.MatchString(s.BaseOID) ||
+			!gitLandOID.MatchString(s.HeadOID) || (req.TargetOID != "" && !gitLandOID.MatchString(req.TargetOID)) || len(req.Evidence) > 1024 {
+			return false
+		}
+		for _, evidence := range req.Evidence {
+			if !gitLandText(evidence.Gate) || len(evidence.Payload) == 0 {
+				return false
+			}
+		}
+		return true
+	}, CodeInvalidParams)
+}
+
+func DecodeLandVerificationReceiptDecision(raw json.RawMessage) (LandVerificationReceiptDecision, error) {
+	return decodeGitLand(raw, func(result LandVerificationReceiptDecision) bool {
+		return result.Accepted == (result.Detail == "")
+	}, "INVALID_RESULT")
+}
 
 type LandVerificationRequest struct {
 	Prepared GitLandPrepareResponse `json:"prepared"`

@@ -20,7 +20,7 @@ func (s *Store) RecoverTaskEffect(ctx context.Context, p daemonproto.AdhocEffect
 		if e = s.db.QueryRowContext(ctx, `SELECT lease_token FROM adhoc_issued_references WHERE reference_id=? AND operation_id=? AND request=?`, p.Reference.Claims.ReferenceID, p.Operation.OperationID, raw).Scan(&token); e != nil {
 			return e
 		}
-		g, e = s.historicalGrant(ctx, token)
+		g, e = historicalGrant(ctx, s.db, token)
 		if e != nil {
 			return e
 		}

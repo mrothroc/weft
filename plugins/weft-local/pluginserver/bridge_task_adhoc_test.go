@@ -51,6 +51,7 @@ type coordFixture struct {
 	root, runtime, task string
 	store               *sqlite.SQLiteStore
 	registry            *Registry
+	plugin              *weftlocal.Plugin
 	host                *adhoclease.Store
 	adapter             *taskcoord.Adapter
 	inputs              runtimepath.Inputs
@@ -203,7 +204,7 @@ func newCoordFixtureWithProcess(t *testing.T, workflow string, legacy ...bool) *
 	a := &taskcoord.Adapter{Authority: host, Grant: grant, Binding: binding, Scope: scope, Bootstrap: daemonproto.AdhocIssuerBootstrap{Version: 1, Audience: "weft-local", Keys: keys}, Call: func(ctx context.Context, method string, raw json.RawMessage) (json.RawMessage, error) {
 		return registry.HandleRequest(ctx, "fixture-request", hostproto.ComponentDaemon, method, raw)
 	}}
-	return &coordFixture{root: root, runtime: runtime, task: task.ID, store: s, registry: registry, host: host, adapter: a, inputs: copyCoordInputs(t, inputs)}
+	return &coordFixture{root: root, runtime: runtime, task: task.ID, store: s, registry: registry, plugin: plugin, host: host, adapter: a, inputs: copyCoordInputs(t, inputs)}
 }
 func (f *coordFixture) request(t *testing.T, kind string) daemonproto.AdhocEffectParams {
 	t.Helper()
