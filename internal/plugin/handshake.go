@@ -81,6 +81,7 @@ func exchangeHandshakeContext(ctx context.Context, t *StdioTransport, logger *sl
 	response, err := readInitResponseContext(ctx, t, logger, timeout)
 	if err == nil {
 		t.delegatedGateSupport.Store(response.DelegatedGateCredentialV1)
+		t.runtimeContextSupport.Store(transport.SupportsRuntimeContext(initMsg.ProtocolVersion, response.ProtocolVersion))
 	}
 	return response, err
 }

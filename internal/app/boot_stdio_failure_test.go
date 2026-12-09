@@ -10,6 +10,7 @@ import (
 	"testing"
 	"wefthq.dev/weft/internal/testutil/gotestenv"
 
+	"wefthq.dev/weft/core/plugin/daemonproto"
 	"wefthq.dev/weft/internal/capability"
 	"wefthq.dev/weft/internal/config"
 	"wefthq.dev/weft/internal/plugin"
@@ -97,9 +98,16 @@ func TestBootStdio_UsesMaterializedBundledPlugin(t *testing.T) {
 	// version must always win.
 
 	dbPath := filepath.Join(t.TempDir(), "weft.db")
-	pr := initPlugins(dbPath, projectRoot, &config.Config{}, "", capability.New(), nil)
+	reg := capability.New()
+	pr := initPlugins(dbPath, projectRoot, &config.Config{}, "", reg, nil)
 	cleanupPluginResult(t, pr)
 
+	if err := registerManifestCapabilitiesByOwnership(pr.pluginMgr, reg); err != nil {
+		t.Fatal(err)
+	}
+	if !reg.Has(daemonproto.CapabilityGitLandV1) {
+		t.Fatal("stdio boot lost the reconciled Git provider capability")
+	}
 	mp, ok := pr.pluginMgr.GetPlugin(bundledName)
 	if !ok {
 		t.Fatalf("bundled plugin %q was not loaded", bundledName)

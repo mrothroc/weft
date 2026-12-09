@@ -6,6 +6,7 @@ import (
 	"strings"
 	"testing"
 	"wefthq.dev/weft/core/gate"
+	"wefthq.dev/weft/core/plugin/transport"
 	"wefthq.dev/weft/plugins/weft-local/internal/releasecode"
 )
 
@@ -14,7 +15,7 @@ func contractFixture() releasecode.Evidence {
 }
 func contractInput(e releasecode.Evidence) ReleaseDeployInput {
 	raw, _ := json.Marshal(e)
-	return ReleaseDeployInput{ReleaseID: "release", CodeReview: CodeReviewEvidence{Required: true, ProjectID: "project", LatestVerdict: "approved", LatestEvidenceJSON: string(raw), DeployRoot: e.Root, DeployCommit: strings.Repeat("a", 40)}}
+	return ReleaseDeployInput{ReleaseID: "release", CodeReview: CodeReviewEvidence{ActiveProvider: transport.PluginIdentity{PluginID: e.ID, DiscoverySource: e.Source}, Required: true, ProjectID: "project", LatestVerdict: "approved", LatestEvidenceJSON: string(raw), DeployRoot: e.Root, DeployCommit: strings.Repeat("a", 40)}}
 }
 func TestReleaseCodeEvidenceFailClosed(t *testing.T) {
 	for _, tc := range []struct {
@@ -28,6 +29,12 @@ func TestReleaseCodeEvidenceFailClosed(t *testing.T) {
 			e.Complete = false
 			b, _ := json.Marshal(e)
 			i.CodeReview.LatestEvidenceJSON = string(b)
+		}},
+		{"missing_context", "host runtime context", func(i *ReleaseDeployInput) {
+			i.CodeReview.ActiveProvider = transport.PluginIdentity{}
+		}},
+		{"different_discovery_source", "active review:code provider", func(i *ReleaseDeployInput) {
+			i.CodeReview.ActiveProvider.DiscoverySource = "project"
 		}},
 		{"commit_mismatch", "commit/root mismatch", func(i *ReleaseDeployInput) { i.CodeReview.DeployCommit = strings.Repeat("c", 40) }},
 		{"malformed", "invalid", func(i *ReleaseDeployInput) { i.CodeReview.LatestEvidenceJSON = "{" }},
@@ -99,6 +106,7 @@ func withCompleteReviewContract(out gate.StageOutput) gate.StageOutput {
 		e.ReleaseID = input.ReleaseID
 		raw, _ := json.Marshal(e)
 		input.CodeReview.ProjectID = e.ProjectID
+		input.CodeReview.ActiveProvider = transport.PluginIdentity{PluginID: e.ID, DiscoverySource: e.Source}
 		input.CodeReview.LatestEvidenceJSON = string(raw)
 		input.CodeReview.DeployRoot = e.Root
 		input.CodeReview.DeployCommit = e.Commit

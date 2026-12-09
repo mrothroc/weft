@@ -4,6 +4,27 @@
   "title": "Request",
   "description": "Sent from weft to a plugin to invoke a method on a component.",
   "type": "object",
+  "$defs": {
+    "plugin_identity": {
+      "type": "object",
+      "properties": {
+        "plugin_id": {"type": "string", "minLength": 1},
+        "discovery_source": {"enum": ["project", "user", "installed", "embedded", "bundled"]}
+      },
+      "required": ["plugin_id", "discovery_source"],
+      "additionalProperties": false
+    },
+    "capability_provider": {
+      "type": "object",
+      "properties": {
+        "plugin_id": {"type": "string", "minLength": 1},
+        "discovery_source": {"enum": ["project", "user", "installed", "embedded", "bundled"]},
+        "component": {"type": "string", "minLength": 1}
+      },
+      "required": ["plugin_id", "discovery_source", "component"],
+      "additionalProperties": false
+    }
+  },
   "properties": {
     "type": {
       "type": "string",
@@ -33,6 +54,29 @@
         "token": {"type": "string", "pattern": "^[A-Za-z0-9._-]{8,8192}$"}
       },
       "required": ["task_id", "token"],
+      "additionalProperties": false
+    },
+    "runtime_context": {
+      "type": "object",
+      "description": "Host snapshot for one request. Available only between stdio peers that advertise protocol 1.1 or a later compatible minor.",
+      "properties": {
+        "version": {"const": 1},
+        "recipient": {"$ref": "#/$defs/plugin_identity"},
+        "component_owners": {
+          "type": "object",
+          "additionalProperties": {"$ref": "#/$defs/plugin_identity"}
+        },
+        "capabilities": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "array",
+            "minItems": 1,
+            "uniqueItems": true,
+            "items": {"$ref": "#/$defs/capability_provider"}
+          }
+        }
+      },
+      "required": ["version", "recipient", "component_owners", "capabilities"],
       "additionalProperties": false
     },
     "deadline": {

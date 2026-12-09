@@ -199,10 +199,12 @@ func TestManifestCapabilitiesCharacterization_SourcePrecedence(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			reg := capability.New()
+			pm := plugin.NewPluginManager()
 			for _, dp := range tc.order {
-				if err := registerManifestCapabilities(dp.Manifest.Name, manifestActivationComponents(dp.Manifest.Components), reg, dp.Source); err != nil {
-					t.Fatal(err)
-				}
+				pm.LoadDiscoveredWithTransport(dp, nil)
+			}
+			if err := activateByManifest(pm, coreplugin.NewConfigSnapshot(nil, nil), reg); err != nil {
+				t.Fatal(err)
 			}
 			last := installed.Manifest
 			decl := last.Components.Get(last.Components.Names()[0]).Capabilities[0]
@@ -251,8 +253,15 @@ func TestManifestCapabilitySnapshotReloadAndConflict(t *testing.T) {
 
 func TestManifestCapabilitiesIgnoreConflictingEmptyNames(t *testing.T) {
 	reg := capability.New()
-	components := []manifestActivationComponent{{name: "tools", component: &plugin.Component{Capabilities: []plugin.CapabilityDecl{{Name: "", Trust: "local"}, {Name: "", Trust: "cloud"}, {Name: "opaque", Trust: "local"}}}}}
-	if err := registerManifestCapabilities("provider", components, reg, plugin.SourceBundled); err != nil {
+	pm := plugin.NewPluginManager()
+	pm.LoadEmbeddedWithTransport(&plugin.Manifest{
+		Name: "provider", Components: plugin.NewComponentMap(map[string]*plugin.Component{
+			"tools": {Enabled: true, Capabilities: []plugin.CapabilityDecl{
+				{Name: "", Trust: "local"}, {Name: "", Trust: "cloud"}, {Name: "opaque", Trust: "local"},
+			}},
+		}),
+	}, nil)
+	if err := activateByManifest(pm, coreplugin.NewConfigSnapshot(nil, nil), reg); err != nil {
 		t.Fatalf("empty names must be skipped before conflict checks: %v", err)
 	}
 	if got := reg.All(); len(got) != 1 || got[0].Name != "opaque" {

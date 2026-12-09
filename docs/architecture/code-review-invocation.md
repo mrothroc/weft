@@ -116,8 +116,13 @@ The recorder admits an incomplete attempt before evaluating files. **The latest
 release-scoped review wins**, so an incomplete attempt supersedes an older
 approval. Incomplete, absent, unreadable or malformed evidence,
 unknown versions and a commit/root/scope mismatch refuse deployment. The gate
-reads any provider's row against the same evidence contract, including provider
-identity, evaluator kind/version, declared/evaluated files and commit binding.
+checks evaluator kind and version, declared and evaluated files, and commit
+binding. The weft-local deploy gate requires the latest row's provider ID and
+discovery source to match the active `review:code` provider in the host's
+request runtime context. A provider change therefore requires a fresh scoped
+review from the newly active provider even at the same commit. Missing
+context blocks ordinary deploys that require review evidence. Stdio peers
+carry the context when both advertise protocol 1.1 or later within major 1.
 On weft-local, qualifying internal stored evidence continues to satisfy the
 deploy gate's review check even though the public tool response and its
 `evidence` view are scoreless. The gate reads that stored row directly.

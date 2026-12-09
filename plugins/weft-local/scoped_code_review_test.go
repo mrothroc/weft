@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"wefthq.dev/weft/core/plugin/transport"
 	weftlocal "wefthq.dev/weft/plugins/weft-local"
 	"wefthq.dev/weft/plugins/weft-local/internal/model"
 	"wefthq.dev/weft/plugins/weft-local/internal/releasecode"
@@ -51,7 +52,21 @@ func scopedFixture(t *testing.T) (*weftlocal.Plugin, *sqlite.SQLiteStore, string
 func scopedReview(t *testing.T, p *weftlocal.Plugin, root, project, release, files string) (json.RawMessage, error) {
 	t.Helper()
 	args, _ := json.Marshal(map[string]any{"action": "review", "project_id": project, "release_id": release, "code_files": files, "root": root, "guidance": "certify full fixture"})
-	return p.HandleRequest(context.Background(), "code", args)
+	return p.HandleRequest(scopedReviewContext(t), "code", args)
+}
+
+func scopedReviewContext(t *testing.T) context.Context {
+	t.Helper()
+	ctx, err := transport.WithRequestRuntimeContext(t.Context(), json.RawMessage(`{
+		"version":1,
+		"recipient":{"plugin_id":"weft-local","discovery_source":"project"},
+		"component_owners":{"gates":{"plugin_id":"weft-local","discovery_source":"project"}},
+		"capabilities":{"review:code":[{"plugin_id":"weft-local","discovery_source":"project","component":"gates"}]}
+	}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return ctx
 }
 func TestScopedCodeReviewCompleteAndFailureSupersedesApproval(t *testing.T) {
 	p, store, root, project, release := scopedFixture(t)
@@ -66,7 +81,7 @@ func TestScopedCodeReviewCompleteAndFailureSupersedesApproval(t *testing.T) {
 	if err := json.Unmarshal(raw, &resp); err != nil {
 		t.Fatal(err)
 	}
-	if resp.Status != "approved" || !resp.Evidence.Complete || resp.Evidence.ID != "weft-local" || len(resp.Evidence.Files) != 1 {
+	if resp.Status != "approved" || !resp.Evidence.Complete || resp.Evidence.ID != "weft-local" || resp.Evidence.Source != "project" || len(resp.Evidence.Files) != 1 {
 		t.Fatalf("complete review not approved/auditable: %s", raw)
 	}
 	if err := resp.Evidence.Validate(project, release); err != nil {

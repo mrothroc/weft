@@ -48,6 +48,12 @@ func prepareStdioRequest(ctx context.Context, req *Request, credential ...*coret
 }
 
 func (t *StdioTransport) sendPrepared(ctx context.Context, req *Request, data []byte, delegated *delegatedGateSend) (response *Response, resultErr error) {
+	if req.RuntimeContext != nil && !t.runtimeContextSupport.Load() {
+		legacy := *req
+		legacy.RuntimeContext = nil
+		req = &legacy
+		data = nil // Re-encode for this child, including after recovery.
+	}
 	if t.requestAdmission != nil {
 		if err := t.requestAdmission(req); err != nil {
 			return nil, err

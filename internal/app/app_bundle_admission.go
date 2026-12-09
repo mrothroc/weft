@@ -50,6 +50,7 @@ func admitToolCatalog(pm *plugin.PluginManager) ([]pluginToolCatalogInput, []Act
 				admitted, rejections := selectBundleToolsWithRejections(manifest.Bundle, manifest.Name, path, input.SourceRank, dp.ReadFile, mp.Transport)
 				for i := range admitted {
 					admitted[i].ServingIdentity = plugin.ServingIdentityFromDiscovered(dp)
+					admitted[i].Transport = pm.BindToolRuntimeContext(admitted[i].Transport, admitted[i].ServingIdentity)
 				}
 				input.Admitted = projectCatalogTools(admitted, len(routes))
 				input.Rejections = rejections

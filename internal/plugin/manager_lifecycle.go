@@ -56,6 +56,9 @@ func (pm *PluginManager) activate(ctx context.Context, pluginName string, compon
 	if alreadyRunning {
 		hadStorage := pm.hasStorageProvider()
 		for _, comp := range components {
+			if !mp.ActiveComps[comp] {
+				pm.runtimeContext = nil
+			}
 			mp.ActiveComps[comp] = true
 		}
 		mp.State = StateActive
@@ -69,6 +72,7 @@ func (pm *PluginManager) activate(ctx context.Context, pluginName string, compon
 		return nil
 	}
 
+	pm.runtimeContext = nil
 	hadStorage := pm.hasStorageProvider()
 	for _, comp := range components {
 		mp.ActiveComps[comp] = true
@@ -222,6 +226,7 @@ func (pm *PluginManager) Deactivate(pluginName string) error {
 		return fmt.Errorf("plugin %q not loaded", pluginName)
 	}
 
+	pm.runtimeContext = nil
 	hadStorage := pm.hasStorageProvider()
 
 	if mp.Transport != nil {
@@ -249,6 +254,7 @@ func (pm *PluginManager) Close() error {
 	pm.mu.Lock()
 	defer pm.mu.Unlock()
 
+	pm.runtimeContext = nil
 	var firstErr error
 	for name, mp := range pm.plugins {
 		if mp.State == StateActive && mp.Transport != nil {
@@ -274,6 +280,7 @@ func (pm *PluginManager) DeactivateComponents(pluginName string, components []st
 		return fmt.Errorf("plugin %q not loaded", pluginName)
 	}
 
+	pm.runtimeContext = nil
 	hadStorage := pm.hasStorageProvider()
 	for _, comp := range components {
 		delete(mp.ActiveComps, comp)

@@ -9,6 +9,7 @@ import (
 	"strings"
 	"testing"
 
+	"wefthq.dev/weft/core/plugin/transport"
 	weftlocal "wefthq.dev/weft/plugins/weft-local"
 	"wefthq.dev/weft/plugins/weft-local/internal/model"
 	"wefthq.dev/weft/plugins/weft-local/internal/releasecode"
@@ -27,11 +28,10 @@ func TestStdioReleaseUpdateAuditedDeferral(t *testing.T) {
 	if err := os.WriteFile("review.txt", content, 0600); err != nil {
 		t.Fatal(err)
 	}
-	remote := t.TempDir()
 	for _, args := range [][]string{
-		{"init", "--bare", remote}, {"init", "--initial-branch=main"},
+		{"init", "--initial-branch=main"},
 		{"config", "user.name", "Test User"}, {"config", "user.email", "test@example.test"},
-		{"add", "review.txt"}, {"commit", "-m", "review fixture"}, {"remote", "add", "origin", remote}, {"push", "-u", "origin", "main"},
+		{"add", "review.txt"}, {"commit", "-m", "review fixture"}, {"branch", "fixture-upstream"}, {"branch", "--set-upstream-to=fixture-upstream"},
 	} {
 		if out, err := exec.Command("git", args...).CombinedOutput(); err != nil {
 			t.Fatalf("git %v: %v: %s", args, err, out)
@@ -86,6 +86,22 @@ func TestStdioReleaseUpdateAuditedDeferral(t *testing.T) {
 		t.Fatal(err)
 	}
 
+	id := transport.PluginIdentity{PluginID: e.ID, DiscoverySource: e.Source}
+	runtimeContext, err := json.Marshal(transport.RuntimeContext{
+		Version:         transport.RuntimeContextVersion,
+		Recipient:       id,
+		ComponentOwners: map[string]transport.PluginIdentity{"sample": id},
+		Capabilities: map[string][]transport.CapabilityProvider{
+			"review:code": {{PluginIdentity: id, Component: "sample"}},
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, err = transport.WithRequestRuntimeContext(ctx, runtimeContext)
+	if err != nil {
+		t.Fatal(err)
+	}
 	request := map[string]any{"release_id": release.ID, "status": "deployed"}
 	call := func() error {
 		t.Helper()

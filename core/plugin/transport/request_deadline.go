@@ -11,6 +11,10 @@ import (
 // timefmt.Format values; this does not tighten timefmt.Parse's legacy contract.
 // Callers must cancel the returned child after handling the request.
 func RequestContext(parent context.Context, req Request) (context.Context, context.CancelFunc, error) {
+	parent, err := WithRequestRuntimeContext(parent, req.RuntimeContext)
+	if err != nil {
+		return nil, nil, err
+	}
 	if req.Deadline == "" {
 		ctx, cancel := context.WithCancel(parent)
 		return ctx, cancel, nil

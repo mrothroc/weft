@@ -75,6 +75,8 @@ type serveSession struct {
 	writerErr     error // published by closing writerDone
 	queue         *requestQueue
 	work          *sessionWork
+
+	runtimeContext bool
 }
 
 func newServeSession(parent context.Context, w io.Writer) *serveSession {

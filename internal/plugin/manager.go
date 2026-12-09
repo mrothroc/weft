@@ -75,6 +75,7 @@ type PluginManager struct {
 	ownership map[string]string
 	// Publication requires a reconciled view after load and during owner changes.
 	publicationOwnershipReady bool
+	runtimeContext            *runtimeContextSnapshot
 }
 
 // NewPluginManager creates an empty PluginManager.
