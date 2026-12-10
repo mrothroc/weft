@@ -1,0 +1,44 @@
+name: probe-git256
+on:
+  pull_request:
+permissions:
+  contents: read
+jobs:
+  probe:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+          cache: true
+      - name: git version
+        run: git --version
+      - name: shell repro (push by URL whose URL matches origin)
+        run: |
+          R=$(mktemp -d); git init -q --bare "$R/target"; git init -q -b main "$R/src"; cd "$R/src"
+          git -c user.name=x -c user.email=x@x commit -q --allow-empty -m one
+          git remote add origin "$R/target"; git push -q origin main; before=$(git rev-parse refs/remotes/origin/main)
+          git -c user.name=x -c user.email=x@x commit -q --allow-empty -m two
+          git push -q --porcelain -- "$R/target" HEAD:refs/heads/main >/dev/null; after=$(git rev-parse refs/remotes/origin/main)
+          echo "url push:     origin/main before=$before after=$after"
+          [ "$before" = "$after" ] && echo "RC repro-url-push-tracking-unchanged 0" || echo "RC repro-url-push-tracking-unchanged 1"
+          git -c user.name=x -c user.email=x@x commit -q --allow-empty -m three; before=$after
+          git -c remote.weft-land-probe.url="$R/target" push -q --porcelain -- weft-land-probe HEAD:refs/heads/main >/dev/null; after=$(git rev-parse refs/remotes/origin/main)
+          echo "cli-remote push: origin/main before=$before after=$after target=$(git -C "$R/target" rev-parse main)"
+          [ "$before" = "$after" ] && echo "RC repro-cli-remote-tracking-unchanged 0" || echo "RC repro-cli-remote-tracking-unchanged 1"
+      - name: tests at each probe commit
+        run: |
+          set +e
+          for sha in $PROBE_SHAS; do
+            git checkout -q --detach "$sha"; echo "== $sha"
+            make build >/dev/null 2>&1 || echo "RC build $sha 1"
+            go test -count=1 ./plugins/weft-local/pluginserver/daemoncontract/... ./plugins/weft-local/internal/gitland/... 2>&1 | grep -E "^(---|FAIL|ok|PASS)|git_test.go|git_land_test.go" | head -40
+            echo "RC go-test $sha ${PIPESTATUS[0]}"
+          done
+        env:
+          PROBE_SHAS: "fdb4426753dc0e26b3f874f99d9ff41fc108da2d 047a9259255e5cc3151e444d6e8b20c01e170921 8e08e9500a440850e76ebc0301364f2497ce42bd"
