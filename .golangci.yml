@@ -1,0 +1,56 @@
+# golangci-lint configuration for weft
+# Run: golangci-lint run ./...
+#
+# v2 schema (requires golangci-lint >= v2.0.0).
+# See https://golangci-lint.run/docs/product/migration-guide
+
+version: "2"
+
+linters:
+  enable:
+    - dupl        # Detect code duplication (DRY violations)
+    - gosec       # Security-focused static analysis
+    - errcheck    # Check for unchecked errors
+    - staticcheck # Advanced static analysis
+    - unused      # Detect unused code
+
+  settings:
+    dupl:
+      # Minimum token count for duplicate detection.
+      # 150 catches significant clones without being too noisy.
+      threshold: 150
+
+    gosec:
+      # Only fail on HIGH severity — MEDIUM/LOW as informational.
+      severity: high
+      confidence: medium
+      excludes:
+        # G101: false positives on env var name constants
+        - G101
+        # G404: math/rand/v2 for jitter is fine, not security-sensitive
+        - G404
+
+  # Exclude generated code from all linters.
+  exclusions:
+    paths:
+      - node_modules
+      - tools/testdata
+    rules:
+      # Released SQLite migrations are immutable: their bytes are pinned by
+      # plugins/weft-local/internal/storage/sqlite/testdata/released_migrations_v69.json
+      # (and released snapshots checked by TestReleasedDispatchMigrationsUnchanged),
+      # so declarations a later schema stopped using stay in place.
+      - path: plugins/weft-local/internal/storage/sqlite/schema_migrations_v[0-9]+_v[0-9]+\.go$
+        linters:
+          - unused
+      # Test files repeat table-style arms and per-entity parity cases by
+      # design; dupl stays on production code, where a clone is a real
+      # maintenance cost.
+      - path: _test\.go
+        linters:
+          - dupl
+
+issues:
+  # Don't limit output
+  max-issues-per-linter: 0
+  max-same-issues: 0

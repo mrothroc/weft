@@ -1,0 +1,47 @@
+#!/bin/bash
+# Compile Linux-tagged production and test code without executing test binaries.
+set -u
+
+if [ "$#" -eq 0 ]; then
+    echo "Usage: verify-linux-crosscompile PKG [PKG...]" >&2
+    exit 2
+fi
+if ! command -v go >/dev/null 2>&1; then
+    echo "ERROR: verify-linux-crosscompile: go command not found" >&2
+    exit 2
+fi
+scratchdir=$(mktemp -d "${TMPDIR:-/tmp}/weft_linux_crosscompile.XXXXXX")
+status=$?
+if [ "$status" -ne 0 ]; then
+    echo "ERROR: verify-linux-crosscompile: could not create temporary directory" >&2
+    exit 2
+fi
+cleanup() { rm -rf "$scratchdir"; }
+trap cleanup EXIT
+trap 'exit 2' INT TERM
+export GOOS=linux CGO_ENABLED=0
+
+run_step() {
+    step=$1
+    shift
+    printf 'verify-linux-crosscompile: %s\n' "$step"
+    output=$("$@" 2>&1)
+    status=$?
+    if [ "$status" -ne 0 ]; then
+        printf 'ERROR: verify-linux-crosscompile: %s failed for GOOS=linux\n' "$step" >&2
+        printf '%s\n' "$output" >&2
+        exit 1
+    fi
+    if [ -n "$output" ]; then
+        printf '%s\n' "$output"
+    fi
+}
+
+run_step "go build $*" go build "$@"
+run_step "go vet $*" go vet "$@"
+n=0
+for pkg in "$@"; do
+    n=$((n + 1))
+    run_step "go test -c $pkg" go test -c -o "$scratchdir/$n.test" "$pkg"
+done
+printf 'verify-linux-crosscompile: OK (GOOS=linux build, vet, test -c: %s)\n' "$*"

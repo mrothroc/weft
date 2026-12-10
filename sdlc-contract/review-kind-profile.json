@@ -1,0 +1,11 @@
+{
+  "code": ["change"],
+  "code_review": ["change"],
+  "design": ["change"],
+  "design_review": ["change"],
+  "plan": ["change"],
+  "plan_review": ["change"],
+  "static": [],
+  "code-static": [],
+  "acceptance_check": []
+}

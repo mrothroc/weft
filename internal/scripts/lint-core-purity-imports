@@ -1,0 +1,344 @@
+#!/usr/bin/env bash
+# lint-core-purity-imports — Guard 1 of the v6.9 P8 core-purity guards.
+#
+# This script enforces three structural import boundaries that were established
+# by the v6.9 P1-P7 refactoring sequence and that must not regress:
+#
+#   Boundary A: nothing in the repo may import <this module>/internal/gate
+#               That package was deleted in v6.9 P7 (see commit history). The
+#               guard prevents resurrection-by-name — a future agent recreating
+#               the package would re-merge the gate definition with the SDLC
+#               policy fields that P5 was at pains to extract.
+#
+#   Boundary B: no production file under the generic host packages may import
+#               <this module>/plugins/. Core routes through component
+#               ownership; importing a plugin reverses the dependency arrow.
+#
+#   Boundary C: no production file under the generic host packages may import
+#               <this module>/sdlc-contract. The SDLC contract is
+#               consumed by SDLC plugins, not by the generic runner.
+#
+# The module path is DERIVED from the repository-root go.mod at runtime, never
+# hard-coded: it was spelled github.com/wefthq/weft here once and the module
+# was later renamed to wefthq.dev/weft, which made every Boundary B/C check
+# pass vacuously for months (the extraction sed matched nothing, so no file
+# ever produced an import path). Deriving it keeps the guard correct across a
+# rename. If go.mod is missing or has no module line the guard exits 2 (could
+# not evaluate) rather than reporting a pass it did not earn.
+#
+# Implementation uses `find ... | xargs grep` rather than `grep -r` because
+# some macOS shells confuse `grep -r` flag handling. The `find` form is
+# portable across macOS and Linux without any -E/-P regex extensions. Import
+# paths are matched as FIXED strings (-F): no derived value is ever
+# interpolated into a regex, where `.` and other metacharacters would change
+# the meaning of the pattern.
+#
+# Exits 0 on pass, 1 on first failure with the offending file list on stderr,
+# 2 when the module path cannot be derived from go.mod.
+
+set -euo pipefail
+
+repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
+cd "$repo_root"
+
+fail() {
+    echo "FAIL: $1" >&2
+    exit 1
+}
+
+could_not_evaluate() {
+    echo "ERROR: lint-core-purity-imports: could not evaluate: $1" >&2
+    exit 2
+}
+
+# Boundary A/B/C all key off the repository module path, which is read from
+# the root go.mod (line 1 by convention, but parsed by first field so a
+# commented or reordered header still resolves). Anchoring repo_root to this
+# script's own location above means an invocation from a subdirectory reads
+# the SAME go.mod rather than ascending into an unrelated parent tree.
+if [ ! -f go.mod ]; then
+    could_not_evaluate "repository-root go.mod not found at $repo_root/go.mod; cannot derive the module path for the import boundaries"
+fi
+
+# sub() drops a trailing CR so a CRLF go.mod does not yield "<path>\r", which
+# would match nothing and make every boundary pass vacuously again.
+module_path="$(awk '$1 == "module" { sub(/\r$/, "", $2); print $2; exit }' go.mod)"
+if [ -z "$module_path" ]; then
+    could_not_evaluate "$repo_root/go.mod has no 'module' line; cannot derive the module path for the import boundaries"
+fi
+
+# -----------------------------------------------------------------------------
+# Boundary A: forbid <this module>/internal/gate imports anywhere.
+#
+# Use `find` to enumerate Go files (excluding .git and .claude scratch dirs),
+# then xargs grep to scan for the forbidden import path. Fixed-string match so
+# the derived module path is never interpreted as a regex; the closing quote or
+# slash keeps a sibling such as internal/gateway out of scope. An empty result
+# (grep returns non-zero) is the success path.
+# -----------------------------------------------------------------------------
+gate_imports="$(find . \
+    -name '*.go' \
+    -not -path './.git/*' \
+    -not -path './.claude/*' \
+    -not -path './vendor/*' \
+    -print 2>/dev/null \
+    | xargs grep -lF -e "\"${module_path}/internal/gate\"" -e "\"${module_path}/internal/gate/" 2>/dev/null \
+    || true)"
+
+if [ -n "$gate_imports" ]; then
+    echo "Files that import the deleted internal/gate package:" >&2
+    echo "$gate_imports" >&2
+    fail "internal/gate imports detected. The package was deleted in v6.9 P7. Use core/gate instead, or read CONTRIBUTING.md 'Core domain neutrality' for the rationale."
+fi
+
+# -----------------------------------------------------------------------------
+# Boundary B/C host scope.
+#
+# The scope is the shared file tools/lint-core-purity/host-scan-dirs.txt, read by
+# BOTH this import guard and tools/lint-core-purity (the AST/vocabulary guard).
+# The two guards used to carry separate hand-maintained copies and had already
+# drifted (this list lacked internal/freshness; the AST list lacked internal/cli
+# and internal/surface). A shared read cannot drift. A missing, empty, or
+# zero-existing-dir file is a hard error (exit 2) rather than a pass over an
+# empty scope.
+#
+# Domain plugin implementations under plugins/ are intentionally outside this
+# guard; they are the allowed home for SDLC entities, gates, tools, and
+# workflows.
+# -----------------------------------------------------------------------------
+host_scan_scope_file=tools/lint-core-purity/host-scan-dirs.txt
+if [ ! -f "$host_scan_scope_file" ]; then
+    could_not_evaluate "shared host-scan scope $host_scan_scope_file not found under $repo_root; cannot derive the Boundary B/C host directories"
+fi
+host_dirs=()
+# `|| [ -n "$line" ]` keeps a final entry that has no trailing newline.
+while IFS= read -r line || [ -n "$line" ]; do
+    line="${line%%#*}"
+    # Trim leading/trailing whitespace without external tools.
+    line="$(printf '%s' "$line" | tr -d '[:space:]')"
+    [ -z "$line" ] && continue
+    host_dirs+=("$line")
+done < "$host_scan_scope_file"
+if [ "${#host_dirs[@]}" -eq 0 ]; then
+    could_not_evaluate "shared host-scan scope $host_scan_scope_file declares no directory; refusing to scan an empty scope"
+fi
+
+# hard_fail_no_exemption_dirs: the neutral core/host packages where a direct
+# plugin/SDLC-domain/sdlc-contract import is STRUCTURALLY forbidden, so no
+# allowlist entry or purity-allow marker may reopen the dependency arrow. This
+# is a POLICY subset, not a tree enumeration: ACCEPTED (see
+# docs/architecture/guard-scope-inventory.md). Its Go twin is
+# hardFailNoExemptionDirs in tools/lint-core-purity/cli_report.go; the two are
+# kept equal by TestPending_HardFailDirs_GoShellParity.
+hard_fail_no_exemption_dirs=(
+    core
+    internal/app
+    internal/daemon
+    internal/executor
+    internal/mcp
+    internal/plugin
+    internal/process
+    internal/workspacebinding
+)
+
+# force_to_allowlist_plugin_import_dirs: dirs where a plugin import is permitted
+# only through an explicit allowlist entry. POLICY list, not a tree enumeration:
+# ACCEPTED (see docs/architecture/guard-scope-inventory.md). Go twin:
+# forceToAllowlistPluginImportDirs in tools/lint-core-purity/cli_report.go,
+# pinned equal by TestPending_ForceToAllowlistDirs_GoShellParity.
+force_to_allowlist_plugin_import_dirs=(
+    internal/cli
+    internal/pluginruntime
+)
+
+is_hard_fail_file() {
+    local file="$1"
+    local dir
+    for dir in "${hard_fail_no_exemption_dirs[@]}"; do
+        case "$file" in
+            "$dir"|"$dir"/*)
+                return 0
+                ;;
+        esac
+    done
+    return 1
+}
+
+is_force_to_allowlist_plugin_import_file() {
+    local file="$1"
+    local dir
+    for dir in "${force_to_allowlist_plugin_import_dirs[@]}"; do
+        case "$file" in
+            "$dir"|"$dir"/*)
+                return 0
+                ;;
+        esac
+    done
+    return 1
+}
+
+existing_host_dirs=()
+for dir in "${host_dirs[@]}"; do
+    if [ -d "$dir" ]; then
+        existing_host_dirs+=("$dir")
+    fi
+done
+if [ "${#existing_host_dirs[@]}" -eq 0 ]; then
+    could_not_evaluate "shared host-scan scope $host_scan_scope_file lists ${#host_dirs[@]} dir(s) but none exist under $repo_root; refusing to scan a scope that resolves to nothing"
+fi
+
+allowlist_files=(tools/lint-core-purity/testdata/allowlist-internal-*.txt)
+
+tuple_allowlisted() {
+    local file="$1"
+    local line="$2"
+    local import_path="$3"
+    # v9.5 B3: the allowlist files accept two tag
+    # flavors — MIGRATE-V<phase>: <reason> (legacy transitional debt) and
+    # KEEP-PERMANENT-<CLASS>: <reason> (permanent composition). Match either.
+    local prefix="${file}:${line}:${import_path} # "
+    grep -h -F -e "${prefix}MIGRATE-V" -e "${prefix}KEEP-PERMANENT-" "${allowlist_files[@]}" >/dev/null 2>&1
+}
+
+# quoted_import_from_line LINE PKG echoes the quoted import path inside LINE
+# when that path is PKG itself or a package beneath it, and prints nothing
+# otherwise. Matching the boundary's own package, rather than any path in this
+# module, keeps an allowed import on the same line as a prose mention of PKG
+# from being reported, and keeps a sibling such as PKG-suffix out of scope.
+#
+# PKG is matched as a SHELL GLOB, not a regex: `"."` and `"/"` are literal in
+# a glob, so no metacharacter from the derived value can change the match.
+#
+# A line carrying no quoted string at all (e.g. a prose comment that merely
+# mentions the module) is safe because the grep runs inside a PROCESS
+# substitution: bash's set -e and pipefail never observe a process
+# substitution's exit status, so a no-match simply yields zero loop
+# iterations. Arm 8 pins that case (comment-only mention -> exit 0), so a
+# refactor to a `$(... | grep -o ...)` COMMAND substitution — whose exit
+# status set -e does observe — would be caught by it. The `|| true` below is
+# consequently a belt-and-braces no-op, not a load-bearing guard.
+quoted_import_from_line() {
+    local line="$1"
+    local pkg="$2"
+    local quoted
+    local stripped
+    while IFS= read -r quoted; do
+        case "$quoted" in
+            "\"${pkg}\"" | "\"${pkg}/"*)
+                stripped="${quoted#\"}"
+                printf '%s\n' "${stripped%\"}"
+                return 0
+                ;;
+        esac
+    done < <(grep -o '"[^"]*"' <<< "$line" 2>/dev/null || true)
+    return 0
+}
+
+# -----------------------------------------------------------------------------
+# Boundary B: forbid plugins/ imports from generic host production files.
+#
+# Files may opt out of this check with a marker comment:
+#
+#   // purity-allow:plugin-import:<short-reason>
+#
+# The marker must appear in the file (anywhere, not just at top) for the
+# file to be exempted. Reviewers see the marker in the diff when a new
+# exemption is added — exemptions cannot be granted silently.
+# -----------------------------------------------------------------------------
+plugin_imports_raw="$(find "${existing_host_dirs[@]}" \
+    -name '*.go' \
+    -not -name '*_test.go' \
+    -not -path '*/.claude/*' \
+    -not -path '*/vendor/*' \
+    -print 2>/dev/null \
+    | xargs grep -nHF -- "${module_path}/plugins/" 2>/dev/null \
+    || true)"
+
+plugin_imports=""
+while IFS= read -r hit; do
+    [ -z "$hit" ] && continue
+    f="${hit%%:*}"
+    rest="${hit#*:}"
+    line="${rest%%:*}"
+    src="${rest#*:}"
+    import_path="$(quoted_import_from_line "$src" "${module_path}/plugins")"
+    if [ -z "$import_path" ]; then
+        continue
+    fi
+    if is_hard_fail_file "$f"; then
+        plugin_imports="${plugin_imports}${f}"$'\n'
+        continue
+    fi
+    if tuple_allowlisted "$f" "$line" "$import_path"; then
+        continue
+    fi
+    if is_force_to_allowlist_plugin_import_file "$f"; then
+        plugin_imports="${plugin_imports}${f}"$'\n'
+        continue
+    fi
+    if grep -q 'purity-allow:plugin-import:' "$f" 2>/dev/null; then
+        # Allowlisted - skip.
+        continue
+    fi
+    plugin_imports="${plugin_imports}${f}"$'\n'
+done <<< "$plugin_imports_raw"
+
+# Trim trailing newline.
+plugin_imports="${plugin_imports%$'\n'}"
+
+if [ -n "$plugin_imports" ]; then
+    echo "Generic host files that import a plugin package without a purity-allow marker:" >&2
+    echo "$plugin_imports" >&2
+    fail "generic host code depends on plugins/. Core owns no domain — route through plugin ownership or move the code into a plugin. To document an intentional exception, add a comment matching // purity-allow:plugin-import:<reason> in the file. See docs/plugin-equivalence.md."
+fi
+
+# -----------------------------------------------------------------------------
+# Boundary C: forbid SDLC contract imports from generic host production files.
+#
+# The marker is intentionally separate from plugin-import so reviewers can see
+# whether an exemption is about an implementation dependency or direct workflow
+# data dependency.
+# -----------------------------------------------------------------------------
+sdlc_contract_imports_raw="$(find "${existing_host_dirs[@]}" \
+    -name '*.go' \
+    -not -name '*_test.go' \
+    -not -path '*/.claude/*' \
+    -not -path '*/vendor/*' \
+    -print 2>/dev/null \
+    | xargs grep -nHF -- "${module_path}/sdlc-contract" 2>/dev/null \
+    || true)"
+
+sdlc_contract_imports=""
+while IFS= read -r hit; do
+    [ -z "$hit" ] && continue
+    f="${hit%%:*}"
+    rest="${hit#*:}"
+    line="${rest%%:*}"
+    src="${rest#*:}"
+    import_path="$(quoted_import_from_line "$src" "${module_path}/sdlc-contract")"
+    if [ -z "$import_path" ]; then
+        continue
+    fi
+    if is_hard_fail_file "$f"; then
+        sdlc_contract_imports="${sdlc_contract_imports}${f}"$'\n'
+        continue
+    fi
+    if grep -q 'purity-allow:sdlc-contract-import:' "$f" 2>/dev/null; then
+        # Allowlisted — skip.
+        continue
+    fi
+    if tuple_allowlisted "$f" "$line" "$import_path"; then
+        continue
+    fi
+    sdlc_contract_imports="${sdlc_contract_imports}${f}"$'\n'
+done <<< "$sdlc_contract_imports_raw"
+
+sdlc_contract_imports="${sdlc_contract_imports%$'\n'}"
+
+if [ -n "$sdlc_contract_imports" ]; then
+    echo "Generic host files that import sdlc-contract without a purity-allow marker:" >&2
+    echo "$sdlc_contract_imports" >&2
+    fail "generic host code imports the SDLC contract. Workflow data must be consumed by SDLC plugins, not by the generic runner. To document an intentional exception, add // purity-allow:sdlc-contract-import:<reason> in the file."
+fi
+
+echo "core-purity imports OK (Boundary A over the whole repo; Boundaries B/C over ${#existing_host_dirs[@]} existing host dirs, production files only)"

@@ -1,0 +1,34 @@
+package executor
+
+import (
+	"context"
+	"errors"
+)
+
+// WorkspaceGateSnapshot records neutral workspace facts immediately before gates.
+// Unlike terminal delivery it can describe a dirty tree and is never cached for cleanup.
+type WorkspaceGateSnapshot struct {
+	Managed   bool               `json:"managed"`
+	ResultRef WorkspaceResultRef `json:"result_ref"`
+	Dirty     bool               `json:"dirty"`
+}
+
+// CaptureWorkspaceGateSnapshot cannot downgrade a known managed acquisition when
+// its identity is missing. The caller captures acquisition mode before wrappers.
+func CaptureWorkspaceGateSnapshot(ctx context.Context, ws *Workspace, lease LeaseRef, managed bool) (*WorkspaceGateSnapshot, error) {
+	if !managed {
+		return nil, nil
+	}
+	root := ""
+	if ws != nil {
+		root = ws.RootDir
+	}
+	if ws == nil || ws.ManagedIdentity == nil {
+		return nil, &WorkspaceResultRecoveryError{RootDir: root, Err: errors.New("managed workspace gate identity is missing")}
+	}
+	evidence, err := captureWorkspaceResultEvidence(ctx, ws, lease, resultForGate)
+	if err != nil {
+		return nil, err
+	}
+	return &WorkspaceGateSnapshot{Managed: true, ResultRef: *evidence.candidate, Dirty: evidence.candidateDirty}, nil
+}

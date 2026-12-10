@@ -1,0 +1,32 @@
+# internal/cli purity allowlist — EMPTY as of v10.0 P6 (an internal task).
+#
+# internal/cli now carries ZERO plugins/weft-local PRODUCTION imports — the
+# final closure of the v10.0 services-track literal-zero exit gate.
+#
+# History:
+# - v9.5 B3 blanket "CLI is plugin-aware by design" exemption was curated down
+#   in v10.0 P4 (an internal task).
+# - P4 removed: task_deps.go / release_deps.go (static `deps` groups DELETED —
+#   the proxy merges protocol-mediated add_dep/remove_dep/list_deps);
+#   workspace.go (REPOINTED to the neutral internal/pluginruntime/storageclient).
+# - P5 removed: quests.go (quest tool advertised + proxy-routed, an
+#   internal task); releases_review_train.go + review_local.go
+#   (review_train advertised + proxy-routed, an internal task).
+# - P5 exit gate (an internal task) DRAINED root.go's openStore()
+#   composition seam (sqlitestore + storage), leaving only the three
+#   SYNC-COMPOSITION entries below.
+# - P6 (an internal task) RETIRED the dev-test sync entirely:
+#   `weft sync` (internal/cli/sync.go), the in-process plugins/weft-local/
+#   syncengine, the neutral internal/sync contract, and the MCP `sync` tool were
+#   all DELETED (replaced by the plugin-owned `weft export`/`weft import`). The
+#   three KEEP-PERMANENT-SYNC-COMPOSITION entries that pointed at sync.go's
+#   sqlitestore / storage/pluginadapter / syncengine imports are gone, and the
+#   SYNC-COMPOSITION permClass was abolished from the taxonomy (it can no longer
+#   be authored). internal/cli reaches literal-zero plugin imports.
+#
+# This allowlist is intentionally empty. The services-track exit gate
+# (tools/lint-core-purity/exit_gate.go) forbids COMPOSITION on the production
+# subset of the exit-gate packages; internal/cli now has nothing to exempt.
+#
+# Line format (for any future entry):
+#   <file>:<line>:<import_path> # KEEP-PERMANENT-<CLASS>: <reason>

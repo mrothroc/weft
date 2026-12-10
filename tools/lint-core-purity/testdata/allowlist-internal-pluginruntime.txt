@@ -1,0 +1,20 @@
+# internal/pluginruntime plugin-import allowlist — EMPTY (literal-zero).
+#
+# internal/pluginruntime is the embedded-plugin runtime wiring layer.
+# v10.0 P5 T7 drained the dispatch/quest/review adapters to
+# protocol/neutral surfaces. v10.0 P5 (an internal task) deleted
+# the last weft-local-typed surfaces from runtime_services.go — the dead
+# in-process app SDLC service/tooling/hydrator registries
+# (ServicesConfig/Services/ToolingConfig/HydratorInitializer +
+# InitRuntimeServices/InitRuntimeTooling/InitRuntimeHydrator) that fed the
+# host's now-removed in-process tool handler. KnowledgeSearchFromResourceProvider
+# now returns the neutral core/knowledge.SearchFunc directly, so the
+# internal/service import is gone too. The package retains only neutral
+# initializers (gates/preconditions/local-gates/storage/daemon +
+# ReviewStatusForwarder) and the protocol-backed adapters.
+#
+# Line format (if an entry is ever re-added):
+#   <file>:<line>:<import_path> # KEEP-PERMANENT-<CLASS>: <reason>
+# Sorted by (file, line, import_path) for deterministic diffs.
+#
+# This file is intentionally EMPTY.

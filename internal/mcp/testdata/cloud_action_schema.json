@@ -1,0 +1,24 @@
+{
+  "type": "object",
+  "properties": {
+    "action": {"type": "string", "enum": ["claim", "complete", "create", "log_progress", "choose"]},
+    "context": {"type": "string"},
+    "task_id": {"type": "string"},
+    "agent_id": {"type": "string"},
+    "summary": {"type": "string"},
+    "percentage": {"type": "number"},
+    "project_id": {"type": "string"},
+    "journey_id": {"type": "string"},
+    "mode": {"type": "string", "enum": ["fast", "safe"]},
+    "left": {"type": "string"},
+    "right": {"type": "boolean"}
+  },
+  "required": ["action", "context"],
+  "oneOf": [
+    {"properties": {"action": {"const": "claim"}}, "required": ["task_id", "agent_id"]},
+    {"properties": {"action": {"const": "complete"}}, "required": ["task_id", "agent_id", "summary"]},
+    {"properties": {"action": {"const": "log_progress"}}, "required": ["task_id", "agent_id", "percentage"]},
+    {"properties": {"action": {"const": "create"}, "mode": {"enum": ["safe"]}}, "required": ["mode"], "anyOf": [{"required": ["project_id"]}, {"required": ["journey_id"]}]},
+    {"properties": {"action": {"const": "choose"}}, "oneOf": [{"required": ["left", "right"]}, {"required": ["summary"]}]}
+  ]
+}

@@ -1,0 +1,98 @@
+#!/usr/bin/env bash
+# Scope the M0 inventory guard to outgoing refs, then test their committed trees.
+set -euo pipefail
+
+remote="${1?usage: pre-push-m0-inventory <remote-name> (ref lines on stdin)}"
+manifest_path=internal/daemon/escalation/testdata/m0-source-inputs.txt
+scratch="$(mktemp -d)"
+trap 'rm -rf "$scratch"' EXIT
+# Use physical paths for Make's working directory and the Go workspace.
+scratch="$(cd "$scratch" && pwd -P)"
+
+cannot_evaluate() {
+    echo "ERROR: pre-push M0 source inventory: $*" >&2
+    exit 2
+}
+
+while read -r _ local_sha _ remote_sha; do
+    [[ -n "$local_sha" && ! "$local_sha" =~ ^0+$ ]] || continue
+    object_type="$(git cat-file -t "$local_sha^{}")" || cannot_evaluate "cannot resolve $local_sha"
+    [[ "$object_type" == commit ]] || continue
+    head="$(git rev-parse "$local_sha^{commit}")" || cannot_evaluate "cannot resolve commit $local_sha"
+
+    if git cat-file -e "$head:$manifest_path" 2>/dev/null; then
+        manifest="$(git show "$head:$manifest_path")" || cannot_evaluate "cannot read input manifest at $head"
+    else
+        # A ref predating the manifest can still skip the guard if its changes
+        # are unrelated. A relevant ref must carry the scoped check to pass it.
+        manifest="$(cat "$manifest_path")" || cannot_evaluate "missing input manifest at $head and in the checkout"
+    fi
+    # Always include a change to the manifest, even if it drops its own entry.
+    pathspecs=(":(literal)$manifest_path")
+    directories=()
+    files=("$manifest_path")
+    while IFS= read -r input; do
+        case "$input" in
+            */)
+                directories+=("${input%/}")
+                pathspecs+=(":(glob)${input}*.go")
+                ;;
+            ''|"$manifest_path")
+                ;;
+            *)
+                files+=("$input")
+                pathspecs+=(":(literal)$input")
+                ;;
+        esac
+    done <<< "$manifest"
+    if [ "${#directories[@]}" -eq 0 ] || [ "${#files[@]}" -le 1 ]; then
+        cannot_evaluate "invalid input manifest at $head"
+    fi
+
+    if [[ "$remote_sha" =~ ^0+$ ]]; then
+        # A new ref sends commits outside the refs we know on this remote.
+        revisions=("$head" --not "--remotes=$remote")
+        : > "$scratch/paths"
+    else
+        if ! git diff --name-only --no-renames -z "$remote_sha" "$head" -- "${pathspecs[@]}" > "$scratch/paths"; then
+            cannot_evaluate "cannot compare $head with $remote_sha. Fetch $remote and retry."
+        fi
+        revisions=("$remote_sha..$head")
+    fi
+    # The tip diff covers rewinds. The outgoing commit list also covers input
+    # edits reverted before the tip. Keep both sides of a rename and deletions.
+    git log --format= --name-only --no-renames -z --full-history -m "${revisions[@]}" \
+        -- "${pathspecs[@]}" >> "$scratch/paths" || cannot_evaluate "cannot list outgoing changes at $head"
+
+    relevant=false
+    while IFS= read -r -d '' changed; do
+        for file in "${files[@]}"; do
+            if [[ "$changed" == "$file" ]]; then
+                relevant=true
+                break 2
+            fi
+        done
+        case "$changed" in
+            *_test.go) continue ;;
+            *.go)
+                for dir in "${directories[@]}"; do
+                    if [[ "${changed%/*}" == "$dir" ]]; then
+                        relevant=true
+                        break 2
+                    fi
+                done
+                ;;
+        esac
+    done < "$scratch/paths"
+    "$relevant" || continue
+
+    echo "pre-push: lint-m0-source-inventory ($head)..."
+    snapshot="$scratch/tree"
+    mkdir "$snapshot"
+    git archive "$head" | tar -xf - -C "$snapshot" || cannot_evaluate "cannot extract $head"
+    if ! make -C "$snapshot" GOWORK="$snapshot/go.work" lint-m0-source-inventory; then
+        echo "ERROR: M0 source inventory check failed at $head. Validate the outgoing tree with make lint-m0-source-inventory." >&2
+        exit 1
+    fi
+    rm -rf "$snapshot"
+done

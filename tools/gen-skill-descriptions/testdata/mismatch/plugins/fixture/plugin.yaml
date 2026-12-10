@@ -1,0 +1,6 @@
+name: fixture
+bundle:
+  skills:
+    - id: example
+      path: skills/example.md
+      description: stale trigger

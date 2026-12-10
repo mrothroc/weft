@@ -1,0 +1,23 @@
+# Translate the neutral capture properties into the local recording tools.
+fields:
+  project_id:
+    from: subject
+    description: Project ID
+  title:
+    from: title
+  rationale:
+    from: rationale
+  decided_by:
+    from: source
+    description: Who made the decision, a human or an agent
+    enum: [human, agent]
+  type:
+    from: kind
+    description: Decision type
+    enum: [architectural, feature, technical, process, strategic]
+  description:
+    from: description
+  alternatives:
+    from: alternatives
+    description: Alternatives considered; accepts a comma-separated string or an array of strings
+required: [project_id, title, rationale, decided_by]

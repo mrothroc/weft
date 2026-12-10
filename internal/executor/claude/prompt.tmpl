@@ -1,0 +1,36 @@
+# Task: {{.Task.Title}}
+
+## Description
+{{.Task.Description}}{{range .RenderedSections}}{{if .}}
+
+{{.}}{{end}}{{end}}
+
+## Status
+- **Current**: {{.Task.Status}}
+- **Priority**: {{.Task.Priority}}
+{{- with renderExtra .Context.Extra}}
+
+{{range .}}{{.}}{{end}}
+{{- end}}
+{{- if .Context.Knowledge}}
+
+## Relevant Decisions
+{{- range .Context.Knowledge}}
+- **{{.Title}}**{{if .Kind}} [{{.Kind}}]{{end}}: {{.Summary}}
+{{- end}}
+{{- end}}
+{{- if .Verification}}
+
+## Verification Commands
+Run these commands to verify your work:
+{{- range .Verification}}
+{{- if .Command}}
+- `{{.Command}}`{{if .Description}} — {{.Description}}{{end}}
+{{- else if .Description}}
+- {{.Description}}
+{{- end}}
+{{- end}}
+{{- end}}
+
+{{if .AgentGuide}}{{.AgentGuide}}
+{{end -}}

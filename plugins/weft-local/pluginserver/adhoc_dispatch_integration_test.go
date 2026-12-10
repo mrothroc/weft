@@ -1,0 +1,516 @@
+//go:build unix
+
+package pluginserver
+
+import (
+	"context"
+	"database/sql"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+	"wefthq.dev/weft/core/execproc"
+	"wefthq.dev/weft/core/executor"
+	"wefthq.dev/weft/core/gate"
+	"wefthq.dev/weft/core/plugin/daemonproto"
+	"wefthq.dev/weft/core/plugin/transport"
+	"wefthq.dev/weft/core/worker"
+	"wefthq.dev/weft/internal/daemon"
+	"wefthq.dev/weft/internal/daemon/adhoclease"
+	"wefthq.dev/weft/internal/daemon/dispatch"
+	"wefthq.dev/weft/internal/daemon/runcomposition"
+	"wefthq.dev/weft/internal/daemon/taskcoord"
+	iexecutor "wefthq.dev/weft/internal/executor"
+	"wefthq.dev/weft/internal/process"
+	"wefthq.dev/weft/internal/procidentity"
+	weftlocal "wefthq.dev/weft/plugins/weft-local"
+	"wefthq.dev/weft/plugins/weft-local/internal/model"
+	"wefthq.dev/weft/plugins/weft-local/workflow"
+)
+
+// These read ports adapt the real dispatch protocol handlers; none fabricates
+// policy, hydration or a task mutation.
+type adhocReadPorts struct{ backend *daemonDispatchMCPBackend }
+
+func (p adhocReadPorts) Get(ctx context.Context, id string) (*dispatch.DispatchTask, error) {
+	raw, _ := json.Marshal(daemon.TaskGetParams{TaskID: id})
+	data, err := p.backend.handleTaskGet(ctx, raw)
+	if err != nil {
+		return nil, err
+	}
+	var result daemon.TaskGetResult
+	if err := json.Unmarshal(data, &result); err != nil {
+		return nil, err
+	}
+	if result.Task == nil {
+		return nil, nil
+	}
+	v := result.Task
+	return &dispatch.DispatchTask{ID: v.ID, Title: v.Title, Status: v.Status, ProjectID: v.ContainerID, ReleaseID: v.ScopeID}, nil
+}
+func (p adhocReadPorts) Hydrate(ctx context.Context, args map[string]any) (*iexecutor.Quest, error) {
+	return p.backend.hydrator.Hydrate(ctx, args)
+}
+func (p adhocReadPorts) ResolveWorkflowStartState(ctx context.Context, payload dispatch.WorkflowStartStateRequest) (dispatch.WorkflowStartStateAnswer, error) {
+	raw, err := json.Marshal(daemonproto.WorkflowStartStateParams{TaskID: payload.TaskID, Status: payload.Status, RecordedState: payload.RecordedState})
+	if err != nil {
+		return dispatch.WorkflowStartStateAnswer{}, err
+	}
+	result, err := p.backend.handleWorkflowStartState(ctx, raw)
+	if err != nil {
+		return dispatch.WorkflowStartStateAnswer{}, err
+	}
+	var answer daemonproto.WorkflowStartStateResult
+	if err := json.Unmarshal(result, &answer); err != nil {
+		return dispatch.WorkflowStartStateAnswer{}, err
+	}
+	return dispatch.WorkflowStartStateAnswer{StartState: answer.StartState, Source: answer.Source, ProcessName: answer.ProcessName}, nil
+}
+func (p adhocReadPorts) ProjectProcessNameForTask(ctx context.Context, id string) (string, error) {
+	return p.backend.taskSvc.ProjectProcessNameForTask(ctx, id)
+}
+func (p adhocReadPorts) ReopenForRedispatch(context.Context, string, string, string) error {
+	return errors.New("unexpected redispatch")
+}
+func (p adhocReadPorts) RestoreEscalated(context.Context, string, string) error {
+	return errors.New("unexpected restore")
+}
+func (p adhocReadPorts) EscalatedState() string { return "escalated" }
+
+type adhocPolicyEngine struct {
+	fail        bool
+	inspection  bool
+	afterDrain  func(context.Context, executor.TaskLease) error
+	root        string
+	calls       int
+	environment []string
+}
+
+func (e *adhocPolicyEngine) Execute(ctx context.Context, lease executor.TaskLease, ws *executor.Workspace) (gate.StageOutput, error) {
+	if len(e.environment) == 0 {
+		return gate.StageOutput{}, errors.New("coordination engine explicit environment missing")
+	}
+	if e.inspection {
+		ctx = execproc.WithProcessIdentityProbe(ctx, unavailableDrainProbe{})
+	}
+	e.root = ws.RootDir
+	e.calls++
+	err := runAdhocPolicyEngine(ctx, ws.RootDir, e.environment)
+	if err == nil && e.afterDrain != nil {
+		err = e.afterDrain(ctx, lease)
+	}
+	if e.fail {
+		return gate.StageOutput{}, errors.Join(err, errors.New("fixture handled failure"))
+	}
+	return gate.StageOutput{Stage: "work", Data: "local delivery"}, err
+}
+
+func runAdhocPolicyEngine(ctx context.Context, root string, env []string) error {
+	runCtx, cancel := execproc.TimeoutContext(ctx, 10*time.Second, nil)
+	defer cancel()
+	readStart, writeStart, err := os.Pipe()
+	if err != nil {
+		return err
+	}
+	// Failed starts still need cleanup. The started path closes both ends below.
+	defer func() { _ = readStart.Close() }()
+	defer func() { _ = writeStart.Close() }()
+	cmd := exec.CommandContext(runCtx, "/bin/sh", "-c", `
+IFS= read -r start && [ "$start" = start ] || exit 21
+printf 'local delivery\n' > delivery.txt
+exec git -c maintenance.auto=false -c user.name=Fixture -c user.email=fixture@example.invalid commit -qam fixture --allow-empty
+`)
+	cmd.Dir, cmd.Env, cmd.Stdin, cmd.WaitDelay = root, append([]string(nil), env...), readStart, time.Second
+	execproc.ConfigureCommand(cmd)
+	if err := execproc.StartObserved(runCtx, cmd); err != nil {
+		return err
+	}
+	_ = readStart.Close()
+	_, err = writeStart.WriteString("start\n")
+	err = errors.Join(err, writeStart.Close())
+	if err != nil {
+		cancel()
+	}
+	waitErr := execproc.WaitObserved(runCtx, cmd)
+	if err != nil {
+		return errors.Join(fmt.Errorf("release observed ad hoc engine: %w", err), waitErr)
+	}
+	if waitErr != nil {
+		return errors.Join(runCtx.Err(), waitErr)
+	}
+	return nil
+}
+func TestAdhocTaskBackedDispatch(t *testing.T) {
+	t.Parallel()
+	testAdhocTaskBackedDispatch(t, false)
+}
+func TestAdhocTaskBackedDispatchRefusesPlannedReleaseBeforeEngine(t *testing.T) {
+	testAdhocTaskBackedDispatchWithRelease(t, false, true)
+}
+
+func TestAdhocTaskBackedWorkflowDispatch(t *testing.T) {
+	t.Parallel()
+	testAdhocTaskBackedDispatch(t, true)
+}
+
+const taskBackedWorkflowFixture = `process: {name: coordination-fixture}
+initial: todo
+states:
+ - {name: todo}
+ - {name: claimed}
+ - {name: work_one, executor_action: implement}
+ - {name: work_two, executor_action: implement}
+ - {name: in_progress}
+ - {name: completed, terminal: true, terminal_kind: success}
+ - {name: escalated, terminal: true, terminal_kind: failure}
+transitions:
+ - {from: todo, to: [claimed]}
+ - {from: claimed, to: [work_one]}
+ - {from: work_one, to: [work_two]}
+ - {from: work_two, to: [completed]}
+ - {from: completed, to: [in_progress]}
+gate_bindings:
+ - {transition: {from: work_one, to: work_two}, gate: fixture_delivery, auto: true}
+ - {transition: {from: work_two, to: completed}, gate: fixture_delivery, auto: true}
+gates: {fixture_delivery: {}}
+universal_transitions: [escalated]
+`
+
+const taskBackedSingleStageWorkflow = `process: {name: coordination-fixture}
+initial: in_progress
+states:
+ - {name: todo}
+ - {name: claimed}
+ - {name: in_progress, executor_action: implement}
+ - {name: completed, terminal: true, terminal_kind: success}
+ - {name: escalated, terminal: true, terminal_kind: failure}
+transitions:
+ - {from: todo, to: [claimed]}
+ - {from: claimed, to: [in_progress]}
+ - {from: in_progress, to: [completed]}
+ - {from: completed, to: [todo]}
+universal_transitions: [escalated]
+`
+
+type deliveryGate struct{ calls int }
+
+func (g *deliveryGate) RunGates(_ context.Context, names []string, output gate.StageOutput) (*gate.RunResult, error) {
+	input, ok := output.Data.(worker.WorkflowGateInput)
+	if !ok || !input.WorkspaceManaged || input.WorkspaceSnapshot == nil {
+		return nil, errors.New("fixture delivery gate lacks rooted metadata")
+	}
+	data, err := os.ReadFile(filepath.Join(input.Root, "delivery.txt"))
+	if err != nil {
+		return nil, err
+	}
+	g.calls++
+	result := &gate.RunResult{Accepted: true}
+	for _, name := range names {
+		if name != "fixture_delivery" {
+			return nil, errors.New("production gate selected")
+		}
+		result.Merge(gate.GateResult{GateName: name, Passed: string(data) == "local delivery\n"})
+	}
+	return result, nil
+}
+func testAdhocTaskBackedDispatch(t *testing.T, withWorkflow bool, faults ...string) {
+	testAdhocTaskBackedDispatchWithRelease(t, withWorkflow, false, faults...)
+}
+
+func testAdhocTaskBackedDispatchWithRelease(t *testing.T, withWorkflow, planned bool, faults ...string) {
+	t.Helper()
+	f := newCoordFixture(t)
+	var releaseID string
+	if planned {
+		task, err := f.store.GetTask(t.Context(), f.task)
+		if err != nil {
+			t.Fatal(err)
+		}
+		release, err := f.store.CreateRelease(t.Context(), model.CreateRelease{ProjectID: task.ProjectID, Name: "Planned run", Status: "planned"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		releaseID = release.ID
+		if _, err := f.store.UpdateTask(t.Context(), f.task, model.UpdateTaskData{ReleaseID: &releaseID, ExpectedUpdatedAt: &task.UpdatedAt}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	old := f.request(t, "reserve")
+	if err := f.host.RecordIntent(t.Context(), f.adapter.Grant, taskcoord.Operation(old), adhoclease.Acquiring); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.host.Fence(t.Context(), f.adapter.Grant); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.host.AbandonUnadmitted(t.Context(), f.adapter.Grant, f.adapter.Binding, taskcoord.Operation(old)); err != nil {
+		t.Fatal(err)
+	}
+	body := taskBackedSingleStageWorkflow
+	if withWorkflow {
+		body = taskBackedWorkflowFixture
+	}
+	if err := os.WriteFile(filepath.Join(f.root, ".weft", "process.yaml"), []byte(body), 0600); err != nil {
+		t.Fatal(err)
+	}
+	git := func(args ...string) {
+		t.Helper()
+		cmd := exec.CommandContext(t.Context(), "git", append([]string{"-C", f.root}, args...)...)
+		cmd.Env = f.environ(t)
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v %s", args, err, out)
+		}
+	}
+	git("init", "-q")
+	if err := os.WriteFile(filepath.Join(f.root, ".gitignore"), []byte(".weft/*.db*\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(f.root, "delivery.txt"), nil, 0600); err != nil {
+		t.Fatal(err)
+	}
+	git("add", ".")
+	git("-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", "commit", "-qm", "initial")
+	p, err := weftlocal.New("", weftlocal.WithStore(f.store), weftlocal.WithProjectRoot(f.root), weftlocal.WithRuntimeInputs(f.runtimeInputs(t)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, err := newDaemonDispatchMCPBackend(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	reads := adhocReadPorts{b}
+	resolver, err := process.NewProcessResolver(t.Context(), f.root, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	failed := len(faults) > 0 && strings.HasPrefix(faults[0], "terminal_fail")
+	inspection := len(faults) > 0 && faults[0] == "inspection_unknown_drain"
+	unknownDrain := failed && faults[0] == "terminal_fail_unknown_drain"
+	refusedTerminal := failed && faults[0] == "terminal_fail_unconfirmed"
+	engine := &adhocPolicyEngine{fail: failed, inspection: inspection, environment: f.environ(t)}
+	drainWithheld := false
+	if unknownDrain {
+		// Withhold the durable receipt needed to release the guard after an
+		// ordinary failure. The inspection case exercises the workflow's
+		// escalation when execution itself returns a process observation error.
+		db, err := sql.Open("sqlite", filepath.Join(f.root, ".weft", "daemon.db"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() {
+			if err := db.Close(); err != nil {
+				t.Error(err)
+			}
+		})
+		engine.afterDrain = func(ctx context.Context, lease executor.TaskLease) error {
+			result, err := db.ExecContext(ctx, `UPDATE adhoc_execution_drains SET phase='unknown', drain_receipt=NULL
+				WHERE lease_token=? AND phase='drained' AND drain_receipt IS NOT NULL`, lease.LeaseToken)
+			if err != nil {
+				return err
+			}
+			rows, err := result.RowsAffected()
+			if err != nil {
+				return err
+			}
+			if rows != 1 {
+				return fmt.Errorf("withheld %d drain receipts, want 1", rows)
+			}
+			drainWithheld = true
+			return nil
+		}
+	}
+	delivery := &deliveryGate{}
+	gates := runcomposition.GateRunner(nil)
+	if withWorkflow {
+		gates = delivery
+	}
+	deps := dispatch.Deps{ProjectRoot: f.root, ProcessResolver: resolver, WorkflowStartStateResolver: reads, Hydration: &dispatch.DispatchDeps{Lifecycle: reads, Hydrator: reads}, PrerequisitePolicy: func(ctx context.Context, task dispatch.DispatchTask, force bool) (dispatch.PrerequisiteResult, error) {
+		row, err := f.store.GetTask(ctx, task.ID)
+		if err != nil {
+			return dispatch.PrerequisiteResult{}, err
+		}
+		res, err := b.prerequisites.CheckPrerequisites(ctx, row, force)
+		return dispatch.PrerequisiteResult{MayBegin: res.MayBegin, Reason: res.Reason}, err
+	}, Adhoc: &dispatch.AdhocDeps{RuntimeInputs: f.runtimeInputs(t), Capabilities: runcomposition.Capabilities{Gates: gates, Prompts: workflow.NewPromptContextExtractor()}, EngineFactory: func(string) (executor.RuntimeEngine, error) { return engine, nil }, TaskOwner: "weft-local", TaskCall: f.adapter.Call, ReferenceBootstrap: func(context.Context, *adhoclease.Store) (daemonproto.AdhocIssuerBootstrap, error) {
+		return f.adapter.Bootstrap, nil
+	}}}
+	if refusedTerminal {
+		original := deps.Adhoc.TaskCall
+		deps.Adhoc.TaskCall = func(ctx context.Context, method string, raw json.RawMessage) (json.RawMessage, error) {
+			var request daemonproto.AdhocEffectParams
+			if method == daemonproto.MethodTaskAdhocCancel || json.Unmarshal(raw, &request) == nil && request.Operation.Kind == "fail" {
+				return nil, errors.New("fixture terminal provider unavailable")
+			}
+			return original(ctx, method, raw)
+		}
+	}
+	var lost *daemonproto.AdhocEffectParams
+	if len(faults) > 0 && !failed && !inspection {
+		original := deps.Adhoc.TaskCall
+		deps.Adhoc.TaskCall = func(ctx context.Context, method string, raw json.RawMessage) (json.RawMessage, error) {
+			var request daemonproto.AdhocEffectParams
+			if json.Unmarshal(raw, &request) == nil && request.Operation.Kind == faults[0] && lost == nil {
+				// A separate receiver commits, then exits without returning its
+				// receipt. Recovery must read durable facts after actual death.
+				crashCoordinationReceiver(t, f, method, raw, f.adapter.Bootstrap)
+				lost = &request
+				return nil, errors.New("fixture receiver died after committed " + faults[0])
+			}
+			return original(ctx, method, raw)
+		}
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
+	defer cancel()
+	if planned {
+		original := deps.Adhoc.TaskCall
+		deps.Adhoc.TaskCall = func(ctx context.Context, method string, raw json.RawMessage) (json.RawMessage, error) {
+			reply, err := original(ctx, method, raw)
+			var result daemonproto.AdhocEffectResult
+			if json.Unmarshal(reply, &result) == nil && result.Receipt.Phase == "refused" {
+				t.Logf("admission receipt: kind=%q message=%q", result.Receipt.RefusalKind, result.Receipt.Refusal)
+			}
+			return reply, err
+		}
+	}
+	outcome, err := dispatch.NewService(deps).Dispatch(ctx, dispatch.DispatchInput{Placement: "adhoc", EnqueueInput: dispatch.EnqueueInput{TaskID: f.task, Executor: "fixture", Force: !withWorkflow}})
+	if planned {
+		var refusal *transport.ProtocolError
+		want := "release " + releaseID + " is still in \"planned\"; pass plan_review and flip to in_progress before starting implementation work: invalid"
+		if !errors.As(err, &refusal) || refusal.Code != "INVALID_PARAMS" || refusal.ErrorKind() != "release_not_in_progress" || refusal.Message != want || ctx.Err() != nil {
+			t.Fatalf("planned run must return a typed release refusal before deadline: %v", err)
+		}
+		if engine.calls != 0 || outcome.Observation != nil {
+			t.Fatalf("refused admission launched the engine or emitted a terminal observation: %+v", outcome.Observation)
+		}
+		return
+	}
+	if len(faults) > 0 && !failed && !inspection {
+		verifyAdhocDispatchCrashRecovery(t, f, engine, lost, outcome, err)
+		return
+	}
+
+	if inspection {
+		var proof *execproc.ProcessObservationError
+		if !errors.As(err, &proof) || outcome.Observation == nil || !outcome.Observation.Terminal.Confirmed || outcome.Observation.Terminal.Kind != executor.TerminalReportEscalate || f.count(t, "adhoc_task_guards") != 1 || engine.calls != 1 || delivery.calls != 0 {
+			t.Fatalf("workflow process inspection lost cause/hold: outcome=%+v err=%v", outcome.Observation, err)
+		}
+		terminals := 0
+		for _, receipt := range outcome.Observation.Events {
+			if receipt.Event == nil || receipt.Event.Kind != "terminal_outcome" {
+				continue
+			}
+			terminals++
+			var payload executor.TerminalPayload
+			if e := json.Unmarshal(receipt.Event.Payload, &payload); e != nil {
+				t.Fatal(e)
+			}
+			if payload.Diagnostic == nil || payload.Diagnostic.Reason != "PROCESS_DRAIN_UNCONFIRMED" || payload.Event.Diagnostic == nil || *payload.Diagnostic != *payload.Event.Diagnostic {
+				t.Fatalf("workflow terminal diagnostic missing: %s", receipt.Event.Payload)
+			}
+		}
+		if terminals != 1 {
+			t.Fatalf("terminal count=%d", terminals)
+		}
+		if _, e := os.Stat(engine.root); e != nil {
+			t.Fatalf("inspection workspace not retained: %v", e)
+		}
+		return
+	}
+
+	if failed {
+		if unknownDrain && !drainWithheld {
+			t.Fatalf("fixture did not withhold durable drain proof: %v", err)
+		}
+		if err == nil || outcome.Observation == nil || outcome.Observation.Terminal.Confirmed == refusedTerminal || outcome.Observation.Terminal.Kind != executor.TerminalReportFail {
+			t.Fatalf("expected honest failure receipt: %v %+v", err, outcome.Observation)
+		}
+		want := 0
+		if unknownDrain || refusedTerminal {
+			want = 1
+		}
+		if count := f.count(t, "adhoc_task_guards"); count != want {
+			t.Fatalf("task guard release did not follow terminal/drain proof: count=%d want=%d", count, want)
+		}
+		return
+	}
+
+	if err != nil {
+		t.Fatalf("task-backed dispatch: %v", err)
+	}
+	if outcome.Result == nil || outcome.Result.HeadCommit == "" || !outcome.Observation.Terminal.Confirmed || engine.root == f.root {
+		t.Fatalf("task-backed result=%+v", outcome)
+	}
+	task, err := f.store.GetTask(t.Context(), f.task)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if task.Status != "completed" || task.LockedBy != "" {
+		t.Fatalf("task policy/release not completed: %+v", task)
+	}
+	db, err := sql.Open("sqlite", filepath.Join(f.root, ".weft", "daemon.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() {
+		if err := db.Close(); err != nil {
+			t.Error(err)
+		}
+	}()
+	var payload []byte
+	if err := db.QueryRow(`SELECT payload FROM adhoc_operations WHERE run_id=? AND kind='complete' AND state='confirmed'`, outcome.RunID).Scan(&payload); err != nil {
+		t.Fatal(err)
+	}
+	var frozen struct {
+		Value struct {
+			Command struct {
+				Result *executor.RunResult `json:"result"`
+			} `json:"command"`
+		} `json:"value"`
+	}
+	if err := json.Unmarshal(payload, &frozen); err != nil {
+		t.Fatal(err)
+	}
+	if frozen.Value.Command.Result == nil || frozen.Value.Command.Result.WorkspaceResultRef == nil || frozen.Value.Command.Result.WorkspaceResultRef.HeadCommit != outcome.Result.HeadCommit {
+		t.Fatalf("terminal intent lost frozen result: %s", payload)
+	}
+	if withWorkflow && (engine.calls != 2 || delivery.calls != 2) {
+		t.Fatalf("task-backed workflow skipped states/gates: engines=%d gates=%d", engine.calls, delivery.calls)
+	}
+	var guards int
+	if err := f.store.DB().QueryRow(`SELECT count(*) FROM adhoc_task_guards`).Scan(&guards); err != nil || guards != 0 {
+		t.Fatalf("task guard not retired: %d %v", guards, err)
+	}
+}
+
+func TestAdhocConfirmedFailureReleasesTaskGuard(t *testing.T) {
+	t.Parallel()
+	testAdhocTaskBackedDispatch(t, false, "terminal_fail")
+}
+
+// This fault is only the independent census availability port; launch identity
+// and all physical execution, receipts and authority remain real.
+type unavailableDrainProbe struct{}
+
+func (unavailableDrainProbe) Capture(ctx context.Context, pid int) (execproc.ProcessIdentity, error) {
+	return (procidentity.ExecutionProbe{}).Capture(ctx, pid)
+}
+func (unavailableDrainProbe) Census(context.Context) ([]execproc.ProcessIdentity, error) {
+	return nil, errors.New("fixture independent census unavailable")
+}
+func TestAdhocMissingDrainProofRetainsTaskGuard(t *testing.T) {
+	t.Parallel()
+	testAdhocTaskBackedDispatch(t, false, "terminal_fail_unknown_drain")
+}
+func TestAdhocUnconfirmedTerminalRetainsTaskGuard(t *testing.T) {
+	t.Parallel()
+	testAdhocTaskBackedDispatch(t, false, "terminal_fail_unconfirmed")
+}
+
+func TestAdhocWorkflowMissingDrainProofRetainsTaskGuard(t *testing.T) {
+	t.Parallel()
+	testAdhocTaskBackedDispatch(t, true, "inspection_unknown_drain")
+}

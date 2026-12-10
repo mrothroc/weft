@@ -1,0 +1,60 @@
+#!/usr/bin/env bash
+# Nonmutating verification seam. Exit 0 = equal, 1 = finding, 2 = unevaluable.
+# Build instead of go run so the helper's operational exit 2 is preserved.
+# Do not use blanket set -e: capture and forward each child status explicitly.
+set -u
+
+if ! tool_root="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../.." && pwd -P)"; then
+    echo "ERROR: verify-generated could not evaluate tool root." >&2
+    exit 2
+fi
+if ! usage="$(cat "$tool_root/tools/verify-generated/usage.txt")"; then
+    echo "ERROR: verify-generated could not evaluate usage contract." >&2
+    exit 2
+fi
+arguments_error() {
+    echo "ERROR: verify-generated could not evaluate arguments: $usage" >&2
+    exit 2
+}
+case "${1-}" in
+    --selftest) [ "$#" -le 2 ] || arguments_error ;;
+    --check|--registered) [ "$#" -eq 2 ] || arguments_error ;;
+    ""|-*) arguments_error ;;
+    *) [ "$#" -ge 2 ] || arguments_error ;;
+esac
+for arg in "$@"; do
+    [ -n "$arg" ] || arguments_error
+done
+if [ "$1" = "--check" ]; then
+    set -- --registered "$2"
+fi
+if [ "$1" != "--selftest" ] && [ "$1" != "--registered" ]; then
+    requested_root=$1
+    shift
+    if ! requested_root="$(cd -- "$requested_root" && pwd -P)"; then
+        echo "ERROR: verify-generated could not evaluate root." >&2
+        exit 2
+    fi
+    set -- "$requested_root" "$@"
+fi
+if ! helper_dir="$(mktemp -d "${TMPDIR:-/tmp}/weft_generated_helper.XXXXXX")"; then
+    echo "ERROR: verify-generated could not evaluate helper directory." >&2
+    exit 2
+fi
+trap 'rm -rf -- "$helper_dir"' EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
+if ! (cd -- "$tool_root" && go build -trimpath -buildvcs=false -mod=readonly -o "$helper_dir/verify-generated" ./tools/verify-generated); then
+    echo "ERROR: verify-generated could not evaluate helper build." >&2
+    exit 2
+fi
+if [ "$1" = "--registered" ]; then
+    if ! (cd -- "$tool_root" && go build -trimpath -buildvcs=false -mod=readonly -o "$helper_dir/docregions" ./plugins/weft-local/internal/tools/docregions); then
+        echo "ERROR: verify-generated could not evaluate registry helper build." >&2
+        exit 2
+    fi
+    set -- "$@" "$helper_dir/docregions"
+fi
+"$helper_dir/verify-generated" "$@"
+helper_rc=$?
+exit "$helper_rc"

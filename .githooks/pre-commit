@@ -1,0 +1,217 @@
+#!/usr/bin/env bash
+# weft pre-commit hook (version-controlled; installed via `make hooks` which
+# sets core.hooksPath=.githooks).
+#
+# This is the version-controlled successor to the previously HAND-INSTALLED
+# .git/hooks/pre-commit (which only existed on machines where someone copied it
+# in). The git hooks are the fast LOCAL feedback layer complementing the GitHub
+# Actions CI gate (.github/workflows/ci.yml runs `make check` on push/PR to
+# main): this pre-commit runs the FAST checks on staged Go files before code
+# leaves your machine, and the heavier drift guards (verify-generated,
+# verify-vendor, lint-core-purity) run in the pre-push hook.
+#
+# Runs the comment-id-leak OSS-readiness guard, then the pinned gofmt drift
+# guard (internal/scripts/lint-gofmt, ADR 0005), go vet, golangci-lint, and a
+# file-length check on staged Go files. Fails the commit if any check reports
+# errors.
+#
+# v7.11 (an internal task): pin the golangci-lint version so the hook
+# always invokes the v2-compatible binary instead of whatever happens to be on
+# PATH. This prevents the "can't load config: unsupported version" error when
+# the installed binary is v2 but the config has no version: field, or vice versa.
+# The pinned version must match .golangci.yml's schema (version: "2").
+#
+# The pin is read from the Makefile (print-golangci-lint-version) as above, and
+# the BINARY is resolved through internal/scripts/golangci-lint-bin — the SINGLE
+# source of truth for pin validation, the checksum-keyed install directory and
+# its install receipt. Only that checksum-verified install is used; an ambient
+# golangci-lint on PATH is never selected. A version mismatch is still refused,
+# with the install hint `make install-golangci-lint`.
+#
+# FAIL CLOSED on the resolve step: only exit 3 from the helper means
+# "no binary anywhere" and keeps the ADR 0006 skip. Any other non-zero exit —
+# 2 from a bad pin, 126/127 from a missing or non-executable helper — means the
+# hook could not evaluate and it REFUSES (exit 1) naming the helper and its
+# exit code, rather than silently skipping the lint.
+
+set -e
+
+REPO_ROOT="$(git rev-parse --show-toplevel)"
+cd "$REPO_ROOT"
+
+if [[ -x internal/scripts/prepare-publication-modules && ${WEFT_CHECK_PUBLISHED_MODULES:-} != 1 ]]; then
+    publication_changes=$(git diff --cached --name-only -- core sdlc-contract LICENSE .gitattributes go.mod go.sum)
+    if [[ -n "$publication_changes" ]]; then
+        unstaged_module_files=$(git diff --name-only -- go.mod go.sum)
+        if [[ -n "$unstaged_module_files" ]]; then
+            echo 'ERROR: stage go.mod and go.sum with the publication inputs. Refresh prospective sums with make refresh-publication-sums.' >&2
+            exit 1
+        fi
+        internal/scripts/prepare-publication-modules --check-sums
+    fi
+fi
+
+# Reuse the hook-to-Makefile pattern: the pin has one authority. Refuse before
+# the Go-only early exit if make fails or returns anything but a release pin.
+if ! GOLANGCI_LINT_PIN="$(make --no-print-directory -s print-golangci-lint-version)"; then
+    echo "ERROR: cannot read golangci-lint pin from Makefile (print-golangci-lint-version)." >&2
+    exit 1
+fi
+if [[ ! "$GOLANGCI_LINT_PIN" =~ ^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]]; then
+    echo "ERROR: invalid golangci-lint pin from Makefile: '${GOLANGCI_LINT_PIN:-empty}' (expected vMAJOR.MINOR.PATCH)." >&2
+    exit 1
+fi
+GOLANGCI_LINT_VERSION="${GOLANGCI_LINT_PIN#v}"
+
+# Check comment/provenance ID leaks before the Go-only early exit below.
+#
+# Host PR #801 went local-green / CI-red and required hotfix #802 because this
+# OSS-readiness guard only ran through `make check` in CI. Keep the local hook
+# and CI wired to the same invocation (`make lint-comment-id-leak`) so the check
+# cannot drift, mirroring the shared-invocation version of the file-length
+# drift-prevention pattern.
+#
+# This intentionally runs regardless of staged file type: the scanner is cheap,
+# scans the whole tree from repo root, and covers non-Go provenance files too
+# (Makefile, internal/scripts/**, plugin.yaml scopes).
+echo "Checking comment/provenance ID leaks..."
+make lint-comment-id-leak
+
+# Nothing to do if no .go files are staged. (The per-file loops below read the
+# staged list NUL-delimited so filenames with spaces are handled correctly; this
+# emptiness check is newline-delimited to avoid a null-byte substitution warning.)
+if [ -z "$(git diff --cached --name-only --diff-filter=d -- '*.go')" ]; then
+    exit 0
+fi
+
+# gofmt drift on the STAGED set, using the SAME pinned guard `make check` runs.
+# internal/scripts/lint-gofmt owns the ADR 0005 toolchain resolution; the hook
+# passes its file list so the scan is scoped and cheap. Without this, drift
+# introduced here waited for the coordinator's full make check, costing a whole
+# cycle. The guard refuses, naming the file and a sanctioned fix command.
+GO_FILES=()
+while IFS= read -r -d '' f; do
+    GO_FILES+=("$f")
+done < <(git diff --cached --name-only --diff-filter=d -z -- '*.go')
+if [ "${#GO_FILES[@]}" -gt 0 ]; then
+    echo "Checking gofmt drift (pinned toolchain) on staged Go files..."
+    "$REPO_ROOT/internal/scripts/lint-gofmt" "${GO_FILES[@]}"
+fi
+
+# Check file length: per-file caps with generator exclusions.
+#
+# v7.19 (an internal task): caps + exclusion patterns + helper
+# functions live in a single source of truth, sourced below. The whole-tree
+# scanner (internal/scripts/lint-file-length) sources the SAME file, so
+# pre-commit (staged-only) and pre-push / make check (whole-tree) can no
+# longer drift apart. Adding a cap bump or a new exclusion is a one-file
+# edit that propagates to both consumers.
+#
+# shellcheck source=../internal/scripts/file-length-config.sh
+. "$REPO_ROOT/internal/scripts/file-length-config.sh"
+
+echo "Checking file lengths (max $FILE_LENGTH_MAX_LINES lines; tests $FILE_LENGTH_TEST_MAX_LINES)..."
+LONG_FILES=""
+while IFS= read -r -d '' f; do
+    # Skip generated files (path-pattern allowlist — shared glob form).
+    file_length_excluded_by_name "$f" && continue
+    [ -f "$f" ] || continue
+    # Skip generated files (content-marker check — shared function).
+    file_length_has_generated_marker "$f" && continue
+    # Skip files in the explicit over-cap allowlist (internal/scripts/file-length-allowlist.txt)
+    # so the staged-only hook agrees with make check / lint-file-length, which
+    # honor the same allowlist. Without this, committing a touch to an allowlisted
+    # over-cap file is blocked even though `make check` is green (a cross-repo
+    # parity bug). Shared helper from file-length-config.sh.
+    file_length_explicitly_allowlisted "$f" && continue
+    FILE_LIMIT="$(file_length_cap_for "$f")"
+    LINES="$(file_length_count_lines "$f")"
+    if [ "$LINES" -gt "$FILE_LIMIT" ]; then
+        LONG_FILES="$LONG_FILES\n  $f ($LINES lines, cap $FILE_LIMIT)"
+    fi
+done < <(git diff --cached --name-only --diff-filter=d -z -- '*.go')
+if [ -n "$LONG_FILES" ]; then
+    printf "ERROR: The following files exceed their cap:%b\n" "$LONG_FILES"
+    echo "Split large files into focused modules before committing."
+    exit 1
+fi
+
+echo "Running go vet..."
+go vet ./...
+
+# golangci-lint: pinned-version check, config self-test, then lint.
+# We read the version from the Makefile so the hook is immune to
+# whatever golangci-lint happens to be on PATH, and resolve the binary through
+# internal/scripts/golangci-lint-bin (the checksum-verified pinned install
+# only). A version mismatch is a hard
+# failure so developers get a clear install instruction rather than a cryptic
+# config-load error.
+_run_golangci_lint() {
+    local golangci_bin rc
+    rc=0
+    golangci_bin="$("$REPO_ROOT/internal/scripts/golangci-lint-bin" resolve "$GOLANGCI_LINT_PIN")" || rc=$?
+    if [ "$rc" -eq 3 ]; then
+        # Exit 3 is the helper's distinct "no pinned install" signal. ADR 0006
+        # keeps the missing-binary skip.
+        echo "golangci-lint not found in the pinned install dir; skipping (install v${GOLANGCI_LINT_VERSION})."
+        echo "  make install-golangci-lint"
+        return 0
+    fi
+    if [ "$rc" -ne 0 ]; then
+        # Any OTHER non-zero fails closed: exit 1 = the install failed its
+        # checksum verification (the helper names the reinstall command on
+        # stderr); exit 2 = bad pin or no recorded checksum; 126/127 = helper
+        # missing or not executable.
+        echo "ERROR: internal/scripts/golangci-lint-bin resolve failed (exit $rc); cannot evaluate the pinned golangci-lint; refusing."
+        return 1
+    fi
+
+    # Version check: the binary's version line contains the semver without the 'v' prefix.
+    local got_version
+    got_version="$("$golangci_bin" --version 2>/dev/null | grep -oE '[0-9]+\.[0-9]+\.[0-9]+' | head -1 || true)"
+    if [ "$got_version" != "$GOLANGCI_LINT_VERSION" ]; then
+        echo "ERROR: golangci-lint version mismatch."
+        echo "       Have: ${got_version:-unknown}  Need: ${GOLANGCI_LINT_VERSION}"
+        echo "       selected: $golangci_bin"
+        echo "       Install the pinned version:"
+        echo "         make install-golangci-lint"
+        return 1
+    fi
+
+    # The pinned binary embeds its schema; share the verified offline path
+    # with make lint and its real-binary negative control.
+    echo "Verifying golangci-lint config with the pinned binary..."
+    if ! "$REPO_ROOT/internal/scripts/golangci-config-verify" "$golangci_bin" 2>&1; then
+        echo "ERROR: .golangci.yml failed validation."
+        echo "       Fix the config before committing Go files."
+        return 1
+    fi
+
+    local PACKAGES
+    PACKAGES=$(git diff --cached --name-only --diff-filter=d -z -- '*.go' \
+        | while IFS= read -r -d '' f; do
+            # Go ignores directories named testdata, including separate-module fixtures.
+            case "$f" in (testdata/*|*/testdata/*) continue ;; esac
+            dirname "$f"
+          done \
+        | sort -u | sed 's|^|./|' | sed 's|$|/...|')
+    if [ -n "$PACKAGES" ]; then
+        # --new-from-rev needs a base revision. Prefer the parent commit; on the
+        # first commit of a branch HEAD~1 is absent (fall back to HEAD); in a repo
+        # with NO commits yet even HEAD is unborn (fall back to git's empty-tree
+        # object so the whole staged diff is treated as new).
+        local NEW_FROM_REV
+        if git rev-parse --verify -q HEAD~1 >/dev/null; then
+            NEW_FROM_REV=HEAD~1
+        elif git rev-parse --verify -q HEAD >/dev/null; then
+            NEW_FROM_REV=HEAD
+        else
+            NEW_FROM_REV=4b825dc642cb6eb9a060e54bf8d69288fbee4904
+        fi
+        echo "Running golangci-lint on NEW issues since $NEW_FROM_REV in changed packages (pre-existing findings are not reported; run 'make lint' for the whole workspace)..."
+        echo "$PACKAGES" | xargs "$golangci_bin" run --new-from-rev="$NEW_FROM_REV"
+    fi
+}
+_run_golangci_lint
+
+echo "Pre-commit checks passed."

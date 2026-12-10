@@ -1,0 +1,317 @@
+openapi: 3.1.0
+info:
+  title: Weft Resource Interface Spec
+  version: 0.19.0
+  description: |
+    Generic queryable data source protocol. Resources are registered by plugins
+    and accessed by gates, executors, or users. The knowledge graph is used
+    as a worked example resource. This specification defines the generic protocol
+    and owns the neutral decision capture fields in CreateDecision. Providers
+    define their own tool field names and admission policy. The bundled plugin
+    defines its mappings, required fields, and enums in its recording overlay.
+
+paths:
+  /resource/{type}/{id}:
+    get:
+      summary: Get a resource by ID
+      parameters:
+        - name: type
+          in: path
+          required: true
+          schema:
+            type: string
+          example: knowledge
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Resource data
+          content:
+            application/json:
+              schema:
+                type: object
+        '404':
+          description: Not found
+
+  /resource/{type}/query:
+    post:
+      summary: Query a resource
+      parameters:
+        - name: type
+          in: path
+          required: true
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                action:
+                  type: string
+                params:
+                  type: object
+      responses:
+        '200':
+          description: Query result
+          content:
+            application/json:
+              schema:
+                type: object
+
+  # Knowledge Graph Resource Endpoints
+
+  /resource/knowledge/decide:
+    post:
+      summary: Record a decision
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateDecision'
+      responses:
+        '201':
+          description: Decision created
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Decision'
+        '400':
+          description: Invalid request
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+
+  /resource/knowledge/search:
+    post:
+      summary: Search knowledge base
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [query]
+              properties:
+                query:
+                  type: string
+                filters:
+                  $ref: '#/components/schemas/SearchFilters'
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SearchResult'
+
+  /resource/knowledge/relate:
+    post:
+      summary: Create a relationship between knowledge entities
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateRelationship'
+      responses:
+        '201':
+          description: Relationship created
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/KnowledgeRelationship'
+        '400':
+          description: Invalid request
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+
+  /resource/knowledge/context/{entity_id}:
+    get:
+      summary: Get contextual knowledge for a topic or entity
+      parameters:
+        - name: entity_id
+          in: path
+          required: true
+          schema:
+            type: string
+        - name: topic
+          in: query
+          schema:
+            type: string
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ContextResult'
+
+  /resource/knowledge/history/{decision_id}:
+    get:
+      summary: Get change history for a decision
+      parameters:
+        - name: decision_id
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/HistoryEntry'
+
+components:
+  schemas:
+    Decision:
+      type: object
+      required: [id, created_at, updated_at]
+      properties:
+        id: { type: string }
+        subject:
+          $ref: '#/components/schemas/CreateDecision/properties/subject'
+        title:
+          $ref: '#/components/schemas/CreateDecision/properties/title'
+        description:
+          $ref: '#/components/schemas/CreateDecision/properties/description'
+        kind:
+          $ref: '#/components/schemas/CreateDecision/properties/kind'
+        source:
+          $ref: '#/components/schemas/CreateDecision/properties/source'
+        status:
+          type: string
+        rationale:
+          $ref: '#/components/schemas/CreateDecision/properties/rationale'
+        alternatives:
+          type: array
+          items: { type: string }
+        created_at: { type: string, format: date-time }
+        updated_at: { type: string, format: date-time }
+
+    CreateDecision:
+      description: Neutral capture fields for the worked resource example
+      type: object
+      properties:
+        subject: { type: string, description: Provider-defined scope }
+        title: { type: string, description: Decision title }
+        description: { type: string, description: Decision description }
+        kind: { type: string, description: Provider-defined classification }
+        source: { type: string, description: Provider-defined attribution }
+        rationale: { type: string, description: Rationale for the decision }
+        alternatives:
+          type: [array, string]
+          items: { type: string }
+          description: Alternatives considered
+
+    SearchFilters:
+      type: object
+      description: All fields optional. Zero values mean no filter.
+      properties:
+        subject:
+          $ref: '#/components/schemas/CreateDecision/properties/subject'
+        kind:
+          $ref: '#/components/schemas/CreateDecision/properties/kind'
+        status:
+          type: string
+        limit: { type: integer, default: 20, minimum: 1, maximum: 100 }
+        offset: { type: integer, default: 0, minimum: 0 }
+
+    SearchResult:
+      type: object
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/SearchItem'
+        total_count: { type: integer }
+        query: { type: string }
+
+    SearchItem:
+      type: object
+      properties:
+        id: { type: string }
+        type: { type: string }
+        title: { type: string }
+        snippet: { type: string }
+        score: { type: number, format: double }
+        matched_on: { type: string }
+
+    KnowledgeRelationship:
+      type: object
+      required: [id, source_id, source_type, target_id, target_type, relation_type, created_at]
+      properties:
+        id: { type: string }
+        source_id: { type: string }
+        source_type: { type: string }
+        target_id: { type: string }
+        target_type: { type: string }
+        relation_type:
+          type: string
+          enum: [supersedes, conflicts_with, influences, parent_child, related]
+        description: { type: string }
+        created_at: { type: string, format: date-time }
+
+    CreateRelationship:
+      type: object
+      required: [source_id, source_type, target_id, target_type, relation_type]
+      properties:
+        source_id: { type: string }
+        source_type: { type: string }
+        target_id: { type: string }
+        target_type: { type: string }
+        relation_type:
+          type: string
+          enum: [supersedes, conflicts_with, influences, parent_child, related]
+        description: { type: string }
+
+    ContextResult:
+      type: object
+      properties:
+        topic: { type: string }
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/ContextItem'
+        relationships:
+          type: array
+          items:
+            $ref: '#/components/schemas/KnowledgeRelationship'
+
+    ContextItem:
+      type: object
+      properties:
+        id: { type: string }
+        type: { type: string }
+        title: { type: string }
+        summary: { type: string }
+        relevance: { type: number, format: double }
+        path: { type: string }
+
+    HistoryEntry:
+      type: object
+      properties:
+        id: { type: string }
+        decision_id: { type: string }
+        field_changed: { type: string }
+        old_value: { type: string }
+        new_value: { type: string }
+        changed_by: { type: string }
+        changed_at: { type: string, format: date-time }
+
+    Error:
+      type: object
+      required: [code, message]
+      properties:
+        code: { type: string }
+        message: { type: string }

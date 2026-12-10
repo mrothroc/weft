@@ -1,0 +1,200 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "https://wefthq.dev/schemas/weft-local/epics.json",
+  "title": "Epics Tool",
+  "description": "Manage epics",
+  "type": "object",
+  "required": [
+    "action"
+  ],
+  "properties": {
+    "action": {
+      "type": "string",
+      "description": "Operation to perform",
+      "enum": [
+        "list",
+        "get",
+        "create",
+        "update",
+        "delete"
+      ]
+    }
+  },
+  "oneOf": [
+    {
+      "properties": {
+        "action": {
+          "const": "list"
+        },
+        "project_id": {
+          "type": "string",
+          "description": "Explicit project scope (overrides workspace membership)"
+        },
+        "status": {
+          "type": "string",
+          "description": "Epic status filter",
+          "enum": [
+            "active",
+            "completed",
+            "cancelled",
+            "on_hold",
+            "planned"
+          ]
+        },
+        "limit": {
+          "type": "integer",
+          "description": "Maximum number of items to return",
+          "default": 50,
+          "minimum": 1,
+          "maximum": 200
+        },
+        "offset": {
+          "type": "integer",
+          "description": "Number of items to skip for pagination",
+          "default": 0,
+          "minimum": 0
+        },
+        "all_projects": {
+          "type": "boolean",
+          "description": "Explicitly read across all projects instead of workspace scope"
+        }
+      },
+      "required": [
+        "action"
+      ]
+    },
+    {
+      "properties": {
+        "action": {
+          "const": "get"
+        },
+        "epic_id": {
+          "type": "string",
+          "description": "Epic ID",
+          "x-weft-cli-aliases": [
+            "id"
+          ]
+        }
+      },
+      "required": [
+        "action"
+      ]
+    },
+    {
+      "properties": {
+        "action": {
+          "const": "create"
+        },
+        "project_id": {
+          "type": "string",
+          "description": "Project ID"
+        },
+        "name": {
+          "type": "string",
+          "description": "Epic name"
+        },
+        "description": {
+          "type": "string",
+          "description": "Epic description"
+        },
+        "acceptance_criteria": {
+          "type": "string",
+          "description": "Acceptance criteria for the epic"
+        },
+        "priority": {
+          "type": "number",
+          "description": "Epic priority (1-10)"
+        },
+        "due_date": {
+          "type": "string",
+          "description": "Due date in RFC3339 format (e.g. 2026-06-15T00:00:00Z)",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "action",
+        "project_id",
+        "name"
+      ]
+    },
+    {
+      "properties": {
+        "action": {
+          "const": "update"
+        },
+        "clear_fields": {
+          "type": "array",
+          "description": "Explicitly clear description or acceptance_criteria. Omit each listed field from the values in this update.",
+          "uniqueItems": true,
+          "items": {
+            "type": "string",
+            "enum": [
+              "description",
+              "acceptance_criteria"
+            ]
+          }
+        },
+        "epic_id": {
+          "type": "string",
+          "description": "Epic ID",
+          "x-weft-cli-aliases": [
+            "id"
+          ]
+        },
+        "name": {
+          "type": "string",
+          "description": "Epic name"
+        },
+        "description": {
+          "type": "string",
+          "description": "Epic description"
+        },
+        "status": {
+          "type": "string",
+          "description": "Epic status",
+          "enum": [
+            "active",
+            "completed",
+            "cancelled",
+            "on_hold",
+            "planned"
+          ]
+        },
+        "acceptance_criteria": {
+          "type": "string",
+          "description": "Acceptance criteria"
+        },
+        "priority": {
+          "type": "number",
+          "description": "Epic priority (1-10)"
+        },
+        "due_date": {
+          "type": "string",
+          "description": "Due date in RFC3339 format (empty string clears the date)",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "action"
+      ]
+    },
+    {
+      "properties": {
+        "action": {
+          "const": "delete"
+        },
+        "epic_id": {
+          "type": "string",
+          "description": "Epic ID",
+          "x-weft-cli-aliases": [
+            "id"
+          ]
+        }
+      },
+      "required": [
+        "action"
+      ]
+    }
+  ],
+  "x-weft-injected-inputs": {}
+}

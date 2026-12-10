@@ -1,0 +1,47 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "https://wefthq.dev/schemas/weft-local/ping.json",
+  "title": "Ping Tool",
+  "description": "Walking-skeleton pilot for v8.6 generic plugin command proxy",
+  "type": "object",
+  "required": [
+    "action"
+  ],
+  "properties": {
+    "action": {
+      "type": "string",
+      "description": "Operation to perform",
+      "enum": [
+        "status",
+        "echo"
+      ]
+    }
+  },
+  "oneOf": [
+    {
+      "properties": {
+        "action": {
+          "const": "status"
+        }
+      },
+      "required": [
+        "action"
+      ]
+    },
+    {
+      "properties": {
+        "action": {
+          "const": "echo"
+        },
+        "message": {
+          "type": "string",
+          "description": "Message to echo"
+        }
+      },
+      "required": [
+        "action",
+        "message"
+      ]
+    }
+  ]
+}

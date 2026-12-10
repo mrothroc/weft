@@ -1,0 +1,32 @@
+name: weft-example
+version: 1.0.0
+description: "Example non-SDLC plugin demonstrating a 3-state workflow"
+author: wefthq
+license: Apache-2.0
+transport: stdio
+binary: weft-example
+
+bundle:
+  workflows:
+    - name: example
+      path: workflows/example.yaml
+      description: "Simple 3-state processing workflow"
+
+  gates:
+    - name: validate_input
+      type: script
+
+  docs:
+    - topic: example-guide
+      path: docs/example-guide.md
+      description: "Guide for the example processing workflow"
+
+  skills:
+    - name: example
+      path: skills/example.md
+
+  entities:
+    - name: items
+      indexes: [status, name]
+    - name: results
+      indexes: [item_id, status]

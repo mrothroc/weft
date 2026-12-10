@@ -1,0 +1,64 @@
+name: weft-platform
+version: 0.1.0
+description: "Universal platform-authoring skills (workflows, gates, plugins) for non-SDLC weft users."
+author: wefthq
+license: Apache-2.0
+transport: stdio
+binary: weft
+
+# weft-platform is an asset-only plugin: it ships no MCP tools or runtime
+# components. It contributes skill markdown that AI clients (Claude Code,
+# Cursor, Codex) can match against user intent when a user is authoring
+# weft platform artifacts (custom workflows, gates, plugins) rather than doing SDLC
+# work. Phase 4 (asset aggregation) and Phase 5 (`weft install`) will sync
+# bundle.skills[] into client skill directories.
+
+bundle:
+  skills:
+    - id: custom-workflow
+      path: skills/custom-workflow.md
+      title: "Author a custom weft workflow (.weft/process.yaml)"
+      description: >-
+        Use when the user wants to define a non-SDLC weft workflow: any
+        domain-specific pipeline expressed as states, transitions, and
+        gates in `.weft/process.yaml` (examples: scan social media and
+        propose comments, triage incoming bug reports, run a research
+        pipeline, ingest+tag documents). Triggers on phrases like
+        "custom workflow", "process.yaml", "workflow states",
+        "non-SDLC pipeline", or any concrete process description that
+        isn't classic software engineering. Guides the user through the
+        schema and points them at `weft docs get --topic custom-workflows` for
+        the full reference.
+      tags:
+        - workflow
+        - authoring
+        - process
+    - id: gate-authoring
+      path: skills/gate-authoring.md
+      title: "Author a workflow gate (deterministic / stochastic / script)"
+      description: >-
+        Use when the user wants to add a quality check, approval, or
+        scoring step to a weft workflow: anything they call a "gate",
+        "check", "review step", "approval", "validation", or "policy".
+        Explains the three gate kinds (deterministic, stochastic, script),
+        weighted scoring dimensions, threshold semantics, and how to
+        register a gate in a workflow's transition. References
+        `weft docs get --topic gate-authoring` for the full schema.
+      tags:
+        - gate
+        - authoring
+        - workflow
+    - id: plugin-authoring
+      path: skills/plugin-authoring.md
+      title: "Author a weft plugin"
+      description: >-
+        Use when the user wants to create or modify a weft plugin manifest,
+        runtime component, bundled workflow, MCP tool, managed skill, slash
+        command, gate, or entity declaration. Explains which bundle sections
+        are executable, inventory-only, or asset-only and points to `weft docs
+        get --topic plugin-authoring` for the full transport and manifest
+        reference.
+      tags:
+        - plugin
+        - authoring
+        - manifest

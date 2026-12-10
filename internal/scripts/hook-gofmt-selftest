@@ -1,0 +1,257 @@
+#!/usr/bin/env bash
+# hook-gofmt-selftest — prove both version-controlled hooks run the SHARED
+# pinned gofmt guard (internal/scripts/lint-gofmt) over exactly the Go files
+# they own.
+#
+# Contract under test:
+#   * .githooks/pre-commit refuses a staged mis-formatted .go file, naming the
+#     file and a sanctioned fix command, and passes a formatted one.
+#   * .githooks/pre-push refuses a mis-formatted .go file changed by the
+#     outgoing commits (an existing remote base AND a brand-new ref), and passes
+#     once the file is formatted.
+#   * The SAME internal/scripts/lint-gofmt resolution is used: the fixture
+#     carries the real toolchain pin and runs the real gofmt. The unrelated hook
+#     checks (make targets, `go vet`, golangci-lint, the old-history guard) are
+#     stubbed so the proof stays hermetic and cheap.
+#
+# Every case reads its own exit status and refusal text from a file; a case
+# whose refusal does not fire fails the selftest. Never `cmd; echo OK` without
+# checking status.
+set -euo pipefail
+
+repo_root="$(cd "$(dirname "$0")/../.." && pwd)"
+cd "$repo_root"
+
+# Resolve the pinned toolchain through the SAME shared helper the guard sources,
+# so the fixture go.mod carries the real pin and this script never restates the
+# version.
+# shellcheck source-path=SCRIPTDIR
+# shellcheck source=./go-toolchain-pin.sh
+. "$repo_root/internal/scripts/go-toolchain-pin.sh"
+if ! go_toolchain_pin_resolve "$repo_root"; then
+    echo "ERROR: hook-gofmt-selftest: cannot resolve toolchain pin: $pin_reason" >&2
+    exit 1
+fi
+real_go="$(command -v go)"
+
+# Synthetic golangci-lint release pin for the stubbed lint step: only its format
+# and the fake binary's version matter to the hook, not the real release.
+golangci_pin="v9.9.9"
+
+scratch="$(mktemp -d "${TMPDIR:-/tmp}/weft_hook_gofmt.XXXXXX")"
+cleanup() { rm -rf "$scratch"; }
+trap cleanup EXIT INT TERM
+
+fail() {
+    echo "ERROR: hook-gofmt-selftest: $*" >&2
+    if [ -f "$scratch/out" ]; then cat "$scratch/out" >&2; fi
+    exit 1
+}
+
+repo="$scratch/repo"
+mkdir -p "$repo/internal/scripts" "$repo/.githooks" "$scratch/bin" "$scratch/home"
+
+# Fixture module pins the resolved toolchain. GOWORK is scrubbed when the hook
+# runs, so lint-gofmt reads go.mod — the same fallback path it uses outside a
+# workspace.
+printf 'module example.com/hookgofmt\n\ngo 1.27.0\n\ntoolchain %s\n' "$pin" > "$repo/go.mod"
+
+cp "$repo_root/.githooks/pre-commit" "$repo_root/.githooks/pre-push" "$repo/.githooks/"
+cp "$repo_root/internal/scripts/lint-gofmt" \
+    "$repo_root/internal/scripts/go-toolchain-pin.sh" \
+    "$repo_root/internal/scripts/file-length-config.sh" \
+    "$repo_root/internal/scripts/golangci-lint-bin" \
+    "$repo_root/internal/scripts/golangci-config-verify" \
+    "$repo/internal/scripts/"
+# Also carry the M0 hook and its input manifest. This fixture touches no M0 input.
+m0_manifest=internal/daemon/escalation/testdata/m0-source-inputs.txt
+mkdir -p "$repo/$(dirname "$m0_manifest")"
+cp "$repo_root/$m0_manifest" "$repo/$m0_manifest"
+cp "$repo_root/internal/scripts/pre-push-m0-inventory" "$repo/internal/scripts/"
+chmod +x "$repo/.githooks/pre-commit" "$repo/.githooks/pre-push" \
+    "$repo/internal/scripts/lint-gofmt" "$repo/internal/scripts/golangci-lint-bin" \
+    "$repo/internal/scripts/golangci-config-verify" \
+    "$repo/internal/scripts/pre-push-m0-inventory"
+
+# Old-history guard stub: guard-old-history-selftest proves the real guard; here
+# it only has to drain the ref lines and allow the push.
+cat > "$repo/internal/scripts/guard-old-history" <<'SH'
+#!/usr/bin/env bash
+cat > /dev/null
+SH
+chmod +x "$repo/internal/scripts/guard-old-history"
+
+# make shim: answer the pin lookup and no-op the unrelated drift guards.
+cat > "$scratch/bin/make" <<'SH'
+#!/usr/bin/env bash
+set -eu
+case "$*" in
+    '--no-print-directory -s print-golangci-lint-version') printf '%s\n' "$SELFTEST_PIN" ;;
+    lint-comment-id-leak | verify-generated | verify-bundled-package | verify-vendor | lint-core-purity | lint-file-length) : ;;
+    *) echo "unexpected make invocation: $*" >&2; exit 2 ;;
+esac
+SH
+
+# go shim: forward every toolchain query lint-gofmt needs to the real go, and
+# stub only `go vet` so the hook reaches its gofmt step without building.
+cat > "$scratch/bin/go" <<'SH'
+#!/usr/bin/env bash
+set -eu
+if [ "${1:-}" = vet ]; then exit 0; fi
+exec "$SELFTEST_REAL_GO" "$@"
+SH
+
+# Fake pinned golangci-lint installed as the verified pinned install for the
+# synthetic pin: the fixture records a checksum for that pin, and the fake sits
+# in the checksum-keyed dir with its receipt, so the real hook selects it.
+printf '%s h1:%s=\n' "$golangci_pin" "fixture-checksum-for-the-synthetic-pin" > "$repo/internal/scripts/golangci-lint.sum"
+export XDG_CACHE_HOME="$scratch/cache"
+linter_dir="$("$repo/internal/scripts/golangci-lint-bin" dir "$golangci_pin")"
+mkdir -p "$linter_dir"
+cat > "$linter_dir/golangci-lint" <<'SH'
+#!/usr/bin/env bash
+set -eu
+case "$1" in
+    --version) echo "golangci-lint has version ${SELFTEST_PIN#v}" ;;
+    config) [ "$#" -eq 2 ] && [ "$2" = verify ] ;;
+    run) : ;;
+    *) exit 2 ;;
+esac
+SH
+chmod +x "$scratch/bin/"* "$linter_dir/golangci-lint"
+linter_digest="$(if command -v sha256sum >/dev/null 2>&1; then sha256sum "$linter_dir/golangci-lint"; else shasum -a 256 "$linter_dir/golangci-lint"; fi | awk '{ print $1 }')"
+printf 'module_sum=h1:%s=\nbinary_sha256=%s\ngo_version=%s\n' "fixture-checksum-for-the-synthetic-pin" "$linter_digest" "$pin" > "$linter_dir/golangci-lint.receipt"
+
+fixture_git() {
+    ( cd "$repo" && env -u GIT_DIR -u GIT_WORK_TREE -u GIT_INDEX_FILE -u GOWORK \
+        git -c user.name=Fixture -c user.email=fixture@example.invalid \
+        -c commit.gpgsign=false -c core.hooksPath=/dev/null "$@" )
+}
+
+( cd "$repo" && env -u GIT_DIR -u GIT_WORK_TREE -u GIT_INDEX_FILE -u GOWORK \
+    git init -q --template= )
+
+target="pkg/hook.go"
+misformatted=$'package fixture\n\nfunc  F( )  {\nx:=1\n_ = x\n}'
+formatted=$'package fixture\n\nfunc F() {\n\tx := 1\n\t_ = x\n}'
+
+stage_file() {
+    mkdir -p "$repo/pkg"
+    printf '%s\n' "$1" > "$repo/$target"
+    fixture_git add -- "$target"
+}
+
+# run_hook HOOK [ARGS...] — stdin and output are the caller's responsibility,
+# so each case can feed pre-push ref lines and capture the hook log.
+run_hook() {
+    local hook="$1"; shift
+    ( cd "$repo" && env -u GIT_DIR -u GIT_WORK_TREE -u GIT_INDEX_FILE -u GOWORK \
+        PATH="$scratch/bin:$PATH" HOME="$scratch/home" XDG_CACHE_HOME="$XDG_CACHE_HOME" \
+        SELFTEST_PIN="$golangci_pin" SELFTEST_REAL_GO="$real_go" \
+        bash "$repo/.githooks/$hook" "$@" )
+}
+
+expect_refusal() {
+    local name="$1" rc="$2"
+    [ "$rc" -eq 1 ] || fail "$name: hook exit $rc, want 1 (refusal)"
+    grep -qF 'lint-gofmt found' "$scratch/out" || fail "$name: refusal did not come from the gofmt guard"
+    grep -qF "$target" "$scratch/out" || fail "$name: refusal did not name $target"
+    grep -qF 'go fmt' "$scratch/out" || fail "$name: refusal did not name the sanctioned fix command"
+    echo "hook-gofmt-selftest: $name: OK (rc=1, named $target and the fix command)"
+}
+
+expect_pass() {
+    local name="$1" rc="$2"
+    [ "$rc" -eq 0 ] || fail "$name: hook exit $rc, want 0"
+    echo "hook-gofmt-selftest: $name: OK (rc=0)"
+}
+
+# --- pre-commit: staged set -------------------------------------------------
+stage_file "$misformatted"
+rc=0
+run_hook pre-commit </dev/null > "$scratch/out" 2>&1 || rc=$?
+expect_refusal "pre-commit staged drift" "$rc"
+
+stage_file "$formatted"
+rc=0
+run_hook pre-commit </dev/null > "$scratch/out" 2>&1 || rc=$?
+expect_pass "pre-commit formatted" "$rc"
+
+# --- pre-push: outgoing-commit set ------------------------------------------
+fixture_git add -A
+fixture_git commit -qm base
+base_sha="$(fixture_git rev-parse HEAD)"
+
+stage_file "$misformatted"
+fixture_git commit -qm outgoing
+local_sha="$(fixture_git rev-parse HEAD)"
+# A remote-tracking ref marks `base` as already-pushed so the new-ref path
+# (`--not --remotes`) selects only the outgoing commit.
+fixture_git update-ref refs/remotes/origin/main "$base_sha"
+
+zero="$(printf '%040d' 0)"
+printf 'refs/heads/main %s refs/heads/main %s\n' "$local_sha" "$base_sha" > "$scratch/push-existing"
+printf 'refs/heads/main %s refs/heads/main %s\n' "$local_sha" "$zero" > "$scratch/push-new"
+
+rc=0
+run_hook pre-push < "$scratch/push-existing" > "$scratch/out" 2>&1 || rc=$?
+expect_refusal "pre-push outgoing drift (existing remote base)" "$rc"
+
+rc=0
+run_hook pre-push < "$scratch/push-new" > "$scratch/out" 2>&1 || rc=$?
+expect_refusal "pre-push outgoing drift (new ref)" "$rc"
+
+stage_file "$formatted"
+fixture_git commit -qm fix
+fixed_sha="$(fixture_git rev-parse HEAD)"
+printf 'refs/heads/main %s refs/heads/main %s\n' "$fixed_sha" "$base_sha" > "$scratch/push-existing"
+printf 'refs/heads/main %s refs/heads/main %s\n' "$fixed_sha" "$zero" > "$scratch/push-new"
+
+rc=0
+run_hook pre-push < "$scratch/push-existing" > "$scratch/out" 2>&1 || rc=$?
+expect_pass "pre-push formatted (existing remote base)" "$rc"
+
+rc=0
+run_hook pre-push < "$scratch/push-new" > "$scratch/out" 2>&1 || rc=$?
+expect_pass "pre-push formatted (new ref)" "$rc"
+
+# --- pre-push: ref-line edge cases in the outgoing-file collection ---------
+# TestPrePushBranchDeletionExitsCleanly: `git push --delete` feeds a line whose
+# local oid is all zeros. The hook must skip it rather than diff against the
+# zero object (which printed "fatal: bad object 0000..." on every delete).
+printf '(delete) %s refs/heads/gone %s\n' "$zero" "$fixed_sha" > "$scratch/push-delete"
+rc=0
+run_hook pre-push < "$scratch/push-delete" > "$scratch/out" 2> "$scratch/err" || rc=$?
+cat "$scratch/err" >> "$scratch/out"
+[ "$rc" -eq 0 ] || fail "TestPrePushBranchDeletionExitsCleanly: hook exit $rc, want 0"
+if grep -qE 'fatal:|bad object' "$scratch/err"; then
+    fail "TestPrePushBranchDeletionExitsCleanly: git error on stderr for a branch deletion"
+fi
+echo "hook-gofmt-selftest: TestPrePushBranchDeletionExitsCleanly: OK (rc=0, no git error on stderr)"
+
+# TestPrePushGofmtCollectionFailsClosed (a): the remote oid is not a local
+# object (the remote moved on, or history was rewritten). The outgoing files
+# must still reach lint-gofmt through the not-on-any-remote path, so a
+# mis-formatted outgoing file is refused rather than silently skipped.
+stage_file "$misformatted"
+fixture_git commit -qm drift-again
+drift_sha="$(fixture_git rev-parse HEAD)"
+unknown="$(printf '%040d' 0 | tr 0 e)"
+printf 'refs/heads/main %s refs/heads/main %s\n' "$drift_sha" "$unknown" > "$scratch/push-unknown"
+fixture_git update-ref refs/remotes/origin/main "$fixed_sha"
+rc=0
+run_hook pre-push < "$scratch/push-unknown" > "$scratch/out" 2>&1 || rc=$?
+expect_refusal "TestPrePushGofmtCollectionFailsClosed (unknown remote oid)" "$rc"
+
+# TestPrePushGofmtCollectionFailsClosed (b): a git failure while listing the
+# outgoing files must refuse the push, never yield an empty list that skips
+# lint-gofmt. A local oid that is not an object makes every listing fail.
+missing="$(printf '%040d' 0 | tr 0 d)"
+printf 'refs/heads/main %s refs/heads/main %s\n' "$missing" "$fixed_sha" > "$scratch/push-broken"
+rc=0
+run_hook pre-push < "$scratch/push-broken" > "$scratch/out" 2>&1 || rc=$?
+[ "$rc" -ne 0 ] || fail "TestPrePushGofmtCollectionFailsClosed (git failure): hook exit 0, want a refusal"
+grep -qF 'cannot list the outgoing .go files' "$scratch/out" || fail "TestPrePushGofmtCollectionFailsClosed (git failure): refusal did not name the collection failure"
+echo "hook-gofmt-selftest: TestPrePushGofmtCollectionFailsClosed (git failure): OK (rc=$rc, named the collection failure)"
+
+echo "hook-gofmt-selftest: OK (pre-commit and pre-push both refuse staged/outgoing gofmt drift and pass formatted files; deletions are skipped and collection failures refuse)"

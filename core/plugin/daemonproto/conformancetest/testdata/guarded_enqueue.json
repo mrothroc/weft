@@ -1,0 +1,86 @@
+{
+  "request": {
+    "run_contract_version": 1,
+    "request": {
+      "admission_key": "provider-key",
+      "run_admission": {
+        "run_id": "run",
+        "dispatched_at": "2026-10-01T00:00:00Z",
+        "placement": "pool"
+      },
+      "task_id": "subject",
+      "task_spec": "e30=",
+      "required_engine": "engine",
+      "labels": {
+        "project_root": "/project"
+      },
+      "contract": {
+        "execution_timeout": "30m"
+      }
+    },
+    "available_executors": [
+      "engine"
+    ],
+    "expected_dedup_namespace_id": "ledger",
+    "lifecycle_binding": {
+      "authority_id": "authority",
+      "scope": "scope",
+      "admission_key": "key",
+      "provider_admission_key": "provider-key",
+      "run_id": "run",
+      "input_digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "task_id": "subject",
+      "escalation_id": "",
+      "session_id": "session",
+      "preparation_id": "preparation",
+      "repo_root": "/project"
+    },
+    "lifecycle_handle": {
+      "generation": "1",
+      "claim_id": "claim",
+      "token": "token"
+    },
+    "acceptance_effect_id": "acceptance",
+    "request_digest": "d8244ff2b1887e218e80a00e836830eeb17301a6c2418f88b8ae76fcbfd3c5e9",
+    "session_ownership_token": "ownership"
+  },
+  "result": {
+    "run_contract_version": 1,
+    "admission_key": "provider-key",
+    "run_admission": {
+      "run_id": "run",
+      "dispatched_at": "2026-10-01T00:00:00Z",
+      "placement": "pool"
+    },
+    "status": "accepted",
+    "dedup_namespace_id": "ledger",
+    "lifecycle_receipt": {
+      "version": 1,
+      "binding": {
+        "authority_id": "authority",
+        "scope": "scope",
+        "admission_key": "key",
+        "provider_admission_key": "provider-key",
+        "run_id": "run",
+        "input_digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "task_id": "subject",
+        "escalation_id": "",
+        "session_id": "session",
+        "preparation_id": "preparation",
+        "repo_root": "/project"
+      },
+      "effect_id": "acceptance",
+      "kind": "acceptance",
+      "command_digest": "531b2cd3f2b91b51544677b259dc39a27d6f2f27248510c585914f42535655ca",
+      "applied_generation": "1",
+      "result": "applied",
+      "acknowledged_at": "2026-10-01T00:00:00Z",
+      "request_digest": "d8244ff2b1887e218e80a00e836830eeb17301a6c2418f88b8ae76fcbfd3c5e9",
+      "run_admission": {
+        "run_id": "run",
+        "dispatched_at": "2026-10-01T00:00:00Z",
+        "placement": "pool"
+      }
+    }
+  }
+}

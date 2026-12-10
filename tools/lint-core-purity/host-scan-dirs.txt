@@ -1,0 +1,50 @@
+# Shared host-scan scope for the core-purity guards.
+#
+# ONE list, two consumers: internal/scripts/lint-core-purity-imports (the
+# import/Boundary-B/C gate) and tools/lint-core-purity (the AST/vocabulary
+# gate). Both back the single `lint-core-purity` make target. Before this file
+# the two guards each carried their own hand-maintained copy and had already
+# drifted: the shell list lacked internal/freshness; the Go list lacked
+# internal/cli and internal/surface. A scope that is restated drifts silently;
+# a scope that is read cannot.
+#
+# One repo-relative directory per line. Blank lines are ignored; `#` starts a
+# trailing comment. A missing or empty file is a hard error (exit 2) in both
+# guards — never a pass over an empty scope.
+# The AST guard also requires each entry to contain Go source in its scan scope.
+#
+# Domain plugin implementations under plugins/ are intentionally NOT listed:
+# they are the allowed home for SDLC entities, gates, tools, and workflows.
+#
+# pkg/syncinterchange is the OSS-bound, domain-neutral interchange FORMAT that
+# storage plugins may vendor. It must never import a plugin implementation,
+# SDLC-domain, or sdlc-contract package, or it stops being neutral and
+# un-vendorable. Listing it makes the real-host-package purity test guard that
+# invariant.
+core
+cmd/weft
+internal/app
+internal/authconfig
+internal/capability
+internal/cli            # AST gate excludes this dir; see tools/lint-core-purity/cli_report.go astGateExcludedDirs
+internal/config
+internal/contracts
+internal/daemon
+internal/entityservice
+internal/executor
+internal/freshness
+internal/install
+internal/mcp
+internal/plugin
+internal/pluginruntime
+internal/process
+internal/provenance
+internal/redaction
+internal/scripts
+internal/servicetest
+internal/surface
+internal/taskevents
+internal/testutil
+internal/worker
+internal/workspacebinding
+pkg/syncinterchange

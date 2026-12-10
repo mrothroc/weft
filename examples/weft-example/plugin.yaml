@@ -1,0 +1,37 @@
+name: weft-example
+version: 1.0.0
+description: "Example non-SDLC plugin demonstrating a 3-state workflow"
+author: wefthq
+license: Apache-2.0
+transport: stdio
+binary: weft-example
+
+bundle:
+  workflows:
+    - name: example
+      path: workflows/example.yaml
+      description: "Simple 3-state processing workflow"
+
+  gates:
+    - name: validate_input
+      type: script
+
+  docs:
+    - topic: example-guide
+      path: docs/example-guide.md
+      description: "Guide for the example processing workflow"
+
+  skills:
+    - id: example
+      path: skills/example.md
+
+  entities:
+    - name: items
+      indexes: [status, name]
+    - name: results
+      indexes: [item_id, status]
+
+# This directory is an asset/schema fixture, not a runnable plugin. It has no
+# binary implementation or components, so the host does not start or handshake
+# it. bundle.gates participates in static validation but supplies no implementation;
+# bundle.entities is an inventory-only declaration.

@@ -1,0 +1,131 @@
+{
+  "name": "07_complex_mixed",
+  "description": "12 tasks across mixed lifecycle states: planning, in-flight, completed. Some missing description.",
+  "release": {
+    "id": "rel-corpus-07",
+    "name": "v1.6 complex mixed release",
+    "status": "in_progress"
+  },
+  "tasks": [
+    {
+      "id": "done-1",
+      "title": "Schema v3 migration",
+      "acceptance_criteria": "Migration applied; rollback verified in staging",
+      "estimated_hours": 0,
+      "depends_on": [],
+      "status": "completed",
+      "description": "Adds tenant_id columns.",
+      "priority": "critical"
+    },
+    {
+      "id": "done-2",
+      "title": "Backfill existing rows",
+      "acceptance_criteria": "All rows have tenant_id set; null count 0",
+      "estimated_hours": 0,
+      "depends_on": ["done-1"],
+      "status": "completed",
+      "description": "Backfill from audit log.",
+      "priority": "high"
+    },
+    {
+      "id": "wip-1",
+      "title": "Update read-side service",
+      "acceptance_criteria": "All queries filter by tenant_id",
+      "estimated_hours": 6,
+      "depends_on": ["done-1"],
+      "status": "in_progress",
+      "description": "Patch query builder.",
+      "priority": "high"
+    },
+    {
+      "id": "wip-2",
+      "title": "Update write-side handler",
+      "acceptance_criteria": "All writes set tenant_id from auth context",
+      "estimated_hours": 4,
+      "depends_on": ["done-1"],
+      "status": "in_progress",
+      "description": "Plumb tenant from JWT to model.",
+      "priority": "high"
+    },
+    {
+      "id": "ready-1",
+      "title": "Add tenant-scoped index",
+      "acceptance_criteria": "Composite index (tenant_id, created_at) created",
+      "estimated_hours": 1,
+      "depends_on": ["wip-1"],
+      "status": "ready_for_implementation",
+      "description": "Required for new query patterns.",
+      "priority": "high"
+    },
+    {
+      "id": "todo-1",
+      "title": "Wire admin dashboard tenant selector",
+      "acceptance_criteria": "Admin can switch active tenant from header",
+      "estimated_hours": 3,
+      "depends_on": ["wip-1", "wip-2"],
+      "status": "todo",
+      "description": "Frontend integration for the selector.",
+      "priority": "medium"
+    },
+    {
+      "id": "todo-2",
+      "title": "Tenant audit logging",
+      "acceptance_criteria": "Every mutation logs tenant_id and actor",
+      "estimated_hours": 2,
+      "depends_on": ["wip-2"],
+      "status": "todo",
+      "description": "Append tenant context to existing audit middleware.",
+      "priority": "medium"
+    },
+    {
+      "id": "todo-3-no-desc",
+      "title": "Add tenant export endpoint",
+      "acceptance_criteria": "GET /tenants/{id}/export returns NDJSON of tenant data",
+      "estimated_hours": 4,
+      "depends_on": ["wip-1"],
+      "status": "todo",
+      "description": "",
+      "priority": "low"
+    },
+    {
+      "id": "todo-4-no-est",
+      "title": "Tenant deletion cascade",
+      "acceptance_criteria": "Deleting tenant removes all owned rows in single transaction",
+      "estimated_hours": 0,
+      "depends_on": ["wip-1", "wip-2"],
+      "status": "todo",
+      "description": "Soft delete with grace period.",
+      "priority": "low"
+    },
+    {
+      "id": "todo-5-no-est",
+      "title": "Per-tenant rate limit",
+      "acceptance_criteria": "Each tenant capped at 100 req/s; documented",
+      "estimated_hours": 0,
+      "depends_on": [],
+      "status": "todo",
+      "description": "Token bucket per tenant.",
+      "priority": "low"
+    },
+    {
+      "id": "todo-6-no-est",
+      "title": "Tenant metrics dashboard",
+      "acceptance_criteria": "Grafana panel shows per-tenant qps and error rate",
+      "estimated_hours": 0,
+      "depends_on": [],
+      "status": "todo",
+      "description": "Reuse existing Prometheus labels.",
+      "priority": "low"
+    },
+    {
+      "id": "integrate-final",
+      "title": "Integrate tenant flow end-to-end",
+      "acceptance_criteria": "E2E test creates tenant, writes data, reads scoped, deletes, verifies cascade",
+      "estimated_hours": 3,
+      "depends_on": ["todo-1", "todo-2", "todo-3-no-desc", "todo-4-no-est", "ready-1"],
+      "status": "todo",
+      "description": "Final wiring and smoke.",
+      "priority": "high"
+    }
+  ]
+}

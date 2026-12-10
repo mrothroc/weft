@@ -1,0 +1,71 @@
+{
+  "schema": 1,
+  "provenance": {
+    "release_id": "1000000000000001",
+    "command": "frozen synthetic fixture; do not regenerate (see README.md)",
+    "generated_at": "2026-09-22",
+    "note": "Snapshot of the archived AJ release's task list, taken 2026-09-22 with weft tasks list. Its ids were replaced by synthetic stand-ins for publication (2026-11); names and order are unchanged. The release is archived, so the set no longer changes. See README.md."
+  },
+  "tasks": [
+    {
+      "id": "1000000000000002",
+      "name": "AJ capstone: one unified end-to-end proof over all eleven fixes, with a derived arm count and a merge-base positive control",
+      "status": "claimed"
+    },
+    {
+      "id": "1000000000000003",
+      "name": "Design gate awards 15 unconditional points for a dimension no gate can judge: exclude unevaluated dimensions and surface them",
+      "status": "completed"
+    },
+    {
+      "id": "1000000000000004",
+      "name": "host-binary-staleness.md hand-recites the staleness predicate's tokens with no generated region",
+      "status": "completed"
+    },
+    {
+      "id": "1000000000000005",
+      "name": "NOT_INSTALLED/exit-3 token collision between 'weft plugin check' and 'weft install --check-assets'",
+      "status": "completed"
+    },
+    {
+      "id": "1000000000000006",
+      "name": "The operator's REAL home asset sync has no instrument: --check-assets compares the managed index, not the upstream source",
+      "status": "completed"
+    },
+    {
+      "id": "1000000000000007",
+      "name": "Nothing rebuilds the weft host on merge, so main can carry a fix that no running binary contains",
+      "status": "completed"
+    },
+    {
+      "id": "1000000000000008",
+      "name": "After daemon redispatch, every gate-evaluation audit write on the resumed run is refused ('gate evaluation owner mismatch: forbidden'): redispatch re-claims as the executor name, the worker records under its own ownerID",
+      "status": "completed"
+    },
+    {
+      "id": "1000000000000009",
+      "name": "core/go.mod does not list github.com/google/uuid although core/worker and core/executor import it (resolved only through the root go.work)",
+      "status": "completed"
+    },
+    {
+      "id": "1000000000000010",
+      "name": "Daemon gated_pipeline path: scheduler.LocalTaskSource implements no GateEvaluationRecorder and RuntimeDispatcher.Dispatch converts every Run error into a 'runtime cancelled' FailedEvent",
+      "status": "completed"
+    },
+    {
+      "id": "1000000000000011",
+      "name": "handleEscalate leaves the task_queue row 'leased' after an escalation, and daemon_redispatch reports queue='remote' for the local enqueuer",
+      "status": "completed"
+    },
+    {
+      "id": "1000000000000012",
+      "name": "daemon redispatch is refused in any MCP session started before .weft/daemon.db existed (escalation provider attached only if the file exists at MCP start)",
+      "status": "completed"
+    },
+    {
+      "id": "1000000000000013",
+      "name": "Bare SQLite openers in test/e2e read sdlc.db without the store's busy-timeout contract (siblings of #1137)",
+      "status": "completed"
+    }
+  ]
+}

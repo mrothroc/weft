@@ -1,0 +1,319 @@
+#!/usr/bin/env bash
+# golangci-lint-bin — single source of truth for WHERE the pinned
+# golangci-lint lives, and for validating the pin before any path is derived
+# from it.
+#
+# WHY THIS EXISTS
+# The pin is a release tag (`vMAJOR.MINOR.PATCH`, Makefile's single authority
+# per ADR 0006). Two consumers resolve a binary from it — the pre-commit hook
+# and the Makefile (`verify-golangci-lint-version`, `lint`) — and a third
+# installs it (`make install-golangci-lint`). Before this helper each consumer
+# restated the `${XDG_CACHE_HOME:-$HOME/.cache}/weft/golangci-lint-<pin>/bin`
+# path, and an empty pin silently produced the literal directory
+# `golangci-lint-/bin` (the stray `~/.cache/weft/golangci-lint-` directory in
+# the wild). Validation therefore happens HERE, BEFORE any directory is
+# computed or created, so a malformed pin can never yield that path.
+#
+# WHERE THE BINARY COMES FROM (no PATH fallback)
+# The only binary used is the one `install` built into the shared cache
+# directory keyed by the pin AND its recorded module checksum:
+# `${XDG_CACHE_HOME:-$HOME/.cache}/weft/golangci-lint-<pin>-<key>/bin`, where
+# <key> is the first 12 hex digits of sha256(<module sum>). An ambient
+# golangci-lint on PATH or in ~/go/bin is never selected. An empty
+# `XDG_CACHE_HOME` counts as unset.
+#
+# CHECKSUM
+# `golangci-lint.sum` beside this script records, per pin, the Go
+# checksum-database hash (h1:) of github.com/golangci/golangci-lint/v2 at that
+# pin. `install` downloads the module, refuses unless its Sum equals the
+# recorded one, builds cmd/golangci-lint from it with automatic toolchain
+# selection (at least the repository toolchain), and writes
+# `golangci-lint.receipt` beside the binary: the module sum, the binary's
+# sha256 and the Go that built it. `resolve` refuses a binary whose receipt is
+# missing, names another module sum, does not match the binary's sha256, or
+# records a build Go older than the repository toolchain (go.work's
+# `toolchain`, else go.mod's, else the `go` directive), because a linter built
+# by an older Go cannot load the packages.
+# Prebuilt release archives are not used: they are built with the linter's own
+# Go, which can be older than the toolchain our packages need.
+#
+# Usage:
+#   golangci-lint-bin dir <pin>      print the keyed bin directory
+#   golangci-lint-bin resolve <pin>  print the ABSOLUTE path of the verified
+#                                    pinned binary
+#   golangci-lint-bin install <pin>  download, verify, build and record it
+#
+# Exit codes (internal/scripts/AGENTS.md contract: a guard reports 1 for a
+# finding and 2 when it could not evaluate):
+#   0 — success: `dir` printed the directory; `resolve` printed the path;
+#       `install` installed the verified binary.
+#   1 — a finding: `resolve` found an install that fails verification, or
+#       `install` downloaded a module whose sum differs from the record. The
+#       refusal and the reinstall command are on stderr; nothing on stdout.
+#   2 — could not evaluate: bad usage, an empty/malformed pin, a pin with no
+#       recorded sum, no sha256 tool, or an `install` step that failed. The
+#       cause is on stderr and NOTHING is printed on stdout.
+#   3 — `resolve` only: no installed binary for this pin and checksum. The
+#       binary is simply absent, which is neither a finding nor an evaluation
+#       failure. Callers that skip on absence (the pre-commit hook, per ADR
+#       0006) key off this; callers that must fail treat any non-zero as "no
+#       binary".
+set -eu
+
+# ^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ — a stable release tag
+# with no leading zeros and a required `v` prefix. Prerelease pins need an
+# explicit policy change (ADR 0006), so they are refused here too.
+pin_re='^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$'
+
+usage() {
+	printf 'usage: %s {dir|resolve|install} <pin>\n' "${0##*/}" >&2
+	exit 2
+}
+
+[ "$#" -eq 2 ] || usage
+subcommand="$1"
+pin="$2"
+
+case "$subcommand" in
+dir | resolve | install) ;;
+*) usage ;;
+esac
+
+if ! printf '%s' "$pin" | grep -Eq "$pin_re"; then
+	if [ -z "$pin" ]; then
+		echo "ERROR: ${0##*/}: empty golangci-lint pin (expected vMAJOR.MINOR.PATCH); refusing to compute an install path." >&2
+	else
+		echo "ERROR: ${0##*/}: invalid golangci-lint pin '$pin' (expected vMAJOR.MINOR.PATCH); refusing to compute an install path." >&2
+	fi
+	exit 2
+fi
+
+script_dir="$(cd "$(dirname "$0")" && pwd -P)"
+sum_file="$script_dir/golangci-lint.sum"
+reinstall="reinstall the pinned linter: make install-golangci-lint"
+
+# go_at_least <version> <floor>: goX.Y[.Z] comparison; a prerelease (rc/beta)
+# sorts before the release it precedes.
+go_at_least() {
+	awk -v a="$1" -v b="$2" '
+	function parse(v, out,    n, parts, pre) {
+		sub(/^go/, "", v)
+		pre = 0
+		if (match(v, /(rc|beta)[0-9]*$/)) { pre = 1; v = substr(v, 1, RSTART - 1) }
+		n = split(v, parts, ".")
+		out[1] = parts[1] + 0; out[2] = (n >= 2 ? parts[2] + 0 : 0); out[3] = (n >= 3 ? parts[3] + 0 : 0)
+		out[4] = pre ? 0 : 1
+	}
+	BEGIN {
+		parse(a, x); parse(b, y)
+		for (i = 1; i <= 4; i++) { if (x[i] > y[i]) exit 0; if (x[i] < y[i]) exit 1 }
+		exit 0
+	}'
+}
+
+# Validation above ran first, so this can never be the `golangci-lint-/bin`
+# path that motivated the helper.
+recorded_sum="$(awk -v pin="$pin" '$1 == pin && NF == 2 { print $2 }' "$sum_file" 2>/dev/null || true)"
+case "$recorded_sum" in
+h1:*) ;;
+*)
+	echo "ERROR: ${0##*/}: no module checksum recorded for golangci-lint $pin in $sum_file; add the h1: sum of github.com/golangci/golangci-lint/v2@$pin." >&2
+	exit 2
+	;;
+esac
+
+sha256_of() {
+	if command -v sha256sum >/dev/null 2>&1; then
+		sha256sum "$1" | awk '{ print $1 }'
+	elif command -v shasum >/dev/null 2>&1; then
+		shasum -a 256 "$1" | awk '{ print $1 }'
+	else
+		echo "ERROR: ${0##*/}: neither sha256sum nor shasum is available; cannot verify golangci-lint." >&2
+		return 2
+	fi
+}
+
+key_file="$(mktemp "${TMPDIR:-/tmp}/golangci-lint-key.XXXXXX")"
+printf '%s' "$recorded_sum" >"$key_file"
+key="$(sha256_of "$key_file")" || { rm -f "$key_file"; exit 2; }
+rm -f "$key_file"
+install_root="${XDG_CACHE_HOME:-$HOME/.cache}/weft/golangci-lint-$pin-$(printf '%s' "$key" | cut -c1-12)"
+bin_dir="$install_root/bin"
+
+if [ "$subcommand" = dir ]; then
+	printf '%s\n' "$bin_dir"
+	exit 0
+fi
+
+# resolve and install judge the build Go. The oldest Go the linter may be
+# built with is the repository toolchain directive, read from the files
+# themselves so no go command (and no toolchain switch) is involved. The
+# repository root is the script's.
+repo_root="$(cd "$script_dir/../.." && pwd -P)"
+required_go=""
+for directive_file in go.work go.mod; do
+	[ -f "$repo_root/$directive_file" ] || continue
+	required_go="$(sed -n 's/^toolchain[[:space:]]\{1,\}\(go[0-9][^[:space:]]*\).*/\1/p' "$repo_root/$directive_file" | head -1)"
+	[ -n "$required_go" ] && break
+done
+if [ -z "$required_go" ]; then
+	for directive_file in go.work go.mod; do
+		[ -f "$repo_root/$directive_file" ] || continue
+		required_go="$(sed -n 's/^go[[:space:]]\{1,\}\([0-9][^[:space:]]*\).*/go\1/p' "$repo_root/$directive_file" | head -1)"
+		[ -n "$required_go" ] && break
+	done
+fi
+if [ -z "$required_go" ]; then
+	echo "ERROR: ${0##*/}: cannot read the repository Go toolchain from go.work or go.mod in $repo_root; cannot judge which Go a pinned linter must be built with." >&2
+	exit 2
+fi
+
+
+# LAYOUT AND CONCURRENCY
+# `install` puts each build in its own directory, bin.<binary sha256>, holding
+# the binary and its receipt, created under a private name and renamed into
+# place whole. `bin` is a symlink to the current build, replaced by one atomic
+# rename. A reader resolves `bin` once and verifies the binary and receipt of
+# that one build, so a concurrent install can never pair one build's binary
+# with another's receipt. Builds that `bin` no longer points to are left in
+# place, because a concurrent reader may have just resolved one. A plain `bin`
+# directory (as test fixtures create) is read the same way.
+current_build() {
+	if [ -L "$bin_dir" ]; then
+		target="$(readlink "$bin_dir")" || return 1
+		case "$target" in
+		/*) printf '%s\n' "$target" ;;
+		*) printf '%s/%s\n' "$install_root" "$target" ;;
+		esac
+	else
+		printf '%s\n' "$bin_dir"
+	fi
+}
+
+# verify <build dir>: 0 when the build's binary matches its receipt and the
+# recorded module sum; otherwise 1 with the reason in $reason.
+verify() {
+	vbin="$1/golangci-lint"
+	vreceipt="$vbin.receipt"
+	if [ ! -f "$vreceipt" ]; then
+		reason="pinned golangci-lint has no install receipt"
+		return 1
+	fi
+	vsum="$(sed -n 's/^module_sum=//p' "$vreceipt" | head -1)"
+	vdigest="$(sed -n 's/^binary_sha256=//p' "$vreceipt" | head -1)"
+	if [ "$vsum" != "$recorded_sum" ]; then
+		reason="pinned golangci-lint was built from module sum '$vsum', not the recorded '$recorded_sum'"
+		return 1
+	fi
+	got="$(sha256_of "$vbin")" || exit 2
+	if [ -z "$vdigest" ] || [ "$got" != "$vdigest" ]; then
+		reason="pinned golangci-lint does not match its install receipt (sha256 $got)"
+		return 1
+	fi
+	vgo="$(sed -n 's/^go_version=//p' "$vreceipt" | head -1)"
+	if [ -z "$vgo" ]; then
+		reason="pinned golangci-lint's receipt does not record the Go that built it; the repository needs a build with Go $required_go or newer"
+		return 1
+	fi
+	if ! go_at_least "$vgo" "$required_go"; then
+		reason="pinned golangci-lint was built with $vgo, older than the repository toolchain $required_go, so it cannot load the packages"
+		return 1
+	fi
+	return 0
+}
+
+# atomic_rename <from> <to>: one rename(2), the same on macOS and Linux. It
+# replaces a symlink without following it, and refuses (exit 1) to replace an
+# existing non-empty directory instead of moving <from> inside it, as mv would.
+atomic_rename() {
+	if ! command -v perl >/dev/null 2>&1; then
+		echo "ERROR: ${0##*/}: perl is required for an atomic install rename." >&2
+		exit 2
+	fi
+	perl -e 'rename($ARGV[0], $ARGV[1]) or exit 1' "$1" "$2"
+}
+
+module="github.com/golangci/golangci-lint/v2"
+
+if [ "$subcommand" = install ]; then
+	# Idempotent: a verified current install is kept, with no download or build.
+	if build="$(current_build)" && [ -x "$build/golangci-lint" ] && verify "$build"; then
+		echo "golangci-lint $pin ($recorded_sum) is already installed and verified in $bin_dir"
+		exit 0
+	fi
+	work="$(mktemp -d "${TMPDIR:-/tmp}/golangci-lint-install.XXXXXX")"
+	stage=""
+	link=""
+	trap 'rm -rf "$work" ${stage:+"$stage"} ${link:+"$link"}' EXIT
+	if ! info="$(cd "$work" && GOWORK=off GOFLAGS=-mod=mod go mod download -json "$module@$pin")"; then
+		echo "ERROR: ${0##*/}: cannot download $module@$pin." >&2
+		exit 2
+	fi
+	got_sum="$(printf '%s\n' "$info" | sed -n 's/.*"Sum": *"\([^"]*\)".*/\1/p' | head -1)"
+	if [ "$got_sum" != "$recorded_sum" ]; then
+		echo "ERROR: ${0##*/}: $module@$pin has module sum '$got_sum', but $sum_file records '$recorded_sum'; refusing to build it." >&2
+		exit 1
+	fi
+	# go install of pkg@version builds the module whose sum was checked above,
+	# from the same module cache, under the module's own go.sum.
+	# Build with at least the repository toolchain, switching up if the
+	# linter's own module requires a newer Go.
+	if ! (cd "$work" && GOWORK=off GOFLAGS=-mod=mod GOTOOLCHAIN="$required_go+auto" GOBIN="$work/bin" go install "$module/cmd/golangci-lint@$pin"); then
+		echo "ERROR: ${0##*/}: building $module/cmd/golangci-lint@$pin failed." >&2
+		exit 2
+	fi
+	digest="$(sha256_of "$work/bin/golangci-lint")" || exit 2
+	built_go="$(cd "$work" && GOWORK=off GOTOOLCHAIN="$required_go+auto" go version "$work/bin/golangci-lint" 2>/dev/null | sed -n 's/^.*:[[:space:]]*\(go[0-9][^[:space:]]*\).*/\1/p' | head -1)"
+	if [ -z "$built_go" ]; then
+		echo "ERROR: ${0##*/}: cannot read which Go built the new golangci-lint." >&2
+		exit 2
+	fi
+	mkdir -p "$install_root"
+	build="bin.$digest"
+	if [ -d "$install_root/$build" ] && ! verify "$install_root/$build"; then
+		# The same bytes under a receipt that no longer verifies (for example
+		# one written before receipts recorded the build Go): move it aside so
+		# the fresh stage can take its name. A reader that resolves it in the
+		# meantime sees no install, never a mismatch.
+		atomic_rename "$install_root/$build" "$install_root/.stale.$$" && rm -rf "$install_root/.stale.$$"
+	fi
+	if [ ! -d "$install_root/$build" ]; then
+		stage="$(mktemp -d "$install_root/.stage.XXXXXX")"
+		mv -f "$work/bin/golangci-lint" "$stage/golangci-lint"
+		printf 'module_sum=%s\nbinary_sha256=%s\ngo_version=%s\n' "$recorded_sum" "$digest" "$built_go" >"$stage/golangci-lint.receipt"
+		chmod 755 "$stage"
+		# A concurrent install of the same build may win this rename; its
+		# build is identical, so losing it is success.
+		atomic_rename "$stage" "$install_root/$build" || rm -rf "$stage"
+		stage=""
+	fi
+	if ! verify "$install_root/$build"; then
+		echo "ERROR: ${0##*/}: the new build failed verification: $reason." >&2
+		exit 2
+	fi
+	if [ -d "$bin_dir" ] && [ ! -L "$bin_dir" ]; then
+		# An unversioned plain directory from an earlier layout: move it aside
+		# so the symlink can take its name.
+		mv "$bin_dir" "$install_root/.plain.$$" 2>/dev/null || true
+	fi
+	link="$install_root/.bin.$$"
+	ln -s "$build" "$link"
+	if ! atomic_rename "$link" "$bin_dir"; then
+		echo "ERROR: ${0##*/}: cannot point $bin_dir at $build." >&2
+		exit 2
+	fi
+	link=""
+	rm -rf "$install_root/.plain.$$"
+	echo "Installed golangci-lint $pin ($recorded_sum) into $bin_dir"
+	exit 0
+fi
+
+# resolve: the current verified build only.
+build="$(current_build)" || exit 3
+[ -x "$build/golangci-lint" ] || exit 3
+if ! verify "$build"; then
+	echo "ERROR: ${0##*/}: $reason ($build/golangci-lint); $reinstall" >&2
+	exit 1
+fi
+printf '%s/golangci-lint\n' "$build"
+exit 0

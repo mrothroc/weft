@@ -1,0 +1,161 @@
+package cli
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"os/signal"
+	"path/filepath"
+	"syscall"
+
+	"github.com/spf13/cobra"
+	"wefthq.dev/weft/internal/app"
+	"wefthq.dev/weft/internal/daemon/maintenance"
+	"wefthq.dev/weft/internal/landqueue"
+	"wefthq.dev/weft/internal/worker/runtimepath"
+)
+
+var landCmd = &cobra.Command{Use: "land", Short: "Verify and land an ordered result queue", Args: cobra.NoArgs, RunE: unboundInvocation}
+
+var landResumeCmd = &cobra.Command{Use: "resume", Short: "Resume a recorded land queue", Args: cobra.NoArgs, RunE: unboundInvocation}
+
+func init() {
+	landCmd.PersistentFlags().String("root", "", "canonical initialized project directory")
+	landCmd.Flags().String("queue", "", "ordered queue manifest")
+	landResumeCmd.Flags().String("queue-id", "", "recorded queue identifier")
+	landCmd.AddCommand(landResumeCmd)
+	rootCmd.AddCommand(landCmd)
+}
+
+func runLand(cmd *cobra.Command, inputs runtimepath.Inputs) (resultErr error) {
+	root, _ := cmd.Flags().GetString("root")
+	if canonical, err := filepath.EvalSymlinks(root); err != nil || !filepath.IsAbs(root) || canonical != root {
+		return errors.New("--root must be a canonical absolute project directory")
+	}
+	info, err := os.Stat(filepath.Join(root, ".weft"))
+	if err != nil || !info.IsDir() {
+		return errors.New("--root must identify an initialized project")
+	}
+	resume := cmd == landResumeCmd
+	var id string
+	var manifest landqueue.Manifest
+	if resume {
+		id, _ = cmd.Flags().GetString("queue-id")
+		if id == "" {
+			return errors.New("--queue-id is required")
+		}
+	} else {
+		queue, _ := cmd.Flags().GetString("queue")
+		if queue == "" {
+			return errors.New("--queue is required")
+		}
+		id, err = landqueue.NewID()
+		if err != nil {
+			return err
+		}
+		manifest, err = readLandManifest(queue, root)
+		if err != nil {
+			return landError(cmd, id, landqueue.Refused, landqueue.Invalid, err, "supply a valid queue manifest")
+		}
+		if len(manifest.Items) == 0 {
+			return landError(cmd, id, landqueue.Empty, landqueue.EmptyQueue, nil, "supply at least one result")
+		}
+	}
+	ctx, stop := signal.NotifyContext(cmd.Context(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	// The queue project can differ from the project enrolled during CLI startup.
+	ctx, finish, err := maintenance.StartHost(ctx, root, "land-queue", inputs)
+	if err != nil {
+		return landError(cmd, id, landqueue.Stopped, landqueue.JournalUnavailable, err, "check runtime maintenance admission")
+	}
+	defer func() { resultErr = joinLandError(resultErr, finish()) }()
+	layout, err := inputs.ResolveForProject(ctx, root)
+	if err != nil {
+		return landError(cmd, id, landqueue.Stopped, landqueue.JournalUnavailable, err, "inspect the runtime directory")
+	}
+	if err = runtimepath.EnsurePrivateDirectory(layout.Landing()); err != nil {
+		return landError(cmd, id, landqueue.Stopped, landqueue.JournalUnavailable, err, "inspect the runtime directory")
+	}
+	dir, err := os.OpenRoot(layout.Landing())
+	if err != nil {
+		return landError(cmd, id, landqueue.Stopped, landqueue.JournalUnavailable, err, "inspect the journal directory")
+	}
+	defer func() { _ = dir.Close() }()
+	j := landqueue.NewJournal(id, manifest)
+	if resume {
+		if j, err = landqueue.Load(dir, id, root); err != nil {
+			return landError(cmd, id, landqueue.Stopped, landqueue.JournalUnavailable, err, "inspect the recorded queue")
+		}
+	}
+	unlock, err := landqueue.Lock(ctx, dir, j.Manifest.Scope)
+	if err != nil {
+		switch {
+		case ctx.Err() != nil:
+			return landError(cmd, id, landqueue.Stopped, landqueue.Interrupted, err, "resume the journal when ready")
+		case errors.Is(err, context.DeadlineExceeded):
+			return landError(cmd, id, landqueue.Refused, landqueue.Busy, err, "retry after the active queue exits")
+		default:
+			return landError(cmd, id, landqueue.Stopped, landqueue.JournalUnavailable, err, "inspect the journal directory")
+		}
+	}
+	defer unlock()
+	if resume {
+		if j, err = landqueue.Load(dir, id, root); err != nil {
+			return landError(cmd, id, landqueue.Stopped, landqueue.JournalUnavailable, err, "inspect the recorded queue")
+		}
+	}
+	coordinator, closeProviders, err := app.OpenLandRuntime(j.Manifest)
+	if err != nil {
+		return landError(cmd, id, landqueue.Refused, landqueue.ProviderUnavailable, err, "configure the recorded Git and verification providers")
+	}
+	defer func() { resultErr = joinLandError(resultErr, closeProviders()) }()
+	return emitLandReport(cmd.OutOrStdout(), coordinator.Run(ctx, dir, j))
+}
+
+func joinLandError(first, teardown error) error {
+	if teardown == nil {
+		return first
+	}
+	if first != nil {
+		return errors.Join(first, teardown)
+	}
+	// The already emitted queue result remains authoritative.
+	fmt.Fprintln(os.Stderr, teardown)
+	return nil
+}
+
+func readLandManifest(path, root string) (landqueue.Manifest, error) {
+	file, err := os.Open(path)
+	if err != nil {
+		return landqueue.Manifest{}, err
+	}
+	defer func() { _ = file.Close() }()
+	raw, err := io.ReadAll(io.LimitReader(file, landqueue.ManifestLimit+1))
+	if err != nil {
+		return landqueue.Manifest{}, err
+	}
+	return landqueue.DecodeManifest(raw, root)
+}
+
+func landError(cmd *cobra.Command, id string, outcome landqueue.Outcome, reason landqueue.Reason, err error, remedy string) error {
+	failure := &landqueue.Failure{Outcome: outcome, Reason: reason, NextStep: remedy}
+	if err != nil {
+		failure.Detail = err.Error()
+	}
+	report := landqueue.Report{QueueID: id, Items: []landqueue.ItemResult{}}
+	report.Finish(outcome, failure)
+	return emitLandReport(cmd.OutOrStdout(), report)
+}
+
+func emitLandReport(out io.Writer, report landqueue.Report) error {
+	if err := json.NewEncoder(out).Encode(report); err != nil {
+		return err
+	}
+	if report.ExitCode() == 0 {
+		return nil
+	}
+	return report
+}

@@ -1,0 +1,652 @@
+{
+  "code.review": {
+    "action": true,
+    "async": true,
+    "base_ref": true,
+    "code_files": true,
+    "files": true,
+    "focus": true,
+    "guidance": true,
+    "project_id": true,
+    "release_id": true,
+    "root": true
+  },
+  "code.status": {
+    "action": true,
+    "cursor": true,
+    "session_id": true
+  },
+  "decisions.create": {
+    "action": true,
+    "alternatives": true,
+    "decided_by": true,
+    "description": true,
+    "project_id": true,
+    "rationale": true,
+    "title": true,
+    "type": true
+  },
+  "decisions.get": {
+    "action": true,
+    "decision_id": true,
+    "id": true
+  },
+  "decisions.list": {
+    "action": true,
+    "all_projects": true,
+    "limit": true,
+    "offset": true,
+    "project_id": true,
+    "status": true,
+    "type": true
+  },
+  "decisions.search": {
+    "action": true,
+    "all_projects": true,
+    "limit": true,
+    "offset": true,
+    "project_id": true,
+    "query": true
+  },
+  "designs.attest": {
+    "action": true,
+    "findings": true,
+    "findings_file": true,
+    "reviewer_id": true,
+    "reviewer_kind": true,
+    "structural_review_id": true,
+    "task_id": true,
+    "verdict": true
+  },
+  "designs.create": {
+    "action": true,
+    "agent_id": true,
+    "implementation_plan": true,
+    "problem_analysis": true,
+    "proposed_solution": true,
+    "risk_assessment": true,
+    "task_id": true,
+    "technical_decisions": true,
+    "testing_strategy": true
+  },
+  "designs.delete": {
+    "action": true,
+    "design_id": true,
+    "id": true
+  },
+  "designs.get": {
+    "action": true,
+    "design_id": true,
+    "id": true
+  },
+  "designs.get_by_task": {
+    "action": true,
+    "task_id": true
+  },
+  "designs.list": {
+    "action": true,
+    "all_projects": true,
+    "limit": true,
+    "offset": true,
+    "project_id": true,
+    "status": true,
+    "task_id": true
+  },
+  "designs.review": {
+    "action": true,
+    "async": true,
+    "design_id": true,
+    "id": true,
+    "task_id": true
+  },
+  "designs.status": {
+    "action": true,
+    "cursor": true,
+    "design_id": true,
+    "id": true,
+    "session_id": true,
+    "task_id": true
+  },
+  "designs.store": {
+    "action": true,
+    "agent_id": true,
+    "implementation_plan": true,
+    "problem_analysis": true,
+    "proposed_solution": true,
+    "risk_assessment": true,
+    "task_id": true,
+    "technical_decisions": true,
+    "testing_strategy": true
+  },
+  "designs.update": {
+    "action": true,
+    "approver": true,
+    "design_id": true,
+    "id": true,
+    "implementation_plan": true,
+    "override_reason": true,
+    "problem_analysis": true,
+    "proposed_solution": true,
+    "risk_assessment": true,
+    "status": true,
+    "technical_decisions": true,
+    "testing_strategy": true
+  },
+  "doc-regions.list": {
+    "action": true,
+    "include_untracked": true,
+    "output": true,
+    "paranoid": true
+  },
+  "doc-regions.sync": {
+    "action": true,
+    "include_untracked": true,
+    "output": true,
+    "paranoid": true
+  },
+  "doc-regions.verify": {
+    "action": true,
+    "include_untracked": true,
+    "output": true,
+    "paranoid": true
+  },
+  "epics.create": {
+    "acceptance_criteria": true,
+    "action": true,
+    "description": true,
+    "due_date": true,
+    "name": true,
+    "priority": true,
+    "project_id": true
+  },
+  "epics.delete": {
+    "action": true,
+    "epic_id": true,
+    "id": true
+  },
+  "epics.get": {
+    "action": true,
+    "epic_id": true,
+    "id": true
+  },
+  "epics.list": {
+    "action": true,
+    "all_projects": true,
+    "limit": true,
+    "offset": true,
+    "project_id": true,
+    "status": true
+  },
+  "epics.update": {
+    "acceptance_criteria": true,
+    "action": true,
+    "clear_fields": true,
+    "description": true,
+    "due_date": true,
+    "epic_id": true,
+    "id": true,
+    "name": true,
+    "priority": true,
+    "status": true
+  },
+  "export.export": {
+    "action": true,
+    "output": true
+  },
+  "import.import": {
+    "action": true,
+    "file": true
+  },
+  "journeys.create": {
+    "action": true,
+    "description": true,
+    "due_date": true,
+    "epic_id": true,
+    "name": true,
+    "priority": true
+  },
+  "journeys.delete": {
+    "action": true,
+    "id": true,
+    "journey_id": true
+  },
+  "journeys.get": {
+    "action": true,
+    "id": true,
+    "journey_id": true
+  },
+  "journeys.list": {
+    "action": true,
+    "all_projects": true,
+    "epic_id": true,
+    "limit": true,
+    "offset": true,
+    "project_id": true,
+    "status": true
+  },
+  "journeys.update": {
+    "action": true,
+    "clear_fields": true,
+    "description": true,
+    "due_date": true,
+    "epic_id": true,
+    "id": true,
+    "journey_id": true,
+    "name": true,
+    "priority": true,
+    "status": true
+  },
+  "knowledge.context": {
+    "action": true,
+    "entity_id": true,
+    "entity_type": true
+  },
+  "knowledge.decide": {
+    "action": true,
+    "alternatives": true,
+    "decided_by": true,
+    "description": true,
+    "project_id": true,
+    "rationale": true,
+    "title": true,
+    "type": true
+  },
+  "knowledge.get": {
+    "action": true,
+    "decision_id": true,
+    "id": true
+  },
+  "knowledge.history": {
+    "action": true,
+    "decision_id": true,
+    "limit": true,
+    "offset": true
+  },
+  "knowledge.relate": {
+    "action": true,
+    "description": true,
+    "relation_type": true,
+    "source_id": true,
+    "source_type": true,
+    "target_id": true,
+    "target_type": true
+  },
+  "knowledge.search": {
+    "action": true,
+    "all_projects": true,
+    "limit": true,
+    "offset": true,
+    "project_id": true,
+    "query": true,
+    "status": true,
+    "type": true
+  },
+  "ping.echo": {
+    "action": true,
+    "message": true
+  },
+  "ping.status": {
+    "action": true
+  },
+  "projects.create": {
+    "action": true,
+    "description": true,
+    "name": true,
+    "priority": true,
+    "process_name": true
+  },
+  "projects.delete": {
+    "action": true,
+    "id": true,
+    "project_id": true
+  },
+  "projects.get": {
+    "action": true,
+    "id": true,
+    "project_id": true
+  },
+  "projects.list": {
+    "action": true,
+    "limit": true,
+    "offset": true,
+    "status": true
+  },
+  "projects.report_unassigned": {
+    "action": true,
+    "dry_run": true,
+    "limit": true,
+    "offset": true
+  },
+  "projects.update": {
+    "action": true,
+    "clear_fields": true,
+    "description": true,
+    "id": true,
+    "name": true,
+    "priority": true,
+    "process_name": true,
+    "project_id": true,
+    "status": true
+  },
+  "releases.add_dep": {
+    "action": true,
+    "depends_on_release_id": true,
+    "release_id": true
+  },
+  "releases.archive": {
+    "action": true,
+    "id": true,
+    "release_id": true
+  },
+  "releases.create": {
+    "_worker_lanes.binding_error": true,
+    "_worker_lanes.cloud_dispatch": true,
+    "_worker_lanes.local_engines": true,
+    "_worker_lanes.remote_online": true,
+    "action": true,
+    "description": true,
+    "labels": true,
+    "name": true,
+    "project_id": true,
+    "status": true
+  },
+  "releases.delete": {
+    "action": true,
+    "id": true,
+    "release_id": true
+  },
+  "releases.get": {
+    "action": true,
+    "id": true,
+    "release_id": true
+  },
+  "releases.health": {
+    "action": true,
+    "id": true,
+    "include": true,
+    "release_id": true
+  },
+  "releases.list": {
+    "action": true,
+    "all_projects": true,
+    "all_statuses": true,
+    "label": true,
+    "limit": true,
+    "offset": true,
+    "project_id": true,
+    "status": true
+  },
+  "releases.list_deps": {
+    "action": true,
+    "direction": true,
+    "release_id": true
+  },
+  "releases.remove_dep": {
+    "action": true,
+    "dependency_id": true,
+    "id": true
+  },
+  "releases.review": {
+    "action": true,
+    "async": true,
+    "id": true,
+    "release_id": true
+  },
+  "releases.review_status": {
+    "action": true,
+    "cursor": true,
+    "session_id": true
+  },
+  "releases.review_train": {
+    "action": true,
+    "concurrency": true,
+    "label": true,
+    "project_id": true,
+    "status": true,
+    "train_label": true
+  },
+  "releases.unarchive": {
+    "action": true,
+    "id": true,
+    "release_id": true
+  },
+  "releases.update": {
+    "_worker_lanes.binding_error": true,
+    "_worker_lanes.cloud_dispatch": true,
+    "_worker_lanes.local_engines": true,
+    "_worker_lanes.remote_online": true,
+    "action": true,
+    "allow_skip_code_review": true,
+    "bypass_reason": true,
+    "clear_fields": true,
+    "code_review_deferrals": true,
+    "description": true,
+    "force": true,
+    "id": true,
+    "labels": true,
+    "name": true,
+    "operator": true,
+    "project_id": true,
+    "release_id": true,
+    "status": true
+  },
+  "tasks.add_dep": {
+    "action": true,
+    "depends_on_task_id": true,
+    "task_id": true
+  },
+  "tasks.batch": {
+    "action": true,
+    "filter.ids": true,
+    "filter.project_id": true,
+    "filter.release_id": true,
+    "filter.status": true,
+    "force": true,
+    "update.acceptance_criteria": true,
+    "update.assigned_agent": true,
+    "update.description": true,
+    "update.estimated_hours": true,
+    "update.needs_design": true,
+    "update.priority": true,
+    "update.release_id": true,
+    "update.status": true,
+    "update_fields.acceptance_criteria": true,
+    "update_fields.assigned_agent": true,
+    "update_fields.description": true,
+    "update_fields.estimated_hours": true,
+    "update_fields.needs_design": true,
+    "update_fields.priority": true,
+    "update_fields.release_id": true,
+    "update_fields.status": true
+  },
+  "tasks.claim": {
+    "action": true,
+    "agent_id": true,
+    "claim_waiver_approved_by": true,
+    "claim_waiver_reason": true,
+    "design_cleared_by": true,
+    "design_cleared_reason": true,
+    "id": true,
+    "task_id": true
+  },
+  "tasks.complete": {
+    "action": true,
+    "agent_id": true,
+    "id": true,
+    "summary": true,
+    "target_status": true,
+    "task_id": true
+  },
+  "tasks.create": {
+    "acceptance_criteria": true,
+    "action": true,
+    "agent_id": true,
+    "assigned_agent": true,
+    "description": true,
+    "epic_id": true,
+    "estimated_hours": true,
+    "journey_id": true,
+    "name": true,
+    "needs_design": true,
+    "priority": true,
+    "project_id": true,
+    "release_addition_approved_by": true,
+    "release_addition_reason": true,
+    "release_id": true,
+    "wsjf_job_size": true,
+    "wsjf_risk_reduction": true,
+    "wsjf_time_criticality": true,
+    "wsjf_user_value": true
+  },
+  "tasks.delete": {
+    "action": true,
+    "id": true,
+    "task_id": true
+  },
+  "tasks.get": {
+    "action": true,
+    "id": true,
+    "task_id": true
+  },
+  "tasks.list": {
+    "_worker_lanes.binding_error": true,
+    "_worker_lanes.cloud_dispatch": true,
+    "_worker_lanes.local_engines": true,
+    "_worker_lanes.remote_online": true,
+    "action": true,
+    "all_projects": true,
+    "assigned_agent": true,
+    "epic_id": true,
+    "filter.all_projects": true,
+    "filter.assigned_agent": true,
+    "filter.epic_id": true,
+    "filter.journey_id": true,
+    "filter.priority": true,
+    "filter.project_id": true,
+    "filter.release_id": true,
+    "filter.status": true,
+    "journey_id": true,
+    "limit": true,
+    "offset": true,
+    "order_by": true,
+    "priority": true,
+    "project_id": true,
+    "release_id": true,
+    "status": true
+  },
+  "tasks.list_deps": {
+    "action": true,
+    "direction": true,
+    "task_id": true
+  },
+  "tasks.list_escalations": {
+    "action": true,
+    "task_id": true
+  },
+  "tasks.list_gate_evaluations": {
+    "action": true,
+    "id": true,
+    "limit": true,
+    "offset": true,
+    "task_id": true
+  },
+  "tasks.list_queue": {
+    "action": true,
+    "all_projects": true,
+    "limit": true,
+    "offset": true,
+    "project_id": true,
+    "state": true,
+    "task_id": true
+  },
+  "tasks.list_status_history": {
+    "action": true,
+    "id": true,
+    "limit": true,
+    "offset": true,
+    "task_id": true
+  },
+  "tasks.list_work_logs": {
+    "action": true,
+    "agent_name": true,
+    "limit": true,
+    "offset": true,
+    "task_id": true
+  },
+  "tasks.log_progress": {
+    "action": true,
+    "agent_id": true,
+    "id": true,
+    "notes": true,
+    "percentage": true,
+    "task_id": true
+  },
+  "tasks.release": {
+    "action": true,
+    "agent_id": true,
+    "id": true,
+    "reason": true,
+    "task_id": true
+  },
+  "tasks.remove_dep": {
+    "action": true,
+    "dependency_id": true,
+    "id": true
+  },
+  "tasks.resolve_escalation": {
+    "action": true,
+    "answer": true,
+    "escalation_id": true,
+    "id": true
+  },
+  "tasks.unlock_legacy_completion_lock": {
+    "action": true,
+    "agent_id": true,
+    "expected_holder": true,
+    "operator": true,
+    "reason": true,
+    "task_id": true
+  },
+  "tasks.update": {
+    "acceptance_criteria": true,
+    "action": true,
+    "agent_id": true,
+    "assigned_agent": true,
+    "claim_waiver_approved_by": true,
+    "claim_waiver_reason": true,
+    "clear_fields": true,
+    "clear_wsjf": true,
+    "description": true,
+    "design_cleared_by": true,
+    "design_cleared_reason": true,
+    "estimated_hours": true,
+    "force": true,
+    "id": true,
+    "name": true,
+    "needs_design": true,
+    "priority": true,
+    "reason": true,
+    "release_addition_approved_by": true,
+    "release_addition_reason": true,
+    "release_id": true,
+    "status": true,
+    "task_id": true,
+    "update_fields.acceptance_criteria": true,
+    "update_fields.assigned_agent": true,
+    "update_fields.description": true,
+    "update_fields.estimated_hours": true,
+    "update_fields.name": true,
+    "update_fields.needs_design": true,
+    "update_fields.priority": true,
+    "update_fields.release_id": true,
+    "update_fields.status": true,
+    "update_fields.wsjf_job_size": true,
+    "update_fields.wsjf_risk_reduction": true,
+    "update_fields.wsjf_time_criticality": true,
+    "update_fields.wsjf_user_value": true,
+    "wsjf_job_size": true,
+    "wsjf_risk_reduction": true,
+    "wsjf_time_criticality": true,
+    "wsjf_user_value": true
+  }
+}

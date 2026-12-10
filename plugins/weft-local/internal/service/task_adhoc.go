@@ -1,0 +1,365 @@
+package service
+
+import (
+	"context"
+	"database/sql"
+	"errors"
+	"fmt"
+	"reflect"
+	"slices"
+	"time"
+	"wefthq.dev/weft/core/executor"
+	"wefthq.dev/weft/core/plugin/daemonproto"
+	"wefthq.dev/weft/plugins/weft-local/internal/model"
+	"wefthq.dev/weft/plugins/weft-local/internal/storage"
+	"wefthq.dev/weft/plugins/weft-local/internal/storage/sqlite"
+	"wefthq.dev/weft/plugins/weft-local/internal/taskaudit"
+	"wefthq.dev/weft/plugins/weft-local/internal/taskpolicy"
+)
+
+type AdhocTaskCommand = daemonproto.TaskAdhocCommand
+
+type AdhocTaskCoordinator struct {
+	Store         storage.Store
+	Root, StoreID string
+	Attachment    daemonproto.AdhocAttachmentScope
+	Bootstrap     daemonproto.AdhocIssuerBootstrap
+	Now           func() time.Time
+	TaskService   func(storage.Store) *TaskService
+	RangeStart    func(context.Context, storage.Store, daemonproto.TaskRangePosition) (string, error)
+}
+
+func (c *AdhocTaskCoordinator) configured() error {
+	if c.Store == nil || (reflect.ValueOf(c.Store).Kind() == reflect.Pointer && reflect.ValueOf(c.Store).IsNil()) || c.TaskService == nil {
+		return model.ErrConflict
+	}
+	if c.Bootstrap.Version != 1 || c.Bootstrap.Audience != c.Attachment.Audience || len(c.Bootstrap.Keys) == 0 || c.Attachment.SourceRoot != c.Root || c.Attachment.StoreID != c.StoreID {
+		return daemonproto.AdhocReferenceFailure("adhoc_reference_issuer_untrusted")
+	}
+	return nil
+}
+func (c *AdhocTaskCoordinator) now() time.Time {
+	if c.Now != nil {
+		return c.Now().UTC()
+	}
+	return time.Now().UTC()
+}
+func (c *AdhocTaskCoordinator) authenticate(p daemonproto.AdhocEffectParams) (daemonproto.VerifiedAdhocReference, error) {
+	if err := c.configured(); err != nil {
+		return daemonproto.VerifiedAdhocReference{}, err
+	}
+	if p.Operation.Scope.Attachment() != c.Attachment {
+		return daemonproto.VerifiedAdhocReference{}, daemonproto.AdhocReferenceFailure("adhoc_reference_scope_mismatch")
+	}
+	return daemonproto.AuthenticateAdhocEffectReference(p, daemonproto.AdhocEffectTrust{Scope: p.Operation.Scope, Keys: c.Bootstrap.Keys})
+}
+func (c *AdhocTaskCoordinator) Inspect(ctx context.Context, p daemonproto.AdhocEffectParams) (r daemonproto.AdhocEffectResult, err error) {
+	if _, err = c.authenticate(p); err != nil {
+		return r, err
+	}
+	err = storage.ReadTx(ctx, c.Store, func(tx storage.Store) error { var e error; r, e = sqlite.ReadAdhocEffectReceipt(ctx, tx, p); return e })
+	if errors.Is(err, sql.ErrNoRows) {
+		return r, daemonproto.AdhocReferenceFailure("adhoc_reference_receipt_missing")
+	}
+	return r, err
+}
+
+// Admission, historical lookup, policy mutation and unique consumption all run
+// inside the provider's native transaction. No host database/clock is consulted.
+func (c *AdhocTaskCoordinator) Apply(ctx context.Context, p daemonproto.AdhocEffectParams) (daemonproto.AdhocEffectResult, error) {
+	return c.applyWithStep(ctx, p, c.step, nil)
+}
+
+// applyWithStep keeps opt-in publication inside the existing signed effect owner.
+// The historical callback may only reconcile original evidence, never mutate.
+func (c *AdhocTaskCoordinator) applyWithStep(ctx context.Context, p daemonproto.AdhocEffectParams, step func(context.Context, storage.Store, daemonproto.AdhocEffectParams, AdhocTaskCommand) (string, error), historical func(context.Context, storage.Store, daemonproto.AdhocEffectResult) error) (result daemonproto.AdhocEffectResult, err error) {
+	if _, err = c.authenticate(p); err != nil {
+		return result, err
+	}
+	err = c.Store.WithTx(ctx, func(tx storage.Store) error {
+		if e := sqlite.AdhocTaskWriter(ctx, tx); e != nil {
+			return e
+		}
+		verified, e := c.authenticate(p)
+		if e != nil {
+			return e
+		}
+		if e = sqlite.RecordAdhocIssuerKey(ctx, tx, p.Reference.Claims.KeyID, c.Bootstrap.Keys[p.Reference.Claims.KeyID]); e != nil {
+			return e
+		}
+		if result, e = sqlite.ReadAdhocEffectReceipt(ctx, tx, p); e == nil {
+			if historical != nil {
+				return historical(ctx, tx, result)
+			}
+			return nil
+		} else if !errors.Is(e, sql.ErrNoRows) {
+			return e
+		}
+		// Resample time in each callback attempt, including any provider retry.
+		if e = verified.FirstUseAt(c.now(), time.Duration(c.Bootstrap.ClockSkewNS)); e != nil {
+			return e
+		}
+		if e = sqlite.CheckAdhocTaskScope(ctx, tx, p.Operation.Scope); e != nil {
+			return e
+		}
+		if e = sqlite.CheckAdhocOperationAvailable(ctx, tx, p.Reference.Claims.IssuerID, p.Operation.OperationID); e != nil {
+			return e
+		}
+		// Acquisition mismatches are typed protocol refusals, not policy receipts.
+		// Historical lookup above remains independent of the current guard.
+		if p.Operation.Kind != "reserve" {
+			if _, e = sqlite.RequireAdhocReferenceGuard(ctx, tx, p); e != nil {
+				return e
+			}
+		}
+		command, e := daemonproto.DecodeTaskAdhocCommand(p.Operation.Command)
+		if e != nil {
+			return daemonproto.AdhocReferenceFailure("adhoc_reference_invalid")
+		}
+		if command.RangePrecondition != nil && p.Operation.Kind != "reserve" || command.Event != nil && p.Operation.Kind != "escalate" || command.Artifact != nil && p.Operation.Kind != "artifact" {
+			return daemonproto.AdhocReferenceFailure("adhoc_reference_invalid")
+		}
+		scoped := sqlite.AdhocMutationContext(ctx, p.Operation.BindingID)
+		if e = sqlite.AdhocSavepoint(scoped, tx, true); e != nil {
+			return e
+		}
+		phase, effectErr := step(scoped, tx, p, command)
+		var ack *executor.ArtifactAck
+		if effectErr == nil && p.Operation.Kind == "artifact" {
+			if command.Artifact == nil || command.Artifact.Binding.TaskRef != p.Operation.Scope.TaskRef {
+				effectErr = executor.ArtifactFailure("ARTIFACT_BINDING_INVALID", nil)
+			} else {
+				ack, effectErr = c.runArtifact(p).Invoke(scoped, tx, c.TaskService(tx).InTransaction(tx), *command.Artifact, command.ArtifactFeedbackVersion)
+			}
+		}
+		refusal, refusalKind, artifactReason := "", "", ""
+		if effectErr != nil {
+			if e = sqlite.AdhocSavepoint(scoped, tx, false); e != nil {
+				return e
+			}
+			phase = "refused"
+			refusal = effectErr.Error()
+			var unchecked *taskpolicy.ReleaseCheckRequiredError
+			if errors.As(effectErr, &unchecked) {
+				refusal = unchecked.Error()
+			}
+			var release *taskpolicy.ReleaseStateMismatch
+			if errors.As(effectErr, &release) {
+				refusal, refusalKind = release.Error(), "release_not_in_progress"
+			}
+			if p.Operation.Kind == "artifact" {
+				artifactReason = "ARTIFACT_HOOK_FAILED"
+				var failure *executor.ArtifactError
+				if errors.As(effectErr, &failure) && slices.Contains(executor.ArtifactFailureReasons(), failure.Reason) {
+					artifactReason = failure.Reason
+				}
+			}
+		}
+		receipt, e := daemonproto.NewAdhocEffectReceipt(p, phase, refusal)
+		if e != nil {
+			return e
+		}
+		receipt.RefusalKind = refusalKind
+		receipt.ArtifactReason = artifactReason
+		if effectErr == nil {
+			receipt.Artifact = ack
+			if p.Operation.Kind == "escalate" {
+				receipt.Event = command.Event
+			}
+		}
+		if e = sqlite.PutAdhocEffectReceipt(scoped, tx, p, receipt, c.now()); e != nil {
+			return e
+		}
+		result = daemonproto.AdhocEffectResult{Version: 2, Receipt: receipt}
+		return nil
+	})
+	return result, err
+}
+func (c *AdhocTaskCoordinator) Cancel(ctx context.Context, p daemonproto.AdhocCancelParams) (result daemonproto.AdhocCancelResult, err error) {
+	if err = c.configured(); err != nil {
+		return result, err
+	}
+	if p.Reference.Claims.Attachment() != c.Attachment {
+		return result, daemonproto.AdhocReferenceFailure("adhoc_reference_scope_mismatch")
+	}
+	trust := daemonproto.AdhocEffectTrust{Scope: p.Reference.Claims.AdhocEffectScope, Keys: c.Bootstrap.Keys}
+	if _, err = daemonproto.AuthenticateAdhocCancellation(p, trust); err != nil {
+		return result, err
+	}
+	err = c.Store.WithTx(ctx, func(tx storage.Store) error {
+		if e := sqlite.AdhocTaskWriter(ctx, tx); e != nil {
+			return e
+		}
+		verified, e := daemonproto.AuthenticateAdhocCancellation(p, trust)
+		if e != nil {
+			return e
+		}
+		if e = sqlite.RecordAdhocIssuerKey(ctx, tx, p.Reference.Claims.KeyID, c.Bootstrap.Keys[p.Reference.Claims.KeyID]); e != nil {
+			return e
+		}
+		if result, e = sqlite.ReadAdhocCancellation(ctx, tx, p); e == nil {
+			return nil
+		} else if !errors.Is(e, sql.ErrNoRows) {
+			return e
+		}
+		if e = verified.FirstUseAt(c.now(), time.Duration(c.Bootstrap.ClockSkewNS)); e != nil {
+			return e
+		}
+		if e = sqlite.CheckAdhocOperationAvailable(ctx, tx, p.Claims.IssuerID, p.Claims.OperationID); e != nil {
+			return e
+		}
+		result, e = sqlite.PutAdhocCancellation(ctx, tx, p, c.now())
+		return e
+	})
+	return result, err
+}
+func (c *AdhocTaskCoordinator) step(ctx context.Context, tx storage.Store, p daemonproto.AdhocEffectParams, cmd AdhocTaskCommand) (string, error) {
+	i := p.Operation
+	taskID := i.Scope.TaskRef
+	svc := c.TaskService(tx).InTransaction(tx)
+	if p.Operation.Kind == "reserve" {
+		if err := svc.checkRangeReserve(ctx, tx, taskID, c.StoreID, cmd); err != nil {
+			return "", err
+		}
+		if cmd.RangePrecondition != nil {
+			if c.RangeStart == nil {
+				return "", fmt.Errorf("range position mapping unavailable: %w", model.ErrInvalid)
+			}
+			start, err := c.RangeStart(ctx, tx, cmd.RangePrecondition.Position)
+			if err != nil {
+				return "", err
+			}
+			if start != cmd.RangePrecondition.Entry {
+				return "", fmt.Errorf("RANGE_POSITION_CHANGED: entry %q current %q: %w", cmd.RangePrecondition.Entry, start, model.ErrConflict)
+			}
+		}
+		if err := sqlite.ReserveAdhocReferenceGuard(ctx, tx, p); err != nil {
+			return "", err
+		}
+		task, err := tx.GetTask(ctx, taskID)
+		if err != nil {
+			return "", err
+		}
+		if task.ClaimedBy != i.ActorID {
+			if _, err := svc.ClaimForCompletionLock(ctx, taskID, i.ActorID); err != nil {
+				return "", err
+			}
+		}
+		task, err = tx.GetTask(ctx, taskID)
+		if err != nil {
+			return "", err
+		}
+		if task.ClaimedBy != i.ActorID {
+			return "", model.ErrConflict
+		}
+		if _, err := svc.UpdateData(ctx, taskID, TaskDataUpdate{ExpectedUpdatedAt: &task.UpdatedAt, Fields: TaskDataFields{LockedBy: &i.ActorID}}); err != nil {
+			return "", err
+		}
+		if _, err := tx.BeginWorkSession(ctx, model.BeginWorkSession{AgentID: i.ActorID, TaskID: taskID, RepoRoot: c.Root, ExecutionSource: "daemon.adhoc", Metadata: map[string]string{"adhoc_binding_id": i.BindingID, "run_id": i.Run.RunID}}); err != nil {
+			return "", err
+		}
+		return "reserved", nil
+	}
+	phase, err := sqlite.RequireAdhocReferenceGuard(ctx, tx, p)
+	if err != nil {
+		return "", err
+	}
+	if p.Operation.Kind == "release" {
+		return "closed", sqlite.ReleaseAdhocReferenceGuard(ctx, tx, p)
+	}
+	if p.Operation.Kind == "close" {
+		return "closing", sqlite.SetAdhocReferenceGuardPhase(ctx, tx, p, "closing")
+	}
+	if p.Operation.Kind == "activate" {
+		if phase != "reserved" {
+			return "", model.ErrConflict
+		}
+		if err := svc.BeginDispatchedWork(ctx, taskID, i.ActorID, "adhoc:"+i.BindingID); err != nil {
+			return "", err
+		}
+		return "active", sqlite.SetAdhocReferenceGuardPhase(ctx, tx, p, "active")
+	}
+	task, err := requireAdhocActiveTask(ctx, tx, p, cmd, phase)
+	if err != nil {
+		return "", err
+	}
+	switch p.Operation.Kind {
+	case "artifact":
+		if cmd.Artifact == nil {
+			return "", model.ErrInvalid
+		}
+	case "progress":
+		_, err = svc.LogProgress(ctx, taskID, i.ActorID, cmd.Percentage, cmd.Message)
+	case "state":
+		err = svc.EnterWorkflowState(ctx, taskID, i.ActorID, cmd.From, cmd.State)
+	case "gate":
+		if cmd.Gate == nil {
+			return "", model.ErrInvalid
+		}
+		err = svc.RecordGateEvaluation(ctx, taskID, i.ActorID, *cmd.Gate)
+	case "complete":
+		if cmd.Result == nil {
+			return "", fmt.Errorf("complete effect requires a run result: %w", model.ErrInvalid)
+		}
+		summary := "run_id=" + i.Run.RunID + "; " + executor.FormatCompletionSummary(*cmd.Result)
+		if cmd.Message != "" {
+			summary += "; output=" + cmd.Message
+		}
+		_, err = svc.CompleteTo(ctx, taskID, i.ActorID, summary, TaskCompletionCommand{RunCompletion: runCompletionForID(i.Run.RunID, cmd.Result)})
+	case "fail":
+		_, err = svc.FailTask(ctx, taskID, TaskClaimClearIntent{ChangedBy: i.ActorID, Reason: cmd.Message, ExpectedUpdatedAt: &task.UpdatedAt, Force: true})
+	case "escalate":
+		reason := cmd.Message
+		if cmd.Event != nil {
+			if cmd.Event.TaskID != "" && cmd.Event.TaskID != taskID {
+				return "", model.ErrInvalid
+			}
+			if cmd.Message != "" && cmd.Message != cmd.Event.Reason {
+				return "", model.ErrInvalid
+			}
+			reason = cmd.Event.Reason
+		}
+		_, err = svc.EscalateTask(ctx, taskID, TaskClaimClearIntent{ChangedBy: i.ActorID, Reason: reason, ExpectedUpdatedAt: &task.UpdatedAt, Force: true})
+	default:
+		return "", fmt.Errorf("unsupported task command: %w", model.ErrInvalid)
+	}
+	if err != nil {
+		return "", err
+	}
+	if p.Operation.Kind == "complete" || p.Operation.Kind == "fail" || p.Operation.Kind == "escalate" {
+		return "closing", sqlite.SetAdhocReferenceGuardPhase(ctx, tx, p, "closing")
+	}
+	return "active", nil
+}
+
+// runCompletionForID captures the completing run's identity and delivered
+// result ref. Branch, base and head are absent when the run produced no
+// workspace result ref.
+func runCompletionForID(runID string, result *executor.RunResult) *taskaudit.RunCompletion {
+	run := &taskaudit.RunCompletion{RunID: runID}
+	if ref := result.WorkspaceResultRef; ref != nil {
+		run.ResultBranch = ref.Branch
+		run.ResultBaseCommit = ref.BaseCommit
+		run.ResultHeadCommit = ref.HeadCommit
+	}
+	return run
+}
+
+// requireAdhocActiveTask shares the signed owner's task checks with the inactive
+// publication composition. It must run under the caller's native writer.
+func requireAdhocActiveTask(ctx context.Context, tx storage.Store, p daemonproto.AdhocEffectParams, cmd AdhocTaskCommand, phase string) (*model.Task, error) {
+	if phase != "active" {
+		return nil, model.ErrConflict
+	}
+	task, err := tx.GetTask(ctx, p.Operation.Scope.TaskRef)
+	if err != nil {
+		return nil, err
+	}
+	if task.LockedBy != p.Operation.ActorID || task.ClaimedBy != p.Operation.ActorID {
+		return nil, model.ErrConflict
+	}
+	if cmd.ExpectedUpdatedAt != nil && !task.UpdatedAt.Equal(*cmd.ExpectedUpdatedAt) {
+		return nil, model.ErrConflict
+	}
+	return task, nil
+}

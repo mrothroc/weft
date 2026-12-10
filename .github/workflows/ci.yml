@@ -1,0 +1,49 @@
+name: CI
+
+on:
+  public:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  check:
+    if: ${{ !github.event.repository.private }}
+    name: weft-check
+    runs-on: ubuntu-24.04
+    timeout-minutes: 180
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+          cache: true
+          cache-dependency-path: |
+            go.work
+            go.work.sum
+            go.mod
+            go.sum
+            core/go.*
+            sdlc-contract/go.*
+
+      - name: Run the isolated weft gate
+        env:
+          # Hosted CI resolves the published module tags. The same script can
+          # still run locally before publication.
+          WEFT_CHECK_PUBLISHED_MODULES: "1"
+          # An absent base (visibility change or initial push) is empty here; ci-check
+          # turns it into the all-zero object name, which runs all path-selected suites.
+          WEFT_CHECK_BASE_REF: ${{ github.event.pull_request.base.sha || github.event.before || '' }}
+        run: bash .github/scripts/ci-check

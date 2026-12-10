@@ -1,0 +1,180 @@
+[
+  {
+    "Name": "item-empty",
+    "Kind": "item",
+    "JSON": {
+      "key": "",
+      "kind": "",
+      "priority": 0,
+      "payload": null
+    }
+  },
+  {
+    "Name": "item-full",
+    "Kind": "item",
+    "JSON": {
+      "key": "item",
+      "kind": "fixture",
+      "engine": "fixture",
+      "priority": 2,
+      "payload": {
+        "n": 1e+2,
+        "html": "\u003c\u003e\u0026"
+      },
+      "metadata": {
+        "a": "first",
+        "z": "last"
+      }
+    }
+  },
+  {
+    "Name": "window-empty",
+    "Kind": "window",
+    "JSON": {}
+  },
+  {
+    "Name": "window-full",
+    "Kind": "window",
+    "JSON": {
+      "ids": [
+        "b",
+        "a"
+      ]
+    }
+  },
+  {
+    "Name": "lease-request",
+    "Kind": "request",
+    "JSON": {
+      "version": 1,
+      "window": {
+        "ids": [
+          "b",
+          "a"
+        ]
+      }
+    }
+  },
+  {
+    "Name": "lease-response",
+    "Kind": "lease",
+    "JSON": {
+      "version": 1,
+      "acquisition": {
+        "acquisition_id": "acquisition",
+        "task_id": "item",
+        "repo_root": "/workspace",
+        "provider_namespace": "provider",
+        "lease": {
+          "token": "private-token",
+          "generation": "1"
+        }
+      },
+      "lease_token": "private-token",
+      "item": {
+        "key": "item",
+        "kind": "fixture",
+        "engine": "fixture",
+        "priority": 2,
+        "payload": {
+          "n": 1e+2,
+          "html": "\u003c\u003e\u0026"
+        },
+        "metadata": {
+          "a": "first",
+          "z": "last"
+        }
+      },
+      "expires_at": "2026-10-27T00:00:00.123456789Z",
+      "attempt": 2
+    }
+  },
+  {
+    "Name": "digest-progress",
+    "Kind": "digest",
+    "JSON": {
+      "Acquisition": {
+        "acquisition_id": "acquisition",
+        "task_id": "item",
+        "repo_root": "/workspace",
+        "provider_namespace": "provider",
+        "lease": {
+          "token": "private-token",
+          "generation": "1"
+        }
+      },
+      "Command": {
+        "kind": "progress",
+        "percentage": 42,
+        "notes": "\u003c\u003e\u0026\u2028\u2029"
+      }
+    },
+    "Digest": "5674742d9f8414a1297510cbca8bf6da895ccaa7d7cb146a73c3af2406a34897"
+  },
+  {
+    "Name": "digest-gate_evaluation",
+    "Kind": "digest",
+    "JSON": {
+      "Acquisition": {
+        "acquisition_id": "acquisition",
+        "task_id": "item",
+        "repo_root": "/workspace",
+        "provider_namespace": "provider",
+        "lease": {
+          "token": "private-token",
+          "generation": "1"
+        }
+      },
+      "Command": {
+        "kind": "gate_evaluation",
+        "record": {
+          "schema_version": 0,
+          "evaluation_id": "",
+          "from_state": "",
+          "to_state": "",
+          "outcome": "",
+          "policy_action": "",
+          "unavailable_reason": "",
+          "diagnostic": "",
+          "task_id": "item",
+          "engine": "",
+          "model": "",
+          "gate_name": "",
+          "attempt": 0,
+          "passed": false,
+          "violations": null
+        }
+      }
+    },
+    "Digest": "8ca7b33e7c40f9667a0aa8be1a97ddc9071d541c3a3eba32dbba49dedd0eca6b"
+  },
+  {
+    "Name": "digest-escalate",
+    "Kind": "digest",
+    "JSON": {
+      "Acquisition": {
+        "acquisition_id": "acquisition",
+        "task_id": "item",
+        "repo_root": "/workspace",
+        "provider_namespace": "provider",
+        "lease": {
+          "token": "private-token",
+          "generation": "1"
+        }
+      },
+      "Command": {
+        "kind": "escalate",
+        "event": {
+          "task_id": "item",
+          "reason": "",
+          "gate_history": null,
+          "revision_count": 0,
+          "revision_budget": 0,
+          "task_spec": null,
+          "question": "opaque question"
+        }
+      }
+    },
+    "Digest": "fa8f8c1384adcbaafa0390f37d75315ca03243d327e650bf60e0b9d50cc72107"
+  }
+]

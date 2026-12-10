@@ -1,0 +1,66 @@
+#!/usr/bin/env bash
+# check-lock serializes a machine-wide run behind a file lock, closing the locked
+# file descriptor before running the command so NO descendant inherits it.
+#
+# Why this exists: `make check` serializes the whole suite on
+# $TMPDIR/weft-check-<uid>.lock so two concurrent runs cannot collide in shared
+# scratch state. It used to run `flock "$lockfile" -c '<command>'`, and util-linux
+# flock WITHOUT -o leaves the locked descriptor open in the command it runs, so
+# every descendant (make, go, test binaries, and the daemons those spawn) held the
+# lock too. A single orphaned daemon left behind by a timed-out e2e capstone then
+# held the machine-wide lock long after `make check` exited — every later run
+# queued behind a process that no longer belonged to any gate. This script takes
+# the lock with `flock -o` (close the descriptor before running the command), so a
+# surviving descendant inherits nothing, while the lock is still held for the
+# whole command.
+#
+# Usage:
+#   check-lock <lockfile> <command> [args...]
+#
+# Exit codes: 2 for a usage error or a missing flock (could not evaluate);
+# otherwise this script execs flock, so the result is flock's own status: the
+# command's exit status, or flock's error status if the lock cannot be taken.
+#
+# Scope (what this does NOT cover): it stops the lock from being inherited, so an
+# orphan can never wedge the lock again. It does not kill the orphan — an
+# orphaned daemon still runs, it just no longer holds the lock. Reaping daemon
+# trees when a test binary dies is a separate concern.
+set -uo pipefail
+
+if [ "$#" -lt 2 ]; then
+	echo "ERROR: check-lock: usage: check-lock <lockfile> <command> [args...]" >&2
+	exit 2
+fi
+if ! command -v flock >/dev/null 2>&1; then
+	echo "ERROR: check-lock: flock not found on PATH; cannot serialize." >&2
+	exit 2
+fi
+
+lockfile="$1"
+shift
+
+echo "==> serializing make check with flock $lockfile (concurrent runs queue)"
+
+# Is the lock already held? A non-blocking probe answers without waiting. If it is
+# busy, name the current holder(s) before blocking, so a wedged lock is
+# diagnosable from the message alone instead of only "serializing" forever.
+if ! flock -n "$lockfile" -c ':'; then
+	if command -v lsof >/dev/null 2>&1; then
+		holders="$(lsof -t -- "$lockfile" 2>/dev/null | sort -u | tr '\n' ' ')"
+		if [ -n "${holders// /}" ]; then
+			echo "==> lock $lockfile is held by pid(s): ${holders% }"
+			for holder_pid in $holders; do
+				cmdline="$(ps -o command= -p "$holder_pid" 2>/dev/null || true)"
+				if [ -n "$cmdline" ]; then
+					echo "      pid $holder_pid: $cmdline"
+				fi
+			done
+		else
+			echo "==> lock $lockfile is held, but the holder could not be determined (lsof reported no pid)."
+		fi
+	else
+		echo "==> lock $lockfile is held, but the holder could not be determined (lsof not found)."
+	fi
+fi
+
+exec flock -o "$lockfile" "$@"

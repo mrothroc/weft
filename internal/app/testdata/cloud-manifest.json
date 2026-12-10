@@ -1,0 +1,433 @@
+{
+  "_comment": "Test fixture mirroring an example cloud storage/review plugin manifest so internal/app composition tests exercise the bundle.tools (11 tools) and components/activate_when shape. This is a stand-in for any installed storage/review plugin that supersedes the bundled local default. Quest is fire-and-forget only: the cloud plugin declares a `quest_events` component advertising the `quest:activity-sink` capability (the mirror target) and publishes NO interactive quest bundle tool \u2014 interactive `weft quest` is served by host CORE, which owns the interactive quest tool (won by CoreSourceRank); the bundled weft-local declares neither the quest tool nor a quest component.",
+  "name": "example-cloud",
+  "version": "0.1.0",
+  "description": "Example cloud plugin for weft \u2014 remote storage, AI gates, auth, sync",
+  "author": "wefthq",
+  "license": "proprietary",
+  "transport": "stdio",
+  "binary": "example-cloud",
+  "consumes_credentials": true,
+  "components": {
+    "gates": {
+      "enabled": true,
+      "activate_when": {
+        "mode": [
+          "local",
+          "cloud"
+        ]
+      }
+    },
+    "review": {
+      "enabled": true,
+      "activate_when": {
+        "mode": [
+          "local",
+          "cloud"
+        ]
+      },
+      "handles_gate_types": [
+        "static",
+        "code_review",
+        "design_review",
+        "plan_review"
+      ],
+      "config": {
+        "review_kind_by_type": {
+          "static": [],
+          "code-static": [],
+          "code": ["change"],
+          "code_review": ["change"],
+          "design": ["change"],
+          "design_review": ["change"],
+          "plan": ["change"],
+          "plan_review": ["change"]
+        }
+      },
+      "capabilities": [
+        {
+          "name": "review:code",
+          "category": "review",
+          "trust": "cloud",
+          "label": "Code sent to cloud review service"
+        }
+      ]
+    },
+    "storage": {
+      "enabled": true,
+      "activate_when": {
+        "mode": "cloud"
+      },
+      "capabilities": [
+        {
+          "name": "storage:cloud",
+          "category": "storage",
+          "trust": "cloud",
+          "label": "Data stored remotely"
+        }
+      ],
+      "config": {
+        "backend": "remote"
+      }
+    },
+    "resources": {
+      "enabled": true,
+      "activate_when": {
+        "mode": "cloud"
+      },
+      "capabilities": [
+        {
+          "name": "knowledge:cloud",
+          "category": "storage",
+          "trust": "cloud",
+          "label": "Knowledge graph stored remotely"
+        }
+      ],
+      "config": {
+        "types": [
+          "knowledge-graph"
+        ]
+      }
+    },
+    "patterns": {
+      "enabled": true,
+      "activate_when": {
+        "mode": "*"
+      },
+      "config": {
+        "processes": [
+          "software-engineering"
+        ]
+      }
+    },
+    "quest_events": {
+      "enabled": true,
+      "activate_when": {
+        "mode": [
+          "local",
+          "cloud"
+        ]
+      },
+      "capabilities": [
+        {
+          "name": "quest:activity-sink",
+          "category": "quest",
+          "trust": "cloud",
+          "label": "Quest activity mirrored to the cloud feed"
+        }
+      ]
+    },
+    "auth": {
+      "enabled": true,
+      "activate_when": {
+        "mode": [
+          "local",
+          "cloud"
+        ]
+      },
+      "config": {
+        "api_url": "https://api.wefthq.com",
+        "web_app_url": "https://app.wefthq.com"
+      }
+    },
+    "config": {
+      "enabled": true,
+      "activate_when": {
+        "mode": [
+          "local",
+          "cloud"
+        ]
+      }
+    },
+    "daemon": {
+      "enabled": true,
+      "activate_when": {
+        "mode": [
+          "local",
+          "cloud"
+        ]
+      },
+      "capabilities": [
+        {
+          "name": "daemon:worker-lifecycle",
+          "category": "worker",
+          "trust": "cloud",
+          "label": "Remote worker lifecycle"
+        },
+        {
+          "name": "daemon:worker-fleet",
+          "category": "worker",
+          "trust": "cloud",
+          "label": "Remote worker inventory and administration"
+        }
+      ]
+    },
+    "workspace": {
+      "enabled": true,
+      "activate_when": {
+        "mode": "cloud"
+      }
+    },
+    "sync": {
+      "enabled": true,
+      "activate_when": {
+        "mode": [
+          "local",
+          "cloud"
+        ]
+      },
+      "capabilities": [
+        {
+          "name": "sync:push",
+          "category": "processing",
+          "trust": "cloud",
+          "label": "Data pushed to cloud storage"
+        },
+        {
+          "name": "sync:pull",
+          "category": "processing",
+          "trust": "cloud",
+          "label": "Data pulled from cloud storage"
+        },
+        {
+          "name": "sync:status",
+          "category": "processing",
+          "trust": "cloud",
+          "label": "Sync status checked with cloud"
+        }
+      ]
+    },
+    "tools": {
+      "enabled": true,
+      "activate_when": {
+        "mode": [
+          "local",
+          "cloud"
+        ]
+      },
+      "handles_mcp_tools": [
+        "releases",
+        "designs",
+        "tasks",
+        "epics",
+        "journeys",
+        "projects",
+        "import",
+        "export",
+        "code",
+        "knowledge",
+        "decisions"
+      ],
+      "config": {
+        "status": "degraded",
+        "note": "Ships the tools component declaration with a documented degraded-mode handler that returns UNSUPPORTED_METHOD for every action until the real dispatcher is wired. Until then, callers see a deterministic fail-fast response that names the missing wiring rather than silently falling through to weft-local."
+      }
+    }
+  },
+  "bundle": {
+    "metadata": {
+      "action_capabilities": {
+        "code.review": "review:code",
+        "code.status": "review:code",
+        "decisions.request": "",
+        "decisions.list": "",
+        "decisions.await": "",
+        "decisions.cancel": "",
+        "designs.list": "",
+        "designs.get": "",
+        "designs.get_by_task": "",
+        "designs.create": "",
+        "designs.store": "",
+        "designs.update": "",
+        "designs.delete": "",
+        "designs.review": "",
+        "designs.status": "",
+        "epics.list": "",
+        "epics.get": "",
+        "epics.create": "",
+        "epics.update": "",
+        "epics.delete": "",
+        "journeys.list": "",
+        "journeys.get": "",
+        "journeys.create": "",
+        "journeys.update": "",
+        "journeys.delete": "",
+        "knowledge.decide": "knowledge:cloud",
+        "knowledge.search": "knowledge:cloud",
+        "knowledge.relate": "knowledge:cloud",
+        "knowledge.context": "knowledge:cloud",
+        "knowledge.history": "knowledge:cloud",
+        "knowledge.patterns": "knowledge:cloud",
+        "projects.list": "",
+        "projects.get": "",
+        "projects.create": "",
+        "projects.update": "",
+        "projects.delete": "",
+        "releases.list": "",
+        "releases.get": "",
+        "releases.create": "",
+        "releases.update": "",
+        "releases.delete": "",
+        "releases.archive": "",
+        "releases.unarchive": "",
+        "releases.add_dep": "",
+        "releases.remove_dep": "",
+        "releases.list_deps": "",
+        "releases.review": "",
+        "releases.review_status": "",
+        "releases.health": "",
+        "releases.assign_task": "",
+        "releases.validate": "",
+        "releases.visualize": "",
+        "releases.analyze": "",
+        "tasks.list": "",
+        "tasks.get": "",
+        "tasks.create": "",
+        "tasks.update": "",
+        "tasks.delete": "",
+        "tasks.claim": "",
+        "tasks.release": "",
+        "tasks.log_progress": "",
+        "tasks.complete": "",
+        "tasks.assign": "",
+        "tasks.unassign": "",
+        "tasks.add_dep": "",
+        "tasks.remove_dep": "",
+        "tasks.list_deps": "",
+        "tasks.batch": "",
+        "tasks.list_escalations": "",
+        "tasks.resolve_escalation": ""
+      }
+    },
+    "tools": [
+      {
+        "name": "projects",
+        "description": "Manage projects (cloud-backed). NOTE: the cloud projects tool is a SUPERSET of weft-local's: missing actions get/delete are satisfied by overview/archive in cloud; cloud-extra hierarchy actions (epics/journeys/tasks/blockers/timeline/history/counts) are exposed by the v2 dispatcher.",
+        "schema_path": "schemas/projects.schema.json",
+        "activate_when": {
+          "mode": [
+            "cloud"
+          ]
+        }
+      },
+      {
+        "name": "import",
+        "description": "Import a portable interchange file into the cloud store (creates fresh IDs)",
+        "schema_path": "schemas/import.schema.json",
+        "activate_when": {
+          "mode": [
+            "cloud"
+          ]
+        }
+      },
+      {
+        "name": "export",
+        "description": "Export the cloud SDLC graph to a portable interchange file (or inline envelope)",
+        "schema_path": "schemas/export.schema.json",
+        "activate_when": {
+          "mode": [
+            "cloud"
+          ]
+        }
+      },
+      {
+        "name": "tasks",
+        "description": "Manage tasks and task dependencies (cloud-backed). The cloud v2 task surface is currently smaller than weft-local's (claim/release/log_progress/complete/assign/unassign + list/get/update); the additional local actions (create/delete/deps/escalations/batch/work_logs) live on the projects tool.",
+        "schema_path": "schemas/tasks.schema.json",
+        "activate_when": {
+          "mode": [
+            "cloud"
+          ]
+        }
+      },
+      {
+        "name": "epics",
+        "description": "Manage epics (cloud-backed). Action enum mirrors weft-local; cloud's delete action is unsupported (use update status=cancelled).",
+        "schema_path": "schemas/epics.schema.json",
+        "activate_when": {
+          "mode": [
+            "cloud"
+          ]
+        }
+      },
+      {
+        "name": "journeys",
+        "description": "Manage user journeys (cloud-backed). Action enum mirrors weft-local; cloud's delete action is unsupported (use update status=cancelled).",
+        "schema_path": "schemas/journeys.schema.json",
+        "activate_when": {
+          "mode": [
+            "cloud"
+          ]
+        }
+      },
+      {
+        "name": "designs",
+        "description": "Manage design documents (cloud-backed). Async review supported via plugin.WithProgress.",
+        "schema_path": "schemas/designs.schema.json",
+        "timeout": "11m",
+        "activate_when": {
+          "mode": [
+            "cloud"
+          ]
+        }
+      },
+      {
+        "name": "releases",
+        "description": "Manage releases and release dependencies (cloud-backed). Async review supported via plugin.WithProgress.",
+        "schema_path": "schemas/releases.schema.json",
+        "timeout": "11m",
+        "activate_when": {
+          "mode": [
+            "cloud"
+          ]
+        }
+      },
+      {
+        "name": "code",
+        "description": "Run cloud AI code review via the canonical code_review gate.",
+        "schema_path": "schemas/code.schema.json",
+        "timeout": "11m",
+        "activate_when": {
+          "mode": [
+            "cloud"
+          ]
+        }
+      },
+      {
+        "name": "knowledge",
+        "description": "Knowledge graph actions (decide/search/relate/context/history/patterns).",
+        "schema_path": "schemas/knowledge.schema.json",
+        "activate_when": {
+          "mode": [
+            "cloud"
+          ]
+        }
+      },
+      {
+        "name": "decisions",
+        "description": "Cloud-only human-in-the-loop decision lifecycle (request/list/await/cancel). Weft-local has no equivalent standalone tool; decision capture stays under knowledge locally.",
+        "schema_path": "schemas/decisions.schema.json",
+        "activate_when": {
+          "mode": [
+            "cloud"
+          ]
+        }
+      }
+    ]
+  },
+  "entry_point": "example-cloud",
+  "platforms": {
+    "darwin/amd64": {
+      "binary_path": "bin/example-cloud"
+    },
+    "darwin/arm64": {
+      "binary_path": "bin/example-cloud"
+    },
+    "linux/amd64": {
+      "binary_path": "bin/example-cloud"
+    },
+    "linux/arm64": {
+      "binary_path": "bin/example-cloud"
+    }
+  }
+}

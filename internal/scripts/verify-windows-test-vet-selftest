@@ -1,0 +1,95 @@
+#!/usr/bin/env bash
+# Exercise the real Make target, including module selection and status handling.
+# All fixtures live in a temporary workspace; tracked source is never mutated.
+set -u
+
+if [ "$#" -ne 2 ]; then
+    echo 'Usage: verify-windows-test-vet-selftest REPO_ROOT MAKE' >&2
+    exit 2
+fi
+repo=$1
+make_command=$2
+scratchdir=$(mktemp -d "${TMPDIR:-/tmp}/weft_windows_test_vet_selftest.XXXXXX")
+scratch_status=$?
+if [ "$scratch_status" -ne 0 ]; then
+    echo 'ERROR: verify-windows-test-vet-selftest: cannot create temporary workspace' >&2
+    exit 2
+fi
+cleanup() { rm -rf "$scratchdir"; }
+trap cleanup EXIT
+trap 'exit 2' INT TERM
+
+setup_fixture() {
+    mkdir -p "$scratchdir/core" "$scratchdir/sdlc-contract" || return 2
+    printf '%s\n' 'go 1.24.0' '' 'use (' '.' './core' './sdlc-contract' ')' > "$scratchdir/go.work" || return 2
+    for module in . ./core ./sdlc-contract; do
+        case "$module" in
+            .) name=rootfixture ;;
+            ./core) name=corefixture ;;
+            ./sdlc-contract) name=contractfixture ;;
+        esac
+        printf 'module %s\n\ngo 1.24.0\n' "$name" > "$scratchdir/$module/go.mod" || return 2
+        printf '%s\n' 'package fixture' > "$scratchdir/$module/fixture.go" || return 2
+    done
+}
+if ! setup_fixture; then
+    echo 'ERROR: verify-windows-test-vet-selftest: cannot populate temporary workspace' >&2
+    exit 2
+fi
+
+run_case() {
+    local label=$1 broken_module=$2 diagnostic=${3:-}
+    output=$("$make_command" -s --no-print-directory -C "$repo" verify-windows-test-vet WINDOWS_TEST_VET_DIR="$scratchdir" 2>&1)
+    status=$?
+    printf 'verify-windows-test-vet-selftest: %s (make exit %s)\n%s\n' "$label" "$status" "$output"
+    if [ -z "$broken_module" ]; then
+        if [ "$status" -ne 0 ]; then
+            echo "ERROR: verify-windows-test-vet-selftest: $label expected a pass" >&2
+            exit 1
+        fi
+    else
+        if [ "$status" -eq 0 ] || [[ "$output" != *"$diagnostic"* ]]; then
+            echo "ERROR: verify-windows-test-vet-selftest: $label did not refuse with '$diagnostic'" >&2
+            exit 1
+        fi
+    fi
+    # In particular, root/core refusal must survive later successful modules.
+    for module in . ./core ./sdlc-contract; do
+        expected=0
+        if [ "$module" = "$broken_module" ]; then expected=1; fi
+        if [[ "$output" != *"module $module exit=$expected"* ]]; then
+            echo "ERROR: verify-windows-test-vet-selftest: $label missing module $module exit=$expected" >&2
+            exit 1
+        fi
+    done
+}
+
+run_case clean ''
+link_fixture="$scratchdir/core/linkfixture"
+if ! mkdir "$link_fixture" ||
+    ! printf '%s\n' 'package main' > "$link_fixture/package.go" ||
+    ! printf '%s\n' '//go:build unix' '' 'package main' 'func main() {}' > "$link_fixture/main.go"; then
+    echo 'ERROR: verify-windows-test-vet-selftest: cannot plant link error' >&2
+    exit 2
+fi
+# Windows sees a main package with no entry point. Vet accepts it and the
+# linker must refuse it. The later module must still report a successful check.
+run_case 'windows-link-error in ./core' ./core 'function main is undeclared in the main package'
+if ! rm -r "$link_fixture"; then
+    echo 'ERROR: verify-windows-test-vet-selftest: cannot restore link fixture' >&2
+    exit 2
+fi
+for module in . ./core ./sdlc-contract; do
+    offender="$scratchdir/$module/broken_windows_test.go"
+    if ! printf '%s\n' '//go:build windows' '' 'package fixture' 'var _ = ac2MissingWindowsTestSymbol' > "$offender"; then
+        echo 'ERROR: verify-windows-test-vet-selftest: cannot plant test-file error' >&2
+        exit 2
+    fi
+    run_case "windows-test-error in $module" "$module" ac2MissingWindowsTestSymbol
+    if ! rm "$offender"; then
+        echo 'ERROR: verify-windows-test-vet-selftest: cannot restore fixture' >&2
+        exit 2
+    fi
+done
+run_case restored ''
+echo 'verify-windows-test-vet-selftest: OK (Windows link error and test errors refused; restored workspace passes)'

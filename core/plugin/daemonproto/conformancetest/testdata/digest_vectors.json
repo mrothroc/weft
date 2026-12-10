@@ -1,0 +1,47 @@
+[
+  {
+    "input": " { \"z\":1.0, \"a\":1e+02, \"n\":-0, \"big\":9007199254740993 } ",
+    "canonical": "{\"a\":1e+02,\"big\":9007199254740993,\"n\":-0,\"z\":1.0}",
+    "digest": "e34fa4e4eca80002c68eaee6374b9a066ef7cc78e794faf6ee1d90a138f08ec1"
+  },
+  {
+    "input": "{\"text\":\"<>&\\u2028\\u2029\",\"slash\":\"\\/\",\"quote\":\"\\\"\"}",
+    "canonical": "{\"quote\":\"\\\"\",\"slash\":\"/\",\"text\":\"\\u003c\\u003e\\u0026\\u2028\\u2029\"}",
+    "digest": "6b356711a93026efc9f9be9f41696b9d074347e610d333257627e72ff9ba9f3a"
+  },
+  {
+    "input": "{\"é\":\"é\",\"é\":\"é\",\"z\":[true,null],\"A\":\"\\u0061\"}",
+    "canonical": "{\"A\":\"a\",\"é\":\"é\",\"z\":[true,null],\"é\":\"é\"}",
+    "digest": "e347e9a61e975e2128c217b01e123becb8da25a71a45a252d76fa403c04a9218"
+  },
+  {
+    "input": "{\"a\":null}",
+    "canonical": "{\"a\":null}",
+    "digest": "d091f9c83c091f79652fe8786375b3fe4ce0861a56f5bfbafedbe431877ff0e8"
+  },
+  {
+    "input": "{}",
+    "canonical": "{}",
+    "digest": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a"
+  },
+  {
+    "input": "{\"a\":1}",
+    "canonical": "{\"a\":1}",
+    "digest": "015abd7f5cc57a2dd94b7590f04ad8084273905ee33ec5cebeae62276a97f862"
+  },
+  {
+    "input": "{\"a\":1.0}",
+    "canonical": "{\"a\":1.0}",
+    "digest": "c29a44abc114a1d75486434c013102c9e736f526b4fd19658d9492b7b224de6d"
+  },
+  {
+    "input": "{\"a\":1e0}",
+    "canonical": "{\"a\":1e0}",
+    "digest": "533e2d9500a389f8abf32f851e66f98ffcde79cb3f5719f46b80a5fc52f944ee"
+  },
+  {
+    "input": "{\"audience\":\"provider\",\"provider_namespace\":\"namespace\",\"store_id\":\"store\",\"provider_partition\":\"partition\",\"task_ref\":\"subject\",\"task_lifetime\":\"lifetime\",\"task_generation\":\"1\",\"source_root\":\"/source\"}",
+    "canonical": "{\"audience\":\"provider\",\"provider_namespace\":\"namespace\",\"provider_partition\":\"partition\",\"source_root\":\"/source\",\"store_id\":\"store\",\"task_generation\":\"1\",\"task_lifetime\":\"lifetime\",\"task_ref\":\"subject\"}",
+    "digest": "f938d97cdeae598a4fc42dc779d8f7859b93c83c86620a1b4207e2a3b97c4b06"
+  }
+]

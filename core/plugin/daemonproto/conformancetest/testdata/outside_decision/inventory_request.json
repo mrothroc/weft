@@ -1,0 +1,9 @@
+{
+  "version": 1,
+  "expected_provider_namespace": "ns-fixture",
+  "repo_root": "/fixture/project",
+  "entity_ref": "item-fixture",
+  "filter": "pending",
+  "cursor": "",
+  "limit": 100
+}

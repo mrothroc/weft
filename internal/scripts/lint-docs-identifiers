@@ -1,0 +1,305 @@
+#!/usr/bin/env bash
+# lint-docs-identifiers — committed-tree leakage guard for OSS publication.
+#
+# Root cause this closes: weft is open-source-bound, but committed files had
+# accumulated a maintainer's local absolute paths and bare personal repo-owner
+# references that leak a private checkout layout and a personal GitHub account
+# into the public record. An earlier version scanned only Markdown, which let the
+# same class survive in JSON, Go and other tracked text. Ad-hoc grep sweeps clear
+# a leak once; with no gate the class recurs. This whole-tree scanner runs at
+# `make check` time (which the .githooks/pre-push hook runs on every weft push,
+# and which the GitHub Actions CI gate runs on push/PR to main), failing on ANY
+# leaked identifier in a committed text file so the class dies.
+#
+# Scope:
+#   - ALL tracked text files (git ls-files), not only Markdown. git ls-files
+#     lists ONLY tracked files, so untracked local notes (AGENTS.local.md) are
+#     NEVER scanned — they legitimately contain a maintainer's local paths.
+#     Binary files are skipped via `grep -I`.
+#
+# What it flags (in committed text files):
+#   1. Absolute paths under a machine-local root: /Users/<name>/... (macOS),
+#      /home/<name>/... (Linux) and /Volumes/<name>/... (mounted worktrees and
+#      volumes) — EXCEPT the documented placeholder and synthetic-fixture names
+#      in PLACEHOLDER_USERS below. (Windows C:\Users\ is out of scope.)
+#   2. The local-checkout marker IdeaProjects/weft (any leading path).
+#   3. Personal repo-owner references mrothroc/weft — EXCEPT the legitimate
+#      github.com/mrothroc/weft clone/redirect URL. The weft repo physically
+#      lives at github.com/mrothroc/weft (the owner does not control a `wefthq`
+#      GitHub org), so genuine `git clone` URLs and the go-import meta redirect
+#      target legitimately reference that path; those are the real public clone
+#      location, not personal-vanity leakage, and are allowed. A BARE
+#      `mrothroc/weft` (not part of the github.com clone URL) is incidental
+#      personal leakage and is flagged. Canonical import examples use the
+#      wefthq.dev/weft vanity module path, which this guard does not touch.
+#
+#   4. Relative lane-scratch paths (.lane/). The exact fixture exceptions
+#      are listed with reasons in LANE_EXEMPT_FILES below.
+#
+# Fixture exemptions:
+#   SCAN_EXEMPT_FILES lists the guard's own source and selftest, which must
+#   contain the literal tokens to detect and exercise them, plus any test file
+#   whose synthetic token cannot be covered by PLACEHOLDER_USERS. Every entry
+#   carries a reason. There is no directory- or suffix-wide wildcard.
+#
+# Selftest input: LINT_DOCS_IDENTIFIERS_EXTRA_FILES (newline/space/comma-
+# separated) appends extra files to the scan WITHOUT requiring them to be tracked
+# or tree-resident. The selftest (internal/scripts/lint-docs-identifiers-selftest)
+# feeds an intentionally-leaky non-Markdown file at a UNIQUE temp path via this
+# var, so it exercises the real gate path (this script) and stays concurrency-
+# safe (no fixed scratch file in the tree).
+#
+# Exit codes:
+#   0 — every in-scope committed text file is free of leaked identifiers.
+#   1 — at least one in-scope file carries a leaked identifier (list printed).
+#   2 — could not evaluate the scan.
+
+set -euo pipefail
+
+repo_root="$(git rev-parse --show-toplevel)" || exit 2
+cd "$repo_root" || exit 2
+
+# Allowed names for an absolute /Users, /home or /Volumes path. Two groups:
+#   * generic documentation stand-ins used in protocol examples and tutorials;
+#   * synthetic fixture users that a handful of tests need for URI, environment
+#     or path handling. Keep this list small and generic; it is not a parking
+#     lot for real maintainer usernames.
+#     dev, user, username, you, me, example, someone, somebody, alice, bob,
+#       foo, bar      — generic doc placeholders.
+#     op, ops, operator — synthetic operator fixtures in URI/env/path tests.
+#     x               — synthetic single-letter fixture user (HOME=/home/x).
+#     realdev         — synthetic user used by fixture data that predates the
+#                       selftest's dedicated privateuser offender.
+PLACEHOLDER_USERS="dev user username you me example someone somebody alice bob foo bar op ops operator x realdev"
+
+# Fixture exemptions. Keep this list minimal.
+#   internal/scripts/lint-docs-identifiers          — the guard itself, which
+#     must spell the forbidden tokens to detect them.
+#   internal/scripts/lint-docs-identifiers-selftest — the selftest, which must
+#     spell the forbidden tokens to exercise the guard.
+#   plugins/weft-local/internal/storage/sqlite/queue_test.go — synthetic
+#     /Users/ops paths that also carry the local-checkout marker
+#     IdeaProjects/weft, which the username allowlist cannot cover.
+SCAN_EXEMPT_FILES="
+internal/scripts/lint-docs-identifiers
+internal/scripts/lint-docs-identifiers-selftest
+plugins/weft-local/internal/storage/sqlite/queue_test.go
+"
+
+# Lane-only fixture exemptions (exact repository-relative paths).
+#   internal/scripts/lint-docs-identifiers — spells the forbidden token.
+#   internal/scripts/lint-docs-identifiers-selftest — plants the token in controls.
+#   internal/pathutil/root_create_guard_fixtures_test.go — synthetic excluded path.
+#   test/e2e/capstones/workerhardening/companion_build_test.go — excludes lane
+#     evidence from fixture source snapshots.
+LANE_EXEMPT_FILES="
+internal/scripts/lint-docs-identifiers
+internal/scripts/lint-docs-identifiers-selftest
+internal/pathutil/root_create_guard_fixtures_test.go
+test/e2e/capstones/workerhardening/companion_build_test.go
+"
+
+# Email addresses (rule 4). An address is allowed when its domain is reserved
+# for documentation and tests (RFC 2606 / RFC 6761: example.com, example.org,
+# example.net, *.example, *.test, *.invalid, *.localhost), is the project's own
+# domain (wefthq.com), or is GitHub's noreply form. Anything else is a personal
+# or third-party address and must not ship. The only escape is an exact
+# "path|address" pair below, each with its reason. These files are fixtures
+# that are not edited here:
+#   core/executor/workspace_test.go|abc123@github.com,
+#   core/executor/workspace_test.go|def@github.com,
+#   core/executor/workspace_test.go|test@test.com,
+#   core/executor/dehydration_test.go|test@test.com
+#                      — synthetic git URL and identity fixtures in executor tests.
+#   internal/daemon/adhoclease/issuer.go|grant_epoch@g.state
+#                      — a "<field>@<scope>" format token, not an address.
+#   internal/cli/worker_fleet_ssh.go|sk-ssh-ed25519@openssh.com,
+#   internal/cli/worker_fleet_ssh.go|sk-ecdsa-sha2-nistp256@openssh.com
+#                      — OpenSSH security-key algorithm names, not addresses.
+EMAIL_RE='[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}'
+EMAIL_EXEMPT_PAIRS="
+core/executor/workspace_test.go|abc123@github.com
+core/executor/workspace_test.go|def@github.com
+core/executor/workspace_test.go|test@test.com
+core/executor/dehydration_test.go|test@test.com
+internal/daemon/adhoclease/issuer.go|grant_epoch@g.state
+internal/cli/worker_fleet_ssh.go|sk-ssh-ed25519@openssh.com
+internal/cli/worker_fleet_ssh.go|sk-ecdsa-sha2-nistp256@openssh.com
+"
+
+email_domain_allowed() {
+    local d
+    d="$(printf '%s' "$1" | tr '[:upper:]' '[:lower:]')"
+    case "$d" in
+        example.com|example.org|example.net|*.example|*.test|*.invalid|*.localhost) return 0 ;;
+        wefthq.com|users.noreply.github.com) return 0 ;;
+    esac
+    return 1
+}
+
+email_pair_exempt() {
+    local pair="$1|$2" e
+    for e in $EMAIL_EXEMPT_PAIRS; do
+        [ "$pair" = "$e" ] && return 0
+    done
+    return 1
+}
+
+is_placeholder_user() {
+    local u="$1" p
+    for p in $PLACEHOLDER_USERS; do
+        [ "$u" = "$p" ] && return 0
+    done
+    return 1
+}
+
+is_exempt_file() {
+    local f="$1" e
+    for e in $2; do
+        [ "$f" = "$e" ] && return 0
+    done
+    return 1
+}
+
+# flag_abs_machine_paths scans file $1 for absolute paths under prefix $2
+# ("/Users" and "/home" for home directories, "/Volumes" for machine-local
+# volumes), recording any line that carries a <prefix>/<name> token whose name is
+# NOT an allowed placeholder. Shared by every absolute-root check so the
+# allowlist semantics stay identical. Reads/writes the enclosing scan's globals
+# (violations/vcount via record()).
+flag_abs_machine_paths() {
+    local f="$1" prefix="$2" line tok user flagged
+    while IFS= read -r line; do
+        [ -z "$line" ] && continue
+        # Collect every <prefix>/<name> token on this line; flag if ANY token's
+        # name is not an allowed placeholder.
+        flagged=0
+        while IFS= read -r tok; do
+            [ -z "$tok" ] && continue
+            user="${tok#"${prefix}"/}"
+            if ! is_placeholder_user "$user"; then
+                flagged=1
+                break
+            fi
+        done < <(printf '%s\n' "$line" | grep -oE "${prefix}/[A-Za-z0-9._-]+" || true)
+        if [ "$flagged" -eq 1 ]; then
+            record "${f}:${line}"
+        fi
+    done < <(grep -InE "${prefix}/[A-Za-z0-9._-]+" "$f" || true)
+}
+
+# A single indexed prefilter narrows the scan to files that carry a candidate
+# token. The precise rules below still run per file, so placeholder and
+# exemption semantics stay exact. Without this, several greps across ~6k files
+# dominate the gate.
+PREFILTER='/(Users|home|Volumes)/[A-Za-z0-9._-]+|IdeaProjects/weft|mrothroc/weft|\.lane/'
+tracked_count="$(git ls-files | wc -l | tr -d '[:space:]')" || exit 2
+if [ "$tracked_count" -eq 0 ]; then
+    echo "lint-docs-identifiers: ZERO tracked files; the guard is pointed at the wrong root (it would be vacuous)." >&2
+    exit 2
+fi
+candidate_files="$(git grep -I -l -E "$PREFILTER")" || {
+    [ "$?" -eq 1 ] || exit 2
+}
+
+if [ -n "${LINT_DOCS_IDENTIFIERS_EXTRA_FILES:-}" ]; then
+    # Split the selftest hook value on whitespace and commas (mirrors
+    # lint-gofmt's extra-file parsing) and append one per line.
+    extra_lines="$(printf '%s' "$LINT_DOCS_IDENTIFIERS_EXTRA_FILES" | tr ' \t,' '\n\n\n')"
+    candidate_files="$(printf '%s\n%s\n' "$candidate_files" "$extra_lines" | grep -vE '^[[:space:]]*$' || true)"
+fi
+
+violations=""
+vcount=0
+scan_count=0
+
+record() {
+    violations="${violations}  ${1}"$'\n'
+    vcount=$((vcount + 1))
+}
+
+while IFS= read -r f; do
+    [ -z "$f" ] && continue
+    [ -f "$f" ] || continue
+    if ! is_exempt_file "$f" "$LANE_EXEMPT_FILES"; then
+        lane_lines="$(grep -InF -- '.lane/' "$f")" || {
+            [ "$?" -eq 1 ] || exit 2
+        }
+        while IFS= read -r line; do
+            [ -z "$line" ] && continue
+            record "${f}:${line}"
+        done <<< "$lane_lines"
+    fi
+    if is_exempt_file "$f" "$SCAN_EXEMPT_FILES"; then
+        continue
+    fi
+    scan_count=$((scan_count + 1))
+
+    # Pattern 1: absolute machine-local paths, excluding allowed names.
+    flag_abs_machine_paths "$f" "/Users"
+    flag_abs_machine_paths "$f" "/home"
+    flag_abs_machine_paths "$f" "/Volumes"
+
+    # Pattern 2: local-checkout marker IdeaProjects/weft.
+    while IFS= read -r line; do
+        [ -z "$line" ] && continue
+        record "${f}:${line}"
+    done < <(grep -In 'IdeaProjects/weft' "$f" || true)
+
+    # Pattern 3: bare personal repo-owner ref mrothroc/weft, allowing the
+    # legitimate github.com/mrothroc/weft clone/redirect URL. Strip the allowed
+    # form first, then see whether mrothroc/weft still appears on the line.
+    while IFS= read -r line; do
+        [ -z "$line" ] && continue
+        stripped="$(printf '%s' "$line" | sed 's#github\.com/mrothroc/weft##g')"
+        if printf '%s' "$stripped" | grep -q 'mrothroc/weft'; then
+            record "${f}:${line}"
+        fi
+    done < <(grep -In 'mrothroc/weft' "$f" || true)
+done <<< "$candidate_files"
+
+# Pattern 4: email addresses outside the allowed domains and exact pairs. One
+# tree-wide `git grep -o` lists every address token (address-shaped tokens are
+# common, so a per-file loop over them would dominate the gate), plus the
+# selftest's extra files; each token is then checked against the domain rule
+# and the exact path|address pairs.
+email_tokens="$(git grep -I -n -o -E "$EMAIL_RE")" || {
+    [ "$?" -eq 1 ] || exit 2
+}
+if [ -n "${extra_lines:-}" ]; then
+    while IFS= read -r f; do
+        [ -z "$f" ] && continue
+        [ -f "$f" ] || exit 2
+        more="$(grep -I -n -o -E "$EMAIL_RE" "$f" | sed "s#^#${f}:#")" || {
+            [ "$?" -eq 1 ] || exit 2
+        }
+        [ -n "$more" ] && email_tokens="$(printf '%s\n%s' "$email_tokens" "$more")"
+    done <<< "$extra_lines"
+fi
+while IFS= read -r hit; do
+    [ -z "$hit" ] && continue
+    f="${hit%%:*}"
+    rest="${hit#*:}"
+    addr="${rest#*:}"
+    is_exempt_file "$f" "$SCAN_EXEMPT_FILES" && continue
+    email_domain_allowed "${addr##*@}" && continue
+    email_pair_exempt "$f" "$addr" && continue
+    record "${hit}"
+done <<< "$(printf '%s\n' "$email_tokens" | awk -F: '{a=$NF; n=split(a, p, "@"); d=tolower(p[n]); if (d ~ /^(example\.(com|org|net)|wefthq\.com|users\.noreply\.github\.com)$/ || d ~ /\.(example|test|invalid|localhost)$/) next; print}')"
+
+if [ "$vcount" -gt 0 ]; then
+    echo "ERROR: lint-docs-identifiers found ${vcount} leaked local/personal identifier(s) in committed files:" >&2
+    printf '%s' "$violations" >&2
+    echo "" >&2
+    echo "Committed files must not contain local absolute paths (/Users/<name>, /home/<name>," >&2
+    echo "or /Volumes/<name>), a local checkout marker (IdeaProjects/weft), or bare personal" >&2
+    echo "repo-owner refs (mrothroc/weft), lane-scratch paths (.lane/), or personal email addresses" >&2
+    echo "(use example.com, a .test/.invalid domain, the wefthq.com project domain, or GitHub's noreply form)." >&2
+    echo "Fix by using relative links, repo-root-relative placeholders, or the wefthq.dev/weft" >&2
+    echo "vanity module path. The github.com/mrothroc/weft clone/redirect URL is allowed; generic" >&2
+    echo "placeholder example paths (/Users/dev/... or /home/user/...) are allowed." >&2
+    echo "Lane-scratch fixtures are listed with reasons in LANE_EXEMPT_FILES in this script." >&2
+    exit 1
+fi
+
+echo "lint-docs-identifiers: OK (scanned ${scan_count} candidate files of ${tracked_count} tracked; no leaked identifiers)"

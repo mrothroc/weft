@@ -1,0 +1,16 @@
+#!/usr/bin/env bash
+# Keep prospective bytes for an unpublished version separate from other cuts
+# and the normal module cache.
+set -euo pipefail
+base=${GOMODCACHE:-}
+if [[ -z "$base" ]]; then
+    base=$(GOWORK=off GOFLAGS= go -C / env GOMODCACHE)
+fi
+if [[ ${WEFT_CHECK_PUBLISHED_MODULES:-} == 1 ]]; then
+    printf '%s\n' "${base%%/.weft-publication/*}"
+    exit
+fi
+repo=$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd -P)
+digest=$(awk '$1 == "wefthq.dev/weft/core" || $1 == "wefthq.dev/weft/sdlc-contract"' "$repo/go.sum" |
+    git hash-object --stdin)
+printf '%s/.weft-publication/%s\n' "${base%%/.weft-publication/*}" "$digest"

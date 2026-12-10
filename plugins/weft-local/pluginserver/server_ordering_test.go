@@ -1,0 +1,284 @@
+package pluginserver
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"sync/atomic"
+	"testing"
+	"testing/synctest"
+	"time"
+
+	"wefthq.dev/weft/core/plugin/transport"
+	"wefthq.dev/weft/core/timefmt"
+)
+
+func orderedWorkerRequest(id, execution string) transport.Request {
+	return framedRequest("daemon", "worker_renew", id, map[string]any{
+		"execution_id": execution,
+		"lease":        map[string]string{"token": execution, "generation": "1"},
+	})
+}
+
+func TestServerSameKeyFIFO(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		registry := NewRegistry()
+		entered := make(chan int, 4)
+		hold, release := framedBarrier(t)
+		registry.Register("daemon", "worker_renew", func(ctx context.Context, raw json.RawMessage) (json.RawMessage, error) {
+			var p struct{ Index int }
+			if err := json.Unmarshal(raw, &p); err != nil {
+				return nil, err
+			}
+			entered <- p.Index
+			if p.Index == 0 {
+				select {
+				case <-hold:
+				case <-ctx.Done():
+					return nil, ctx.Err()
+				}
+			}
+			return json.RawMessage("true"), nil
+		})
+		s := startFramedTestSession(t, registry, nil)
+		send := func(i int, execution string) {
+			r := orderedWorkerRequest(fmt.Sprint(i), execution)
+			var p map[string]any
+			if err := json.Unmarshal(r.Params, &p); err != nil {
+				t.Fatal(err)
+			}
+			p["index"] = i
+			s.send(framedRequest(r.Component, r.Method, r.RequestID, p))
+		}
+		send(0, "x")
+		if got := requireFramedEvent(t, entered, "first handler"); got != 0 {
+			t.Fatalf("first handler = %d", got)
+		}
+		send(1, "x")
+		send(2, "x")
+		send(3, "y")
+		if got := requireFramedEvent(t, entered, "independent handler"); got != 3 {
+			t.Fatalf("same-key handler %d overtook the held request", got)
+		}
+		if got := s.response().RequestID; got != "3" {
+			t.Fatalf("independent response = %s", got)
+		}
+		release()
+		for i := range 3 {
+			if got := s.response().RequestID; got != fmt.Sprint(i) {
+				t.Fatalf("same-key response = %s, want %d", got, i)
+			}
+		}
+	})
+}
+
+func TestServerDuplicateOrderingKeysDoNotStall(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		registry := NewRegistry()
+		handler := func(context.Context, json.RawMessage) (json.RawMessage, error) {
+			return json.RawMessage("true"), nil
+		}
+		registry.Register("tasks", "add_dep", handler)
+		registry.Register("tasks", "get", handler)
+		session := startFramedTestSession(t, registry, nil)
+
+		request := framedRequest("tasks", "add_dep", "self-dependency", map[string]string{
+			"task_id": "task", "depends_on_task_id": "task",
+		})
+		request.Deadline = timefmt.Format(time.Now().Add(time.Second))
+		session.send(request)
+		session.send(framedRequest("tasks", "get", "next", map[string]string{"task_id": "task"}))
+		for _, id := range []string{"self-dependency", "next"} {
+			reply := session.response()
+			if reply.RequestID != id || reply.Error != nil || string(reply.Result) != "true" {
+				t.Fatalf("response for %s = %+v, want handler success", id, reply)
+			}
+		}
+	})
+}
+
+func TestServerGlobalBarrier(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		r := NewRegistry()
+		first, releaseFirst := framedBarrier(t)
+		barrier, releaseBarrier := framedBarrier(t)
+		entered := make(chan string, 3)
+		register := func(component, method string, hold <-chan struct{}) {
+			r.Register(component, method, func(ctx context.Context, _ json.RawMessage) (json.RawMessage, error) {
+				entered <- method
+				select {
+				case <-hold:
+					return json.RawMessage("true"), nil
+				case <-ctx.Done():
+					return nil, ctx.Err()
+				}
+			})
+		}
+		register("gates", "evaluate", first)
+		register("fixture", "barrier", barrier)
+		register("daemon", "worker_renew", first)
+		s := startFramedTestSession(t, r, nil)
+		s.send(framedRequest("gates", "evaluate", "first", nil))
+		requireFramedEvent(t, entered, "gate entering")
+		s.send(framedRequest("fixture", "barrier", "barrier", nil))
+		s.send(orderedWorkerRequest("last", "x"))
+		synctest.Wait()
+		select {
+		case method := <-entered:
+			t.Fatalf("%s overtook the held gate or its following GLOBAL barrier", method)
+		default:
+		}
+		releaseFirst()
+		if got := requireFramedEvent(t, entered, "barrier entering"); got != "barrier" {
+			t.Fatalf("%s overtook the barrier", got)
+		}
+		synctest.Wait()
+		select {
+		case method := <-entered:
+			t.Fatalf("%s started during the GLOBAL barrier", method)
+		default:
+		}
+		releaseBarrier()
+		for _, id := range []string{"first", "barrier", "last"} {
+			if response := s.response(); response.RequestID != id || response.Error != nil {
+				t.Fatalf("response = %+v, want success for %s", response, id)
+			}
+		}
+	})
+}
+
+func TestServerQueuedExpiry(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		r := NewRegistry()
+		hold, release := framedBarrier(t)
+		entered := make(chan struct{}, 3)
+		r.Register("daemon", "worker_renew", func(ctx context.Context, _ json.RawMessage) (json.RawMessage, error) {
+			entered <- struct{}{}
+			select {
+			case <-hold:
+				return json.RawMessage("true"), nil
+			case <-ctx.Done():
+				return nil, ctx.Err()
+			}
+		})
+		s := startFramedTestSession(t, r, nil)
+		s.send(orderedWorkerRequest("first", "x"))
+		requireFramedEvent(t, entered, "first execution entering")
+		request := orderedWorkerRequest("expired", "x")
+		request.Deadline = timefmt.Format(time.Now().Add(time.Second))
+		s.send(request)
+		response := s.response()
+		if response.RequestID != "expired" || response.Error == nil || response.Error.Code != transport.ProtocolCodeTimeout {
+			t.Fatalf("queued deadline: %+v", response)
+		}
+		select {
+		case <-entered:
+			t.Fatal("queued request ran a handler before its wire deadline expired")
+		default:
+		}
+		s.send(orderedWorkerRequest("next", "x"))
+		release()
+		for _, id := range []string{"first", "next"} {
+			if response := s.response(); response.RequestID != id || response.Error != nil {
+				t.Fatalf("response = %+v, want %s", response, id)
+			}
+		}
+	})
+}
+
+func TestServerHeartbeatPrecedesDeregister(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		r := NewRegistry()
+		entered := make(chan struct{})
+		deregistered := make(chan struct{})
+		hold, release := framedBarrier(t)
+		var pulse atomic.Bool
+		r.Register("daemon", "worker_heartbeat", func(ctx context.Context, _ json.RawMessage) (json.RawMessage, error) {
+			close(entered)
+			select {
+			case <-hold:
+				pulse.Store(true)
+				return json.RawMessage("true"), nil
+			case <-ctx.Done():
+				return nil, ctx.Err()
+			}
+		})
+		r.Register("daemon", "worker_deregister", func(context.Context, json.RawMessage) (json.RawMessage, error) {
+			pulse.Store(false)
+			close(deregistered)
+			return json.RawMessage("true"), nil
+		})
+		s := startFramedTestSession(t, r, nil)
+		s.send(framedRequest("daemon", "worker_heartbeat", "abandoned-wait", nil))
+		awaitFramedSignal(t, entered, "heartbeat entering")
+		// The host can abandon its response wait without sending a cancel frame.
+		s.send(framedRequest("daemon", "worker_deregister", "deregister", nil))
+		synctest.Wait()
+		select {
+		case <-deregistered:
+			t.Fatal("deregister entered before the earlier heartbeat returned")
+		default:
+		}
+		release()
+		for _, id := range []string{"abandoned-wait", "deregister"} {
+			if reply := s.response(); reply.RequestID != id || reply.Error != nil {
+				t.Fatalf("response = %+v, want %s", reply, id)
+			}
+		}
+		if pulse.Load() {
+			t.Fatal("heartbeat recreated the deregistered pulse")
+		}
+	})
+}
+
+func TestServerGateRefusalsDoNotCreateBarriers(t *testing.T) {
+	r := NewRegistry()
+	hold, release := framedBarrier(t)
+	entered := make(chan struct{})
+	gates := gatesEvaluateHandler(nil)
+	r.Register("gates", "evaluate", func(ctx context.Context, raw json.RawMessage) (json.RawMessage, error) {
+		if string(raw) != "null" {
+			return gates(ctx, raw)
+		}
+		close(entered)
+		select {
+		case <-hold:
+			return json.RawMessage("true"), nil
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		}
+	})
+	s := startFramedTestSession(t, r, nil)
+	s.send(framedRequest("gates", "evaluate", "held", nil))
+	awaitFramedSignal(t, entered, "held evaluation entering")
+	s.send(framedRequest("gates", "evaluate", "unknown", map[string]any{"gate_name": "missing"}))
+	s.send(framedRequest("gates", "evaluate", "malformed", map[string]any{"gate_name": 7}))
+	s.send(framedRequest("plugin", transport.MethodPing, "independent", nil))
+	seen := make(map[string]bool)
+	for range 3 {
+		reply := s.response()
+		if seen[reply.RequestID] {
+			t.Fatalf("duplicate reply: %+v", reply)
+		}
+		seen[reply.RequestID] = true
+		switch reply.RequestID {
+		case "unknown", "malformed":
+			if reply.Error == nil || reply.Error.Code != transport.ProtocolCodeInvalid {
+				t.Fatalf("gate refusal = %+v", reply)
+			}
+			if reply.RequestID == "unknown" && reply.Error.Details["error_kind"] != "gate_not_found" {
+				t.Fatalf("unknown gate refusal = %+v", reply.Error)
+			}
+		case "independent":
+			if reply.Error != nil {
+				t.Fatalf("independent reply: %+v", reply)
+			}
+		default:
+			t.Fatalf("unexpected reply: %+v", reply)
+		}
+	}
+	release()
+	if reply := s.response(); reply.RequestID != "held" || reply.Error != nil {
+		t.Fatalf("held reply: %+v", reply)
+	}
+}

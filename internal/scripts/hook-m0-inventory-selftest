@@ -1,0 +1,120 @@
+#!/usr/bin/env bash
+# Prove the real pre-push hook reaches the real M0 target on an outgoing tree.
+set -euo pipefail
+
+repo_root="$(cd "$(dirname "$0")/../.." && pwd)"
+cd "$repo_root"
+scratch="$(mktemp -d)"
+trap 'rm -rf "$scratch"' EXIT
+scratch="$(cd "$scratch" && pwd -P)"
+
+fail() {
+    echo "ERROR: hook-m0-inventory-selftest: $*" >&2
+    if [ -f "$scratch/out" ]; then cat "$scratch/out" >&2; fi
+    exit 1
+}
+
+repo="$scratch/repo"
+mkdir -p "$repo" "$scratch/bin"
+git ls-files --cached --others --exclude-standard -z |
+    while IFS= read -r -d '' file; do
+        if [ -e "$file" ] || [ -L "$file" ]; then printf '%s\0' "$file"; fi
+    done | tar -cf - --null -T - | tar -xf - -C "$repo"
+
+# Unrelated pre-push guards are covered by their own selftests. Keep the M0
+# helper, Makefile and Go test real, and leave the fixture under a private Git dir.
+for guard in guard-old-history lint-gofmt; do
+    printf '#!/usr/bin/env bash\ncat >/dev/null\n' > "$repo/internal/scripts/$guard"
+    chmod +x "$repo/internal/scripts/$guard"
+done
+export M0_SELFTEST_REAL_MAKE
+M0_SELFTEST_REAL_MAKE="$(command -v make)"
+cat > "$scratch/bin/make" <<'SH'
+#!/usr/bin/env bash
+case "$*" in
+    verify-generated|verify-bundled-package|verify-vendor|lint-core-purity|lint-file-length) exit 0 ;;
+esac
+exec "$M0_SELFTEST_REAL_MAKE" "$@"
+SH
+chmod +x "$scratch/bin/make"
+
+m0_hook="$repo/internal/scripts/pre-push-m0-inventory"
+mv "$m0_hook" "$m0_hook.real"
+cat > "$m0_hook" <<'SH'
+#!/usr/bin/env bash
+TIMEFORMAT='M0 inventory step wall time %3R s'
+time "$0.real" "$@"
+SH
+chmod +x "$m0_hook"
+
+fixture_git() {
+    env -u GIT_DIR -u GIT_WORK_TREE -u GIT_INDEX_FILE git -C "$repo" \
+        -c user.name=Fixture -c user.email=fixture@example.invalid \
+        -c commit.gpgsign=false -c core.hooksPath=/dev/null "$@"
+}
+
+fixture_git init -q --template=
+fixture_git add -Af .
+fixture_git commit -qm base
+base="$(fixture_git rev-parse HEAD)"
+fixture_git update-ref refs/remotes/origin/main "$base"
+
+run_hook() {
+    local head="$1" remote_head="$2" rc=0
+    (cd "$repo" && printf 'refs/heads/fixture %s refs/heads/fixture %s\n' "$head" "$remote_head" |
+        env -u GIT_DIR -u GIT_WORK_TREE -u GIT_INDEX_FILE PATH="$scratch/bin:$PATH" \
+            bash -c 'TIMEFORMAT="pre-push wall time %3R s"; time bash .githooks/pre-push origin fixture') > "$scratch/out" 2>&1 || rc=$?
+    return "$rc"
+}
+
+source_file=internal/daemon/escalation/maintenance_sources.go
+reviewed=internal/daemon/escalation/testdata/m0-source-reviewed.json
+printf '\nSelftest documentation edit.\n' >> "$repo/CONTRIBUTING.md"
+printf '\n// An unrelated test file in a fingerprinted directory.\n' >> "$repo/internal/daemon/escalation/owner_migration_test.go"
+fixture_git commit -qam unrelated
+zero_oid="$(printf '%s' "$base" | tr '[:xdigit:]' 0)"
+run_hook "$(fixture_git rev-parse HEAD)" "$zero_oid" || fail "untouched push failed"
+if grep -qF 'pre-push: lint-m0-source-inventory' "$scratch/out"; then
+    fail "untouched push ran the inventory test"
+fi
+echo "hook-m0-inventory-selftest: untouched new ref skipped (exit 0)"
+cat "$scratch/out"
+
+printf '\n// A source edit with identical canonical definitions.\n' >> "$repo/$source_file"
+fixture_git commit -qam touched
+valid_head="$(fixture_git rev-parse HEAD)"
+run_hook "$valid_head" "$base" || fail "reviewed push failed"
+grep -qF 'pre-push: lint-m0-source-inventory' "$scratch/out" || fail "reviewed push skipped the inventory test"
+grep -q 'ok[[:space:]]*wefthq.dev/weft/internal/daemon/escalation' "$scratch/out" || fail "reviewed push did not run escalation tests"
+echo "hook-m0-inventory-selftest: touched push passed (exit 0)"
+cat "$scratch/out"
+
+cat >> "$repo/$source_file" <<'GO'
+
+func m0SelftestUnreviewedCreator(path string) error {
+	return os.MkdirAll(path, 0700)
+}
+GO
+fixture_git commit -qam creator
+creator_head="$(fixture_git rev-parse HEAD)"
+
+cp "$repo/$reviewed" "$scratch/reviewed.before"
+rc=0
+(cd "$repo" && "$M0_SELFTEST_REAL_MAKE" GOWORK="$repo/go.work" refresh-m0-source-inventory M0_ALLOW_BODY=1) > "$scratch/out" 2>&1 || rc=$?
+[ "$rc" -eq 2 ] || fail "refresh exited $rc, expected a Make failure"
+grep -qF "NEW unregistered migration-source creator: $source_file:m0SelftestUnreviewedCreator" "$scratch/out" ||
+    fail "refresh did not list the unreviewed creator"
+cmp -s "$scratch/reviewed.before" "$repo/$reviewed" || fail "failed refresh changed the reviewed file"
+echo "hook-m0-inventory-selftest: explicit refresh refused new creator and preserved reviewed bytes (exit $rc)"
+cat "$scratch/out"
+
+# Put the reviewed source back in the checkout while the outgoing commit still
+# has the new creator. Only a check of the outgoing tree can refuse this push.
+fixture_git show "$valid_head:$source_file" > "$repo/$source_file"
+rc=0
+run_hook "$creator_head" "$valid_head" || rc=$?
+[ "$rc" -eq 1 ] || fail "added-creator push exited $rc, expected refusal"
+grep -qF "NEW unregistered migration-source creator: $source_file:m0SelftestUnreviewedCreator" "$scratch/out" ||
+    fail "push did not refuse the unreviewed creator"
+echo "hook-m0-inventory-selftest: outgoing creator refused despite reviewed checkout (exit $rc)"
+cat "$scratch/out"

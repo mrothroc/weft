@@ -1,0 +1,571 @@
+name: weft-local
+version: 0.1.0
+description: "SDLC tools for local project management"
+author: wefthq
+license: Apache-2.0
+transport: stdio
+consumes_local_store: true
+binary: bin/weft-local
+
+# Operator-settable keys this plugin contributes. Core reads these as DATA and
+# never names a specific key, so the mechanism stays domain-neutral: a declared
+# key is accepted by `weft config set`, merged across the project/user tiers
+# exactly like a host key, and forwarded into this plugin's ConfigSnapshot.
+#
+# authorship.claim_enforcement is ADR 0001's cutover switch (KB decision
+# 009c7bba-412f-4ec1-bee7-ff5603b714c8). It is NOT a host config key: config.Keys()
+# is a hard-coded six and rejects a seventh at both set and get, which is what
+# killed design.enforcement_enabled. It is deliberately NOT named design.* either
+# — that namespace carries a standing reservation keeping design enforcement under
+# process definitions, an unrelated decision this cutover must not disturb.
+#
+# No default is declared: the host omits an unset key so snapshot.Has() is false
+# and the PLUGIN owns its default (observe mode). A host-fabricated default would
+# be a config that lies.
+config_keys:
+  - name: list.max_page_bytes
+    type: string
+    description: "Maximum encoded bytes per public list page, as a decimal string. Default 8 MiB, range 1 KiB through 15 MiB."
+  - name: authorship.claim_enforcement
+    type: bool
+    description: "Refuse a task claim whose approved design was authored by a different agent (ADR 0001 authorship continuity). Default false: the mismatch is classified, reported in the claim response, and admitted."
+
+tools:
+  - name: ping
+    description: "Walking-skeleton pilot for the generic plugin command proxy"
+    actions:
+      - status
+      - echo
+    schema: schemas/ping.json
+
+  - name: code
+    description: "Deterministic local code review, structural only. Results report review_scope=structural, checks_run, and completion without a content score. Pass code_files, guidance, and an allowed root."
+    actions:
+      - review
+      - status
+    schema: schemas/code.json
+
+  - name: tasks
+    description: "Manage tasks and task dependencies"
+    actions:
+      - list
+      - get
+      - create
+      - update
+      - delete
+      - claim
+      - release
+      - unlock_legacy_completion_lock
+      - log_progress
+      - complete
+      - list_work_logs
+      - list_status_history
+      - list_gate_evaluations
+      - list_queue
+      - add_dep
+      - remove_dep
+      - list_deps
+      - batch
+      - list_escalations
+      - resolve_escalation
+    schema: schemas/tasks.json
+
+  - name: projects
+    description: "Manage projects"
+    actions:
+      - list
+      - get
+      - create
+      - update
+      - delete
+    schema: schemas/projects.json
+
+  - name: export
+    description: "Export the active store to a portable interchange file"
+    schema: schemas/export.json
+
+  - name: import
+    description: "Import a portable interchange file into the active store (creates fresh IDs)"
+    schema: schemas/import.json
+
+  - name: releases
+    description: "Manage releases and dependencies. Review and train review report review_scope=structural and checks_run without a content score. Decisions describe the local rule policy."
+    actions:
+      - list
+      - get
+      - create
+      - update
+      - delete
+      - archive
+      - unarchive
+      - add_dep
+      - remove_dep
+      - list_deps
+      - review
+      - review_train
+      - review_status
+      - health
+    schema: schemas/releases.json
+
+  - name: epics
+    description: "Manage epics"
+    actions:
+      - list
+      - get
+      - create
+      - update
+      - delete
+    schema: schemas/epics.json
+
+  - name: journeys
+    description: "Manage user journeys"
+    actions:
+      - list
+      - get
+      - create
+      - update
+      - delete
+    schema: schemas/journeys.json
+
+  - name: designs
+    description: "Manage design documents, run structural and project decision checks, and record independent attestations."
+    actions:
+      - list
+      - get
+      - get_by_task
+      - create
+      - store
+      - update
+      - delete
+      - review
+      - status
+    schema: schemas/designs.json
+
+  - name: decisions
+    description: "Manage decision records"
+    actions:
+      - list
+      - get
+      - create
+      - search
+    schema: schemas/decisions.json
+
+  - name: knowledge
+    description: "Knowledge graph for decisions, prior context, relationships, and history."
+    actions:
+      - decide
+      - get
+      - search
+      - relate
+      - context
+      - history
+    schema: schemas/knowledge.json
+
+  - name: doc-regions
+    description: "Synchronize and verify source-derived regions in Markdown documentation"
+    actions:
+      - list
+      - verify
+      - sync
+    schema: schemas/doc-regions.json
+
+components:
+  git_host:
+    enabled: true
+    protocol_only: true
+    capabilities:
+      - name: git-host:land-v1
+        category: execution
+        trust: local
+        label: "Conditional Git target updates and isolated preparation"
+  storage:
+    enabled: true
+    config:
+      backend: sqlite
+  gates:
+    enabled: true
+    handles_gate_types: [structural, static, generated-client, completeness, design-coverage, build-test]
+    capabilities:
+      - name: landing:verification-v1
+        category: execution
+        trust: local
+        label: "Verify prepared landing candidates"
+      - name: workspace-root-attestation-v1
+        category: worker
+        trust: local
+        label: "Verify host-created roots against live acquisition authority"
+      - name: run-evidence:no-change-v1
+        category: worker
+        trust: local
+        label: "Validate managed no-change run evidence"
+      - name: review:code
+        category: review
+        trust: local
+        label: "Complete deterministic static checks of declared code files"
+  patterns:
+    enabled: true
+    config:
+      processes: [default, software-engineering, simple-pipeline]
+  daemon:
+    enabled: true
+    # Capabilities the local daemon backend advertises. The host CLI gates the
+    # worker/scheduler command clusters on these DECLARED capability names (see
+    # internal/cli/cluster_gate.go), so a cluster registers/appears only when the
+    # active daemon provider advertises the matching capability — never by
+    # runtime method-probing. Local (single-SQLite) serves worker lifecycle +
+    # the dependency-frontier scheduler, but NOT the managed C2 fleet
+    # (daemon:worker-fleet) or operator credential ops (daemon:worker-operator);
+    # those are cloud-only and declared in the cloud daemon plugin's manifest.
+    capabilities:
+      - name: execution:process-drain-recovery-v1
+        category: execution
+        trust: local
+        label: Durable process custody and fenced census recovery
+      - name: execution:process-drain-hold-v1
+        category: execution
+        trust: local
+        label: "Unknown process holds, audited release and retained workspace admission"
+      - name: execution:process-drain-no-engine-launch-v1
+        category: execution
+        trust: local
+        label: "Terminal Fail settlement before an engine invocation"
+      - name: execution:artifact-hooks-v1
+        category: execution
+        trust: local
+        label: "Runner-owned stage artifact publication and revision reads"
+      - name: review:design-attestation-v1
+        category: review
+        trust: local
+        label: "Independent attestation of design review verdicts"
+      - name: daemon:worker-lifecycle
+        category: worker
+        trust: local
+        label: "Worker start/stop/status/logs and local pool listing"
+      - name: daemon:scheduler-frontier
+        category: worker
+        trust: local
+        label: "Dependency-frontier scheduler automation"
+    config:
+      actions: [enqueue]
+      adhoc_issuer_inspection: verification-only-v1
+      workspace_recovery_holds: v1
+      pool_worktree_clearance_begin: v1
+      pool_worktree_clearance_end: v1
+      queue_read_hint: "use weft tasks list_queue --project-id <project-id> (MCP: tasks action=list_queue project_id=<project-id>) to inspect the local queue; use --all-projects for an intentional cross-project inventory"
+
+bundle:
+  metadata:
+    producer_names:
+      - code_review
+      - code_review_async
+      - plan_review
+      - plan_review_async
+      - design_review
+      - design_review_async
+    review_kinds:
+      code: code
+      design: design
+      plan: plan
+      release: release
+    gate_decoder_id: weft-local
+    degraded_tool_names:
+      - projects
+      - tasks
+      - releases
+      - epics
+      - journeys
+      - designs
+      - code
+      - knowledge
+    status_guidance_kind: sdlc-release
+    # server_instructions is appended to the host's neutral MCP server
+    # instructions. Plugin-contributed tool names (knowledge) and doc topics
+    # (agent-supervision) belong here, never in the host's base text.
+    server_instructions: |
+      For first-time setup and a first verified task, read:
+        weft docs action=get topic="first-use"
+      For parallel work, decision retrieval, gates, or model choice, read:
+        weft docs action=get topic="first-use-recipes"
+
+      Before spawning agents to work on tasks, read the supervision guide:
+        weft docs action=get topic="agent-supervision"
+
+      When blocked or after a review rejection, search for prior decisions:
+        weft knowledge action=search project_id="<project_id>" query="<the ambiguity>"
+    # action_capabilities declares the capability required to invoke each tool
+    # action contributed by this plugin. The host merges this map with its
+    # core-owned set (auth/daemon/docs) to derive the full capability
+    # gating manifest at startup. An empty string value means always-available.
+    # The host never hardcodes these names — it reads them exclusively from here.
+    action_capabilities:
+      # The bundled gates component provides deterministic local code review.
+      # A higher-precedence provider may also supply this capability; retain
+      # requirements so unavailable review actions remain hidden.
+      code.review: "review:code"
+      code.status: "review:code"
+      # decisions — always available
+      decisions.list: ""
+      decisions.get: ""
+      decisions.create: ""
+      decisions.search: ""
+      # designs — all always available
+      designs.list: ""
+      designs.get: ""
+      designs.get_by_task: ""
+      designs.create: ""
+      designs.store: ""
+      designs.update: ""
+      designs.delete: ""
+      designs.review: ""
+      designs.status: ""
+      # epics — always available
+      epics.list: ""
+      epics.get: ""
+      epics.create: ""
+      epics.update: ""
+      epics.delete: ""
+      # export / import — always available; no action enum, so no per-action entries
+      # journeys — always available
+      journeys.list: ""
+      journeys.get: ""
+      journeys.create: ""
+      journeys.update: ""
+      journeys.delete: ""
+      # knowledge — always available. The weft-local subprocess backs the
+      # full knowledge graph (decide/get/search/relate/context/history) against the
+      # local SQLite decision store, so the MCP tool is always exposed for
+      # parity with the CLI (which already proxies straight to the plugin). The
+      # cloud plugin still declares the knowledge:cloud capability for its
+      # richer KGS surface; that is independent of this visibility gate.
+      knowledge.decide: ""
+      knowledge.get: ""
+      knowledge.search: ""
+      knowledge.relate: ""
+      knowledge.context: ""
+      knowledge.history: ""
+      # doc-regions — always available; generator commands execute as project
+      # build tooling inside the configured repository root.
+      doc-regions.list: ""
+      doc-regions.verify: ""
+      doc-regions.sync: ""
+      # ping — always available (internal walkthrough tool)
+      ping.status: ""
+      ping.echo: ""
+      # projects — always available
+      projects.list: ""
+      projects.get: ""
+      projects.create: ""
+      projects.update: ""
+      projects.delete: ""
+      # releases — always available
+      releases.list: ""
+      releases.get: ""
+      releases.create: ""
+      releases.update: ""
+      releases.delete: ""
+      releases.archive: ""
+      releases.unarchive: ""
+      releases.add_dep: ""
+      releases.remove_dep: ""
+      releases.list_deps: ""
+      releases.review: ""
+      releases.review_train: ""
+      releases.review_status: ""
+      releases.health: ""
+      # tasks — always available
+      tasks.list: ""
+      tasks.get: ""
+      tasks.create: ""
+      tasks.update: ""
+      tasks.delete: ""
+      tasks.claim: ""
+      tasks.release: ""
+      tasks.unlock_legacy_completion_lock: ""
+      tasks.log_progress: ""
+      tasks.complete: ""
+      tasks.list_work_logs: ""
+      tasks.list_status_history: ""
+      tasks.list_gate_evaluations: ""
+      tasks.list_queue: ""
+      tasks.add_dep: ""
+      tasks.remove_dep: ""
+      tasks.list_deps: ""
+      tasks.batch: ""
+      tasks.list_escalations: ""
+      tasks.resolve_escalation: ""
+
+  workflows:
+    - name: default
+      path: workflows/software-engineering.yaml
+      description: "Default weft-local workflow"
+    - name: software-engineering
+      path: workflows/software-engineering.yaml
+      description: "Full design-gated software engineering workflow"
+    - name: simple-pipeline
+      path: workflows/simple-pipeline.yaml
+      description: "Minimal 4-state pipeline for non-SDLC workflows"
+
+  docs:
+    - topic: first-use
+      path: docs/first-use.md
+      description: "Start using Weft: connect an agent, share one local store, complete a verified first task"
+    - topic: first-use-recipes
+      path: docs/first-use-recipes.md
+      description: "Practical next steps: parallel work, remembered decisions, enforced checks, and model choice"
+    - topic: first-workflow
+      path: docs/first-workflow.md
+      description: "Run a local workflow and inspect a verification gate rejecting and accepting work"
+    - topic: release-planning
+      path: docs/release-planning.md
+      description: "Breaking work into releases, epics, journeys, and tasks with WSJF prioritization"
+    - topic: design-documents
+      path: docs/design-documents.md
+      description: "Design document schema, required sections, and review process"
+    - topic: design-attestation
+      path: docs/design-attestation.md
+      description: "Record an independent design verdict with weft-local"
+    - topic: acceptance-criteria
+      path: docs/acceptance-criteria.md
+      description: "Writing acceptance criteria that LLM agents can verify objectively"
+    - topic: dependency-management
+      path: docs/dependency-management.md
+      description: "Task and release dependency chains - when to link, direction, validation"
+    - topic: task-lifecycle
+      path: docs/task-lifecycle.md
+      description: "Task status transitions, claiming, progress logging, design enforcement"
+    - topic: agent-onboarding
+      path: docs/agent-onboarding.md
+      description: "How a spawned agent orients itself, discovers tools, and logs progress"
+    - topic: agent-supervision
+      path: docs/agent-supervision.md
+      description: "Spawning agents to burn down tasks, monitoring progress, and verifying completion"
+    - topic: planning-workflow
+      path: docs/planning-workflow.md
+      description: "Turn a design conversation into structured releases, tasks, dependencies, and KB decisions"
+    - topic: release-deploy-ceremony
+      path: docs/release-deploy-ceremony.md
+      description: "Release deploy ceremony: the planned->in_progress->deployed lifecycle and the structural release_shipped gate"
+    - topic: managed-completion-evidence
+      path: docs/managed-completion-evidence.md
+      description: "Submit managed completion evidence to weft-local gates"
+    - topic: multi-executor
+      path: docs/multi-executor.md
+      description: "Executor capabilities, setup, escalation policies, and enqueue/run guidance"
+    - topic: doc-currency
+      path: docs/doc-currency.md
+      description: "Generated Markdown regions, registry contract, CLI verification, and transition-gate wiring"
+
+  # Tool availability is governed purely by plugin source precedence (the
+  # owning plugin winning the relevant component). Deployment mode is retired;
+  # when both weft-local and the cloud plugin declare the same tool name, the
+  # highest-precedence owner registers it and the loser is dropped — no mode
+  # gate is consulted and there is no duplicate-tool-registration error.
+  #
+  # bundle.tools[].positional_id names the schema property a CLI
+  # subcommand should bind a single positional argument to (so
+  # `weft <tool> <action> <value>` works without `--<id-flag>`).
+  # Omit the field when the schema uses the canonical `id` property —
+  # core falls back to `id` automatically. Plugins whose ID is named
+  # differently (e.g. `experiment_id`, `pipeline_id`) MUST declare it
+  # here; core proxy code intentionally contains no domain vocabulary.
+  # weft-local schemas all surface `id` at the flattened top level for
+  # their get/update/delete actions, so no overrides are declared below.
+  # Skill descriptions generated from source frontmatter; run make generate.
+  skills:
+    - id: weft-sdlc-workflow
+      path: skills/sdlc.md
+      install_as: weft-sdlc-workflow
+      title: "How weft's SDLC lifecycle actually works"
+      description: >-
+        Use when working with weft-local to follow the task lifecycle, design ceremony
+        and provenance rule, release planning, code review, and knowledge-base workflow.
+      tags:
+        - weft
+        - sdlc
+        - lifecycle
+    - id: doc-currency
+      path: skills/doc-currency.md
+      install_as: doc-currency
+      title: "Keep source-derived Markdown facts current"
+      description: >-
+        Use when updating Markdown docs to reflect current code — sorts claims into
+        generated / deleted / prose, then runs the doc-currency gate.
+      tags:
+        - documentation
+        - generation
+        - verification
+
+  tools:
+    - name: code
+      description: "Deterministic local code review, structural only. Results report review_scope=structural, checks_run, and completion without a content score. Pass code_files, guidance, and an allowed root."
+      schema_path: schemas/code.json
+    - name: decisions
+      description: "Manage decision records"
+      schema_path: schemas/decisions.json
+    - name: doc-regions
+      description: "Synchronize and verify source-derived regions in Markdown documentation"
+      schema_path: schemas/doc-regions.json
+      timeout: 15m
+    - name: designs
+      description: "Manage design documents, run structural and project decision checks, and record independent attestations."
+      schema_path: schemas/designs.json
+    - name: epics
+      description: "Manage epics"
+      schema_path: schemas/epics.json
+    - name: export
+      description: "Export the active store to a portable interchange file"
+      schema_path: schemas/export.json
+    - name: import
+      description: "Import a portable interchange file into the active store (creates fresh IDs)"
+      schema_path: schemas/import.json
+    - name: journeys
+      description: "Manage user journeys"
+      schema_path: schemas/journeys.json
+    - name: knowledge
+      description: "Knowledge graph for decisions, prior context, relationships, and history."
+      schema_path: schemas/knowledge.json
+    - name: ping
+      description: "Walking-skeleton pilot for the generic plugin command proxy"
+      schema_path: schemas/ping.json
+    - name: projects
+      description: "Manage projects"
+      schema_path: schemas/projects.json
+    - name: releases
+      description: "Manage releases and dependencies. Review and train review report review_scope=structural and checks_run without a content score. Decisions describe the local rule policy."
+      schema_path: schemas/releases.json
+    - name: tasks
+      description: "Manage tasks and task dependencies"
+      schema_path: schemas/tasks.json
+
+  # BEGIN generated executable gate inventory
+  # Source: internal/gatecatalog.Entries; run make generate.
+  gates:
+    - name: verification
+      type: deterministic
+      evidence_help: "Runs local build/test policy; INFO environment findings may accompany a pass. Does not verify every module in a multi-module workspace."
+      worker_context: {"supported":true}
+    - name: acceptance_check
+      type: deterministic
+      evidence_help: "Checks for a nonempty diff and overlap with named paths. With workspace changes and no eligible paths, the deterministic check reports not_applicable (AC not evaluated) and supplies no pass evidence."
+      worker_context: {"supported":true}
+    - name: plan_structure
+      type: deterministic
+      evidence_help: "Missing/empty sections are findings, not malformed input. Worker context supplies no plan sections."
+      worker_context: {"supported":false,"reason":"requires the canonical six document sections with nonempty content; worker context supplies no sections"}
+    - name: design_completeness
+      type: deterministic
+      evidence_help: "Structural completeness only, not design approval; each required section must contain at least 10 characters. Worker context supplies no design sections."
+      worker_context: {"supported":false,"reason":"requires the canonical six document sections with substantive content; worker context supplies no sections"}
+    - name: docs_current
+      type: deterministic
+      evidence_help: "Accepts standard WorkflowGateInput context; {} uses the plugin project root. A supplied root must be a nonblank absolute existing directory admitted by the review-root allowlist (project root, review_roots, or linked worktree), or an exact host-attested ephemeral lease root verified through the separate live host channel. Evidence cannot mint an attestation. Attestations expire with lease authority and are invalidated by settlement, loss, abort or worker death; retained directories confer no authority. Unattested outside roots are refused; deliberately configured review_roots remain available for standalone checks. Admission permits generator execution in that workspace. Non-managed verdicts remain standalone checks. Does not establish currency of unregistered prose."
+      worker_context: {"supported":true}
+    - name: stochastic_evidence
+      type: stochastic
+      evidence_help: "Checks only for a non-empty evidence string; does not invoke an LLM or verify the evidence claim. Workflow context carries no evidence string and produces a missing_evidence finding."
+      worker_context: {"supported":false,"reason":"requires a nonblank evidence string; worker context has no defined source"}
+    - name: script_runner
+      type: deterministic
+      evidence_help: "Accepts and ignores standard WorkflowGateInput fields. Direct-invocation only: requires script_path; the worker supplies no script_path and is refused as malformed evidence. Requires WEFT_GATE_SCRIPT_ROOT. stdout must contain only JSON Lines findings; diagnostics go to stderr; the previous runner discarded stdout."
+      worker_context: {"supported":false,"reason":"requires caller-supplied script_path; worker context supplies none"}
+  # END generated executable gate inventory

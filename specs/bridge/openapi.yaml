@@ -1,0 +1,186 @@
+openapi: 3.1.0
+info:
+  title: Weft Bridge Interface Spec
+  version: 0.19.0
+  description: |
+    Bidirectional communication protocol between weft and remote gates.
+    The bridge enables remote gates to request client-side context
+    (read files, search code) via tool callbacks over the SSE connection.
+    This specification is the source of truth for the protocol; the contract
+    below is implementable by any plugin independently.
+
+paths:
+  /bridge/session:
+    post:
+      summary: Create a review session
+      description: |
+        Creates a new review session. The client includes its tool
+        capabilities so the server knows what tool calls it can make.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/SessionCreateRequest'
+      responses:
+        '200':
+          description: Session created
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SessionCreateResponse'
+
+  /bridge/session/{session_id}/stream:
+    get:
+      summary: Connect to SSE event stream
+      parameters:
+        - name: session_id
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: SSE event stream
+          content:
+            text/event-stream:
+              schema:
+                type: string
+                description: See sse-events.md for event format
+
+  /bridge/session/{session_id}/tool-results:
+    post:
+      summary: Submit tool call result
+      description: |
+        After receiving a tool_call SSE event, the client executes the
+        tool locally and POSTs the result back here.
+      parameters:
+        - name: session_id
+          in: path
+          required: true
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ToolCallResult'
+      responses:
+        '200':
+          description: Result accepted
+
+components:
+  schemas:
+    SessionCreateRequest:
+      type: object
+      required: [review_type]
+      properties:
+        review_type:
+          type: string
+          enum: [plan, code, design]
+          description: Type of review to perform
+        context_mode:
+          type: string
+          enum: [LOCAL, REMOTE]
+          default: LOCAL
+          description: Where project data originates
+        project_data:
+          type: object
+          description: Opaque project context (tasks, release info, etc.)
+        capabilities:
+          $ref: '#/components/schemas/Capabilities'
+
+    SessionCreateResponse:
+      type: object
+      required: [session_id, stream_url]
+      properties:
+        session_id:
+          type: string
+        stream_url:
+          type: string
+          description: URL to connect for SSE events
+
+    Capabilities:
+      type: object
+      properties:
+        tools:
+          type: array
+          items:
+            type: string
+          description: List of tool names the client can execute
+          example: ["read_file", "glob_files"]
+
+    ToolCallRequest:
+      type: object
+      required: [call_id, tool, arguments]
+      properties:
+        call_id:
+          type: string
+          description: Unique identifier for correlating request/response
+        tool:
+          type: string
+          description: Tool name to execute (must be in declared capabilities)
+        arguments:
+          type: object
+          description: Tool-specific arguments
+        timeout:
+          type: string
+          format: duration
+          description: Optional execution timeout
+
+    ToolCallResult:
+      type: object
+      required: [call_id]
+      properties:
+        call_id:
+          type: string
+          description: Must match the call_id from ToolCallRequest
+        result:
+          type: object
+          description: Tool execution output (present on success)
+        error:
+          $ref: '#/components/schemas/ToolError'
+          description: Structured error (present on failure)
+        duration:
+          type: string
+          format: duration
+          description: How long execution took
+
+    ToolError:
+      type: object
+      required: [code, message]
+      properties:
+        code:
+          type: string
+          enum: [CAPABILITY_DENIED, TIMEOUT, EXECUTION_ERROR]
+          description: |
+            CAPABILITY_DENIED: Tool not in declared capabilities.
+            TIMEOUT: Execution exceeded timeout.
+            EXECUTION_ERROR: Tool failed during execution.
+        message:
+          type: string
+          description: Human-readable error description
+        retryable:
+          type: boolean
+          description: Whether the server should retry this tool call
+
+    CompletionEvent:
+      type: object
+      properties:
+        session_id:
+          type: string
+        status:
+          type: string
+          enum: [completed, error]
+        result:
+          type: string
+          description: Review output (markdown or JSON)
+        error:
+          type: string
+        total_duration:
+          type: string
+        phase1_duration:
+          type: string
+        phase2_duration:
+          type: string

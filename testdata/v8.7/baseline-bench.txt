@@ -1,0 +1,30 @@
+# baseline-bench.txt — v8.7 pre-refactor benchmark baseline (consumed by an internal task)
+# captured-at-sha: cd3fa49f08043485997f25c62268278d43caf8c1
+# captured-at-date: 2026-06-01
+# command: go test -bench=. -benchmem -count=5 -run=^$ ./internal/daemon ./internal/executor ./core/worker/...
+#
+# NOTE: At the captured SHA, ZERO Benchmark functions exist in any of the v8.7
+# refactor target packages (internal/daemon, internal/executor, core/worker,
+# or any of their subpackages). The PASS / "ok" lines below are the literal
+# `go test` output — they confirm the benchmark command ran successfully
+# against every package and reported no benchmarks to run.
+#
+# Per an internal task AC: empty benchmarks are NOT to be added solely
+# to populate this file. PR-9 (an internal task) will introduce
+# parity benchmarks against this baseline; benchstat comparison will therefore
+# compare new measurements against an empty baseline for first-run packages
+# and reject regressions on any benchmark added in subsequent v8.7 PRs.
+#
+# Sanity-check (recursive) coverage at the same SHA, captured separately
+# (not part of the AC command — recorded here for auditor traceability):
+#   ./internal/daemon/...     -> 7 packages, 0 benchmarks
+#   ./internal/executor/...   -> 6 packages, 0 benchmarks
+#   ./core/worker/...         -> 1 package,  0 benchmarks
+# Total: 14 packages scanned, 0 Benchmark functions found.
+
+PASS
+ok  	wefthq.dev/weft/internal/daemon	0.445s
+PASS
+ok  	wefthq.dev/weft/internal/executor	0.321s
+PASS
+ok  	wefthq.dev/weft/core/worker	0.282s

@@ -1,0 +1,46 @@
+[
+  {
+    "binding": {
+      "authority_id": "authority",
+      "scope": "scope",
+      "admission_key": "admission",
+      "provider_admission_key": "provider-key",
+      "run_id": "run",
+      "input_digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "task_id": "task",
+      "escalation_id": "",
+      "session_id": "session",
+      "preparation_id": "preparation",
+      "repo_root": "/root"
+    },
+    "command": {
+      "kind": "seal_rejected"
+    },
+    "request_digest": "3a7d647740ec6f86b72e0bf3948ab456551e07e9605e3a2785de1c66842ebb48",
+    "command_digest": "b8062ae024a108aad1b565b7787bc63ee2b8ac239a8b00e7663f97330a859e3d",
+    "acceptance_digest": "dd524918f30ae90f6bf960092e856c7676cbf03fd547195afedaea23744139c2"
+  },
+  {
+    "binding": {
+      "authority_id": "authority",
+      "scope": "scope",
+      "admission_key": "admission",
+      "provider_admission_key": "provider-key",
+      "run_id": "run",
+      "input_digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "task_id": "task",
+      "escalation_id": "escalation",
+      "session_id": "session",
+      "preparation_id": "preparation",
+      "repo_root": "/root"
+    },
+    "command": {
+      "kind": "reopen",
+      "reason": "<retry>",
+      "actor": "actor"
+    },
+    "request_digest": "3a7d647740ec6f86b72e0bf3948ab456551e07e9605e3a2785de1c66842ebb48",
+    "command_digest": "d7d5dc3f49bbe83fc5e412e394df333d704b3a8d5e4575e8994ffaeb73b4356e",
+    "acceptance_digest": "40bdd27e58e65ded25407b3857175f5693ec0616c60109c17fbe2e1aa78a8c44"
+  }
+]

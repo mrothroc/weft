@@ -1,0 +1,171 @@
+package weftlocal_test
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	weftlocal "wefthq.dev/weft/plugins/weft-local"
+	"wefthq.dev/weft/plugins/weft-local/internal/model"
+	"wefthq.dev/weft/plugins/weft-local/internal/releasecode"
+	"wefthq.dev/weft/plugins/weft-local/internal/storage/sqlite"
+)
+
+func scopedFixture(t *testing.T) (*weftlocal.Plugin, *sqlite.SQLiteStore, string, string, string) {
+	t.Helper()
+	root, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	git(t, root, "init", "-b", "main")
+	git(t, root, "config", "user.name", "Fixture")
+	git(t, root, "config", "user.email", "fixture@example.invalid")
+	if err := os.WriteFile(filepath.Join(root, "review.txt"), []byte("Harmless text.\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	git(t, root, "add", "review.txt")
+	git(t, root, "commit", "-m", "fixture")
+	store, err := sqlite.New(filepath.Join(t.TempDir(), "sdlc.db"), root, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	project, err := store.CreateProject(context.Background(), model.CreateProject{Name: "fixture"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	release, err := store.CreateRelease(context.Background(), model.CreateRelease{ProjectID: project.ID, Name: "release", Status: "in_progress", Labels: []string{"repo:" + filepath.Base(root)}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	p, err := weftlocal.New("", weftlocal.WithStore(store), weftlocal.WithProjectRoot(root))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = p.Close() })
+	return p, store, root, project.ID, release.ID
+}
+func scopedReview(t *testing.T, p *weftlocal.Plugin, root, project, release, files string) (json.RawMessage, error) {
+	t.Helper()
+	args, _ := json.Marshal(map[string]any{"action": "review", "project_id": project, "release_id": release, "code_files": files, "root": root, "guidance": "certify full fixture"})
+	return p.HandleRequest(context.Background(), "code", args)
+}
+func TestScopedCodeReviewCompleteAndFailureSupersedesApproval(t *testing.T) {
+	p, store, root, project, release := scopedFixture(t)
+	raw, err := scopedReview(t, p, root, project, release, `["review.txt"]`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var resp struct {
+		Status   string               `json:"status"`
+		Evidence releasecode.Evidence `json:"evidence"`
+	}
+	if err := json.Unmarshal(raw, &resp); err != nil {
+		t.Fatal(err)
+	}
+	if resp.Status != "approved" || !resp.Evidence.Complete || resp.Evidence.ID != "weft-local" || len(resp.Evidence.Files) != 1 {
+		t.Fatalf("complete review not approved/auditable: %s", raw)
+	}
+	if err := resp.Evidence.Validate(project, release); err != nil {
+		t.Fatal(err)
+	}
+	latest, err := store.GetLatestReviewResult(context.Background(), release, "code")
+	if err != nil || latest.Verdict != "approved" || latest.TaskID != "" {
+		t.Fatalf("approved taskless row missing: %+v/%v", latest, err)
+	}
+	if _, err := scopedReview(t, p, root, project, release, `["missing.txt"]`); err == nil {
+		t.Fatal("missing file review passed")
+	}
+	latest, err = store.GetLatestReviewResult(context.Background(), release, "code")
+	if err != nil || latest.Verdict != "escalate" {
+		t.Fatalf("older approval resurrected after failed attempt: %+v/%v", latest, err)
+	}
+	evidence, err := releasecode.Decode(latest.EvidenceJSON)
+	if err != nil || evidence.Complete {
+		t.Fatalf("failed attempt must stay incomplete: %+v/%v", evidence, err)
+	}
+}
+func TestScopedCodeReviewInabilityAndBlockers(t *testing.T) {
+	for _, tc := range []struct {
+		name, content, filename, files string
+		wantError                      bool
+		wantStatus                     string
+	}{
+		{"parse", "package broken {", "bad.go", `["bad.go"]`, true, ""},
+		{"binary", "binary\x00data", "bad.txt", `["bad.txt"]`, true, ""},
+		{"blank_roster", "harmless", "bad.txt", `["bad.txt", ""]`, true, ""},
+		{"duplicate", "harmless", "bad.txt", `["bad.txt", "bad.txt"]`, true, ""},
+		{"malformed_json", "harmless", "bad.txt", `["bad.txt"`, true, ""},
+		{"critical", "password = \"hardcoded123\"", "bad.txt", `["bad.txt"]`, false, "needs_revision"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			p, store, root, project, release := scopedFixture(t)
+			if err := os.WriteFile(filepath.Join(root, tc.filename), []byte(tc.content), 0600); err != nil {
+				t.Fatal(err)
+			}
+			for _, args := range [][]string{{"add", tc.filename}, {"commit", "-m", "case"}} {
+				git(t, root, args...)
+			}
+			raw, err := scopedReview(t, p, root, project, release, tc.files)
+			if tc.wantError {
+				if err == nil {
+					t.Fatalf("incomplete %s evaluation passed: %s", tc.name, raw)
+				}
+			} else {
+				if err != nil {
+					t.Fatal(err)
+				}
+				if !strings.Contains(string(raw), tc.wantStatus) {
+					t.Fatalf("blocker approved: %s", raw)
+				}
+			}
+			latest, err := store.GetLatestReviewResult(context.Background(), release, "code")
+			if err != nil || latest == nil || latest.Verdict == "approved" {
+				t.Fatalf("inability/blocker stored approval: %+v/%v", latest, err)
+			}
+		})
+	}
+}
+
+func TestScopedCodeReviewDirtyBudgetAndChangedScope(t *testing.T) {
+	p, store, root, project, release := scopedFixture(t)
+	if err := os.WriteFile(filepath.Join(root, "untracked.txt"), []byte("untracked"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := scopedReview(t, p, root, project, release, `["review.txt"]`); err == nil {
+		t.Fatal("dirty tree certified")
+	}
+	if err := os.Remove(filepath.Join(root, "untracked.txt")); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("WEFT_REVIEW_MAX_BYTES", "1")
+	if _, err := scopedReview(t, p, root, project, release, `["review.txt"]`); err == nil {
+		t.Fatal("budget-truncated review certified")
+	}
+	t.Setenv("WEFT_REVIEW_MAX_BYTES", "1000")
+	status := "planned"
+	if _, err := store.UpdateRelease(context.Background(), release, model.UpdateRelease{Status: &status}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := scopedReview(t, p, root, project, release, `["review.txt"]`); err == nil {
+		t.Fatal("inactive release scope certified")
+	}
+}
+
+// Review start refuses a release whose only label is a scope: work area, even
+// one equal to the checkout's basename, and names the add-repo remedy.
+func TestReleaseCodeReviewStartRefusesScopeOnlyRelease(t *testing.T) {
+	p, store, root, project, release := scopedFixture(t)
+	scopeOnly := []string{"scope:" + filepath.Base(root)}
+	if _, err := store.UpdateRelease(context.Background(), release, model.UpdateRelease{Labels: &scopeOnly}); err != nil {
+		t.Fatal(err)
+	}
+	response, err := scopedReview(t, p, root, project, release, `["review.txt"]`)
+	var pe *weftlocal.ProtocolError
+	if !errors.As(err, &pe) || pe.Code != "INVALID_PARAMS" || !strings.Contains(pe.Message, "add a `repo:<name>` label") {
+		t.Fatalf("scope-only review start = %s / %v, want the add-repo refusal", response, err)
+	}
+}

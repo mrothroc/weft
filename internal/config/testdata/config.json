@@ -1,0 +1,16 @@
+{
+  "plugins": {
+    "example-cloud": {
+      "gates": true,
+      "review": false,
+      "resources": false,
+      "storage": true,
+      "patterns": false,
+      "quest": false,
+      "auth": true,
+      "meta": false,
+      "daemon": false,
+      "workspace": false
+    }
+  }
+}

@@ -1,0 +1,31 @@
+{
+  "version": 1,
+  "provider_namespace": "ns-fixture",
+  "repo_root": "/fixture/project",
+  "entity_ref": "item-fixture",
+  "items": [
+    {
+      "id": "decision-fixture",
+      "entity_ref": "item-fixture",
+      "revision": "decision-version-fixture",
+      "origin": "run",
+      "outcome_id": "outcome-fixture",
+      "question": "Which path?",
+      "options": [
+        "retry"
+      ],
+      "metadata": {},
+      "created_at": "2026-10-29T00:00:00Z",
+      "resolved_at": null,
+      "answer": "",
+      "resolved_by": "",
+      "executor_name": "",
+      "context_summary": "",
+      "worktree_path": "",
+      "consumption_state": "unclaimed"
+    }
+  ],
+  "next_cursor": "",
+  "pending_count": 1,
+  "snapshot_revision": "snapshot-fixture"
+}

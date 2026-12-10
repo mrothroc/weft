@@ -1,0 +1,163 @@
+#!/usr/bin/env bash
+# lint-docs-identifiers-selftest — proves the committed-tree leakage guard
+# actually fires. A guard that always returns OK is no guard at all.
+#
+# Writes an intentionally-leaky NON-Markdown file at a unique per-process temp
+# path OUTSIDE the repo tree, feeds it to the REAL guard through
+# LINT_DOCS_IDENTIFIERS_EXTRA_FILES, and asserts the run exits 1 and
+# names the offender. The non-Markdown path proves the scope is no longer
+# Markdown-only. The temp path makes the selftest concurrency-safe and keeps the
+# offender out of any scanned tree directory.
+#
+# Also exercises the lane rule on tracked files in a temporary Git repository.
+#
+# Exit codes: 0 = selftest passed; 1 = the guard did not behave; 2 = setup failed.
+set -u
+
+repo_root="$(git rev-parse --show-toplevel)"
+cd "$repo_root"
+
+scratchdir="$(mktemp -d "${TMPDIR:-/tmp}/weft_docs_identifiers_selftest.XXXXXX")"
+status=$?
+if [ "$status" -ne 0 ]; then
+    echo 'ERROR: lint-docs-identifiers-selftest: cannot create temporary workspace' >&2
+    exit 2
+fi
+cleanup() { find "$scratchdir" -depth -delete; }
+trap cleanup EXIT INT TERM
+
+# privateuser is deliberately NOT in the guard's PLACEHOLDER_USERS allowlist.
+offender="$scratchdir/_docs_identifiers_selftest_offender.txt"
+{
+    printf '%s\n' '# offender'
+    printf '%s\n' 'path: /Users/privateuser/IdeaProjects/weft/foo.go'
+    printf '%s\n' 'linux home: /home/privateuser/src/foo.go'
+    printf '%s\n' 'volume: /Volumes/Worktrees/weft-lane/evidence/x.record.json'
+    printf '%s\n' 'owner: see mrothroc/weft for details'
+    printf '%s\n' 'allowed: /Users/dev/project/main.go'
+    printf '%s\n' 'allowed home: /home/user/project/main.go'
+    printf '%s\n' 'allowed volume: /Volumes/dev/project'
+    printf '%s\n' 'allowed clone: https://github.com/mrothroc/weft.git'
+    printf '%s\n' 'contact: someone.private@mailhost-selftest.net'
+    printf '%s\n' 'allowed contacts: user@example.com ops@fixture.invalid team@wefthq.com 1+u@users.noreply.github.com'
+} > "$offender"
+
+output="$(LINT_DOCS_IDENTIFIERS_EXTRA_FILES="$offender" internal/scripts/lint-docs-identifiers 2>&1)"; status=$?
+
+if [ "$status" -ne 1 ]; then
+    echo "ERROR: lint-docs-identifiers-selftest: expected a finding on the non-Markdown offender, got rc=$status." >&2
+    echo "       internal/scripts/lint-docs-identifiers is broken — it must reject a tracked text file with a leaked identifier." >&2
+    echo "       File the offender was: $offender" >&2
+    exit 1
+fi
+if ! printf '%s\n' "$output" | grep -q "$offender"; then
+    echo "ERROR: lint-docs-identifiers-selftest: guard failed without naming the offender file." >&2
+    printf '%s\n' "$output" >&2
+    exit 1
+fi
+if ! printf '%s\n' "$output" | grep -q '/home/privateuser/src'; then
+    echo "ERROR: lint-docs-identifiers-selftest: guard did NOT flag a real Linux home path (/home/privateuser/...)." >&2
+    printf '%s\n' "$output" >&2
+    exit 1
+fi
+if ! printf '%s\n' "$output" | grep -q '/Volumes/Worktrees'; then
+    echo "ERROR: lint-docs-identifiers-selftest: guard did NOT flag a machine-local volume path (/Volumes/Worktrees/...)." >&2
+    printf '%s\n' "$output" >&2
+    exit 1
+fi
+if ! printf '%s\n' "$output" | grep -q 'someone.private@mailhost-selftest.net'; then
+    echo "ERROR: lint-docs-identifiers-selftest: guard did NOT flag a personal email address." >&2
+    printf '%s\n' "$output" >&2
+    exit 1
+fi
+for allowed_addr in user@example.com ops@fixture.invalid team@wefthq.com 1+u@users.noreply.github.com; do
+    if printf '%s\n' "$output" | grep -qF "$allowed_addr"; then
+        echo "ERROR: lint-docs-identifiers-selftest: guard flagged an allowed address ($allowed_addr)." >&2
+        printf '%s\n' "$output" >&2
+        exit 1
+    fi
+done
+if printf '%s\n' "$output" | grep -q 'github.com/mrothroc/weft.git'; then
+    echo "ERROR: lint-docs-identifiers-selftest: guard flagged the allowed github.com/mrothroc/weft clone URL." >&2
+    printf '%s\n' "$output" >&2
+    exit 1
+fi
+if printf '%s\n' "$output" | grep -q '/Users/dev/project'; then
+    echo "ERROR: lint-docs-identifiers-selftest: guard flagged an allowed placeholder example path (/Users/dev/...)." >&2
+    printf '%s\n' "$output" >&2
+    exit 1
+fi
+if printf '%s\n' "$output" | grep -q '/home/user/project'; then
+    echo "ERROR: lint-docs-identifiers-selftest: guard flagged an allowed Linux placeholder example path (/home/user/...)." >&2
+    printf '%s\n' "$output" >&2
+    exit 1
+fi
+if printf '%s\n' "$output" | grep -q '/Volumes/dev/project'; then
+    echo "ERROR: lint-docs-identifiers-selftest: guard flagged an allowed placeholder volume path (/Volumes/dev/...)." >&2
+    printf '%s\n' "$output" >&2
+    exit 1
+fi
+printf '%s\n' "$output"
+
+guard="$repo_root/internal/scripts/lint-docs-identifiers"
+unset LINT_DOCS_IDENTIFIERS_EXTRA_FILES
+cd "$scratchdir" || exit 2
+git init -q || exit 2
+
+# An empty repository scans nothing: the guard must refuse a vacuous run.
+empty_rc=0
+"$guard" >/dev/null 2>&1 || empty_rc=$?
+if [ "$empty_rc" -ne 2 ]; then
+    echo "ERROR: lint-docs-identifiers-selftest: guard on a repository with zero tracked files exited $empty_rc; want 2." >&2
+    exit 1
+fi
+
+stage() {
+    mkdir -p "$(dirname "$1")" && printf '%s\n' "$2" > "$1" && git add -- "$1" || exit 2
+}
+
+expect_scan() {
+    local want="$1" finding="${2:-}" exempt="${3:-}" actual=0
+    output="$("$guard" 2>&1)" || actual=$?
+    printf '%s\n' "$output"
+    if [ "$actual" -ne "$want" ]; then
+        echo "ERROR: expected scan rc=$want, got rc=$actual" >&2
+        exit 1
+    fi
+    if [ -n "$finding" ] && ! grep -Fq -- "$finding" <<< "$output"; then
+        echo "ERROR: missing fixture diagnostic: $finding" >&2
+        exit 1
+    fi
+    if [ -n "$exempt" ] && grep -Fq -- "$exempt" <<< "$output"; then
+        echo "ERROR: unexpected fixture diagnostic: $exempt" >&2
+        exit 1
+    fi
+}
+
+lane='{"path":"./.lane/synthetic.json"}'
+allowed=internal/pathutil/root_create_guard_fixtures_test.go
+sibling=internal/pathutil/other_test.go
+legacy=plugins/weft-local/internal/storage/sqlite/queue_test.go
+stage sample.json '{"path":"scratch/synthetic.json"}'
+expect_scan 0
+stage sample.json "$lane"
+expect_scan 1 'sample.json:1:'
+stage sample.json '{}'
+stage "$allowed" "$lane"
+expect_scan 0
+stage "$sibling" "$lane"
+expect_scan 1 "$sibling:1:" "$allowed:1:"
+stage "$sibling" '{}'
+stage "$allowed" '/home/privateuser/control'
+expect_scan 1 "$allowed:1:/home/privateuser/control"
+stage "$allowed" "$lane"
+stage "$legacy" "$lane"
+expect_scan 1 "$legacy:1:" "$allowed:1:"
+stage sample.json '{}'
+stage "$allowed" '{}'
+stage "$legacy" '{}'
+stage notes.txt 'mail me: someone.private@mailhost-selftest.net'
+expect_scan 1 'notes.txt:1:someone.private@mailhost-selftest.net'
+stage notes.txt 'reach us: team@wefthq.com or user@example.com'
+expect_scan 0
+echo "lint-docs-identifiers-selftest: OK (tracked lane path and personal email refused, exact fixture exceptions verified, vacuous scan refused)"

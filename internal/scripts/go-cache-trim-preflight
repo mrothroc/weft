@@ -1,0 +1,65 @@
+#!/usr/bin/env bash
+# Take the Go build cache's daily trim BEFORE the timed gates of make check.
+#
+# WHY: the go command trims GOCACHE at most once per 24 h. The first go command
+# to EXIT after trim.txt's timestamp goes stale writes a new stamp, then walks
+# all 256 cache subdirectories. On a gate host with a large cache that walk takes
+# minutes, and inside make check it lands on whichever timed test happens to run
+# a go build first (2026-11-15: internal/cli hit its 10-minute alarm after an
+# in-test go build sat 2m46s in the trim).
+#
+# Rule: when trim.txt is older than the threshold (20 h by default, so a gate
+# that starts in the last four hours before the 24 h boundary cannot cross it
+# mid-run), make the stamp due and run one small go build that performs the trim
+# to completion, logging its duration. A fresh stamp skips the trim. The go
+# command itself does the trimming; this script only chooses when.
+#
+# Exits: 0 trimmed or not due; 2 cannot evaluate (no go, cache disabled, or the
+# build that should trim failed).
+set -euo pipefail
+umask 077
+
+threshold=${WEFT_GO_CACHE_TRIM_THRESHOLD_SECONDS:-72000}
+due_age=90000 # older than the go command's own 24 h interval, so it trims
+case $threshold in '' | *[!0-9]*)
+	echo "go-cache-trim-preflight: cannot evaluate: threshold must be whole seconds, got '$threshold'" >&2
+	exit 2
+	;;
+esac
+
+refuse() {
+	echo "go-cache-trim-preflight: cannot evaluate: $*" >&2
+	exit 2
+}
+
+command -v go >/dev/null 2>&1 || refuse "no go on PATH"
+cache=$(go env GOCACHE) || refuse "go env GOCACHE failed"
+[ -n "$cache" ] && [ "$cache" != off ] || refuse "GOCACHE is '$cache'; the build cache is required"
+stamp=$cache/trim.txt
+now=$(date +%s)
+last=$(tr -d ' \n' <"$stamp" 2>/dev/null || true)
+case $last in '' | *[!0-9]*) last=0 ;; esac
+age=$((now - last))
+if [ "$age" -ge 0 ] && [ "$age" -lt "$threshold" ]; then
+	echo "go-cache-trim-preflight: not due: $stamp is ${age}s old (threshold ${threshold}s)"
+	exit 0
+fi
+
+scratch=$(mktemp -d "${TMPDIR:-/tmp}/go-cache-trim.XXXXXX")
+trap 'rm -rf -- "$scratch"' EXIT
+# Between the threshold and 24 h (or with a stamp in the future) the go command
+# would not trim yet; make the stamp due so this build, not a timed test, trims.
+if [ "$age" -lt "$due_age" ]; then
+	printf '%s' "$((now - due_age))" >"$stamp.preflight.$$"
+	mv -f -- "$stamp.preflight.$$" "$stamp"
+fi
+printf 'module gocachetrim\n\ngo 1.21\n' >"$scratch/go.mod"
+printf 'package main\n\nfunc main() {}\n' >"$scratch/main.go"
+start=$(date +%s)
+(cd "$scratch" && GOWORK=off GOFLAGS= go build -o "$scratch/trim-probe" .) ||
+	refuse "the go build that performs the trim failed"
+end=$(date +%s)
+after=$(tr -d ' \n' <"$stamp" 2>/dev/null || true)
+case $after in '' | *[!0-9]*) refuse "$stamp is unreadable after the trim" ;; esac
+[ "$after" -ge "$start" ] || refuse "$stamp was not refreshed by the trim (stamp $after, build start $start)"
+echo "go-cache-trim-preflight: trimmed $cache in $((end - start))s (stamp was ${age}s old, threshold ${threshold}s)"

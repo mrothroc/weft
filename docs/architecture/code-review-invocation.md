@@ -1,0 +1,260 @@
+# Invoking `code action=review`: the refusal, the call shape, and what a verdict means
+
+Two things decide whether weft-local's code review runs: **where the root is** (the
+allowlist) and **how the call is shaped**. A third, what a returned verdict is worth, is
+routinely over-read. The handler is `plugins/weft-local/handlers_code.go`.
+
+For the allowlist mechanism itself see
+[code-review-root-allowlist.md](code-review-root-allowlist.md).
+
+## The allowlist: "is this root permitted?"
+
+The effective allowlist is the configured `review_roots` **union a cwd-derived root**
+(`WEFT_PROJECT_ROOT`, else the plugin process's cwd), additive and **frozen at plugin
+startup**.
+
+That startup freeze is why the same tree behaves differently on two surfaces, and both
+observations are correct:
+
+- **CLI** spawns a fresh plugin per invocation, so it admits whatever tree you are
+  standing in. Worktree-rooted reviews work.
+- **MCP daemon** is long-lived, so its set freezes at daemon boot and a worktree created
+  afterwards genuinely *is* refused there.
+
+> The claim that `code action=review` refuses git worktrees outright is **retired**
+> (2026-09-02): five agents ran worktree-rooted reviews in one wave with
+> `--root` == cwd == the worktree.
+
+## Review the tree you mean to ship
+
+The review reads the named files from disk under `--root`. If that root is behind the
+change it should contain, the review grades the wrong tree and returns a clean result.
+weft-local refuses that instead of leaving it to discipline. After the root clears
+the allowlist and is resolved, the handler compares `HEAD` against the **local
+remote-tracking ref** (or `--base-ref` when supplied). It never fetches: the comparison
+uses the state as of the last fetch, so fetch before you review.
+
+With no `--base-ref`, exactly one of:
+
+- **Behind the upstream, including diverged (ahead and behind):** refused with
+  `REVIEW_ROOT_BEHIND_UPSTREAM`. The message names the branch, the upstream, the count,
+  and the fix (`git -C <root> pull --ff-only`, or fetch and rebase), then re-run.
+- **No upstream configured:** proceeds with a `review_root_freshness` warning naming the
+  branch and the fix (`git branch --set-upstream-to=<remote>/<branch>`, or pass
+  `--base-ref`).
+- **Current with or ahead of the upstream:** proceeds silently, with no warning field.
+- **Detached HEAD (a CI checkout or a gate worktree):** refused with
+  `REVIEW_ROOT_DETACHED`. Check out the branch you will merge or deploy, or pass
+  `--base-ref`.
+- **Not inside a Git work tree:** proceeds with a `review_root_freshness` warning that
+  freshness was not checked.
+
+`--base-ref` compares `HEAD` with that ref instead of the upstream, whether or not
+`HEAD` is detached. That is how a detached deploy checkout is reviewed:
+
+- **Behind `--base-ref`:** refused with `REVIEW_ROOT_BEHIND_BASE`, naming the base and
+  the count.
+- **`--base-ref` does not resolve to a commit:** refused with
+  `REVIEW_ROOT_BASE_UNRESOLVED`, naming the value.
+- **Current with or ahead of `--base-ref`:** proceeds silently.
+
+The same check guards both the unscoped diagnostic and the release-scoped evidence
+path. A branch with no upstream is warned, never silently trusted; a detached HEAD is
+refused unless `--base-ref` is supplied, so neither detached case passes silently.
+
+An installed review provider applies its own checks as well, and its refusal names its
+reason (for example a root diverged from the default branch). With such a provider, a
+push in the middle of a multi-call review makes every later call refuse, so hold pushes
+to a branch until its review calls have finished.
+
+A refusal is not a verdict. Fix the root and run the call again.
+
+## Call shape
+
+`code_files` and `guidance` are **both schema-required** (the handler also accepts the
+legacy `files` alias for `code_files`). The bundled plugin advertises `review:code`,
+so both CLI and MCP expose the code tool without an additional provider. An
+unscoped review remains a local diagnostic; it cannot satisfy the deploy gate.
+For release evidence, supply `--project-id` and `--release-id` together, name an
+in-progress release belonging to that project, and review its complete related
+file set from a clean committed target checkout at the commit being deployed:
+
+```bash
+weft code review --project-id <p> --release-id <r> \
+  --code-files '["path/one.go","path/one_test.go"]' \
+  --root <ABSOLUTE deploy root> --guidance '<what changed and what to scrutinise>'
+weft releases update --release-id <r> --status deployed
+```
+
+No bypass flags belong to this normal path. Derive the complete related file set
+from merged PRs; nothing selects files for you. MCP review takes the corresponding
+`project_id`, `release_id`, `root`, `code_files` and `guidance` parameters; the
+actual deploy transition must use the CLI in the target checkout.
+
+The weft-local evaluator runs deterministic static checks on the declared
+files. The result reports `review_scope: structural`, `review_method: rule_based`,
+`checks_run`, `check_results`, `limitations` and `content_evaluated: false`.
+Read the summary and check completion with the disposition. The scoped path
+requires tracked regular text files matching Git blobs at HEAD, complete per-file
+check accounting, and an unchanged clean HEAD through publication. Unreadable,
+binary, excluded, malformed Go or over-budget files cannot become a partial pass.
+HIGH/CRITICAL findings veto scoped approval regardless of weighted score.
+
+An **unscoped** review (no `project_id`/`release_id`) reports the outcome of
+its diagnostic policy. To disclose when the deploy gate would refuse, it reports
+`scoped_would_veto` (`true` when any HIGH/CRITICAL finding is present) and,
+when true, a `scoped_would_veto_summary` sentence stating that a release-scoped
+review would be refused. Both fields appear in the MCP result (which forwards
+the plugin envelope verbatim as its content) and in the CLI rendering. A
+`disposition` of `APPROVED` with `scoped_would_veto: true` is **not** a pass:
+treat it as release-blocking and fix the findings before requesting a scoped
+verdict. The weft-local producer sets the fields from the same severity rule
+that vetoes scoped approval (`gates/code.WouldVetoScoped`); consumers pass them
+through and must not re-derive severity policy.
+
+The recorder admits an incomplete attempt before evaluating files. **The latest
+release-scoped review wins**, so an incomplete attempt supersedes an older
+approval. Incomplete, absent, unreadable or malformed evidence,
+unknown versions and a commit/root/scope mismatch refuse deployment. The gate
+reads any provider's row against the same evidence contract, including provider
+identity, evaluator kind/version, declared/evaluated files and commit binding.
+On weft-local, qualifying internal stored evidence continues to satisfy the
+deploy gate's review check even though the public tool response and its
+`evidence` view are scoreless. The gate reads that stored row directly.
+The refusal names the exact scoped review to re-run with scope flags, root,
+roster and guidance. Re-run the complete review after committing fixes, at the
+deploy commit; a clean unscoped result or a partial group cannot substitute.
+The local deploy gate can accept a complete NEEDS_REVISION review when the
+operator supplies an audited deferral for every blocking finding and each is
+eligible. The verdict remains NEEDS_REVISION. A deferral binds to the latest
+review row at the deploy commit and to an open backlog task with a named test.
+CRITICAL and HIGH security, isolation, or data-loss findings cannot be deferred.
+See [release-deploy-ceremony.md](../../sdlc-contract/docs/release-deploy-ceremony.md).
+
+### ⛔ `--root` is REQUIRED whenever `code_files` holds relative paths
+
+Omitting it is a **hard refusal**, not a warning, and it arrives only *after* you have
+assembled the file list:
+
+```
+INVALID_PARAMS: root is required for code review when code_files contains relative paths;
+pass root so review file reads and tool callbacks can be scoped to that request.
+```
+
+`--root` must be **absolute** and inside the `review_roots` allowlist (or be the project
+root). It also **anchors and confines** each relative `code_files` entry, which is why it
+must name *your* worktree when the MCP daemon was launched from a different checkout —
+see the allowlist section above. `weft code review --help` states the rule.
+
+⚠️ This is the single most repeated dispatch-brief defect in this repo: a brief whose
+example omits `--root` blocks every agent that follows it, and the failure looks like a
+schema problem rather than a missing flag. **Grep your own brief for `code review` before
+sending it.**
+
+### Size: the cap is a memory guard, not a transmission budget
+
+weft-local bounds file reads with `MaxReviewBytesTotal` in
+`plugins/weft-local/internal/reviewbudget`. It protects the plugin process's
+memory; read the value at its symbol rather than trusting a figure in prose.
+The scoped path also bounds Git blob reads, scanner work and serialized evidence.
+A budget failure is an incomplete attempt, never truncation into approval.
+
+## Reviewing code that has already merged: pass `--base-ref`
+
+A release-scoped review at deploy time usually runs on `main` after every PR has
+merged. The diff a provider receives is the working tree against `HEAD` unless you
+say otherwise, and after the merge that diff is **empty**. The reviewer then has only
+file names: it explores blind, and either exhausts its iteration budget or returns a
+verdict that never saw the change. Both look like a provider problem. Neither is.
+
+```bash
+weft code review --release-id <r> --root "$PWD" \
+  --base-ref <main commit just before the release's first PR> \
+  --code-files '[...]' --guidance "..."
+```
+
+`--base-ref` must be an ancestor of `HEAD`. If other releases merged inside that
+range, say so in `--guidance`; `--code-files` still scopes what is judged.
+
+Measured on one provider during a two-release deploy: about thirty release reviews
+in a row (65, 13, 7, 4 and even 1 file) ended at the iteration cap with no verdict,
+and the provider's logs showed zero diff bytes submitted. The same invocations had
+earlier returned APPROVED verdicts that graded files without seeing the change. With
+`--base-ref`, the full 65-file review completed in one call.
+
+A provider may also **bound the diff it puts in the prompt**. On that provider the
+bound was 128 KiB, and a 323 KB release diff was truncated: the verdict was
+diff-grounded but not hunk-complete. Measure before deciding, then batch related
+files so each batch's diff fits:
+
+```bash
+git diff <base> HEAD -- <files...> | wc -c
+```
+
+## Grouping files
+
+For every provider, **review a change's related files together in one call**, including changed callers
+and tests. For an agentic provider, batching preserves cross-file findings; a controlled comparison found that
+reviewing related files together beats splitting them, which lost cross-file findings.
+Split into themed groups only after a real timeout, iteration cap or size refusal,
+keeping interacting changed files together, and read every group's verdict. **Before
+splitting on an iteration cap, check that a diff was sent at all** (previous section):
+splitting an empty-diff review only multiplies the cost.
+
+⛔ **A timeout, a transport error or a stream that ends with no events is not a
+verdict.** Record it and investigate or retry; never count an incomplete evaluation as a
+pass, and do not read a transport error as proof that the scope is too large.
+
+⚠️ **An exhausted exploration budget can come back as `NEEDS_REVISION` with zero
+findings.** An agentic provider that runs out of iterations may submit that outcome
+rather than fail. Treat it as incomplete: it is neither a pass nor a list of defects.
+Split the batch and retry it. Dense code needed batches of one or two files, and the
+same files were then approved. A failure that comes back within seconds on every call,
+including a one-file probe of unchanged code, means the provider is down; there is
+nothing to split.
+
+⚠️ **Some files exhaust the budget even when reviewed alone.** In one release, seven files
+stayed capped alone, with narrowed guidance, and paired with their siblings. The cap is
+on exploration turns, not diff size: even a 2.8 KB diff exhausted it. Splitting can go no
+further, so how the file merges is an operator decision, made before merge and recorded.
+One accepted substitute is an independent read-only review of the capped files at the
+final tree, from a fresh session of a different model family, quoted in the PR body. That
+review found real defects the capped reviews never reached, including two HIGH unbounded
+waits. A capped or forced result still never counts as APPROVED. Retry a capped file at
+each new head anyway: files that stayed capped once have later come back with full
+verdicts.
+
+## What a returned verdict is worth
+
+The static result certifies only completion of the declared deterministic checks.
+The draw-specific observations below concern an installed agentic provider.
+
+⛔ **Read every call's result, not the last one.** With themed calls the last call can
+PASS while an earlier one still says `NEEDS_REVISION`, and a gate that reads recorded
+reviews reads only the latest. Do not deploy on group verdicts alone; obtain a complete release-scoped verdict. Re-running one
+slice with a **disposition record** in its guidance (what was fixed, what was refuted and
+by what measurement, what was filed) is legitimate even though it then lands last; report
+every verdict, including the one it replaced. If no complete related-files verdict is
+obtainable, fail closed: every group must be APPROVED, and escalate to the operator
+rather than deploying on group verdicts alone.
+
+**Read both verdicts and take the stricter**: top-level `outcome` and the embedded
+`review.overall_assessment` can disagree.
+
+⚠️ **But the stricter verdict governs what you INVESTIGATE, not what you obey.** Five
+demonstrably false HIGH/CRITICAL findings were refuted at source in a single release.
+Verify at the named **symbol** — line numbers are frequently wrong — and let evidence,
+not the verdict, decide. Refute the *claim*, not the coordinate: in one release all three
+findings were mislocated, two were refuted outright, and the third was **real at a
+different line**. Stopping at "the line numbers don't match" would have shipped silent
+data loss.
+
+⭐ **An APPROVED review means "no defects this draw surfaced", not "no defects remain."**
+Ten consecutive APPROVED rounds on one PR still yielded 13 real defects. Plan for the
+burndown to find what review did not.
+
+## Related
+
+- [code-review-root-allowlist.md](code-review-root-allowlist.md) — the allowlist mechanism
+- `sdlc-contract/docs/release-deploy-ceremony.md` — the deploy gate and its code-review
+  evidence

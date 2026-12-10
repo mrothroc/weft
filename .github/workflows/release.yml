@@ -1,0 +1,49 @@
+name: Release
+
+# Host release pipeline for the open-source weft repo. On a v* tag it
+# cross-compiles every published binary via the `make release-snapshot` target
+# (which emits checksums.txt), then attaches the artifacts to a GitHub Release.
+
+on:
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: write # create the release and upload assets
+
+jobs:
+  release:
+    if: ${{ !github.event.repository.private }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      # Builds dist/ for all RELEASE_PLATFORMS (host weft + weft-local plugin,
+      # CGO_ENABLED=0 pure-Go) plus dist/checksums.txt. VERSION is the pushed tag.
+      - name: Build release binaries
+        run: make release-snapshot VERSION="${GITHUB_REF_NAME}"
+        env:
+          GOTOOLCHAIN: "auto"
+          WEFT_CHECK_PUBLISHED_MODULES: "1"
+          GOWORK: "off"
+          GOFLAGS: "-mod=readonly"
+
+      - name: Publish GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        # NOTE: `dist/weft-*` already matches the `weft-local-*` artifacts
+        # (they share the `weft-` prefix), so it covers both the host and
+        # plugin binaries. Listing `dist/weft-local-*` separately would upload
+        # each plugin asset twice and fail with HTTP 422 "asset already exists".
+        run: |
+          gh release create "${GITHUB_REF_NAME}" \
+            dist/weft-* dist/checksums.txt \
+            --title "${GITHUB_REF_NAME}" \
+            --generate-notes

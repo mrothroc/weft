@@ -1,0 +1,51 @@
+{
+  "name": "03_high_fan_out",
+  "description": "One foundation task with three dependents. Triggers high-fan-out design coverage finding.",
+  "release": {
+    "id": "rel-corpus-03",
+    "name": "v1.2 fan-out release",
+    "status": "planned"
+  },
+  "tasks": [
+    {
+      "id": "foundation",
+      "title": "Foundation refactor",
+      "acceptance_criteria": "All call sites compile; unit tests pass",
+      "estimated_hours": 8,
+      "depends_on": [],
+      "status": "todo",
+      "description": "Reshape the storage interface to drop legacy params.",
+      "priority": "high"
+    },
+    {
+      "id": "consumer-a",
+      "title": "Update billing consumer",
+      "acceptance_criteria": "Billing tests green against new interface",
+      "estimated_hours": 2,
+      "depends_on": ["foundation"],
+      "status": "todo",
+      "description": "Migrate billing module.",
+      "priority": "medium"
+    },
+    {
+      "id": "consumer-b",
+      "title": "Update auth consumer",
+      "acceptance_criteria": "Auth tests green against new interface",
+      "estimated_hours": 2,
+      "depends_on": ["foundation"],
+      "status": "todo",
+      "description": "Migrate auth module.",
+      "priority": "medium"
+    },
+    {
+      "id": "consumer-c",
+      "title": "Update notifications consumer",
+      "acceptance_criteria": "Notifications tests green against new interface",
+      "estimated_hours": 2,
+      "depends_on": ["foundation"],
+      "status": "todo",
+      "description": "Migrate notifications module.",
+      "priority": "medium"
+    }
+  ]
+}

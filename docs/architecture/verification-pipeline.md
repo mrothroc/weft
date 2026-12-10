@@ -1,0 +1,258 @@
+# Verification Pipeline
+
+This document describes weft's multi-stage verification pipeline, the principles governing gate composition, and practical implications for agents and coordinators.
+
+## Core Principle
+
+Reliability is a property of the gate **topology**, not individual gates. Each pipeline stage verifies properties that no later stage can check. Skipping a stage creates errors that are undetectable by all remaining stages.
+
+## Pipeline Stages
+
+The pipeline has four stages, executed in order:
+
+```
+Plan/Release Review  ->  Design Review  ->  Implementation  ->  Code Review
+     (scope)             (constraints)       (build)            (quality)
+```
+
+### What Each Stage Verifies
+
+| Stage | What It Verifies | What It Cannot Verify |
+|-------|-----------------|----------------------|
+| Plan/Release Review | Task breakdown, sequencing, dependencies, scope coverage | Whether tasks correctly reference source artifacts |
+| Design Review | Constraint coverage, KB decision alignment, reference artifacts, architecture approach | Code quality, test coverage, runtime behavior |
+| Code Review | Code quality, security, performance patterns, test presence | Missing constraints (reviews what was written, not what was omitted) |
+| Local Static (compilation, tests) | Compilation, test pass/fail, structural correctness | Anything semantic or domain-specific |
+
+### The Critical Gap: What Code Review Cannot Catch
+
+Code review evaluates the quality of code that exists. It cannot detect:
+
+- **Missing constraints** -- behaviors that should have been implemented but were not
+- **Wrong abstraction** -- well-written code solving the wrong problem
+- **Incomplete ports** -- a clean reimplementation that omits critical protocol details, impedance mappings, or retry logic from the source
+
+These are "correct code, wrong design" failures. Only the design stage can catch them, because only the design stage requires the agent to enumerate what it is building against.
+
+## Gate Composition
+
+Gates compose at two levels:
+
+1. **Within a stage (additive):** Multiple gates at the same stage can overlap in coverage. Adding a gate improves detection but with diminishing returns if it checks the same property type.
+2. **Across stages (multiplicative):** Gates at different stages check near-independent property types. A bug must evade every stage to reach production. This is why the pipeline's reliability exceeds any individual gate's reliability.
+
+### Typed Coverage
+
+For each guarantee type (e.g., "constraint coverage", "code quality", "structural completeness"), at least one stage must have a gate that can observe violations of that type. If no stage can detect a particular violation type, the pipeline has a **typed blind spot** -- no amount of additional gates at other stages can fix it.
+
+Example: Before the KBConstraintGate was added, "prior decision coverage" had zero observability across all stages. No gate at any stage checked whether a design addressed relevant KB decisions. Adding more code review gates would not have helped.
+
+## Design as Context Primer
+
+The design document serves two purposes:
+
+1. **Materializing constraints.** The act of writing the design forces the agent to enumerate source artifacts, reference constraints, KB decisions, and architectural approach. These become checkable facts.
+2. **Priming implementation context.** The same agent writes the design, iterates through review, and carries that context into implementation. Independent design review must judge that understanding before implementation; local structural checks alone cannot do so.
+
+This is why the same agent should handle both design and implementation for a task. Splitting them across agents loses the context that the design process builds.
+
+If code writing is delegated to a spawned subagent or external executor, the primer is delegated with it: the code-writing context must also author the design and carry it through review. Calling a separate-context executor a tool does not preserve continuity; the rule follows where the code is written.
+
+If the original author is genuinely unavailable because they crashed, timed out, or were reassigned, an audited handoff is the sanctioned exception. Follow `weft docs get --topic agent-workflow-gates` for the claim-time procedure.
+
+## Force Bypass (`force=true`)
+
+On weft-local, `force=true` on task `update` bypasses normal transition checks,
+including configured transition preconditions, the design-clear guard, and
+ordinary implementation dependency admission. Task `batch` has a forced
+lifecycle path for valid target statuses. Both keep the task write's concurrency
+fence. A forced move can skip reaching design review and attestation. An
+explicit `designs review` still runs its rules and `designs attest` requires the
+usual evidence. Neither design action offers a force switch.
+
+The hosted review provider's stock task update rejects a force field. Its
+completion policy still checks required design provenance when passed a force
+argument, and its document review offers no force switch. Check the serving
+provider's task and review contracts for the operation you are using.
+
+## The KBConstraintGate
+
+The weft-local `designs review` handler and the dispatched `design.store_review`
+hook run the same bounded decision-reference check.
+
+1. Extract at most ten domain terms from `problem_analysis` and `proposed_solution`.
+2. Search the task's project for up to five matching human decisions per term.
+   Proposed, approved and implemented decisions are eligible.
+3. Deduplicate by decision ID and check for significant words from each title
+   in the design.
+4. Report a MEDIUM finding for an unaddressed decision. It requires revision
+   before ordinary approval. Independent review assesses whether the design
+   follows each applicable decision.
+
+A completed search with zero matches reports Constraint Coverage as unevaluated
+with `no KB decisions found`. A failed or partial search produces
+`UNABLE_TO_EVALUATE`. Production review is scoreless. In the compatibility
+scorer, the dimension carries weight 0.10 and contributes neither numerator
+nor denominator when unevaluated.
+
+## Gate Families
+
+### Repository verification
+
+The `verification` gate owned by `weft-local` reads the admitted workspace's
+tier-1 `.weft/process.yaml`. A repository can declare an ordered command plan
+with `verification.commands` or supply its own Go test runner as an argv prefix
+with `verification.go_test`. The keys are mutually exclusive. For a root Go
+module on the build-and-test path, the gate runs `go build ./...`, selects the
+changed packages when it can, and appends `-v` and the selected packages to the
+prefix. It uses `go test` as the default prefix. A positive Go duration in
+`verification.test_timeout` replaces the adaptive budget for the candidate test
+phase and the base rerun. This setting is available with either Go test prefix
+and is incompatible with `verification.commands`. When there is no configured
+command plan and no root Go module, the gate records a not-applicable result
+and continues through the remaining gates after the audit is acknowledged.
+A required executable that cannot start produces an INFO environment finding
+containing the command and launch error. Its
+`HUMAN_DECISION` action routes the rejection to human review without starting
+another engine turn. The check uses the candidate's current declaration and
+root admission establishes permission to evaluate that workspace.
+
+When Go tests produce a correctness failure and a pinned base commit is
+available, the gate reruns the failing packages in a private shared clone at the
+base commit. If all candidate failure identities reproduce on the base, the gate
+reports a blocking `HUMAN_DECISION` environment finding that names the base,
+the command, and the package and test failure identities. New failures stay
+attributed to the change. An incomplete comparison fails closed by retaining
+the original correctness finding and reporting the reason.
+
+A passing configured command plan supplies evaluated evidence. The fallback
+supplies evidence after a successful build and any selected tests finish with no
+findings. When there are no selected packages, a successful build supplies the
+evidence by itself. A fallback approval based solely on an environmental
+failure supplies no evidence. The bundled acceptance gate similarly marks an
+approval that rests solely on inability to inspect the workspace diff.
+Those approvals can still permit their edges to advance. The managed
+workflow's completion policy requires an acknowledged evaluated pass
+somewhere in the run.
+
+### Design Review Gates (`plugins/weft-local/gates/design/`)
+
+| Gate | What It Checks | Dimension |
+|------|---------------|-----------|
+| StructuralGate | Required sections present, non-empty, alternatives considered, phases defined | Completeness, Depth, Trade-off Analysis, Actionability |
+| SecurityHeuristicGate | Sensitive-asset signal AND an unnegated insecure-disposition signal (plaintext, public bucket, TLS disabled, hardcoded credential) | Security |
+| KBConstraintGate | References to matching human decisions from the task project | Constraint Coverage |
+
+Production weft-local review lists StructuralGate, SecurityHeuristicGate and
+KBConstraintGate with each invocation's completion. A clean security heuristic
+leaves security correctness for independent review. The `unevaluated` entries
+give the reason each unjudged dimension was excluded.
+
+A complete run without actionable findings returns `STRUCTURAL_PRECONDITION_PASSED`, never `APPROVED`. Any MEDIUM or higher finding, unknown severity, or explicit blocker requires revision. Incomplete execution is `UNABLE_TO_EVALUATE`. All outcomes omit `score`, declare `review_scope: structural` and `review_method: rule_based`, require independent approval, and report explicit `status_transition: null`. Review records evidence while leaving both task and design records unchanged. See [local structural design review](local-structural-design-review.md) for the receipt and approval boundary. Generic code/plan scoring and historical scorer tests remain separate.
+
+### Plan Review Gates (`plugins/weft-local/gates/plan/`)
+
+| Gate | What It Checks | Dimension |
+|------|---------------|-----------|
+| CompletenessGate | Acceptance criteria presence, work breakdown, and dependency structure | Plan Review |
+| DesignCoverageGate | Advisory only, and it never reads design approval. It flags a task with no description (INFO), and a task that many other tasks depend on and that has not reached a design-related or later status (LOW; the dependent-count threshold is `highDependencyThreshold` in `plugins/weft-local/internal/gates/plan/design_coverage.go`). Design approval itself is enforced when implementation would begin, not here. | Design Coverage |
+| AdvisoriesGate | Release size, unscored WSJF entries, and dependency-aware WSJF order | Advisory |
+
+weft-local's single and train plan reviews list the rules invoked and report
+incomplete dependency-based checks when data is unavailable. A local
+`APPROVED` describes the structural policy outcome. The explicit
+`planned -> in_progress` transition reruns its own gate on current data and
+refuses an empty plan.
+
+### Code Review Gates (`plugins/weft-local/gates/code/`)
+
+| Gate | What It Checks | Dimension |
+|------|---------------|-----------|
+| StaticGate | File integrity, selected secret/pattern heuristics, Go syntax, companion-test presence, function length | Security, Code Quality, Testing, Best Practices, File Integrity |
+
+The bundled code review is a deterministic static evaluation of the declared
+files. It does not compile code, execute tests, perform LLM reasoning, establish
+semantic correctness or discover omitted files. Companion-test presence is not
+evidence that tests passed or cover the change. Independent build and test
+verification remains a separate stage.
+
+The public weft-local tool response declares `review_scope: structural`,
+`review_method: rule_based` and `content_evaluated: false`. Read
+`checks_run`, `check_results`, and `limitations` alongside the disposition.
+A diagnostic can report incomplete coverage alongside findings.
+
+Release-scoped evaluation records applicable/completed check counts for every
+file and requires all applicable checks to complete. A Go parse error, cancelled
+context, scanner error, unreadable/binary/excluded file, empty roster or budget
+failure is incomplete, never a zero-findings pass. Non-Go files have no Go AST
+checks; deliberate test-secret exclusions are not represented as checks that ran.
+HIGH/CRITICAL findings veto scoped approval even if the weighted score passes.
+
+The scoped handler admits an incomplete evidence row before reading files, then
+publishes a terminal row only if the complete roster matches tracked Git blobs
+and the clean HEAD remains unchanged. Evidence records the provider, evaluator,
+version, file hashes, root, reviewed commit, and internal policy score. The
+public tool response and its evidence view are scoreless. The release gate reads the latest
+release-scoped row and validates completeness, version, scope, root, commit and
+verdict for any provider. An incomplete attempt supersedes an older approval.
+This contract is provider-neutral; it does not authenticate producer declarations
+or bind old evidence to the currently selected capability provider. Re-run the
+intended provider's scoped review at deploy; active-provider binding is deferred.
+
+### Structural Gates (weft-local plugin: `plugins/weft-local/internal/gates/`)
+
+These are deterministic gates used in the local plugin pipeline:
+
+| Gate | What It Checks |
+|------|---------------|
+| PlanStructureGate | Required design sections present and non-empty (backs the `plan_structure` stdio gate) |
+| DesignCompletenessGate | Sections have substantive content (minimum character threshold; backs the `design_completeness` stdio gate) |
+
+The standalone structural gates check document shape. Decision-reference
+coverage runs in the full weft-local design review.
+[KBConstraintGate](#the-kbconstraintgate).
+
+## Scoring Model
+
+Findings have severities with penalty costs. The costs are declared once, in
+`SeverityCost` (`plugins/weft-local/internal/review/score.go`), and read only
+through `SeverityCostOf`; they are not repeated here because a copy drifts.
+CRITICAL costs the most and INFO the least.
+
+A finding's severity is normalized (trimmed and upper-cased) before it is looked up in
+`SeverityCost`, and the summary's severity counts use that same normalization, so `High` and
+`HIGH` are priced and reported identically. A severity that is still unknown after
+normalizing is not priced at zero: it carries the most-severe penalty, and in the
+severity-cap mode used by plan review it blocks outright. Such a severity is also named in
+the review result's `unknown_severities`, so a map miss is visible to a consumer instead of
+being silently indistinguishable from a clean finding.
+
+Per-dimension penalty is capped at 1.0. The score formula:
+
+```
+score = sum(dimension_weight * (1 - capped_penalty)) * 100
+```
+
+The internal code policy uses the weighted threshold to derive its disposition,
+subject to the release-scoped completeness requirement and HIGH/CRITICAL veto.
+The internal plan policy uses a severity cap and an advisory budget.
+The public local tool responses report these policy outcomes without scores. The
+defaults are `DefaultThreshold` in `plugins/weft-local/internal/gates/design/dimensions.go`
+(design) and `plugins/weft-local/gates/code/code.go` (code); read them there.
+
+Each scoring fact has one source, and a guard holds it there:
+
+- **Weights live only in `DesignDimensions`.** Workflow YAMLs carry none, and
+  `plugins/weft-local/workflows/gate_dimensions_contract_test.go` fails if a weight
+  list reappears in a shipped workflow: nothing reads such a list, so a copy is only
+  a stale claim.
+- **A dimension counts only on a run where a gate declares it** (`CategoryDeclarer`).
+  A gate that finds nothing but declares its dimension hands out free credit, so the
+  security keyword gate declares Security only when it emits a finding.
+- **Every category a gate emits must be a dimension**, or its findings are silently
+  dropped from the score (`plugins/weft-local/gates/design/declared_category_guard_test.go`).
+- **Severity cost is looked up only through `SeverityCostOf`**
+  (`plugins/weft-local/internal/review/severity_lookup_guard_test.go`).
+- **The public facade `plugins/weft-local/review` re-exports every
+  unevaluated-dimension reason**; `reasons_reexport_test.go` derives the list from
+  `internal/review/score.go`.

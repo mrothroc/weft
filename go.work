@@ -1,0 +1,15 @@
+go 1.27.0
+
+toolchain go1.27.3
+
+use (
+	.
+	./core
+	./sdlc-contract
+)
+
+// Resolve the pinned versions locally when Go loads the workspace graph.
+replace (
+	wefthq.dev/weft/core v0.3.0 => ./core
+	wefthq.dev/weft/sdlc-contract v0.3.0 => ./sdlc-contract
+)

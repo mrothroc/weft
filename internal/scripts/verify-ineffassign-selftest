@@ -1,0 +1,115 @@
+#!/usr/bin/env bash
+# Drive the real Make target with the pinned linter and a disposable workspace.
+set -u
+
+if [ "$#" -ne 2 ]; then
+    echo 'Usage: verify-ineffassign-selftest REPO_ROOT MAKE' >&2
+    exit 2
+fi
+repo=$1
+make_command=$2
+scratchdir=$(mktemp -d "${TMPDIR:-/tmp}/weft_ineffassign_selftest.XXXXXX") || exit 2
+trap 'rm -rf "$scratchdir"' EXIT
+trap 'exit 2' INT TERM
+
+platforms=(darwin linux windows)
+modules=(. ./core ./sdlc-contract)
+
+setup_fixture() {
+    mkdir -p "$scratchdir/core" "$scratchdir/sdlc-contract" || return 2
+    printf '%s\n' 'go 1.24.0' '' 'use (' '.' './core' './sdlc-contract' ')' >"$scratchdir/go.work" || return 2
+    local index module
+    for index in "${!modules[@]}"; do
+        module=${modules[$index]}
+        printf 'module example.test/fixture%s\n\ngo 1.24.0\n' "$index" >"$scratchdir/$module/go.mod" || return 2
+        printf 'package fixture\n' >"$scratchdir/$module/fixture.go" || return 2
+    done
+}
+if ! setup_fixture; then
+    echo 'ERROR: verify-ineffassign-selftest: cannot populate temporary workspace' >&2
+    exit 2
+fi
+
+fail() {
+    printf 'ERROR: verify-ineffassign-selftest: %s\n' "$*" >&2
+    exit 1
+}
+
+run_make() {
+    local expected_status=$2 status
+    label=$1
+    shift 2
+    output=$("$make_command" -s --no-print-directory -C "$repo" verify-ineffassign INEFFASSIGN_DIR="$scratchdir" "$@" 2>&1)
+    status=$?
+    printf 'verify-ineffassign-selftest: %s (make exit %s)\n%s\n' "$label" "$status" "$output"
+    [ "$status" -eq "$expected_status" ] || fail "$label expected make exit $expected_status"
+}
+
+expect_diagnostic() {
+    [[ "$output" == *"$1"* ]] || fail "$label missing diagnostic '$1'"
+}
+
+expect_matrix() {
+    local broken_goos=${1:-} broken_module=${2:-} goos module findings
+    for goos in "${platforms[@]}"; do
+        for module in "${modules[@]}"; do
+            findings=0
+            if [ "$goos" = "$broken_goos" ] && [ "$module" = "$broken_module" ]; then
+                findings=1
+            fi
+            # Match the entire row, including a positive package count.
+            if ! awk -v prefix="verify-ineffassign: GOOS=$goos module=$module " \
+                -v suffix=" findings=$findings exit=$findings" '
+                    index($0, prefix) == 1 && substr($0, length(prefix) + 1) ~ /^packages=[1-9][0-9]* / &&
+                    substr($0, length($0) - length(suffix) + 1) == suffix { matches++ }
+                    END { exit (matches != 1) }
+                ' <<<"$output"; then
+                fail "$label missing expected row for GOOS=$goos module=$module findings=$findings exit=$findings"
+            fi
+        done
+    done
+}
+
+run_make clean 0
+expect_matrix
+
+# Use a different module for each platform, then remove the offender before
+# planting the next one. Every unaffected platform/module pair must stay clean.
+for index in "${!platforms[@]}"; do
+    goos=${platforms[$index]}
+    module=${modules[$index]}
+    offender="$scratchdir/$module/offender.go"
+    printf '%s\n' "//go:build $goos" '' 'package fixture' \
+        'func planted() int { x := 1; x = 2; return x }' >"$offender" || exit 2
+    run_make "$goos-only finding in $module" 2
+    expect_diagnostic 'ineffectual assignment to x (ineffassign)'
+    expect_matrix "$goos" "$module"
+    rm "$offender" || exit 2
+done
+
+mv "$scratchdir/core/fixture.go" "$scratchdir/core/fixture.go.saved" || exit 2
+run_make empty-package-set 2
+expect_diagnostic 'GOOS=darwin module=./core would lint nothing'
+expect_diagnostic 'GOOS=darwin module=./core packages=0 findings=0 exit=2'
+mv "$scratchdir/core/fixture.go.saved" "$scratchdir/core/fixture.go" || exit 2
+
+mv "$scratchdir/sdlc-contract" "$scratchdir/contract.saved" || exit 2
+run_make missing-module 2
+expect_diagnostic 'sdlc-contract/go.mod'
+expect_diagnostic 'GOOS=darwin module=./sdlc-contract packages=0 findings=0 exit=2'
+mv "$scratchdir/contract.saved" "$scratchdir/sdlc-contract" || exit 2
+
+label=missing-binary
+output=$("$repo/internal/scripts/verify-ineffassign" "$scratchdir" "$scratchdir/missing-golangci-lint" darwin 2>&1)
+status=$?
+printf 'verify-ineffassign-selftest: %s (script exit %s)\n%s\n' "$label" "$status" "$output"
+[ "$status" -eq 2 ] || fail "$label expected script exit 2"
+expect_diagnostic 'cannot execute the pinned golangci-lint'
+
+run_make unresolved-pin 2 GOLANGCI_LINT_VERSION=v9999.0.0
+expect_diagnostic 'no module checksum recorded for golangci-lint'
+expect_diagnostic 'golangci-lint-bin resolve failed (exit 2)'
+
+run_make restored 0
+expect_matrix
+echo 'verify-ineffassign-selftest: OK'

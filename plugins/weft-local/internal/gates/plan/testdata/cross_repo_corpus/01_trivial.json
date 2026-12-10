@@ -1,0 +1,21 @@
+{
+  "name": "01_trivial",
+  "description": "Single fully-specified task. No findings expected.",
+  "release": {
+    "id": "rel-corpus-01",
+    "name": "v1.0 trivial release",
+    "status": "planned"
+  },
+  "tasks": [
+    {
+      "id": "task-1",
+      "title": "Implement health-check endpoint",
+      "acceptance_criteria": "GET /healthz returns 200 with body {\"status\":\"ok\"}",
+      "estimated_hours": 2,
+      "depends_on": [],
+      "status": "todo",
+      "description": "Add /healthz to the HTTP server, used by the load balancer.",
+      "priority": "medium"
+    }
+  ]
+}

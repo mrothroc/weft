@@ -1,0 +1,140 @@
+#!/usr/bin/env bash
+# lint-gofmt — whole-tree gofmt-drift enforcement.
+#
+# Root cause: whole-tree enforcement prevents formatting drift from landing,
+# but ambient PATH gofmt can disagree with CI's pinned formatter. Standalone
+# gofmt ignores GOTOOLCHAIN, and automatic Go toolchain selection only upgrades.
+# Resolve the active go.work/go.mod toolchain directive explicitly, verify the
+# formatter's build version, and use that binary for the make check / CI guard.
+# The canonical formatting decision lives in docs/adr/0005-canonical-gofmt-toolchain.md.
+#
+# Scope:
+#   - All tracked .go files (git ls-files '*.go'), across all three modules
+#     (root, core/, sdlc-contract/) since they live in one git repo.
+#   - OR, when invoked with explicit file arguments, ONLY those files. The
+#     hooks call this script with their own file set (pre-commit: staged .go
+#     files; pre-push: .go files changed by the outgoing commits), so the pinned
+#     resolution is reused instead of copied and the scoped scan stays cheap.
+#   - EXCLUDES vendor/ and generated files, by both the shared filename regex
+#     (FILE_LENGTH_EXCLUDE_REGEX) and the Go canonical generated-marker
+#     ("// Code generated ... DO NOT EDIT"), reusing internal/scripts/
+#     file-length-config.sh so the two scanners can't drift on what counts as
+#     "generated". Generated output is gofmt-clean in practice, but excluding it
+#     keeps the gate honest if a generator ever emits non-gofmt bytes — the fix
+#     for that belongs in the generator, not here.
+#
+# Selftest input: LINT_GOFMT_EXTRA_FILES (newline/space-separated) appends extra
+# files to the whole-tree scan WITHOUT requiring them to be tracked or
+# tree-resident. The selftest (Makefile lint-gofmt-selftest) feeds an
+# intentionally-unformatted offender at a UNIQUE temp path via this var, so it
+# exercises the real gate path (this script) and stays concurrency-safe (no
+# fixed scratch file in the tree).
+#
+# Exit codes:
+#   0 — every in-scope .go file is gofmt-clean.
+#   1 — at least one in-scope .go file has gofmt drift (the list is printed).
+#   2 — REFUSE: cannot establish the pinned formatter / unexpected tooling error.
+
+set -euo pipefail
+
+repo_root="$(git rev-parse --show-toplevel)"
+cd "$repo_root"
+
+pin="unknown"
+pin_source="go.work/go.mod (workspace selection unresolved)"
+refuse() {
+    echo "ERROR: lint-gofmt: REFUSE (pin ${pin:-unknown}, source $pin_source toolchain directive): $*" >&2
+    exit 2
+}
+
+# Pin resolution is SHARED with the build-toolchain pre-flight so the two cannot
+# drift on which directive governs (and so neither restates the version). The
+# refusal wording and exit code stay owned by this script.
+# shellcheck source-path=SCRIPTDIR
+# shellcheck source=./go-toolchain-pin.sh
+. "$repo_root/internal/scripts/go-toolchain-pin.sh"
+if ! go_toolchain_pin_resolve "$repo_root"; then
+    refuse "$pin_reason"
+fi
+if ! toolchain_root="$(GOTOOLCHAIN="$pin" go env GOROOT)"; then
+    refuse "cannot resolve requested toolchain with GOTOOLCHAIN=$pin go env GOROOT; see Go diagnostic above"
+fi
+gofmt_bin="$toolchain_root/bin/gofmt"
+if [ ! -x "$gofmt_bin" ]; then
+    refuse "resolved GOROOT '$toolchain_root' has no executable bin/gofmt"
+fi
+if ! version_info="$(GOTOOLCHAIN="$pin" go version -m "$gofmt_bin" 2>&1)"; then
+    refuse "cannot inspect $gofmt_bin build version: $version_info"
+fi
+formatter_version="$(printf '%s\n' "$version_info" | awk 'NR == 1 {print $NF}')"
+if [ "$formatter_version" != "$pin" ]; then
+    refuse "$gofmt_bin reports version '${formatter_version:-unknown}', expected $pin"
+fi
+echo "lint-gofmt: using gofmt from $gofmt_bin ($formatter_version, pinned by $pin_source toolchain directive)"
+
+# shellcheck source-path=SCRIPTDIR
+# shellcheck source=./file-length-config.sh
+. "$repo_root/internal/scripts/file-length-config.sh"
+
+# Tracked .go files minus the shared filename-based exclusions (vendor/, gen/,
+# *_generated.go, *_gen.go, *.gen.go, *.pb.go).
+#
+# Explicit file arguments (the hooks' scoped mode) REPLACE the tracked list and
+# are newline-joined so paths with spaces survive; no Go source path
+# legitimately contains a newline. The shared filename exclusions below apply to
+# both modes so the hook and whole-tree scans agree on scope.
+if [ "$#" -gt 0 ]; then
+    candidate_files="$(printf '%s\n' "$@")"
+else
+    candidate_files="$(git ls-files -z -- '*.go' | tr '\0' '\n')"
+    if [ -n "${LINT_GOFMT_EXTRA_FILES:-}" ]; then
+        # Split the selftest hook value on whitespace and commas (mirrors
+        # lint-wire-payload-shape's extra-file parsing) and append one per line.
+        extra_lines="$(printf '%s' "$LINT_GOFMT_EXTRA_FILES" | tr ' \t,' '\n\n\n')"
+        candidate_files="$(printf '%s\n%s\n' "$candidate_files" "$extra_lines")"
+    fi
+fi
+candidate_files="$(printf '%s\n' "$candidate_files" | grep -vE "$FILE_LENGTH_EXCLUDE_REGEX" || true)"
+
+# Drop files carrying Go's canonical generated marker (covers generators that
+# don't follow the *_gen.go naming convention). Build the final list the same
+# way the file-length scanner does so the two agree on "generated".
+scan_list=""
+scan_count=0
+while IFS= read -r f; do
+    [ -z "$f" ] && continue
+    [ -f "$f" ] || continue
+    if file_length_has_generated_marker "$f"; then
+        continue
+    fi
+    scan_list="${scan_list}${f}"$'\n'
+    scan_count=$((scan_count + 1))
+done <<< "$candidate_files"
+
+if [ "$scan_count" -eq 0 ]; then
+    echo "lint-gofmt: OK (no in-scope .go files to check)"
+    exit 0
+fi
+
+# gofmt -l prints the path of each file whose gofmt-formatted form differs from
+# its on-disk content. Empty output == clean. Feed the explicit file list to
+# xargs NUL-delimited (-0) so paths with spaces are handled correctly and the
+# set exactly matches our exclusion decisions (gofmt has no built-in
+# vendor/generated exclusion). No Go source path contains a newline, so the
+# line->NUL conversion is lossless.
+if ! drift="$(printf '%s' "$scan_list" | grep -vE '^[[:space:]]*$' | tr '\n' '\0' | GOTOOLCHAIN="$pin" xargs -0 "$gofmt_bin" -l)"; then
+    refuse "formatter $gofmt_bin failed while scanning; see diagnostic above"
+fi
+
+if [ -n "$drift" ]; then
+    drift_count="$(printf '%s\n' "$drift" | grep -cvE '^[[:space:]]*$' || true)"
+    echo "ERROR: lint-gofmt found $drift_count file(s) with gofmt drift:" >&2
+    printf '%s\n' "$drift" | sed 's/^/  /' >&2
+    echo "" >&2
+    echo "Fix the drift with the sanctioned pinned formatter, then re-stage:" >&2
+    echo "  go fmt <pkg>       # format the package(s) containing the file(s) above" >&2
+    echo "  make lint-gofmt    # re-run this guard over the whole tree" >&2
+    exit 1
+fi
+
+echo "lint-gofmt: OK (scanned ${scan_count} tracked, non-generated .go files; all gofmt-clean)"

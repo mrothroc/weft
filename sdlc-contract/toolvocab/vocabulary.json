@@ -1,0 +1,508 @@
+{
+  "inputs": [
+    {
+      "tool": "releases",
+      "action": "list",
+      "path": "all_statuses",
+      "type": "boolean",
+      "retired": [
+        "include_archived"
+      ]
+    },
+    {
+      "tool": "tasks",
+      "action": "create",
+      "path": "name",
+      "type": "string",
+      "required": true,
+      "retired": [
+        "title"
+      ]
+    },
+    {
+      "tool": "tasks",
+      "action": "create",
+      "path": "assigned_agent",
+      "type": "string",
+      "retired": [
+        "assigned_to"
+      ]
+    },
+    {
+      "tool": "tasks",
+      "action": "update",
+      "path": "update_fields.name",
+      "type": "string"
+    },
+    {
+      "tool": "tasks",
+      "action": "update",
+      "path": "update_fields.assigned_agent",
+      "type": "string"
+    },
+    {
+      "tool": "tasks",
+      "action": "update",
+      "path": "name",
+      "type": "string",
+      "local_only": "weft-local accepts flat edits and maps CLI flags into update_fields"
+    },
+    {
+      "tool": "tasks",
+      "action": "update",
+      "path": "assigned_agent",
+      "type": "string",
+      "local_only": "weft-local accepts flat edits and maps CLI flags into update_fields"
+    },
+    {
+      "tool": "tasks",
+      "action": "list",
+      "path": "assigned_agent",
+      "type": "string",
+      "local_only": "weft-local implements an assignee filter"
+    },
+    {
+      "tool": "tasks",
+      "action": "batch",
+      "path": "update_fields.assigned_agent",
+      "type": "string",
+      "local_only": "weft-local supports batch assignment"
+    },
+    {
+      "tool": "tasks",
+      "action": "get",
+      "path": "task_id",
+      "type": ""
+    },
+    {
+      "tool": "designs",
+      "action": "create",
+      "path": "",
+      "type": "",
+      "retired": [
+        "content"
+      ]
+    },
+    {
+      "tool": "designs",
+      "action": "create",
+      "path": "problem_analysis",
+      "type": "string"
+    },
+    {
+      "tool": "designs",
+      "action": "create",
+      "path": "proposed_solution",
+      "type": "string"
+    },
+    {
+      "tool": "designs",
+      "action": "create",
+      "path": "implementation_plan",
+      "type": "string"
+    },
+    {
+      "tool": "designs",
+      "action": "create",
+      "path": "technical_decisions",
+      "type": "string"
+    },
+    {
+      "tool": "designs",
+      "action": "create",
+      "path": "testing_strategy",
+      "type": "string"
+    },
+    {
+      "tool": "designs",
+      "action": "create",
+      "path": "risk_assessment",
+      "type": "string"
+    },
+    {
+      "tool": "designs",
+      "action": "store",
+      "path": "problem_analysis",
+      "type": "string"
+    },
+    {
+      "tool": "designs",
+      "action": "store",
+      "path": "proposed_solution",
+      "type": "string"
+    },
+    {
+      "tool": "designs",
+      "action": "store",
+      "path": "implementation_plan",
+      "type": "string"
+    },
+    {
+      "tool": "designs",
+      "action": "store",
+      "path": "technical_decisions",
+      "type": "string"
+    },
+    {
+      "tool": "designs",
+      "action": "store",
+      "path": "testing_strategy",
+      "type": "string"
+    },
+    {
+      "tool": "designs",
+      "action": "store",
+      "path": "risk_assessment",
+      "type": "string"
+    },
+    {
+      "tool": "designs",
+      "action": "update",
+      "path": "problem_analysis",
+      "type": "string",
+      "local_only": "the hosted provider assigns status on update and writes sections through store/create"
+    },
+    {
+      "tool": "designs",
+      "action": "update",
+      "path": "proposed_solution",
+      "type": "string",
+      "local_only": "the hosted provider assigns status on update and writes sections through store/create"
+    },
+    {
+      "tool": "designs",
+      "action": "update",
+      "path": "implementation_plan",
+      "type": "string",
+      "local_only": "the hosted provider assigns status on update and writes sections through store/create"
+    },
+    {
+      "tool": "designs",
+      "action": "update",
+      "path": "technical_decisions",
+      "type": "string",
+      "local_only": "the hosted provider assigns status on update and writes sections through store/create"
+    },
+    {
+      "tool": "designs",
+      "action": "update",
+      "path": "testing_strategy",
+      "type": "string",
+      "local_only": "the hosted provider assigns status on update and writes sections through store/create"
+    },
+    {
+      "tool": "designs",
+      "action": "update",
+      "path": "risk_assessment",
+      "type": "string",
+      "local_only": "the hosted provider assigns status on update and writes sections through store/create"
+    }
+  ],
+  "shared_update_fields": {
+    "batch": [
+      "needs_design",
+      "status"
+    ],
+    "update": [
+      "acceptance_criteria",
+      "assigned_agent",
+      "description",
+      "estimated_hours",
+      "name",
+      "needs_design",
+      "priority",
+      "release_id",
+      "status"
+    ]
+  },
+  "update_fields_allowances": {
+    "batch": [
+      {
+        "provider": "weft-local",
+        "key": "assigned_agent",
+        "reason": "weft-local batch supports assignment"
+      },
+      {
+        "provider": "weft-local",
+        "key": "estimated_hours",
+        "reason": "weft-local batch supports estimate edits"
+      },
+      {
+        "provider": "weft-local",
+        "key": "priority",
+        "reason": "weft-local batch supports priority edits"
+      },
+      {
+        "provider": "weft-local",
+        "key": "release_id",
+        "reason": "weft-local batch supports release moves"
+      }
+    ],
+    "update": [
+      {
+        "provider": "hosted provider",
+        "key": "design_cleared_by",
+        "reason": "hosted audited handoff takes the actor in update_fields; weft-local takes it at the top level"
+      },
+      {
+        "provider": "hosted provider",
+        "key": "design_cleared_reason",
+        "reason": "hosted audited handoff takes the reason in update_fields; weft-local takes it at the top level"
+      },
+      {
+        "provider": "hosted provider",
+        "key": "due_date",
+        "reason": "hosted stores an optional due date"
+      },
+      {
+        "provider": "weft-local",
+        "key": "wsjf_user_value",
+        "reason": "weft-local owns WSJF scoring"
+      },
+      {
+        "provider": "weft-local",
+        "key": "wsjf_time_criticality",
+        "reason": "weft-local owns WSJF scoring"
+      },
+      {
+        "provider": "weft-local",
+        "key": "wsjf_risk_reduction",
+        "reason": "weft-local owns WSJF scoring"
+      },
+      {
+        "provider": "weft-local",
+        "key": "wsjf_job_size",
+        "reason": "weft-local owns WSJF scoring"
+      }
+    ]
+  },
+  "task_read_fields": [
+    "name",
+    "assigned_agent"
+  ],
+  "task_read_allowances": {
+    "get envelope": [
+      {
+        "provider": "hosted provider",
+        "key": "action",
+        "reason": "hosted wraps its task record in an operation envelope"
+      },
+      {
+        "provider": "hosted provider",
+        "key": "success",
+        "reason": "hosted wraps its task record in an operation envelope"
+      },
+      {
+        "provider": "hosted provider",
+        "key": "task",
+        "reason": "hosted nests its task record in the operation envelope"
+      },
+      {
+        "provider": "hosted provider",
+        "key": "task_integrity",
+        "reason": "hosted reports task filing integrity"
+      }
+    ],
+    "list envelope": [
+      {
+        "provider": "weft-local",
+        "key": "applied_filters",
+        "reason": "weft-local reports resolved workspace scope"
+      },
+      {
+        "provider": "weft-local",
+        "key": "isolated_count",
+        "reason": "weft-local reports rows isolated by storage validation"
+      },
+      {
+        "provider": "weft-local",
+        "key": "isolated_tasks",
+        "reason": "weft-local reports rows isolated by storage validation"
+      },
+      {
+        "provider": "weft-local",
+        "key": "recovery",
+        "reason": "weft-local explains recovery for isolated rows"
+      },
+      {
+        "provider": "weft-local",
+        "key": "pattern_guidance",
+        "reason": "weft-local reports contextual workflow guidance"
+      },
+      {
+        "provider": "weft-local",
+        "key": "items",
+        "reason": "weft-local uses the standard paginated-items envelope"
+      },
+      {
+        "provider": "hosted provider",
+        "key": "action",
+        "reason": "hosted identifies the list action"
+      },
+      {
+        "provider": "hosted provider",
+        "key": "count",
+        "reason": "hosted exposes a top-level count"
+      },
+      {
+        "provider": "hosted provider",
+        "key": "success",
+        "reason": "hosted signals success in its operation envelope"
+      },
+      {
+        "provider": "hosted provider",
+        "key": "task_integrity",
+        "reason": "hosted reports task filing integrity"
+      },
+      {
+        "provider": "hosted provider",
+        "key": "tasks",
+        "reason": "hosted names its collection tasks"
+      }
+    ],
+    "list pagination": [
+      {
+        "provider": "weft-local",
+        "key": "count",
+        "reason": "weft-local uses count in the pagination envelope"
+      },
+      {
+        "provider": "hosted provider",
+        "key": "returned",
+        "reason": "hosted uses returned in the pagination envelope"
+      }
+    ],
+    "record": [
+      {
+        "provider": "weft-local",
+        "key": "locked_by",
+        "reason": "weft-local exposes the local completion authority"
+      },
+      {
+        "provider": "weft-local",
+        "key": "wsjf",
+        "reason": "weft-local exposes derived WSJF scoring"
+      },
+      {
+        "provider": "weft-local",
+        "key": "wsjf_user_value",
+        "reason": "weft-local exposes WSJF scoring"
+      },
+      {
+        "provider": "weft-local",
+        "key": "wsjf_time_criticality",
+        "reason": "weft-local exposes WSJF scoring"
+      },
+      {
+        "provider": "weft-local",
+        "key": "wsjf_risk_reduction",
+        "reason": "weft-local exposes WSJF scoring"
+      },
+      {
+        "provider": "weft-local",
+        "key": "wsjf_job_size",
+        "reason": "weft-local exposes WSJF scoring"
+      },
+      {
+        "provider": "weft-local",
+        "key": "wsjf_scored_at",
+        "reason": "weft-local exposes the WSJF score timestamp"
+      },
+      {
+        "provider": "weft-local",
+        "key": "wsjf_scored_by",
+        "reason": "weft-local exposes the WSJF score actor"
+      },
+      {
+        "provider": "weft-local",
+        "key": "wsjf_status",
+        "reason": "weft-local describes score availability on list rows"
+      },
+      {
+        "provider": "hosted provider",
+        "key": "actual_hours",
+        "reason": "hosted effort reporting"
+      },
+      {
+        "provider": "hosted provider",
+        "key": "completion_notes",
+        "reason": "hosted completion detail"
+      },
+      {
+        "provider": "hosted provider",
+        "key": "coordination_metadata",
+        "reason": "hosted design projection"
+      },
+      {
+        "provider": "hosted provider",
+        "key": "due_date",
+        "reason": "hosted task scheduling"
+      },
+      {
+        "provider": "hosted provider",
+        "key": "parent_task_id",
+        "reason": "hosted subtask hierarchy"
+      },
+      {
+        "provider": "hosted provider",
+        "key": "plan_file_path",
+        "reason": "hosted plan reference"
+      },
+      {
+        "provider": "hosted provider",
+        "key": "progress_log_count",
+        "reason": "hosted progress summary"
+      },
+      {
+        "provider": "hosted provider",
+        "key": "task_type",
+        "reason": "hosted task classification"
+      },
+      {
+        "provider": "weft-local",
+        "key": "acceptance_criteria",
+        "reason": "hosted omits unset acceptance criteria"
+      },
+      {
+        "provider": "weft-local",
+        "key": "assigned_agent",
+        "reason": "hosted omits an unset assignee"
+      },
+      {
+        "provider": "weft-local",
+        "key": "description",
+        "reason": "hosted omits an unset description"
+      },
+      {
+        "provider": "weft-local",
+        "key": "completed_at",
+        "reason": "hosted omits an unset completion timestamp"
+      },
+      {
+        "provider": "weft-local",
+        "key": "epic_id",
+        "reason": "hosted omits an unset epic link"
+      },
+      {
+        "provider": "weft-local",
+        "key": "estimated_hours",
+        "reason": "hosted omits an unset effort estimate"
+      },
+      {
+        "provider": "weft-local",
+        "key": "journey_id",
+        "reason": "hosted omits an unset journey link"
+      },
+      {
+        "provider": "weft-local",
+        "key": "project_id",
+        "reason": "hosted omits an unset project link"
+      },
+      {
+        "provider": "weft-local",
+        "key": "release_id",
+        "reason": "hosted omits an unset release link"
+      }
+    ]
+  }
+}

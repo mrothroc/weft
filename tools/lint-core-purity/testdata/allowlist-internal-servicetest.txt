@@ -1,0 +1,12 @@
+# internal/servicetest plugin-import allowlist — EMPTY (literal-zero).
+#
+# As of R2 (an internal task), internal/servicetest carries ZERO
+# direct plugin implementation imports. MockGateRunner now stores and
+# returns *coreresult.Result directly, removing the prior dependency on
+# plugins/weft-local/review and plugins/weft-local/reviewfixture.
+#
+# Line format (if an entry is ever re-added):
+#   <file>:<line>:<import_path> # KEEP-PERMANENT-<CLASS>: <reason>
+#
+# This file is intentionally EMPTY. Adding an entry here would re-open the
+# plugin dependency that was closed by R2.

@@ -1,0 +1,44 @@
+process:
+  name: simple-pipeline
+  version: "1.0"
+  description: "Minimal 4-state pipeline for non-SDLC workflows"
+
+states:
+  - name: pending
+    claimable: true
+    claim_target: processing
+  - name: processing
+  - name: done
+    terminal: true
+    terminal_kind: success
+    terminal_order: 0
+  - name: failed
+    terminal: true
+    terminal_kind: failure
+    terminal_order: 0
+
+initial: pending
+
+transitions:
+  - from: pending
+    to: [processing]
+  - from: processing
+    to: [done, failed]
+  - from: failed
+    to: [pending]
+  - from: done
+    to: [pending]
+
+universal_transitions: []
+gate_bindings: []
+preconditions: []
+gates: {}
+hints:
+  transition.done: >
+    Work completed successfully.
+  transition.failed: >
+    Work failed. Capture the reason and retry from pending when ready.
+params:
+  claim_timeout: 30m
+  max_attempts: 3
+  poison_task_escalation: false

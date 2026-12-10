@@ -1,0 +1,161 @@
+#!/usr/bin/env bash
+# lint-file-length — whole-tree Go file-length cap enforcement.
+#
+# v7.18 architectural meta. The existing
+# .githooks/pre-commit inline scanner only fires on files STAGED in the current
+# commit, which misses files that are already over the cap from an earlier
+# commit. The blind spot pushes the blocked-commit cost onto the NEXT agent
+# whose unrelated edit happens to touch the bloated file. This guard closes the
+# gap by scanning the WHOLE tree (all tracked .go files) at `make check` time —
+# which the cloud Cloud Build drift-gate runs on every push to main, and which
+# the .githooks/pre-push hook runs on every weft push.
+#
+# Caps + exclusion patterns are single-source-of-truth in
+# internal/scripts/file-length-config.sh (sourced below). The
+# .githooks/pre-commit hook sources the SAME file, so the staged-only
+# scanner and this whole-tree scanner cannot drift apart (v7.19
+# consolidation).
+#
+# At publication time:
+#   FILE_LENGTH_MAX_LINES=1000        — non-test .go files
+#   FILE_LENGTH_TEST_MAX_LINES=1500   — *_test.go files (table-driven tests need more space)
+# Exclusion regex (FILE_LENGTH_EXCLUDE_REGEX) covers:
+#   vendor/*, */vendor/*, */gen/*, *_generated.go, *_gen.go, *.gen.go, *.pb.go
+# Plus: any file whose first 30 lines contain Go's standard generated-file
+# marker ("// Code generated ... DO NOT EDIT" per
+# https://pkg.go.dev/cmd/go#hdr-Generate_Go_files_by_processing_source).
+#
+# Allowlist (one path per repo root, # comments allowed) lives at
+#   internal/scripts/file-length-allowlist.txt
+#
+# The allowlist has a MONOTONIC-SHRINK invariant: each entry must name a file
+# that BOTH exists AND is currently over its cap. Any allowlisted file that has
+# shrunk under its cap (or been deleted) MUST be removed from the allowlist —
+# the scanner fails on stale entries so the list cannot become a tech-debt
+# parking lot. The list only ever gets smaller as splits land.
+#
+# Exit codes:
+#   0  — every tracked .go file is at or below its cap, allowlist is current.
+#   1  — at least one non-allowlisted file is over the cap, OR at least one
+#        allowlisted entry is stale (file missing or now under the cap).
+
+set -euo pipefail
+
+repo_root="$(git rev-parse --show-toplevel)"
+cd "$repo_root"
+
+# v7.19: caps + exclusion patterns + helper
+# functions live in a single source of truth sourced here. The
+# .githooks/pre-commit hook sources the SAME file, so the staged-only
+# scanner and this whole-tree scanner can no longer drift apart.
+# shellcheck source=./file-length-config.sh
+. "$repo_root/internal/scripts/file-length-config.sh"
+
+# Allowlist load + membership now live in internal/scripts/file-length-config.sh
+# so the whole-tree scanner and the staged-only
+# pre-commit hook can't diverge on the sanctioned over-cap set. These aliases
+# preserve the names the rest of this script (stale-allowlist detection + the OK
+# summary) already uses.
+allowlist_file="$FILE_LENGTH_ALLOWLIST_FILE"
+allowlist_paths="$FILE_LENGTH_ALLOWLIST_PATHS"
+
+# Membership test: is $1 listed in the explicit allowlist? Delegates to the
+# shared helper so the hook and this scanner agree exactly.
+is_allowlisted() {
+    file_length_explicitly_allowlisted "$1"
+}
+
+# v7.19: cap_for + is_generated_marker were
+# moved to internal/scripts/file-length-config.sh as file_length_cap_for +
+# file_length_has_generated_marker. The exclusion regex is also sourced
+# (FILE_LENGTH_EXCLUDE_REGEX) so this scanner and .githooks/pre-commit
+# can no longer drift on which paths are exempt.
+
+# Scope the scan to tracked Go files only (git ls-files -z; -z is NUL-delimited
+# to handle filenames with spaces or quotes correctly, which the default git
+# ls-files output quote-escapes and would break the downstream grep/wc loop).
+# The exclusion filter (FILE_LENGTH_EXCLUDE_REGEX) is shared with
+# .githooks/pre-commit's per-file case patterns via file-length-config.sh.
+# The NUL stream is converted to newlines here AFTER filtering so the rest of
+# the script can use the simpler IFS-based loop; no Go path legitimately
+# contains a newline (Go disallows newlines in source filenames), so this is
+# safe in practice. The space-or-quote risk is the one we close.
+candidate_files="$(git ls-files -z -- '*.go' | tr '\0' '\n' | grep -vE "$FILE_LENGTH_EXCLUDE_REGEX" || true)"
+if [ -n "${LINT_FILE_LENGTH_EXTRA_FILES:-}" ]; then
+    candidate_files="$(printf '%s\n%s\n' "$candidate_files" "$LINT_FILE_LENGTH_EXTRA_FILES" | grep -vE '^[[:space:]]*$' | grep -vE "$FILE_LENGTH_EXCLUDE_REGEX" || true)"
+fi
+
+violations=""
+violation_count=0
+seen_allowlisted=""
+
+while IFS= read -r f; do
+    [ -z "$f" ] && continue
+    [ -f "$f" ] || continue
+    # Honor Go's standard generated-file marker; catches generators that
+    # don't follow the *_gen.go naming convention. v7.19: helper sourced
+    # from internal/scripts/file-length-config.sh.
+    if file_length_has_generated_marker "$f"; then
+        continue
+    fi
+    lines="$(file_length_count_lines "$f")"
+    cap="$(file_length_cap_for "$f")"
+    over_cap=0
+    if [ "$lines" -gt "$cap" ]; then
+        over_cap=1
+    fi
+    if is_allowlisted "$f"; then
+        seen_allowlisted="${seen_allowlisted}${f}"$'\n'
+        if [ "$over_cap" -eq 0 ]; then
+            violations="${violations}STALE_ALLOWLIST_UNDER_CAP: $f ($lines lines, cap $cap) — allowlisted but no longer over the cap. Remove from $allowlist_file."$'\n'
+            violation_count=$((violation_count + 1))
+        fi
+        continue
+    fi
+    if [ "$over_cap" -eq 1 ]; then
+        violations="${violations}OVER_CAP: $f ($lines lines, cap $cap)"$'\n'
+        violation_count=$((violation_count + 1))
+    fi
+done <<< "$candidate_files"
+
+# Stale-allowlist check: entries that name a file that doesn't exist (was
+# deleted) or doesn't appear in the candidate_files set (e.g. it was renamed,
+# excluded by a glob, or never tracked). Either way, the entry is stale.
+if [ -n "$allowlist_paths" ]; then
+    while IFS= read -r entry; do
+        [ -z "$entry" ] && continue
+        if ! printf '%s\n' "$seen_allowlisted" | grep -Fxq "$entry"; then
+            if [ ! -f "$entry" ]; then
+                violations="${violations}STALE_ALLOWLIST_MISSING: $entry — allowlisted file does not exist. Remove from $allowlist_file."$'\n'
+            else
+                violations="${violations}STALE_ALLOWLIST_NOT_SCANNED: $entry — allowlisted file exists but was excluded from the scan (vendor/gen/generated). Remove from $allowlist_file."$'\n'
+            fi
+            violation_count=$((violation_count + 1))
+        fi
+    done <<< "$allowlist_paths"
+fi
+
+if [ "$violation_count" -gt 0 ]; then
+    echo "ERROR: lint-file-length found $violation_count violation(s):" >&2
+    printf '%s' "$violations" | sed 's/^/  /' >&2
+    echo "" >&2
+    echo "Caps: $FILE_LENGTH_MAX_LINES lines (non-test), $FILE_LENGTH_TEST_MAX_LINES lines (*_test.go)." >&2
+    echo "Excluded: vendor/, */vendor/*, */gen/*, *_generated.go, *_gen.go, *.pb.go." >&2
+    echo "Allowlist: $allowlist_file (monotonic shrink — entries only ever come out)." >&2
+    echo "Split offending files into focused modules; do NOT add to the allowlist without explicit human review." >&2
+    exit 1
+fi
+
+count_nonempty_lines() {
+    # Print the number of non-empty lines in $1, or 0 if empty/blank.
+    if [ -z "${1:-}" ]; then
+        printf '0'
+        return
+    fi
+    # awk avoids the `grep -c . | || echo 0` race that yields "0\n0" on
+    # blank input (grep -c prints 0 AND exits 1, triggering the fallback).
+    printf '%s\n' "$1" | awk 'NF > 0 {n++} END {print n+0}'
+}
+scanned_count="$(count_nonempty_lines "$candidate_files")"
+allowlist_count="$(count_nonempty_lines "$allowlist_paths")"
+echo "lint-file-length: OK (scanned ${scanned_count} tracked .go files; allowlist=${allowlist_count} entries)"

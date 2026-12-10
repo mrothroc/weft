@@ -1,0 +1,100 @@
+# Binaries
+/weft
+/weft-local
+bin/
+# v10.0 P1: the bundled-package staging tree (internal/plugin/bundled/staged/**/bin)
+# is a COMMITTED generated artifact, not a build-output dir. Re-include it so
+# `make verify-bundled-package` holds on a clean checkout. The global bin/ ignore
+# above still protects real build directories everywhere else.
+!internal/plugin/bundled/staged/**/bin/
+!internal/plugin/bundled/staged/**/bin/**
+# P2: the actual bundled stdio plugin binary is produced at build time into
+# the embed tree; only the platform-neutral placeholder remains committed.
+/internal/plugin/bundled/staged/weft-local/bin/weft-local
+# Single-package `go build ./tools/<x>` (compiling one tool from the repo root)
+# emits a binary named after the package at the repo root. The Makefile uses
+# `go run` so `make check` itself stays clean, but ad-hoc CLI builds leave these
+# as untracked files. Root-anchored (/x) so they never ignore the same-named
+# SOURCE dirs under tools/. Deleted tools (domain-extraction-map,
+# v8-domain-coupling-inventory) are intentionally absent — they no longer build.
+/domain-import-inventory
+/gen-lifecycle
+/gen-task-schema
+/lint-comment-id-leak
+/lint-core-purity
+/lint-wire-payload-shape
+/reconcile-design-status
+*.exe
+*.dll
+*.so
+*.dylib
+
+# Test and coverage artifacts
+*.test
+*.out
+*.log
+coverage.html
+coverage.txt
+coverage.*.out
+
+# Local scratch and temp directories. A leading dot is part of the name, so `scratch/`
+# does not match `.scratch/`; the dotted forms agent tooling is observed to write are
+# listed explicitly below. A wrapper that redirects output into the worktree must use an
+# ABSOLUTE path into scratch/, because no fixed rule can cover an ad-hoc file name.
+.tmp/
+__local__/
+scratch/
+.scratch/
+.scratch-*
+.pi-lens-probe-home/
+
+# Weft local data (user-specific, never commit)
+.weft/*
+!.weft/cloud.yaml
+!.weft/doc-generators.yaml
+!.weft/process.yaml
+
+# IDE
+.idea/
+.vscode/
+*.swp
+*.swo
+*~
+
+# OS
+.DS_Store
+Thumbs.db
+
+# Service account keys and local cloud auth
+.gcloud/
+*-sa-key.json
+service-account*.json
+credentials.json
+.env
+.env.*
+!.env.example
+!.env.sample
+
+# Go build cache
+vendor/
+dist/
+.mcp.json
+.gocache/
+.cache/
+
+# Coordinator session artifacts (Claude Code, codex, etc.)
+.claude/scheduled_tasks.lock
+.claude/worktrees/
+.codex/
+
+# Agent instructions are the tracked AGENTS.md files. A CLAUDE.md or CLAUDE.local.md
+# anywhere on the path makes Claude Code ignore every AGENTS.md, so none may be
+# committed. AGENTS.local.md holds untracked maintainer-local notes.
+CLAUDE.md
+**/CLAUDE.md
+CLAUDE.local.md
+**/CLAUDE.local.md
+AGENTS.local.md
+
+# Scratch space a coding-agent launcher creates inside each worktree.
+.pi-work/

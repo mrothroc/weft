@@ -1,0 +1,30 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://wefthq.dev/schemas/plugin/progress.json",
+  "title": "Progress",
+  "description": "Sent from a plugin during long-running operations to report progress.",
+  "type": "object",
+  "properties": {
+    "type": {
+      "type": "string",
+      "const": "progress",
+      "description": "Message type discriminator."
+    },
+    "percentage": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 100,
+      "description": "Completion percentage (0-100)."
+    },
+    "message": {
+      "type": "string",
+      "description": "Human-readable progress description."
+    },
+    "request_id": {
+      "type": "string",
+      "description": "Identifier of the request this progress update relates to."
+    }
+  },
+  "required": ["type", "percentage", "message", "request_id"],
+  "additionalProperties": false
+}

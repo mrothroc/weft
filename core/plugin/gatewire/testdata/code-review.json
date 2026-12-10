@@ -1,0 +1,1 @@
+{"gate_name":"code_review","type":"code","review_kind":"change","root":"/workspace/repo","project_data":{"file_content":"package example\n","file_path":"example.go"},"focus":"correctness","disputes":[{"finding_ref":"eval-17/1","claim":"The return value is checked by the caller.","evidence":[{"path":"example.go","line":12}]}]}

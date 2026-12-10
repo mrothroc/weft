@@ -1,0 +1,16 @@
+# internal/mcp plugin-import allowlist — EMPTY (literal-zero).
+#
+# STRUCTURALLY INERT for the hard-fail no-exemption packages. Both the Go
+# walker and the shell import guard ignore entries for core, internal/app,
+# internal/daemon, internal/executor, internal/mcp, internal/plugin,
+# internal/process, and internal/service. This file remains only as a
+# tombstone/guard documenting that internal/mcp must stay at literal zero.
+#
+# As of v10.0 P5, internal/mcp has ZERO direct plugin implementation,
+# sdlc-contract, or SDLC-domain imports.
+#
+# Line format (if an entry is ever re-added):
+#   <file>:<line>:<import_path> # KEEP-PERMANENT-<CLASS>: <reason>
+#
+# This file is intentionally EMPTY. Adding an entry for internal/mcp has no
+# effect; the hard-fail guards still report the import.

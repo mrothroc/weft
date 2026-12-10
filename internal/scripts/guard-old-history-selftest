@@ -1,0 +1,112 @@
+#!/usr/bin/env bash
+# guard-old-history-selftest — proves internal/scripts/guard-old-history decides
+# every row of its decision table, on real fixture repositories in a temp dir.
+#
+# Fixtures: two "old" histories, each with its own root (standing in for the
+# repository's two pre-publication roots), and a "new" history with its own
+# root, plus bare remotes in each state the guard can meet: a pre-cut remote
+# (main descends from the first old root), a post-cut remote (main is the new
+# root), an empty remote (no main yet) and a remote whose main is not present
+# locally. WEFT_GUARD_OLD_ROOTS points the guard at the fixture old roots;
+# nothing touches the checked-out repository.
+#
+# Exit codes: 0 = every row behaved; 1 = the guard did not behave; 2 = setup failed.
+set -u
+repo_root="$(git rev-parse --show-toplevel)" || exit 2
+guard="$repo_root/internal/scripts/guard-old-history"
+scratch="$(mktemp -d "${TMPDIR:-/tmp}/weft_guard_old_history_selftest.XXXXXX")" || exit 2
+cleanup() { rm -rf "$scratch"; }
+trap cleanup EXIT INT TERM
+export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1
+export GIT_AUTHOR_NAME=selftest GIT_AUTHOR_EMAIL=selftest@example.invalid
+export GIT_COMMITTER_NAME=selftest GIT_COMMITTER_EMAIL=selftest@example.invalid
+zero="$(printf '%040d' 0)"   # git's all-zero object name
+fail=0
+
+g() { git -C "$1" "${@:2}" >/dev/null 2>&1 || { echo "setup failed: git -C $*" >&2; exit 2; }; }
+commit() { # <repo> <file> -> prints the new HEAD
+    printf '%s\n' "$2" > "$1/$2" && g "$1" add "$2" && g "$1" commit -q -m "$2" && git -C "$1" rev-parse HEAD
+}
+
+# Old history 1: root A1, child B1. Old history 2: root A2, child B2.
+# New history: root X, child Y.
+old1="$scratch/old1"; old2="$scratch/old2"; new="$scratch/new"
+g "$scratch" init -q -b main old1; g "$scratch" init -q -b main old2
+g "$scratch" init -q -b main new
+A1="$(commit "$old1" a1)"; B1="$(commit "$old1" b1)"
+A2="$(commit "$old2" a2)"; B2="$(commit "$old2" b2)"
+X="$(commit "$new" x)"; Y="$(commit "$new" y)"
+g "$new" reset -q --hard "$X"
+export WEFT_GUARD_OLD_ROOTS="$A1 $A2"
+
+# Remotes: pre (main = B1, descends from the first old root), post (main = X),
+# empty (no refs), ahead (main = Y, unknown locally).
+pre="$scratch/pre.git"; post="$scratch/post.git"; empty="$scratch/empty.git"; ahead="$scratch/ahead.git"
+g "$scratch" init -q --bare -b main pre.git; g "$scratch" init -q --bare -b main post.git
+g "$scratch" init -q --bare -b main empty.git; g "$scratch" init -q --bare -b main ahead.git
+g "$old1" push -q "$pre" main
+g "$new" push -q "$post" "$X:refs/heads/main"
+g "$new" push -q "$ahead" "$Y:refs/heads/main"
+
+# The pushing clone holds all three histories (both old roots and the new one),
+# as a maintainer checkout does after the cut, but has never seen Y.
+both="$scratch/both"
+g "$scratch" clone -q "$old1" both
+g "$both" fetch -q "$old2" "+refs/heads/main:refs/remotes/old2/main"
+g "$both" fetch -q "$post" "+refs/heads/main:refs/remotes/post/main"
+g "$both" tag old1-tag "$B1"
+g "$both" tag old2-tag "$B2"
+
+# A clone of the new history alone: it has neither old-root object.
+fresh="$scratch/fresh"; g "$scratch" clone -q "$post" fresh
+
+# A shallow clone of the old history.
+shallow="$scratch/shallow"; g "$scratch" clone -q --depth 1 "file://$pre" shallow
+
+expect() { # <name> <want-rc> <repo> <remote-url> <ref-line...>
+    local name="$1" want="$2" repo="$3" url="$4"; shift 4
+    local out rc=0
+    out="$(cd "$repo" && printf '%s\n' "$@" | "$guard" origin "$url" 2>&1)" || rc=$?
+    if [ "$rc" -ne "$want" ]; then
+        echo "ERROR: guard-old-history-selftest: row $name: got rc=$rc, want $want" >&2
+        printf '%s\n' "$out" >&2
+        fail=1
+    elif [ -n "$want_msg" ] && ! printf '%s\n' "$out" | grep -Fq "$want_msg"; then
+        echo "ERROR: guard-old-history-selftest: row $name: refusal did not name $want_msg" >&2
+        printf '%s\n' "$out" >&2
+        fail=1
+    else
+        echo "row $name: rc=$rc as expected"
+        [ "$rc" -ne 0 ] && printf '  %s\n' "$out"
+    fi
+    want_msg=""
+}
+
+want_msg=""   # optional 12-char root a refusal must name; reset by expect
+
+expect "0 deletion" 0 "$both" "$post" "refs/heads/gone $zero refs/heads/gone $B1"
+expect "1 shallow clone" 2 "$shallow" "$pre" "refs/heads/main $(git -C "$shallow" rev-parse HEAD) refs/heads/main $zero"
+expect "2 old root absent locally" 0 "$fresh" "$post" "refs/heads/main $X refs/heads/main $X"
+expect "3 new-root commit" 0 "$both" "$post" "refs/heads/feature $X refs/heads/feature $zero"
+expect "4 empty remote, old ancestry" 1 "$both" "$empty" "refs/heads/main $B1 refs/heads/main $zero"
+expect "4 empty remote, new-root commit" 0 "$both" "$empty" "refs/heads/main $X refs/heads/main $zero"
+expect "5 remote main missing locally" 2 "$both" "$ahead" "refs/heads/old $B1 refs/heads/old $zero"
+expect "6 pre-cut remote" 0 "$both" "$pre" "refs/heads/main $B1 refs/heads/main $A1"
+expect "7 post-cut remote, old branch" 1 "$both" "$post" "refs/heads/old $B1 refs/heads/old $zero"
+expect "7 post-cut remote, old tag" 1 "$both" "$post" "refs/tags/old1-tag $(git -C "$both" rev-parse old1-tag) refs/tags/old1-tag $zero"
+expect "7 post-cut remote, mixed push" 1 "$both" "$post" "refs/heads/feature $X refs/heads/feature $zero" "refs/heads/old $B1 refs/heads/old $zero"
+expect "cannot evaluate: malformed object name" 2 "$both" "$post" "refs/heads/x zzzz refs/heads/x $zero"
+
+# Per-root evaluation: old ancestry from either pre-publication root is refused
+# into the post-cut remote, and each refusal names the matching root; a commit
+# descending from neither root is allowed.
+want_msg="${A1:0:12}"
+expect "per-root: first root ancestry refused" 1 "$both" "$post" "refs/heads/old1 $B1 refs/heads/old1 $zero"
+want_msg="${A2:0:12}"
+expect "per-root: second root ancestry refused" 1 "$both" "$post" "refs/heads/old2 $B2 refs/heads/old2 $zero"
+expect "per-root: neither root ancestry allowed" 0 "$both" "$post" "refs/heads/feature $X refs/heads/feature $zero"
+
+if [ "$fail" -ne 0 ]; then
+    exit 1
+fi
+echo "guard-old-history-selftest: OK (every decision-table row behaved)"

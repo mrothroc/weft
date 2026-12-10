@@ -1,0 +1,15 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "https://wefthq.dev/schemas/weft-local/export.json",
+  "title": "Export Tool",
+  "description": "Export the active store to a portable interchange file",
+  "type": "object",
+  "required": ["output"],
+  "properties": {
+    "output": {
+      "type": "string",
+      "description": "Path to write the interchange file"
+    }
+  },
+  "x-weft-injected-inputs": {}
+}

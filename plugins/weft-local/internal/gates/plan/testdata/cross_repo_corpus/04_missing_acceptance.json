@@ -1,0 +1,41 @@
+{
+  "name": "04_missing_acceptance",
+  "description": "Three tasks; two are missing acceptance criteria. Triggers HIGH Task Definition findings.",
+  "release": {
+    "id": "rel-corpus-04",
+    "name": "v1.3 missing AC release",
+    "status": "planned"
+  },
+  "tasks": [
+    {
+      "id": "well-formed",
+      "title": "Add request id middleware",
+      "acceptance_criteria": "Every response includes X-Request-Id header derived from incoming or generated UUID",
+      "estimated_hours": 1,
+      "depends_on": [],
+      "status": "todo",
+      "description": "Echo or mint a request id; add to logger context.",
+      "priority": "medium"
+    },
+    {
+      "id": "missing-ac-1",
+      "title": "Speed up the dashboard",
+      "acceptance_criteria": "",
+      "estimated_hours": 0,
+      "depends_on": [],
+      "status": "todo",
+      "description": "Make it faster.",
+      "priority": "high"
+    },
+    {
+      "id": "missing-ac-2",
+      "title": "Improve error pages",
+      "acceptance_criteria": "   ",
+      "estimated_hours": 0,
+      "depends_on": [],
+      "status": "todo",
+      "description": "",
+      "priority": "low"
+    }
+  ]
+}

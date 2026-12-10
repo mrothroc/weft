@@ -1,0 +1,47 @@
+// verifySchemaVersion reads the stored schema version and returns a
+// SchemaVersionMismatchError if it doesn't match SchemaVersion.
+// No automatic migration is attempted.
+func (s *SQLiteStore) verifySchemaVersion() error {
+	version, err := s.readStoredSchemaVersion()
+	if err != nil {
+		return err
+	}
+
+	// Validate the ACTUAL table shape before any mutating migration or repair
+	// runs. An older/foreign weft (the old monolith) can stamp a schema_version
+	// that collides with ours while carrying an incompatible task_status_log
+	// shape (old_status/new_status). Trusting the version integer alone would
+	// drive the lifecycle repair audit (INSERT ... from_status ...) into a raw
+	// SQLite error. Surface a clear, actionable error here instead.
+	if err := s.verifyWeftLocalLineage(); err != nil {
+		return err
+	}
+
+	if err := s.verifySchedulerReservationHistory(); err != nil {
+		return err
+	}
+
+	if version == SchemaVersion {
+		if err := s.migrateTasksLifecycleConstraints(); err != nil {
+			return fmt.Errorf("verifying task lifecycle constraints: %w", err)
+		}
+		return s.verifyOwnerSchemas()
+	}
+
+	// Attempt in-place migration for known version transitions.
+	if err := s.migrateSchema(version); err != nil {
+		return err
+	}
+	// v25 added the claimed/completed lifecycle CHECK constraints; v30->v31 adds
+	// the in_progress non-empty-claimed_by CHECK; v33->v34 adds locked_by +
+	// drops the status enum CHECK. All three are applied by
+	// migrateTasksLifecycleConstraints, which is idempotent and reads the DDL to
+	// determine what shape repair is needed before rebuilding.
+	if version < 34 {
+		if err := s.migrateTasksLifecycleConstraints(); err != nil {
+			return fmt.Errorf("adding task lifecycle constraints: %w", err)
+		}
+	}
+	return s.verifyOwnerSchemas()
+}
+

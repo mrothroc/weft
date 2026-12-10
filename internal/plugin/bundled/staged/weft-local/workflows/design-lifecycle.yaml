@@ -1,0 +1,54 @@
+process:
+  name: design-lifecycle
+  version: "1.0"
+  description: "Design review lifecycle with a deterministic approval gate"
+
+states:
+  - name: draft
+    claimable: true
+    claim_target: approved
+  - name: approved
+    terminal: true
+    terminal_kind: success
+    terminal_order: 0
+  - name: rejected
+    terminal: false
+
+initial: draft
+
+transitions:
+  - from: draft
+    to: [approved, rejected]
+  - from: rejected
+    to: [draft]
+
+universal_transitions: []
+
+gate_bindings:
+  - transition: {from: draft, to: approved}
+    gate: design_review_clean
+    auto: false
+
+preconditions: []
+
+gates:
+  design_review_clean:
+    deterministic:
+      - review_findings_closed
+      - design_score_meets_threshold
+    stochastic: []
+    dimensions: {}
+    threshold: 1.0
+
+hints:
+  transition.draft: >
+    Design returned to draft for revision.
+  transition.approved: >
+    Design approved.
+  transition.rejected: >
+    Design rejected and must be revised before re-review.
+
+params:
+  claim_timeout: 30m
+  max_attempts: 3
+  poison_task_escalation: false

@@ -1,0 +1,61 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+cd "$(dirname "${BASH_SOURCE[0]}")/../.."
+export GOTOOLCHAIN=auto CI=true
+# No base (visibility change or initial push): the all-zero object name selects every path-selected suite.
+WEFT_CHECK_BASE_REF="${WEFT_CHECK_BASE_REF:-$(printf '%040d' 0)}"
+export WEFT_CHECK_BASE_REF
+
+if [[ "$(id -u)" == 0 || -n "${WEFT_FLEET_SSHD_SKIP:-}" ]]; then
+    echo 'ci-check: run as an unprivileged user with the real loopback sshd fixture enabled' >&2
+    exit 2
+fi
+USER=$(id -un)
+export USER
+
+if [[ "${GITHUB_ACTIONS:-}" == true ]]; then
+    if [[ ! -x /usr/sbin/sshd ]]; then
+        # The tests start their own sshd on a high loopback port.
+        sudo systemctl mask --runtime ssh.service ssh.socket
+        sudo apt-get update
+        sudo apt-get install -y --no-install-recommends openssh-server
+    fi
+    sudo install -d -m 0755 /run/sshd
+    passwd_status="$(sudo passwd -S "$USER")"
+    read -r _ password_state _ <<<"$passwd_status"
+    if [[ "$password_state" == L ]]; then
+        # OpenSSH with UsePAM=no rejects the Linux '!' account lock.
+        # A '*' shadow entry still disables password authentication.
+        sudo usermod --password '*' "$USER"
+    fi
+fi
+
+if [[ ! -x /usr/sbin/sshd || ! -d /run/sshd ]]; then
+    echo 'ci-check: install openssh-server and provision /run/sshd for the loopback tests' >&2
+    exit 2
+fi
+
+go version
+git --version
+curl --version
+jq --version
+python3 --version
+
+scratch="$(mktemp -d "${RUNNER_TEMP:-/tmp}/weft-ci.XXXXXXXX")"
+export TMPDIR="$scratch/tmp"
+mkdir -p "$TMPDIR"
+printf 'ci-check: scratch=%s\n' "$scratch"
+make build
+# Prime the checker probe's build and module caches before its offline build.
+go build -trimpath -o "$scratch/isolation-probe" ./tools/check-runtime-isolation/probe
+# Hosted CI only (operator decision, KB 291ddf25): allow 30 minutes per test
+# package on the four-CPU hosted runner. Local make check keeps its 10-minute
+# default. On an 8-CPU proof VM, internal/cli, internal/cli/processtest,
+# plugins/weft-local/internal/storage/sqlite and plugins/weft-local/pluginserver
+# each hit 10 minutes. Revert this override once those packages run under the
+# local default on the hosted runner.
+export GO_TEST_TIMEOUT=30m
+make --no-print-directory print-test-timeouts
+tools/check-runtime-isolation/run-isolated "$scratch/homes.noindex/check" make check
+rm -rf -- "$scratch"

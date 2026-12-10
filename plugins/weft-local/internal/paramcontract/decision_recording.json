@@ -1,0 +1,21 @@
+{
+  "required": [
+    "project_id",
+    "title",
+    "rationale",
+    "decided_by"
+  ],
+  "enums": {
+    "decided_by": [
+      "human",
+      "agent"
+    ],
+    "type": [
+      "architectural",
+      "feature",
+      "technical",
+      "process",
+      "strategic"
+    ]
+  }
+}

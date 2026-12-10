@@ -1,0 +1,357 @@
+[
+  {
+    "name": "host",
+    "decoder": "host",
+    "valid": true,
+    "payload": "{\"boot_id\":\"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\",\"scope_id\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\"}"
+  },
+  {
+    "name": "pending",
+    "decoder": "launch",
+    "valid": true,
+    "payload": "{\"nonce\":\"launch\",\"phase\":\"launch_pending\"}"
+  },
+  {
+    "name": "running",
+    "decoder": "launch",
+    "valid": true,
+    "payload": "{\"evidence\":{\"drain_known\":false,\"joined\":false,\"leader\":{\"birth\":\"birth\",\"group\":41,\"nonce\":\"launch\",\"parent_pid\":1,\"pid\":41,\"zombie\":false},\"nonce\":\"launch\",\"not_started\":false,\"owned\":[{\"birth\":\"birth\",\"group\":41,\"nonce\":\"launch\",\"parent_pid\":1,\"pid\":41,\"zombie\":false}]},\"nonce\":\"launch\",\"phase\":\"running\"}"
+  },
+  {
+    "name": "finished",
+    "decoder": "launch",
+    "valid": true,
+    "payload": "{\"evidence\":{\"drain_known\":true,\"joined\":false,\"leader\":{\"birth\":\"\",\"group\":0,\"nonce\":\"\",\"parent_pid\":0,\"pid\":0,\"zombie\":false},\"nonce\":\"launch\",\"not_started\":true,\"owned\":[]},\"nonce\":\"launch\",\"outage_count\":0,\"phase\":\"finished\",\"uncertainty\":\"none\"}"
+  },
+  {
+    "name": "outage",
+    "decoder": "launch",
+    "valid": true,
+    "payload": "{\"evidence\":{\"drain_known\":false,\"joined\":true,\"leader\":{\"birth\":\"birth\",\"group\":41,\"nonce\":\"launch\",\"parent_pid\":1,\"pid\":41,\"zombie\":false},\"nonce\":\"launch\",\"not_started\":false,\"owned\":[{\"birth\":\"birth\",\"group\":41,\"nonce\":\"launch\",\"parent_pid\":1,\"pid\":41,\"zombie\":false}]},\"nonce\":\"launch\",\"outage_count\":1,\"phase\":\"finished\",\"uncertainty\":\"snapshot_unavailable\"}"
+  },
+  {
+    "name": "sticky",
+    "decoder": "launch",
+    "valid": true,
+    "payload": "{\"evidence\":{\"drain_known\":false,\"joined\":true,\"leader\":{\"birth\":\"birth\",\"group\":41,\"nonce\":\"launch\",\"parent_pid\":1,\"pid\":41,\"zombie\":false},\"nonce\":\"launch\",\"not_started\":false,\"owned\":[{\"birth\":\"birth\",\"group\":41,\"nonce\":\"launch\",\"parent_pid\":1,\"pid\":41,\"zombie\":false}]},\"nonce\":\"launch\",\"outage_count\":1,\"phase\":\"finished\",\"uncertainty\":\"sticky\"}"
+  },
+  {
+    "name": "record_request",
+    "decoder": "record_request",
+    "valid": true,
+    "payload": "{\"binding\":{\"execution_id\":\"execution\",\"lease\":{\"lease_generation\":\"generation\",\"lease_token\":\"private-token\"},\"run_binding\":{\"attempt\":1,\"dispatched_at\":\"2026-11-02T12:00:00Z\",\"lease\":{\"lease_generation\":\"generation\",\"lease_token\":\"private-token\"},\"placement\":\"pool\",\"run_id\":\"run\"},\"task_id\":\"task\"},\"host\":{\"boot_id\":\"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\",\"scope_id\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\"},\"record\":{\"nonce\":\"launch\",\"phase\":\"launch_pending\"},\"version\":1}"
+  },
+  {
+    "name": "record_result",
+    "decoder": "record_result",
+    "valid": true,
+    "payload": "{\"nonce\":\"launch\",\"payload_digest\":\"335ce4e31f57afba8639d111d7f15b5c4f378a3780ec2242d48978c9ed8f9167\",\"phase\":\"launch_pending\",\"replayed\":false}"
+  },
+  {
+    "name": "recovery",
+    "decoder": "recovery",
+    "valid": true,
+    "payload": "{\"digest\":\"01baf5e13f1d0a86eac0fc5aa555625d66a069140694676a2a79ecece2edbcbe\",\"host\":{\"boot_id\":\"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\",\"scope_id\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\"},\"launches\":[{\"evidence\":{\"drain_known\":true,\"joined\":false,\"leader\":{\"birth\":\"\",\"group\":0,\"nonce\":\"\",\"parent_pid\":0,\"pid\":0,\"zombie\":false},\"nonce\":\"launch\",\"not_started\":true,\"owned\":[]},\"nonce\":\"launch\",\"outage_count\":0,\"phase\":\"finished\",\"uncertainty\":\"none\"}],\"version\":1}"
+  },
+  {
+    "name": "begin",
+    "decoder": "apply_request",
+    "valid": true,
+    "payload": "{\"action\":\"begin_census\",\"expected_hold_revision\":1,\"hold_id\":\"hold\",\"host\":{\"boot_id\":\"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\",\"scope_id\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\"},\"operation_id\":\"11111111-1111-4111-8111-111111111111\",\"recovery_digest\":\"01baf5e13f1d0a86eac0fc5aa555625d66a069140694676a2a79ecece2edbcbe\",\"version\":1}"
+  },
+  {
+    "name": "finish",
+    "decoder": "apply_request",
+    "valid": true,
+    "payload": "{\"action\":\"finish_census\",\"census_id\":\"11111111-1111-4111-8111-111111111111\",\"drain\":{\"evidence\":[{\"drain_known\":true,\"joined\":false,\"leader\":{\"birth\":\"\",\"group\":0,\"nonce\":\"\",\"parent_pid\":0,\"pid\":0,\"zombie\":false},\"nonce\":\"launch\",\"not_started\":true,\"owned\":[]}],\"state\":\"proven_drained\"},\"expected_hold_revision\":2,\"hold_id\":\"hold\",\"host\":{\"boot_id\":\"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\",\"scope_id\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\"},\"observation\":{\"digest\":\"01baf5e13f1d0a86eac0fc5aa555625d66a069140694676a2a79ecece2edbcbe\",\"host\":{\"boot_id\":\"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\",\"scope_id\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\"},\"launches\":[{\"evidence\":{\"drain_known\":true,\"joined\":false,\"leader\":{\"birth\":\"\",\"group\":0,\"nonce\":\"\",\"parent_pid\":0,\"pid\":0,\"zombie\":false},\"nonce\":\"launch\",\"not_started\":true,\"owned\":[]},\"nonce\":\"launch\",\"outage_count\":0,\"phase\":\"finished\",\"uncertainty\":\"none\"}],\"version\":1},\"operation_id\":\"22222222-2222-4222-8222-222222222222\",\"recovery_digest\":\"01baf5e13f1d0a86eac0fc5aa555625d66a069140694676a2a79ecece2edbcbe\",\"version\":1}"
+  },
+  {
+    "name": "read",
+    "decoder": "apply_request",
+    "valid": true,
+    "payload": "{\"action\":\"read_receipt\",\"expected_hold_revision\":1,\"hold_id\":\"hold\",\"host\":{\"boot_id\":\"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\",\"scope_id\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\"},\"operation_id\":\"11111111-1111-4111-8111-111111111111\",\"version\":1}"
+  },
+  {
+    "name": "begin_result",
+    "decoder": "apply_result",
+    "valid": true,
+    "payload": "{\"action\":\"begin_census\",\"census_id\":\"11111111-1111-4111-8111-111111111111\",\"expected_hold_revision\":1,\"hold_id\":\"hold\",\"operation_id\":\"11111111-1111-4111-8111-111111111111\",\"queue_effect\":\"still_held\",\"recorded_at\":\"2026-11-02T12:00:00Z\",\"recovery_digest\":\"01baf5e13f1d0a86eac0fc5aa555625d66a069140694676a2a79ecece2edbcbe\",\"replayed\":false,\"resulting_hold_revision\":2,\"state\":\"held_unknown\"}"
+  },
+  {
+    "name": "positive_result",
+    "decoder": "apply_result",
+    "valid": true,
+    "payload": "{\"action\":\"finish_census\",\"census_id\":\"11111111-1111-4111-8111-111111111111\",\"drain\":{\"evidence\":[{\"drain_known\":true,\"joined\":false,\"leader\":{\"birth\":\"\",\"group\":0,\"nonce\":\"\",\"parent_pid\":0,\"pid\":0,\"zombie\":false},\"nonce\":\"launch\",\"not_started\":true,\"owned\":[]}],\"state\":\"proven_drained\"},\"expected_hold_revision\":2,\"hold_id\":\"hold\",\"observation\":{\"digest\":\"01baf5e13f1d0a86eac0fc5aa555625d66a069140694676a2a79ecece2edbcbe\",\"host\":{\"boot_id\":\"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\",\"scope_id\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\"},\"launches\":[{\"evidence\":{\"drain_known\":true,\"joined\":false,\"leader\":{\"birth\":\"\",\"group\":0,\"nonce\":\"\",\"parent_pid\":0,\"pid\":0,\"zombie\":false},\"nonce\":\"launch\",\"not_started\":true,\"owned\":[]},\"nonce\":\"launch\",\"outage_count\":0,\"phase\":\"finished\",\"uncertainty\":\"none\"}],\"version\":1},\"operation_id\":\"22222222-2222-4222-8222-222222222222\",\"proof_digest\":\"e86d58862bf4406da4173b0203cadeca90720450c24360c2954fc2ace855e97f\",\"queue_effect\":\"requeued\",\"recorded_at\":\"2026-11-02T12:00:00Z\",\"recovery_digest\":\"01baf5e13f1d0a86eac0fc5aa555625d66a069140694676a2a79ecece2edbcbe\",\"replayed\":false,\"resulting_hold_revision\":3,\"state\":\"proven_drained\"}"
+  },
+  {
+    "name": "unknown_result",
+    "decoder": "apply_result",
+    "valid": true,
+    "payload": "{\"action\":\"finish_census\",\"census_id\":\"11111111-1111-4111-8111-111111111111\",\"drain\":{\"evidence\":[{\"drain_known\":false,\"joined\":true,\"leader\":{\"birth\":\"birth\",\"group\":41,\"nonce\":\"launch\",\"parent_pid\":1,\"pid\":41,\"zombie\":false},\"nonce\":\"launch\",\"not_started\":false,\"owned\":[{\"birth\":\"birth\",\"group\":41,\"nonce\":\"launch\",\"parent_pid\":1,\"pid\":41,\"zombie\":false}]}],\"state\":\"unknown\"},\"expected_hold_revision\":2,\"hold_id\":\"hold\",\"observation\":{\"digest\":\"29f4d833a67959735c1598f132f3930e824ddc660e07ad3fe98995236df34952\",\"host\":{\"boot_id\":\"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\",\"scope_id\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\"},\"launches\":[{\"evidence\":{\"drain_known\":false,\"joined\":true,\"leader\":{\"birth\":\"birth\",\"group\":41,\"nonce\":\"launch\",\"parent_pid\":1,\"pid\":41,\"zombie\":false},\"nonce\":\"launch\",\"not_started\":false,\"owned\":[{\"birth\":\"birth\",\"group\":41,\"nonce\":\"launch\",\"parent_pid\":1,\"pid\":41,\"zombie\":false}]},\"nonce\":\"launch\",\"outage_count\":1,\"phase\":\"finished\",\"uncertainty\":\"snapshot_unavailable\"}],\"version\":1},\"operation_id\":\"22222222-2222-4222-8222-222222222222\",\"proof_digest\":\"f43fac72ea67b14ee3cc5186c3141a183a9d1583b8cf4bd6366edfc82dc79f07\",\"queue_effect\":\"still_held\",\"recorded_at\":\"2026-11-02T12:00:00Z\",\"recovery_digest\":\"01baf5e13f1d0a86eac0fc5aa555625d66a069140694676a2a79ecece2edbcbe\",\"replayed\":false,\"resulting_hold_revision\":3,\"state\":\"held_unknown\"}"
+  },
+  {
+    "name": "replayed_result",
+    "decoder": "apply_result",
+    "valid": true,
+    "payload": "{\"action\":\"finish_census\",\"census_id\":\"11111111-1111-4111-8111-111111111111\",\"drain\":{\"evidence\":[{\"drain_known\":true,\"joined\":false,\"leader\":{\"birth\":\"\",\"group\":0,\"nonce\":\"\",\"parent_pid\":0,\"pid\":0,\"zombie\":false},\"nonce\":\"launch\",\"not_started\":true,\"owned\":[]}],\"state\":\"proven_drained\"},\"expected_hold_revision\":2,\"hold_id\":\"hold\",\"observation\":{\"digest\":\"01baf5e13f1d0a86eac0fc5aa555625d66a069140694676a2a79ecece2edbcbe\",\"host\":{\"boot_id\":\"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\",\"scope_id\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\"},\"launches\":[{\"evidence\":{\"drain_known\":true,\"joined\":false,\"leader\":{\"birth\":\"\",\"group\":0,\"nonce\":\"\",\"parent_pid\":0,\"pid\":0,\"zombie\":false},\"nonce\":\"launch\",\"not_started\":true,\"owned\":[]},\"nonce\":\"launch\",\"outage_count\":0,\"phase\":\"finished\",\"uncertainty\":\"none\"}],\"version\":1},\"operation_id\":\"22222222-2222-4222-8222-222222222222\",\"proof_digest\":\"e86d58862bf4406da4173b0203cadeca90720450c24360c2954fc2ace855e97f\",\"queue_effect\":\"requeued\",\"recorded_at\":\"2026-11-02T12:00:00Z\",\"recovery_digest\":\"01baf5e13f1d0a86eac0fc5aa555625d66a069140694676a2a79ecece2edbcbe\",\"replayed\":true,\"resulting_hold_revision\":3,\"state\":\"proven_drained\"}"
+  },
+  {
+    "name": "host_short",
+    "decoder": "host",
+    "valid": false,
+    "payload": "{\"boot_id\":\"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\",\"scope_id\":\"a\"}",
+    "error_contains": "invalid process recovery: host identity"
+  },
+  {
+    "name": "host_upper",
+    "decoder": "host",
+    "valid": false,
+    "payload": "{\"boot_id\":\"BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB\",\"scope_id\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\"}",
+    "error_contains": "invalid process recovery: host identity"
+  },
+  {
+    "name": "pending_evidence",
+    "decoder": "launch",
+    "valid": false,
+    "payload": "{\"evidence\":{\"drain_known\":true,\"joined\":false,\"leader\":{\"birth\":\"\",\"group\":0,\"nonce\":\"\",\"parent_pid\":0,\"pid\":0,\"zombie\":false},\"nonce\":\"launch\",\"not_started\":true,\"owned\":[]},\"nonce\":\"launch\",\"phase\":\"launch_pending\"}",
+    "error_contains": "invalid process recovery: pending members"
+  },
+  {
+    "name": "running_class",
+    "decoder": "launch",
+    "valid": false,
+    "payload": "{\"evidence\":{\"drain_known\":false,\"joined\":false,\"leader\":{\"birth\":\"birth\",\"group\":41,\"nonce\":\"launch\",\"parent_pid\":1,\"pid\":41,\"zombie\":false},\"nonce\":\"launch\",\"not_started\":false,\"owned\":[{\"birth\":\"birth\",\"group\":41,\"nonce\":\"launch\",\"parent_pid\":1,\"pid\":41,\"zombie\":false}]},\"nonce\":\"launch\",\"phase\":\"running\",\"uncertainty\":\"none\"}",
+    "error_contains": "invalid process recovery: running evidence"
+  },
+  {
+    "name": "running_joined",
+    "decoder": "launch",
+    "valid": false,
+    "payload": "{\"evidence\":{\"drain_known\":false,\"joined\":true,\"leader\":{\"birth\":\"birth\",\"group\":41,\"nonce\":\"launch\",\"parent_pid\":1,\"pid\":41,\"zombie\":false},\"nonce\":\"launch\",\"not_started\":false,\"owned\":[{\"birth\":\"birth\",\"group\":41,\"nonce\":\"launch\",\"parent_pid\":1,\"pid\":41,\"zombie\":false}]},\"nonce\":\"launch\",\"phase\":\"running\"}",
+    "error_contains": "invalid process recovery: running evidence"
+  },
+  {
+    "name": "nonce_mismatch",
+    "decoder": "launch",
+    "valid": false,
+    "payload": "{\"evidence\":{\"drain_known\":false,\"joined\":false,\"leader\":{\"birth\":\"birth\",\"group\":41,\"nonce\":\"launch\",\"parent_pid\":1,\"pid\":41,\"zombie\":false},\"nonce\":\"launch\",\"not_started\":false,\"owned\":[{\"birth\":\"birth\",\"group\":41,\"nonce\":\"launch\",\"parent_pid\":1,\"pid\":41,\"zombie\":false}]},\"nonce\":\"other\",\"phase\":\"running\"}",
+    "error_contains": "invalid process recovery: launch evidence nonce"
+  },
+  {
+    "name": "none_outage",
+    "decoder": "launch",
+    "valid": false,
+    "payload": "{\"evidence\":{\"drain_known\":true,\"joined\":false,\"leader\":{\"birth\":\"\",\"group\":0,\"nonce\":\"\",\"parent_pid\":0,\"pid\":0,\"zombie\":false},\"nonce\":\"launch\",\"not_started\":true,\"owned\":[]},\"nonce\":\"launch\",\"outage_count\":1,\"phase\":\"finished\",\"uncertainty\":\"none\"}",
+    "error_contains": "invalid process recovery: uncertainty count"
+  },
+  {
+    "name": "outage_zero",
+    "decoder": "launch",
+    "valid": false,
+    "payload": "{\"evidence\":{\"drain_known\":false,\"joined\":true,\"leader\":{\"birth\":\"birth\",\"group\":41,\"nonce\":\"launch\",\"parent_pid\":1,\"pid\":41,\"zombie\":false},\"nonce\":\"launch\",\"not_started\":false,\"owned\":[{\"birth\":\"birth\",\"group\":41,\"nonce\":\"launch\",\"parent_pid\":1,\"pid\":41,\"zombie\":false}]},\"nonce\":\"launch\",\"outage_count\":0,\"phase\":\"finished\",\"uncertainty\":\"snapshot_unavailable\"}",
+    "error_contains": "invalid process recovery: uncertainty count"
+  },
+  {
+    "name": "class_unknown",
+    "decoder": "launch",
+    "valid": false,
+    "payload": "{\"evidence\":{\"drain_known\":true,\"joined\":false,\"leader\":{\"birth\":\"\",\"group\":0,\"nonce\":\"\",\"parent_pid\":0,\"pid\":0,\"zombie\":false},\"nonce\":\"launch\",\"not_started\":true,\"owned\":[]},\"nonce\":\"launch\",\"outage_count\":0,\"phase\":\"finished\",\"uncertainty\":\"guessed\"}",
+    "error_contains": "invalid process recovery: uncertainty class"
+  },
+  {
+    "name": "phase_unknown",
+    "decoder": "launch",
+    "valid": false,
+    "payload": "{\"nonce\":\"launch\",\"phase\":\"stopped\"}",
+    "error_contains": "invalid process recovery: launch phase"
+  },
+  {
+    "name": "record_version",
+    "decoder": "record_request",
+    "valid": false,
+    "payload": "{\"binding\":{\"execution_id\":\"execution\",\"lease\":{\"lease_generation\":\"generation\",\"lease_token\":\"private-token\"},\"run_binding\":{\"attempt\":1,\"dispatched_at\":\"2026-11-02T12:00:00Z\",\"lease\":{\"lease_generation\":\"generation\",\"lease_token\":\"private-token\"},\"placement\":\"pool\",\"run_id\":\"run\"},\"task_id\":\"task\"},\"host\":{\"boot_id\":\"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\",\"scope_id\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\"},\"record\":{\"nonce\":\"launch\",\"phase\":\"launch_pending\"},\"version\":0}",
+    "error_contains": "invalid process recovery: record version"
+  },
+  {
+    "name": "record_binding",
+    "decoder": "record_request",
+    "valid": false,
+    "payload": "{\"binding\":{\"execution_id\":\"execution\",\"lease\":{\"lease_generation\":\"other\",\"lease_token\":\"private-token\"},\"run_binding\":{\"attempt\":1,\"dispatched_at\":\"2026-11-02T12:00:00Z\",\"lease\":{\"lease_generation\":\"generation\",\"lease_token\":\"private-token\"},\"placement\":\"pool\",\"run_id\":\"run\"},\"task_id\":\"task\"},\"host\":{\"boot_id\":\"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\",\"scope_id\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\"},\"record\":{\"nonce\":\"launch\",\"phase\":\"launch_pending\"},\"version\":1}",
+    "error_contains": "invalid process recovery: record binding"
+  },
+  {
+    "name": "record_digest",
+    "decoder": "record_result",
+    "valid": false,
+    "payload": "{\"nonce\":\"launch\",\"payload_digest\":\"x\",\"phase\":\"launch_pending\",\"replayed\":false}",
+    "error_contains": "invalid process recovery: record acknowledgment"
+  },
+  {
+    "name": "recovery_empty",
+    "decoder": "recovery",
+    "valid": false,
+    "payload": "{\"digest\":\"a0358aa1c6ca4488cd3525754e771e38b069665daffc86809fee54c9b71ead15\",\"host\":{\"boot_id\":\"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\",\"scope_id\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\"},\"launches\":[],\"version\":1}",
+    "error_contains": "invalid process recovery: recovery inventory"
+  },
+  {
+    "name": "recovery_duplicate",
+    "decoder": "recovery",
+    "valid": false,
+    "payload": "{\"digest\":\"b70a5235e4ade2742f89e46f465a7243936d0620d4f9fa162892d02f94aa891b\",\"host\":{\"boot_id\":\"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\",\"scope_id\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\"},\"launches\":[{\"evidence\":{\"drain_known\":true,\"joined\":false,\"leader\":{\"birth\":\"\",\"group\":0,\"nonce\":\"\",\"parent_pid\":0,\"pid\":0,\"zombie\":false},\"nonce\":\"launch\",\"not_started\":true,\"owned\":[]},\"nonce\":\"launch\",\"outage_count\":0,\"phase\":\"finished\",\"uncertainty\":\"none\"},{\"evidence\":{\"drain_known\":true,\"joined\":false,\"leader\":{\"birth\":\"\",\"group\":0,\"nonce\":\"\",\"parent_pid\":0,\"pid\":0,\"zombie\":false},\"nonce\":\"launch\",\"not_started\":true,\"owned\":[]},\"nonce\":\"launch\",\"outage_count\":0,\"phase\":\"finished\",\"uncertainty\":\"none\"}],\"version\":1}",
+    "error_contains": "invalid process recovery: duplicate launch"
+  },
+  {
+    "name": "recovery_digest",
+    "decoder": "recovery",
+    "valid": false,
+    "payload": "{\"digest\":\"cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc\",\"host\":{\"boot_id\":\"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\",\"scope_id\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\"},\"launches\":[{\"evidence\":{\"drain_known\":true,\"joined\":false,\"leader\":{\"birth\":\"\",\"group\":0,\"nonce\":\"\",\"parent_pid\":0,\"pid\":0,\"zombie\":false},\"nonce\":\"launch\",\"not_started\":true,\"owned\":[]},\"nonce\":\"launch\",\"outage_count\":0,\"phase\":\"finished\",\"uncertainty\":\"none\"}],\"version\":1}",
+    "error_contains": "invalid process recovery: recovery digest"
+  },
+  {
+    "name": "begin_observation",
+    "decoder": "apply_request",
+    "valid": false,
+    "payload": "{\"action\":\"begin_census\",\"expected_hold_revision\":1,\"hold_id\":\"hold\",\"host\":{\"boot_id\":\"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\",\"scope_id\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\"},\"observation\":{\"digest\":\"01baf5e13f1d0a86eac0fc5aa555625d66a069140694676a2a79ecece2edbcbe\",\"host\":{\"boot_id\":\"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\",\"scope_id\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\"},\"launches\":[{\"evidence\":{\"drain_known\":true,\"joined\":false,\"leader\":{\"birth\":\"\",\"group\":0,\"nonce\":\"\",\"parent_pid\":0,\"pid\":0,\"zombie\":false},\"nonce\":\"launch\",\"not_started\":true,\"owned\":[]},\"nonce\":\"launch\",\"outage_count\":0,\"phase\":\"finished\",\"uncertainty\":\"none\"}],\"version\":1},\"operation_id\":\"11111111-1111-4111-8111-111111111111\",\"recovery_digest\":\"01baf5e13f1d0a86eac0fc5aa555625d66a069140694676a2a79ecece2edbcbe\",\"version\":1}",
+    "error_contains": "invalid process recovery: begin members"
+  },
+  {
+    "name": "begin_no_headroom",
+    "decoder": "apply_request",
+    "valid": false,
+    "payload": "{\"action\":\"begin_census\",\"expected_hold_revision\":9223372036854775806,\"hold_id\":\"hold\",\"host\":{\"boot_id\":\"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\",\"scope_id\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\"},\"operation_id\":\"11111111-1111-4111-8111-111111111111\",\"recovery_digest\":\"01baf5e13f1d0a86eac0fc5aa555625d66a069140694676a2a79ecece2edbcbe\",\"version\":1}",
+    "error_contains": "invalid process recovery: begin revision headroom"
+  },
+  {
+    "name": "begin_uuid",
+    "decoder": "apply_request",
+    "valid": false,
+    "payload": "{\"action\":\"begin_census\",\"expected_hold_revision\":1,\"hold_id\":\"hold\",\"host\":{\"boot_id\":\"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\",\"scope_id\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\"},\"operation_id\":\"bad\",\"recovery_digest\":\"01baf5e13f1d0a86eac0fc5aa555625d66a069140694676a2a79ecece2edbcbe\",\"version\":1}",
+    "error_contains": "invalid process recovery: apply identity"
+  },
+  {
+    "name": "begin_revision",
+    "decoder": "apply_request",
+    "valid": false,
+    "payload": "{\"action\":\"begin_census\",\"expected_hold_revision\":0,\"hold_id\":\"hold\",\"host\":{\"boot_id\":\"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\",\"scope_id\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\"},\"operation_id\":\"11111111-1111-4111-8111-111111111111\",\"recovery_digest\":\"01baf5e13f1d0a86eac0fc5aa555625d66a069140694676a2a79ecece2edbcbe\",\"version\":1}",
+    "error_contains": "invalid process recovery: apply identity"
+  },
+  {
+    "name": "read_digest",
+    "decoder": "apply_request",
+    "valid": false,
+    "payload": "{\"action\":\"read_receipt\",\"expected_hold_revision\":1,\"hold_id\":\"hold\",\"host\":{\"boot_id\":\"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\",\"scope_id\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\"},\"operation_id\":\"11111111-1111-4111-8111-111111111111\",\"recovery_digest\":\"01baf5e13f1d0a86eac0fc5aa555625d66a069140694676a2a79ecece2edbcbe\",\"version\":1}",
+    "error_contains": "invalid process recovery: read members"
+  },
+  {
+    "name": "read_census",
+    "decoder": "apply_request",
+    "valid": false,
+    "payload": "{\"action\":\"read_receipt\",\"census_id\":\"11111111-1111-4111-8111-111111111111\",\"expected_hold_revision\":1,\"hold_id\":\"hold\",\"host\":{\"boot_id\":\"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\",\"scope_id\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\"},\"operation_id\":\"11111111-1111-4111-8111-111111111111\",\"version\":1}",
+    "error_contains": "invalid process recovery: read members"
+  },
+  {
+    "name": "finish_no_census",
+    "decoder": "apply_request",
+    "valid": false,
+    "payload": "{\"action\":\"finish_census\",\"drain\":{\"evidence\":[{\"drain_known\":true,\"joined\":false,\"leader\":{\"birth\":\"\",\"group\":0,\"nonce\":\"\",\"parent_pid\":0,\"pid\":0,\"zombie\":false},\"nonce\":\"launch\",\"not_started\":true,\"owned\":[]}],\"state\":\"proven_drained\"},\"expected_hold_revision\":2,\"hold_id\":\"hold\",\"host\":{\"boot_id\":\"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\",\"scope_id\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\"},\"observation\":{\"digest\":\"01baf5e13f1d0a86eac0fc5aa555625d66a069140694676a2a79ecece2edbcbe\",\"host\":{\"boot_id\":\"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\",\"scope_id\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\"},\"launches\":[{\"evidence\":{\"drain_known\":true,\"joined\":false,\"leader\":{\"birth\":\"\",\"group\":0,\"nonce\":\"\",\"parent_pid\":0,\"pid\":0,\"zombie\":false},\"nonce\":\"launch\",\"not_started\":true,\"owned\":[]},\"nonce\":\"launch\",\"outage_count\":0,\"phase\":\"finished\",\"uncertainty\":\"none\"}],\"version\":1},\"operation_id\":\"22222222-2222-4222-8222-222222222222\",\"recovery_digest\":\"01baf5e13f1d0a86eac0fc5aa555625d66a069140694676a2a79ecece2edbcbe\",\"version\":1}",
+    "error_contains": "invalid process recovery: finish members"
+  },
+  {
+    "name": "action_unknown",
+    "decoder": "apply_request",
+    "valid": false,
+    "payload": "{\"action\":\"force\",\"expected_hold_revision\":1,\"hold_id\":\"hold\",\"host\":{\"boot_id\":\"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\",\"scope_id\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\"},\"operation_id\":\"11111111-1111-4111-8111-111111111111\",\"recovery_digest\":\"01baf5e13f1d0a86eac0fc5aa555625d66a069140694676a2a79ecece2edbcbe\",\"version\":1}",
+    "error_contains": "invalid process recovery: apply action"
+  },
+  {
+    "name": "result_read",
+    "decoder": "apply_result",
+    "valid": false,
+    "payload": "{\"action\":\"read_receipt\",\"census_id\":\"11111111-1111-4111-8111-111111111111\",\"expected_hold_revision\":1,\"hold_id\":\"hold\",\"operation_id\":\"11111111-1111-4111-8111-111111111111\",\"queue_effect\":\"still_held\",\"recorded_at\":\"2026-11-02T12:00:00Z\",\"recovery_digest\":\"01baf5e13f1d0a86eac0fc5aa555625d66a069140694676a2a79ecece2edbcbe\",\"replayed\":false,\"resulting_hold_revision\":2,\"state\":\"held_unknown\"}",
+    "error_contains": "invalid process recovery: receipt action"
+  },
+  {
+    "name": "begin_result_proof",
+    "decoder": "apply_result",
+    "valid": false,
+    "payload": "{\"action\":\"begin_census\",\"census_id\":\"11111111-1111-4111-8111-111111111111\",\"expected_hold_revision\":1,\"hold_id\":\"hold\",\"operation_id\":\"11111111-1111-4111-8111-111111111111\",\"proof_digest\":\"e86d58862bf4406da4173b0203cadeca90720450c24360c2954fc2ace855e97f\",\"queue_effect\":\"still_held\",\"recorded_at\":\"2026-11-02T12:00:00Z\",\"recovery_digest\":\"01baf5e13f1d0a86eac0fc5aa555625d66a069140694676a2a79ecece2edbcbe\",\"replayed\":false,\"resulting_hold_revision\":2,\"state\":\"held_unknown\"}",
+    "error_contains": "invalid process recovery: begin receipt members"
+  },
+  {
+    "name": "begin_result_census",
+    "decoder": "apply_result",
+    "valid": false,
+    "payload": "{\"action\":\"begin_census\",\"census_id\":\"22222222-2222-4222-8222-222222222222\",\"expected_hold_revision\":1,\"hold_id\":\"hold\",\"operation_id\":\"11111111-1111-4111-8111-111111111111\",\"queue_effect\":\"still_held\",\"recorded_at\":\"2026-11-02T12:00:00Z\",\"recovery_digest\":\"01baf5e13f1d0a86eac0fc5aa555625d66a069140694676a2a79ecece2edbcbe\",\"replayed\":false,\"resulting_hold_revision\":2,\"state\":\"held_unknown\"}",
+    "error_contains": "invalid process recovery: begin receipt"
+  },
+  {
+    "name": "result_revision",
+    "decoder": "apply_result",
+    "valid": false,
+    "payload": "{\"action\":\"finish_census\",\"census_id\":\"11111111-1111-4111-8111-111111111111\",\"drain\":{\"evidence\":[{\"drain_known\":true,\"joined\":false,\"leader\":{\"birth\":\"\",\"group\":0,\"nonce\":\"\",\"parent_pid\":0,\"pid\":0,\"zombie\":false},\"nonce\":\"launch\",\"not_started\":true,\"owned\":[]}],\"state\":\"proven_drained\"},\"expected_hold_revision\":2,\"hold_id\":\"hold\",\"observation\":{\"digest\":\"01baf5e13f1d0a86eac0fc5aa555625d66a069140694676a2a79ecece2edbcbe\",\"host\":{\"boot_id\":\"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\",\"scope_id\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\"},\"launches\":[{\"evidence\":{\"drain_known\":true,\"joined\":false,\"leader\":{\"birth\":\"\",\"group\":0,\"nonce\":\"\",\"parent_pid\":0,\"pid\":0,\"zombie\":false},\"nonce\":\"launch\",\"not_started\":true,\"owned\":[]},\"nonce\":\"launch\",\"outage_count\":0,\"phase\":\"finished\",\"uncertainty\":\"none\"}],\"version\":1},\"operation_id\":\"22222222-2222-4222-8222-222222222222\",\"proof_digest\":\"e86d58862bf4406da4173b0203cadeca90720450c24360c2954fc2ace855e97f\",\"queue_effect\":\"requeued\",\"recorded_at\":\"2026-11-02T12:00:00Z\",\"recovery_digest\":\"01baf5e13f1d0a86eac0fc5aa555625d66a069140694676a2a79ecece2edbcbe\",\"replayed\":false,\"resulting_hold_revision\":4,\"state\":\"proven_drained\"}",
+    "error_contains": "invalid process recovery: receipt identity or revision"
+  },
+  {
+    "name": "result_time",
+    "decoder": "apply_result",
+    "valid": false,
+    "payload": "{\"action\":\"finish_census\",\"census_id\":\"11111111-1111-4111-8111-111111111111\",\"drain\":{\"evidence\":[{\"drain_known\":true,\"joined\":false,\"leader\":{\"birth\":\"\",\"group\":0,\"nonce\":\"\",\"parent_pid\":0,\"pid\":0,\"zombie\":false},\"nonce\":\"launch\",\"not_started\":true,\"owned\":[]}],\"state\":\"proven_drained\"},\"expected_hold_revision\":2,\"hold_id\":\"hold\",\"observation\":{\"digest\":\"01baf5e13f1d0a86eac0fc5aa555625d66a069140694676a2a79ecece2edbcbe\",\"host\":{\"boot_id\":\"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\",\"scope_id\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\"},\"launches\":[{\"evidence\":{\"drain_known\":true,\"joined\":false,\"leader\":{\"birth\":\"\",\"group\":0,\"nonce\":\"\",\"parent_pid\":0,\"pid\":0,\"zombie\":false},\"nonce\":\"launch\",\"not_started\":true,\"owned\":[]},\"nonce\":\"launch\",\"outage_count\":0,\"phase\":\"finished\",\"uncertainty\":\"none\"}],\"version\":1},\"operation_id\":\"22222222-2222-4222-8222-222222222222\",\"proof_digest\":\"e86d58862bf4406da4173b0203cadeca90720450c24360c2954fc2ace855e97f\",\"queue_effect\":\"requeued\",\"recorded_at\":\"0001-01-01T00:00:00Z\",\"recovery_digest\":\"01baf5e13f1d0a86eac0fc5aa555625d66a069140694676a2a79ecece2edbcbe\",\"replayed\":false,\"resulting_hold_revision\":3,\"state\":\"proven_drained\"}",
+    "error_contains": "invalid process recovery: receipt time"
+  },
+  {
+    "name": "result_proof_digest",
+    "decoder": "apply_result",
+    "valid": false,
+    "payload": "{\"action\":\"finish_census\",\"census_id\":\"11111111-1111-4111-8111-111111111111\",\"drain\":{\"evidence\":[{\"drain_known\":true,\"joined\":false,\"leader\":{\"birth\":\"\",\"group\":0,\"nonce\":\"\",\"parent_pid\":0,\"pid\":0,\"zombie\":false},\"nonce\":\"launch\",\"not_started\":true,\"owned\":[]}],\"state\":\"proven_drained\"},\"expected_hold_revision\":2,\"hold_id\":\"hold\",\"observation\":{\"digest\":\"01baf5e13f1d0a86eac0fc5aa555625d66a069140694676a2a79ecece2edbcbe\",\"host\":{\"boot_id\":\"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\",\"scope_id\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\"},\"launches\":[{\"evidence\":{\"drain_known\":true,\"joined\":false,\"leader\":{\"birth\":\"\",\"group\":0,\"nonce\":\"\",\"parent_pid\":0,\"pid\":0,\"zombie\":false},\"nonce\":\"launch\",\"not_started\":true,\"owned\":[]},\"nonce\":\"launch\",\"outage_count\":0,\"phase\":\"finished\",\"uncertainty\":\"none\"}],\"version\":1},\"operation_id\":\"22222222-2222-4222-8222-222222222222\",\"proof_digest\":\"cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc\",\"queue_effect\":\"requeued\",\"recorded_at\":\"2026-11-02T12:00:00Z\",\"recovery_digest\":\"01baf5e13f1d0a86eac0fc5aa555625d66a069140694676a2a79ecece2edbcbe\",\"replayed\":false,\"resulting_hold_revision\":3,\"state\":\"proven_drained\"}",
+    "error_contains": "invalid process recovery: proof digest"
+  },
+  {
+    "name": "unknown_requeued",
+    "decoder": "apply_result",
+    "valid": false,
+    "payload": "{\"action\":\"finish_census\",\"census_id\":\"11111111-1111-4111-8111-111111111111\",\"drain\":{\"evidence\":[{\"drain_known\":false,\"joined\":true,\"leader\":{\"birth\":\"birth\",\"group\":41,\"nonce\":\"launch\",\"parent_pid\":1,\"pid\":41,\"zombie\":false},\"nonce\":\"launch\",\"not_started\":false,\"owned\":[{\"birth\":\"birth\",\"group\":41,\"nonce\":\"launch\",\"parent_pid\":1,\"pid\":41,\"zombie\":false}]}],\"state\":\"unknown\"},\"expected_hold_revision\":2,\"hold_id\":\"hold\",\"observation\":{\"digest\":\"29f4d833a67959735c1598f132f3930e824ddc660e07ad3fe98995236df34952\",\"host\":{\"boot_id\":\"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\",\"scope_id\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\"},\"launches\":[{\"evidence\":{\"drain_known\":false,\"joined\":true,\"leader\":{\"birth\":\"birth\",\"group\":41,\"nonce\":\"launch\",\"parent_pid\":1,\"pid\":41,\"zombie\":false},\"nonce\":\"launch\",\"not_started\":false,\"owned\":[{\"birth\":\"birth\",\"group\":41,\"nonce\":\"launch\",\"parent_pid\":1,\"pid\":41,\"zombie\":false}]},\"nonce\":\"launch\",\"outage_count\":1,\"phase\":\"finished\",\"uncertainty\":\"snapshot_unavailable\"}],\"version\":1},\"operation_id\":\"22222222-2222-4222-8222-222222222222\",\"proof_digest\":\"f43fac72ea67b14ee3cc5186c3141a183a9d1583b8cf4bd6366edfc82dc79f07\",\"queue_effect\":\"requeued\",\"recorded_at\":\"2026-11-02T12:00:00Z\",\"recovery_digest\":\"01baf5e13f1d0a86eac0fc5aa555625d66a069140694676a2a79ecece2edbcbe\",\"replayed\":false,\"resulting_hold_revision\":3,\"state\":\"held_unknown\"}",
+    "error_contains": "invalid process recovery: unknown receipt outcome"
+  },
+  {
+    "name": "positive_unknown",
+    "decoder": "apply_result",
+    "valid": false,
+    "payload": "{\"action\":\"finish_census\",\"census_id\":\"11111111-1111-4111-8111-111111111111\",\"drain\":{\"evidence\":[{\"drain_known\":false,\"joined\":true,\"leader\":{\"birth\":\"birth\",\"group\":41,\"nonce\":\"launch\",\"parent_pid\":1,\"pid\":41,\"zombie\":false},\"nonce\":\"launch\",\"not_started\":false,\"owned\":[{\"birth\":\"birth\",\"group\":41,\"nonce\":\"launch\",\"parent_pid\":1,\"pid\":41,\"zombie\":false}]}],\"state\":\"unknown\"},\"expected_hold_revision\":2,\"hold_id\":\"hold\",\"observation\":{\"digest\":\"01baf5e13f1d0a86eac0fc5aa555625d66a069140694676a2a79ecece2edbcbe\",\"host\":{\"boot_id\":\"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\",\"scope_id\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\"},\"launches\":[{\"evidence\":{\"drain_known\":true,\"joined\":false,\"leader\":{\"birth\":\"\",\"group\":0,\"nonce\":\"\",\"parent_pid\":0,\"pid\":0,\"zombie\":false},\"nonce\":\"launch\",\"not_started\":true,\"owned\":[]},\"nonce\":\"launch\",\"outage_count\":0,\"phase\":\"finished\",\"uncertainty\":\"none\"}],\"version\":1},\"operation_id\":\"22222222-2222-4222-8222-222222222222\",\"proof_digest\":\"f43fac72ea67b14ee3cc5186c3141a183a9d1583b8cf4bd6366edfc82dc79f07\",\"queue_effect\":\"requeued\",\"recorded_at\":\"2026-11-02T12:00:00Z\",\"recovery_digest\":\"01baf5e13f1d0a86eac0fc5aa555625d66a069140694676a2a79ecece2edbcbe\",\"replayed\":false,\"resulting_hold_revision\":3,\"state\":\"proven_drained\"}",
+    "error_contains": "invalid process recovery: census evidence"
+  },
+  {
+    "name": "null",
+    "decoder": "apply_request",
+    "valid": false,
+    "payload": "null",
+    "error_contains": "invalid process recovery: object required"
+  },
+  {
+    "name": "unknown",
+    "decoder": "apply_request",
+    "valid": false,
+    "payload": "{\"action\":\"begin_census\",\"expected_hold_revision\":1,\"hold_id\":\"hold\",\"host\":{\"boot_id\":\"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\",\"scope_id\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\"},\"operation_id\":\"11111111-1111-4111-8111-111111111111\",\"recovery_digest\":\"01baf5e13f1d0a86eac0fc5aa555625d66a069140694676a2a79ecece2edbcbe\",\"version\":1,\"extra\":\"private-canary\"}",
+    "error_contains": "invalid process recovery: strict JSON"
+  },
+  {
+    "name": "duplicate",
+    "decoder": "apply_request",
+    "valid": false,
+    "payload": "{\"action\":\"begin_census\",\"expected_hold_revision\":1,\"hold_id\":\"hold\",\"host\":{\"boot_id\":\"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\",\"scope_id\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\"},\"operation_id\":\"11111111-1111-4111-8111-111111111111\",\"recovery_digest\":\"01baf5e13f1d0a86eac0fc5aa555625d66a069140694676a2a79ecece2edbcbe\",\"version\":1,\"version\":1}",
+    "error_contains": "invalid process recovery: strict JSON"
+  },
+  {
+    "name": "case_folded",
+    "decoder": "apply_request",
+    "valid": false,
+    "payload": "{\"action\":\"begin_census\",\"expected_hold_revision\":1,\"hold_id\":\"hold\",\"host\":{\"boot_id\":\"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\",\"scope_id\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\"},\"operation_id\":\"11111111-1111-4111-8111-111111111111\",\"recovery_digest\":\"01baf5e13f1d0a86eac0fc5aa555625d66a069140694676a2a79ecece2edbcbe\",\"Version\":1}",
+    "error_contains": "invalid process recovery: strict JSON"
+  },
+  {
+    "name": "trailing",
+    "decoder": "apply_request",
+    "valid": false,
+    "payload": "{\"action\":\"begin_census\",\"expected_hold_revision\":1,\"hold_id\":\"hold\",\"host\":{\"boot_id\":\"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\",\"scope_id\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\"},\"operation_id\":\"11111111-1111-4111-8111-111111111111\",\"recovery_digest\":\"01baf5e13f1d0a86eac0fc5aa555625d66a069140694676a2a79ecece2edbcbe\",\"version\":1} {}",
+    "error_contains": "invalid process recovery: strict JSON"
+  }
+]

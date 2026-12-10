@@ -1,0 +1,54 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+if [[ "$#" != 2 || ! "$1" =~ ^[a-zA-Z0-9-]+/[a-zA-Z0-9_.-]+$ || ! "$2" =~ ^[0-9]+$ ]]; then
+    echo 'usage: bash .github/scripts/require-ci-check OWNER/PUBLIC-REPO RUN_ID' >&2
+    exit 2
+fi
+repo_api="repos/$1"
+run_id=$2
+main_api="$repo_api/branches/main"
+protection_api="$main_api/protection"
+
+if ! gh api "$repo_api" |
+    jq -e '.visibility == "public" and .default_branch == "main"' >/dev/null; then
+    echo 'require-ci-check: expected a public repository with default branch main' >&2
+    exit 2
+fi
+main="$(gh api "$main_api")"
+if ! jq -e '.protected == false' <<<"$main" >/dev/null; then
+    echo 'require-ci-check: main already has protection. Reconcile it before using this command.' >&2
+    exit 2
+fi
+head="$(jq -er '.commit.sha' <<<"$main")"
+workflow_id="$(gh api "$repo_api/actions/workflows/ci.yml" --jq .id)"
+run="$(gh api "$repo_api/actions/runs/$run_id")"
+if ! jq -e --arg head "$head" --argjson workflow "$workflow_id" '
+    .workflow_id == $workflow and .head_branch == "main" and .head_sha == $head
+    and (.event == "push" or .event == "public") and .conclusion == "success"
+' <<<"$run" >/dev/null; then
+    echo 'require-ci-check: expected a successful CI push or public run on the current main tip' >&2
+    exit 2
+fi
+
+job="$(gh api "$repo_api/actions/runs/$run_id/jobs" |
+    jq -ce 'select(.total_count == 1) | .jobs[0] | select(.conclusion == "success")')"
+context="$(jq -er '.name | select(length > 0)' <<<"$job")"
+check_id="$(jq -er '.check_run_url | split("/") | last | select(test("^[0-9]+$"))' <<<"$job")"
+app_id="$(gh api "$repo_api/check-runs/$check_id" |
+    jq -er --arg name "$context" --arg head "$head" '
+        select(.name == $name and .head_sha == $head and .conclusion == "success"
+               and .app.slug == "github-actions") | .app.id | select(type == "number" and . > 0)
+    ')"
+
+jq -n --arg name "$context" --argjson app "$app_id" '
+    {required_status_checks: {strict: true, contexts: [], checks: [{context: $name, app_id: $app}]},
+     enforce_admins: true, required_pull_request_reviews: null, restrictions: null}
+' | gh api --method PUT "$protection_api" --input - >/dev/null
+
+gh api "$protection_api" |
+    jq -e --arg name "$context" --argjson app "$app_id" '
+        select(.enforce_admins.enabled == true and .required_status_checks.strict == true
+               and any(.required_status_checks.checks[]; .context == $name and .app_id == $app))
+        | .required_status_checks
+    '

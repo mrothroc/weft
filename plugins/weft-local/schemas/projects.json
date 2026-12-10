@@ -1,0 +1,211 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "https://wefthq.dev/schemas/weft-local/projects.json",
+  "title": "Projects Tool",
+  "description": "Manage projects",
+  "type": "object",
+  "required": [
+    "action"
+  ],
+  "properties": {
+    "action": {
+      "type": "string",
+      "description": "Operation to perform",
+      "enum": [
+        "list",
+        "get",
+        "create",
+        "update",
+        "delete",
+        "report_unassigned"
+      ]
+    }
+  },
+  "oneOf": [
+    {
+      "properties": {
+        "action": {
+          "const": "list"
+        },
+        "status": {
+          "type": "string",
+          "description": "Filter by status. Defaults to 'active' (archived projects hidden). Pass 'archived' to see only archived projects.",
+          "enum": [
+            "active",
+            "archived"
+          ]
+        },
+        "limit": {
+          "type": "integer",
+          "description": "Maximum number of items to return",
+          "default": 50,
+          "minimum": 1,
+          "maximum": 200
+        },
+        "offset": {
+          "type": "integer",
+          "description": "Number of items to skip for pagination",
+          "default": 0,
+          "minimum": 0
+        }
+      },
+      "required": [
+        "action"
+      ]
+    },
+    {
+      "properties": {
+        "action": {
+          "const": "get"
+        },
+        "project_id": {
+          "type": "string",
+          "description": "Project ID",
+          "x-weft-cli-aliases": [
+            "id"
+          ]
+        }
+      },
+      "required": [
+        "action"
+      ]
+    },
+    {
+      "properties": {
+        "action": {
+          "const": "create"
+        },
+        "name": {
+          "type": "string",
+          "description": "Project name"
+        },
+        "description": {
+          "type": "string",
+          "description": "Project description"
+        },
+        "priority": {
+          "type": "string",
+          "description": "Project priority. Defaults to 'medium'.",
+          "enum": [
+            "critical",
+            "high",
+            "medium",
+            "low"
+          ]
+        },
+        "process_name": {
+          "type": "string",
+          "description": "Per-project workflow process name (e.g. 'software-engineering', 'simple-pipeline', or a custom process from .weft/process.yaml). Defaults to empty (resolver falls back to the global default process)."
+        }
+      },
+      "required": [
+        "action",
+        "name"
+      ]
+    },
+    {
+      "properties": {
+        "action": {
+          "const": "update"
+        },
+        "clear_fields": {
+          "type": "array",
+          "description": "Explicitly clear description. Omit each listed field from the values in this update.",
+          "uniqueItems": true,
+          "items": {
+            "type": "string",
+            "enum": [
+              "description"
+            ]
+          }
+        },
+        "project_id": {
+          "type": "string",
+          "description": "Project ID",
+          "x-weft-cli-aliases": [
+            "id"
+          ]
+        },
+        "name": {
+          "type": "string",
+          "description": "Project name"
+        },
+        "description": {
+          "type": "string",
+          "description": "Project description"
+        },
+        "status": {
+          "type": "string",
+          "description": "Project status",
+          "enum": [
+            "active",
+            "archived"
+          ]
+        },
+        "priority": {
+          "type": "string",
+          "description": "Project priority",
+          "enum": [
+            "critical",
+            "high",
+            "medium",
+            "low"
+          ]
+        },
+        "process_name": {
+          "type": "string",
+          "description": "Per-project workflow process name. Empty string resets to the global default process."
+        }
+      },
+      "required": [
+        "action"
+      ]
+    },
+    {
+      "properties": {
+        "action": {
+          "const": "delete"
+        },
+        "project_id": {
+          "type": "string",
+          "description": "Project ID",
+          "x-weft-cli-aliases": [
+            "id"
+          ]
+        }
+      },
+      "required": [
+        "action"
+      ]
+    },
+    {
+      "properties": {
+        "action": {
+          "const": "report_unassigned"
+        },
+        "dry_run": {
+          "type": "boolean",
+          "description": "Echo dry-run intent; this report never modifies rows.",
+          "default": false
+        },
+        "limit": {
+          "type": "integer",
+          "description": "Maximum unassigned rows in this page",
+          "default": 200,
+          "minimum": 1,
+          "maximum": 1000
+        },
+        "offset": {
+          "type": "integer",
+          "description": "Unassigned rows to skip in entity-type and ID order",
+          "default": 0,
+          "minimum": 0
+        }
+      },
+      "required": [
+        "action"
+      ]
+    }
+  ],
+  "x-weft-injected-inputs": {}
+}

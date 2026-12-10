@@ -1,0 +1,52 @@
+#!/usr/bin/env bash
+# Build the first-cut proxy tool against only its own public tool dependency.
+# Its temporary manifest is never used by a checkout build or test.
+set -euo pipefail
+mode=${1:-}
+if [[ ${WEFT_CHECK_PUBLISHED_MODULES:-} == 1 ]]; then
+    case "$mode" in
+        '') exit 0 ;;
+        --run-standalone) shift; exec "$@" ;;
+    esac
+fi
+repo=$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd -P)
+scratch=$(mktemp -d "${TMPDIR:-/tmp}/weft-module-tool.XXXXXX")
+trap 'rm -rf -- "$scratch"' EXIT
+mod=$(GOWORK=off go -C "$repo" mod edit -json)
+jq -er '
+    . as $m |
+    [.Require[] | select(.Path == "golang.org/x/mod") | .Version] |
+    if length == 1 then
+      "module \($m.Module.Path)\n\ngo \($m.Go)\n\nrequire golang.org/x/mod \(.[0])"
+    else error("expected one golang.org/x/mod requirement")
+    end
+' <<<"$mod" >"$scratch/bootstrap.mod"
+cp "$repo/go.sum" "$scratch/bootstrap.sum"
+output="$scratch/module-proxy"
+if [[ "$mode" == --build-tool ]]; then
+    output=${2:?set module proxy tool output path}
+fi
+GOWORK=off GOFLAGS= go -C "$repo" build -mod=readonly \
+    -modfile "$scratch/bootstrap.mod" -o "$output" ./tools/module-proxy
+case "$mode" in
+    --build-tool) ;;
+    --refresh-sums) "$output" -repo "$repo" -refresh-sums ;;
+    --check-sums) "$output" -repo "$repo" -check-sums ;;
+    ''|--run-standalone)
+        cache=$("$repo/internal/scripts/publication-cache")
+        GOMODCACHE="$cache" "$output" -repo "$repo" -prefetch
+        if [[ "$mode" == --run-standalone ]]; then
+            # Reuse public dependencies from the ordinary cache. The checked
+            # nested versions are already in the isolated prospective cache.
+            base=${cache%/.weft-publication/*}
+            proxy=$(go env GOPROXY)
+            if [[ -d "$base/cache/download" ]]; then
+                cached=$(python3 -c 'import pathlib, sys; print(pathlib.Path(sys.argv[1]).as_uri())' "$base/cache/download")
+                proxy="$cached,$proxy"
+            fi
+            shift
+            GOMODCACHE="$cache" GOPROXY="$proxy" "$@"
+        fi
+        ;;
+    *) exit 2 ;;
+esac

@@ -1,0 +1,114 @@
+#!/usr/bin/env bash
+# weft pre-push hook (version-controlled; installed via `make hooks` which sets
+# core.hooksPath=.githooks).
+#
+# The git hooks are the fast LOCAL feedback layer complementing the GitHub
+# Actions CI gate (.github/workflows/ci.yml runs `make check` on push/PR to
+# main): this pre-push hook runs the heavier drift guards below on `git push`,
+# catching drift before code leaves your machine so it never reaches CI red.
+#
+# Guards run here (all self-contained — weft's generators are local `go
+# generate`, no sibling checkout needed):
+#   * guard-old-history — refuses pushing pre-publication history into a
+#                         repository that no longer holds it (decision table in
+#                         internal/scripts/guard-old-history; inert before the
+#                         publication cutover).
+#   * lint-gofmt        — the SAME pinned formatter guard `make check` and
+#                         .githooks/pre-commit run (internal/scripts/lint-gofmt,
+#                         ADR 0005), scoped to the .go files changed by the
+#                         OUTGOING commits. A commit made before these hooks were
+#                         installed is still caught here, cheaply (gofmt on the
+#                         changed files only).
+#   * lint-m0-source-inventory — tests committed outgoing heads when a source
+#                         inventory input changed.
+#   * verify-generated  — *_generated.go + plugins/weft-local/schemas/tasks.json
+#                         match their Go sources (was verify-generated.yml)
+#   * verify-bundled-package — internal/plugin/bundled/staged + inventory.json
+#                         match their staged package sources
+#   * verify-vendor     — vendor/ matches go.mod; documented no-op until weft
+#                         adopts vendoring (was vendor-consistency.yml)
+#   * lint-core-purity  — core domain-neutrality guards (was lint-core-purity.yml)
+#   * lint-file-length  — v7.18 architectural meta (an internal task):
+#                         whole-tree .go file-length cap (1000 / 1500 for tests).
+#                         The .githooks/pre-commit inline scanner only fires on
+#                         STAGED files, so a file already over the cap from an
+#                         earlier commit is invisible until the NEXT (often
+#                         unrelated) agent's commit touches it. This whole-tree
+#                         scan closes the blind spot at push time.
+
+set -e
+
+REPO_ROOT="$(git rev-parse --show-toplevel)"
+cd "$REPO_ROOT"
+
+# `git push` feeds the ref lines on stdin once; capture them so every consumer
+# below sees the same lines.
+push_refs="$(cat)"
+
+# Old-history guard first: refuse a push that would put the repository's
+# pre-publication history into a repository that no longer holds it (it allows
+# everything until the publication cutover). See internal/scripts/guard-old-history.
+echo "pre-push: guard-old-history (no pre-publication history into a repository without it)..."
+printf '%s\n' "$push_refs" | "$REPO_ROOT/internal/scripts/guard-old-history" "$1" "$2"
+
+
+# gofmt drift on the outgoing commits' .go files, through the SAME pinned guard
+# `make check` and .githooks/pre-commit run. The file list is passed to
+# internal/scripts/lint-gofmt so the ADR 0005 resolution lives in one place and
+# the scan is scoped. `git push` feeds the ref lines on stdin:
+#   <local ref> <local oid> <remote ref> <remote oid>
+zero_oid="0000000000000000000000000000000000000000"
+GO_FILES=()
+# collect_go_files REF CMD...: run a git listing that prints NUL-terminated
+# paths and append them to GO_FILES. A failed listing refuses the push: an
+# empty list would otherwise skip lint-gofmt silently (fail open).
+collect_go_files() {
+    local ref="$1" listing
+    shift
+    listing="$(mktemp "${TMPDIR:-/tmp}/weft-pre-push-gofiles.XXXXXX")"
+    if ! "$@" > "$listing"; then
+        rm -f "$listing"
+        echo "pre-push: cannot list the outgoing .go files for $ref (git failed above); refusing the push instead of skipping lint-gofmt" >&2
+        exit 1
+    fi
+    while IFS= read -r -d '' f; do
+        [ -n "$f" ] && GO_FILES+=("$f")
+    done < "$listing"
+    rm -f "$listing"
+}
+while read -r local_ref local_sha _ remote_sha; do
+    [ -n "$local_sha" ] || continue
+    # A branch deletion (`git push --delete`) sends an all-zero local oid and
+    # pushes no commits.
+    [ "$local_sha" != "$zero_oid" ] || continue
+    if [ "$remote_sha" != "$zero_oid" ] && git cat-file -e "$remote_sha^{commit}" 2>/dev/null; then
+        collect_go_files "$local_ref" git diff --name-only --diff-filter=d -z "$remote_sha" "$local_sha" -- '*.go'
+    else
+        # A brand-new ref, or a remote oid this clone does not hold: every
+        # commit reachable from here that is on no remote.
+        collect_go_files "$local_ref" git log --format= --name-only --diff-filter=d -z "$local_sha" --not --remotes -- '*.go'
+    fi
+done <<< "$push_refs"
+if [ "${#GO_FILES[@]}" -gt 0 ]; then
+    echo "pre-push: lint-gofmt (pinned toolchain, outgoing .go files)..."
+    "$REPO_ROOT/internal/scripts/lint-gofmt" "${GO_FILES[@]}"
+fi
+
+printf '%s\n' "$push_refs" | "$REPO_ROOT/internal/scripts/pre-push-m0-inventory" "$1"
+
+echo "pre-push: verify-generated (generated artifacts vs Go sources)..."
+make verify-generated
+
+echo "pre-push: verify-bundled-package (bundled package staging vs sources)..."
+make verify-bundled-package
+
+echo "pre-push: verify-vendor (vendor/ vs go.mod)..."
+make verify-vendor
+
+echo "pre-push: lint-core-purity (core domain neutrality)..."
+make lint-core-purity
+
+echo "pre-push: lint-file-length (whole-tree .go file-length cap)..."
+make lint-file-length
+
+echo "pre-push: all guards passed."

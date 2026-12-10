@@ -1,0 +1,92 @@
+#!/usr/bin/env bash
+# Vet Windows production and test source in every go.work module. Build and
+# link production packages for each Windows release platform passed by Make.
+# Exit 1: vet or build findings. Exit 2: could not evaluate.
+set -u
+
+if [ "$#" -lt 2 ]; then
+    echo 'Usage: verify-windows-test-vet WORKSPACE_ROOT windows/GOARCH [windows/GOARCH ...]' >&2
+    exit 2
+fi
+workspace=$1
+shift
+for platform in "$@"; do
+    if ! [[ "$platform" =~ ^windows/[a-z0-9]+$ ]]; then
+        echo "ERROR: verify-windows-test-vet: invalid Windows release platform '$platform'" >&2
+        exit 2
+    fi
+done
+if ! command -v go >/dev/null 2>&1; then
+    echo 'ERROR: verify-windows-test-vet: go command not found' >&2
+    exit 2
+fi
+root=$(cd "$workspace" && pwd -P)
+root_status=$?
+if [ "$root_status" -ne 0 ] || [ ! -r "$root/go.work" ]; then
+    echo "ERROR: verify-windows-test-vet: cannot read workspace at $workspace" >&2
+    exit 2
+fi
+script_dir=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)
+script_status=$?
+if [ "$script_status" -ne 0 ]; then
+    echo 'ERROR: verify-windows-test-vet: cannot locate module enumerator' >&2
+    exit 2
+fi
+
+# Select this workspace even if the caller inherited another GOWORK. Keep Go's
+# default cross-target CGO setting for vet and use the release setting for build.
+export GOWORK="$root/go.work" GOOS=windows
+unset CGO_ENABLED
+modules=$("$script_dir/go-work-modules")
+modules_status=$?
+if [ "$modules_status" -ne 0 ] || [ -z "$modules" ]; then
+    echo 'ERROR: verify-windows-test-vet: cannot enumerate workspace modules' >&2
+    exit 2
+fi
+
+run_check() {
+    local check=$1 status
+    shift
+    "$@"
+    status=$?
+    case "$status" in
+        0) ;;
+        1)
+            echo "ERROR: verify-windows-test-vet: $check rejected module $module" >&2
+            if [ "$module_status" -eq 0 ]; then module_status=1; fi
+            ;;
+        *)
+            echo "ERROR: verify-windows-test-vet: could not evaluate $check in module $module (exit $status)" >&2
+            module_status=2
+            ;;
+    esac
+}
+
+result=0
+while IFS= read -r module; do
+    [ -n "$module" ] || continue
+    case "$module" in
+        /*) directory=$module ;;
+        *) directory="$root/$module" ;;
+    esac
+    if [ ! -r "$directory/go.mod" ]; then
+        echo "ERROR: verify-windows-test-vet: cannot read $directory/go.mod" >&2
+        module_status=2
+    else
+        module_status=0
+        printf 'verify-windows-test-vet: GOOS=windows go vet ./... in %s\n' "$module"
+        run_check 'Windows vet' go -C "$directory" vet ./...
+        for platform in "$@"; do
+            arch=${platform#windows/}
+            printf 'verify-windows-test-vet: GOOS=windows GOARCH=%s CGO_ENABLED=0 go build ./... in %s\n' "$arch" "$module"
+            run_check "$platform build" env GOARCH="$arch" CGO_ENABLED=0 go -C "$directory" build ./...
+        done
+    fi
+    printf 'verify-windows-test-vet: module %s exit=%s\n' "$module" "$module_status"
+    if [ "$module_status" -gt "$result" ]; then result=$module_status; fi
+done <<<"$modules"
+
+if [ "$result" -eq 0 ]; then
+    echo 'verify-windows-test-vet: OK (Windows vet and all Windows release builds in every workspace module)'
+fi
+exit "$result"

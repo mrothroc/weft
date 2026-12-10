@@ -1,0 +1,189 @@
+#!/usr/bin/env bash
+# publication-cut-selftest — proves internal/scripts/publication-cut end to end
+# on fixture repositories in a temp directory. No network: gitleaks is replaced
+# with a stub command through WEFT_PUBLICATION_CUT_GITLEAKS.
+#
+# Fixture: an "old" history with its own root A, a publication commit P on top
+# of it, and a private term in P's tree. WEFT_GUARD_OLD_ROOTS points the
+# old-history guard and check e at A. Every target is a local bare repository
+# under the scratch dir; the checked-out repository is never written.
+#
+# Arms:
+#   1. happy path: an empty bare target, exit 0, parentless R, exact identity,
+#      tree(R) == tree(P), the old-history guard refuses P's ancestry, and every
+#      evidence line is present.
+#   2. refusals: URL target, scp-style target, non-bare target, non-empty target
+#      and an unresolvable commit each exit 2 with the target unchanged.
+#   3. gitleaks stub reporting a finding exits 1; a failing stub exits 2.
+#   4. a names control that does not hit exits 2; a term present in P's tree
+#      exits 1 without printing the term.
+#
+# Exit codes: 0 = every arm behaved; 1 = the script did not behave; 2 = setup failed.
+set -u
+repo_root="$(git rev-parse --show-toplevel)" || exit 2
+script="$repo_root/internal/scripts/publication-cut"
+scratch="$(mktemp -d "${TMPDIR:-/tmp}/weft_publication_cut_selftest.XXXXXX")" || exit 2
+cleanup() { rm -rf "$scratch"; }
+trap cleanup EXIT INT TERM
+export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1
+export GIT_AUTHOR_NAME=selftest GIT_AUTHOR_EMAIL=selftest@example.invalid
+export GIT_COMMITTER_NAME=selftest GIT_COMMITTER_EMAIL=selftest@example.invalid
+
+fix_name="Michael Rothrock"
+fix_email="5827718+mrothroc@users.noreply.github.com"
+fix_identity="$fix_name <$fix_email>"
+private_term="private-fixture-term-zz"
+absent_term="absent-fixture-term-qq"
+
+fail=0
+g() { git -C "$1" "${@:2}" >/dev/null 2>&1 || { echo "setup failed: git -C $*" >&2; exit 2; }; }
+
+# Fixture history: old root A, then publication commit P.
+old="$scratch/old"
+g "$scratch" init -q -b main "$old"
+printf 'base\n' > "$old/README"
+printf '%s\n' "$private_term" > "$old/private.txt"
+g "$old" add -A
+g "$old" commit -q -m "old root"
+root="$(git -C "$old" rev-parse HEAD)"
+printf 'publication\n' > "$old/feature.txt"
+g "$old" add -A
+g "$old" commit -q -m "publication commit"
+P="$(git -C "$old" rev-parse HEAD)"
+printf '[extend]\nuseDefault = true\n' > "$old/.gitleaks.toml"
+export WEFT_GUARD_OLD_ROOTS="$root"
+
+new_bare() { g "$scratch" init -q --bare -b main "$1"; }
+refs_snapshot() { git -C "$1" for-each-ref --format='%(refname) %(objectname)' 2>/dev/null | sort; }
+
+RC=0
+OUT=""
+run_cut() {
+    OUT="$(cd "$scratch" && "$script" "$@" 2>&1)"
+    RC=$?
+}
+expect_rc() { # <name> <want>
+    if [ "$RC" -ne "$2" ]; then
+        echo "ERROR: publication-cut-selftest: $1: got rc=$RC, want $2" >&2
+        printf '%s\n' "$OUT" >&2
+        fail=1
+    else
+        echo "$1: rc=$RC as expected"
+    fi
+}
+contains() { # <name> <needle>
+    if ! printf '%s\n' "$OUT" | grep -Fq -- "$2"; then
+        echo "ERROR: publication-cut-selftest: $1: output is missing '$2'" >&2
+        printf '%s\n' "$OUT" >&2
+        fail=1
+    fi
+}
+not_contains() { # <name> <needle>
+    if printf '%s\n' "$OUT" | grep -Fq -- "$2"; then
+        echo "ERROR: publication-cut-selftest: $1: output prints '$2'" >&2
+        fail=1
+    fi
+}
+unchanged() { # <name> <target> <before>
+    local after
+    after="$(refs_snapshot "$2")"
+    if [ "$after" != "$3" ]; then
+        echo "ERROR: publication-cut-selftest: $1: target refs changed" >&2
+        fail=1
+    fi
+}
+
+export WEFT_PUBLICATION_CUT_GITLEAKS='exit 0'
+
+# --- Arm 1: happy path -----------------------------------------------------
+target1="$scratch/target1.git"; new_bare "$target1"
+run_cut --source "$old" --commit "$P" --target "$target1"
+expect_rc "arm 1 happy path" 0
+if [ "$RC" -eq 0 ]; then
+    R="$(git -C "$target1" rev-parse refs/heads/main)"
+    parents="$(git -C "$target1" rev-list --parents -n1 "$R")"
+    if [ "$parents" != "$R" ]; then
+        echo "ERROR: publication-cut-selftest: arm 1: R is not parentless ($parents)" >&2
+        fail=1
+    fi
+    ident="$(git -C "$target1" log -1 --format='%an <%ae>%n%cn <%ce>' "$R" | sort -u)"
+    if [ "$ident" != "$fix_identity" ]; then
+        echo "ERROR: publication-cut-selftest: arm 1: identity is not exact" >&2
+        fail=1
+    fi
+    r_tree="$(git -C "$target1" rev-parse "$R^{tree}")"
+    p_tree="$(git -C "$old" rev-parse "$P^{tree}")"
+    if [ "$r_tree" != "$p_tree" ]; then
+        echo "ERROR: publication-cut-selftest: arm 1: tree(R) != tree(P)" >&2
+        fail=1
+    fi
+    for c in a b c d e f g; do
+        contains "arm 1 check $c" "CHECK $c: OK"
+    done
+    contains "arm 1 check h" "CHECK h: NOT APPLICABLE"
+fi
+
+# --- Arm 2: refusals -------------------------------------------------------
+run_cut --source "$old" --commit "$P" --target "https://example.invalid/repo.git"
+expect_rc "arm 2 URL target" 2
+
+run_cut --source "$old" --commit "$P" --target "example.invalid:repo.git"
+expect_rc "arm 2 scp-style target" 2
+
+nonbare="$scratch/nonbare"; g "$scratch" init -q -b main "$nonbare"
+nonbare_before="$(refs_snapshot "$nonbare")"
+run_cut --source "$old" --commit "$P" --target "$nonbare"
+expect_rc "arm 2 non-bare target" 2
+unchanged "arm 2 non-bare target" "$nonbare" "$nonbare_before"
+
+target_ne="$scratch/target-ne.git"; new_bare "$target_ne"
+g "$old" push -q "$target_ne" main
+ne_before="$(refs_snapshot "$target_ne")"
+run_cut --source "$old" --commit "$P" --target "$target_ne"
+expect_rc "arm 2 non-empty target" 2
+unchanged "arm 2 non-empty target" "$target_ne" "$ne_before"
+
+target_bad="$scratch/target-bad.git"; new_bare "$target_bad"
+bad_before="$(refs_snapshot "$target_bad")"
+run_cut --source "$old" --commit "no-such-commit" --target "$target_bad"
+expect_rc "arm 2 unresolvable commit" 2
+unchanged "arm 2 unresolvable commit" "$target_bad" "$bad_before"
+
+# --- Arm 3: gitleaks stub outcomes ----------------------------------------
+target_g1="$scratch/target-g1.git"; new_bare "$target_g1"
+WEFT_PUBLICATION_CUT_GITLEAKS='exit 1'
+run_cut --source "$old" --commit "$P" --target "$target_g1"
+expect_rc "arm 3 gitleaks finding" 1
+contains "arm 3 gitleaks finding" "CHECK g: FINDING"
+
+target_g2="$scratch/target-g2.git"; new_bare "$target_g2"
+WEFT_PUBLICATION_CUT_GITLEAKS='exit 2'
+run_cut --source "$old" --commit "$P" --target "$target_g2"
+expect_rc "arm 3 gitleaks failure" 2
+contains "arm 3 gitleaks failure" "CHECK g: CANNOT EVALUATE"
+WEFT_PUBLICATION_CUT_GITLEAKS='exit 0'
+
+# --- Arm 4: private-name list ---------------------------------------------
+names_bad="$scratch/names-bad.txt"
+printf '%s\n' "$absent_term" > "$names_bad"
+target_nc="$scratch/target-nc.git"; new_bare "$target_nc"
+nc_before="$(refs_snapshot "$target_nc")"
+run_cut --source "$old" --commit "$P" --target "$target_nc" \
+    --names-file "$names_bad" --names-control "$P"
+expect_rc "arm 4 control does not hit" 2
+unchanged "arm 4 control does not hit" "$target_nc" "$nc_before"
+
+names_hit="$scratch/names-hit.txt"
+printf '%s\n' "$private_term" > "$names_hit"
+target_nh="$scratch/target-nh.git"; new_bare "$target_nh"
+run_cut --source "$old" --commit "$P" --target "$target_nh" \
+    --names-file "$names_hit" --names-control "$P"
+expect_rc "arm 4 name appears" 1
+contains "arm 4 name appears" "CHECK h: FINDING"
+contains "arm 4 name appears" "names-file line 1"
+not_contains "arm 4 name appears" "$private_term"
+
+if [ "$fail" -ne 0 ]; then
+    exit 1
+fi
+echo "publication-cut-selftest: OK (happy path; five refusals left the target unchanged; gitleaks finding/failure mapped to 1/2; names control refusal and a hidden-term finding)"

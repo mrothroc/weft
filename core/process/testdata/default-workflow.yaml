@@ -1,0 +1,108 @@
+process:
+  name: sdlc
+  version: "1.0"
+  description: "Default SDLC workflow with design gates and code quality checks"
+
+states:
+  - name: todo
+    claimable: true
+    claim_target: claimed
+  - name: claimed
+  - name: needs_design
+    claimable: true
+    claim_target: claimed
+  - name: design_ready
+  - name: ready_for_implementation
+    claimable: true
+    claim_target: claimed
+  - name: in_progress
+  - name: completed
+    terminal: true
+    terminal_kind: success
+    terminal_order: 0
+  - name: cancelled
+    terminal: true
+    terminal_kind: failure
+    terminal_order: 0
+  - name: blocked
+
+initial: todo
+
+transitions:
+  - from: todo
+    to: [claimed, needs_design, blocked]
+  - from: claimed
+    to: [in_progress, needs_design, todo, blocked]
+  - from: needs_design
+    to: [design_ready, claimed, todo]
+  - from: design_ready
+    to: [ready_for_implementation, needs_design]
+  - from: ready_for_implementation
+    to: [claimed, todo]
+  - from: in_progress
+    to: [completed, blocked, todo]
+  - from: blocked
+    to: [todo]
+  - from: cancelled
+    to: [todo]
+
+universal_transitions: [cancelled]
+
+gate_bindings:
+  - transition: {from: needs_design, to: design_ready}
+    gate: design_approval
+    auto: true
+  - transition: {from: in_progress, to: completed}
+    gate: code_quality
+    auto: false
+
+preconditions:
+  - transition: {from: claimed, to: in_progress}
+    check: approved_design_if_required
+
+gates:
+  design_approval:
+    deterministic: [has_required_sections]
+    stochastic: []
+    # Scoring dimensions and weights are owned by the active scoring plugin and
+    # are not read from this file.
+    dimensions: {}
+    threshold: 0.70
+  code_quality:
+    deterministic: [tests_pass, no_stubs]
+    stochastic: []
+    # Scoring dimensions and weights are owned by the active scoring plugin and
+    # are not read from this file.
+    dimensions: {}
+    threshold: 0.70
+
+hints:
+  task.create: >
+    Task created. Next: claim it with tasks action=claim task_id={task_id}.
+  task.claim: >
+    Task claimed. Log progress within {claim_timeout} or the claim
+    auto-reverts. Next: store a design with designs action=store task_id={task_id}.
+  design.store: >
+    Design stored. Run review: designs action=review task_id={task_id}.
+  design_approval.approved: >
+    Design approved. Task is now design_ready.
+  design_approval.needs_revision: >
+    Design needs revision. Retrieve the design and review findings:
+    designs action=get_by_task task_id={task_id}. Revise to address
+    each finding, then resubmit: designs action=review task_id={task_id}.
+  code_quality.approved: >
+    Code review passed. Complete the task:
+    tasks action=complete task_id={task_id}.
+  code_quality.needs_revision: >
+    Code review for task {task_id} found issues. Address the findings above, then
+    re-run: code action=review code_files="<changed files>" guidance="<what changed>".
+  transition.completed: >
+    Task completed. Run tasks action=list project_id="<project_id>" with the task’s project to find your next task.
+  transition.blocked: >
+    Task blocked. Specify the blocker in the reason field.
+    Unblock with tasks action=update task_id={task_id} status=todo.
+
+params:
+  claim_timeout: 30m
+  max_attempts: 3
+  poison_task_escalation: true

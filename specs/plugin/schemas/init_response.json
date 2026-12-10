@@ -1,0 +1,39 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://wefthq.dev/schemas/plugin/init_response.json",
+  "title": "InitResponse",
+  "description": "Sent from a plugin in response to an InitMessage, declaring its identity and supported components.",
+  "type": "object",
+  "properties": {
+    "type": {
+      "type": "string",
+      "const": "init_response",
+      "description": "Message type discriminator."
+    },
+    "name": {
+      "type": "string",
+      "description": "Plugin name (e.g. \"weft-local\", or an example plugin \"example-cloud\")."
+    },
+    "version": {
+      "type": "string",
+      "description": "Plugin version (e.g. \"1.0.0\")."
+    },
+    "components": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      },
+      "description": "List of component names the plugin provides (e.g. [\"gates\", \"resources\"])."
+    },
+    "delegated_gate_credential_v1": {
+      "type": "boolean",
+      "description": "Acknowledges the host offer for delegated gate credentials on this stdio child. Omit when not offered or supported."
+    },
+    "protocol_version": {
+      "type": "string",
+      "description": "Protocol version the plugin agrees to use."
+    }
+  },
+  "required": ["type", "name", "version", "components", "protocol_version"],
+  "additionalProperties": false
+}

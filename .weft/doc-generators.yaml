@@ -1,0 +1,117 @@
+version: 1
+generators:
+  bundle-sections-doc:
+    command: [go, run, ./plugins/weft-local/internal/tools/gendocregions, bundle-section-table]
+    description: Plugin bundle-section support matrix in the served authoring guide.
+    target: internal/mcp/docs/plugin-authoring.md
+    timeout: 30s
+  bundle-sections-skill:
+    command: [go, run, ./plugins/weft-local/internal/tools/gendocregions, bundle-section-table]
+    description: Plugin bundle-section support matrix in the authoring skill.
+    target: plugins/weft-platform/skills/plugin-authoring.md
+    timeout: 30s
+  runtime-gates-doc:
+    command: [go, run, ./plugins/weft-local/internal/tools/gendocregions, gate-table]
+    description: weft-local runtime gate catalog in the served authoring guide.
+    target: internal/mcp/docs/gate-authoring.md
+    timeout: 30s
+  runtime-gates-skill:
+    command: [go, run, ./plugins/weft-local/internal/tools/gendocregions, gate-table]
+    description: weft-local runtime gate catalog in the authoring skill.
+    target: plugins/weft-platform/skills/gate-authoring.md
+    timeout: 30s
+  runtime-gates-overview:
+    command: [go, run, ./plugins/weft-local/internal/tools/gendocregions, gate-overview]
+    description: Runtime gate catalog, evidence contracts, and executable declaration shape.
+    target: internal/mcp/docs/platform-overview.md
+    timeout: 30s
+  run-evidence-doc:
+    command: [go, run, ./plugins/weft-local/internal/tools/gendocregions, run-evidence]
+    description: Weft-local managed completion evidence schema, channel and limits from runtime descriptors.
+    target: plugins/weft-local/docs/managed-completion-evidence.md
+    timeout: 30s
+  gate-binding-policy-doc:
+    command: [go, run, ./plugins/weft-local/internal/tools/gendocregions, gate-binding-policy]
+    description: Gate binding policy values, default, and unresolved-name requirement from core/process.
+    target: internal/mcp/docs/custom-workflows.md
+    timeout: 30s
+  stale-binary-constants:
+    command: [go, run, ./plugins/weft-local/internal/tools/genfreshnessregions, stale-binary-constants]
+    description: Freshness states and reason codes read from the internal/freshness vocabulary package.
+    target: docs/architecture/host-binary-staleness.md
+    timeout: 30s
+  ci-triggers:
+    command: [go, run, ./plugins/weft-local/internal/tools/genfreshnessregions, ci-triggers]
+    description: CI and release trigger events and check steps from .github/workflows/ci.yml and release.yml.
+    target: docs/architecture/host-binary-staleness.md
+    timeout: 30s
+  recover-binding-flags:
+    command: [go, run, ./plugins/weft-local/internal/tools/gendocregions, recover-binding-flags]
+    description: weft adhoc recover-binding flags, from internal/cli/recoverbindingflags.
+    target: docs/architecture/runner-contract.md
+    timeout: 30s
+  plugin-env-allowlist:
+    command: [go, run, ./plugins/weft-local/internal/tools/gendocregions, plugin-env-allowlist]
+    description: Ambient environment keys a plugin child inherits under enforce mode, from internal/plugin.PluginEnvAllowlist.
+    target: docs/plugins/environment-and-transport.md
+    timeout: 30s
+  git-minimum-readme:
+    command: [go, run, ./plugins/weft-local/internal/tools/gendocregions, git-minimum]
+    description: Supported Git minimum from core/gitcompat.
+    target: README.md
+    timeout: 30s
+  git-minimum-contributing:
+    command: [go, run, ./plugins/weft-local/internal/tools/gendocregions, git-minimum]
+    description: Supported Git minimum from core/gitcompat.
+    target: CONTRIBUTING.md
+    timeout: 30s
+  check-cpu-slots-contributing:
+    command: [go, run, ./tools/check-cpu-budget, -doc-region]
+    description: Local check CPU slot setting, defaults and refusal texts, rendered by the limiter itself.
+    target: CONTRIBUTING.md
+    timeout: 30s
+  release-planning-size:
+    command: [go, run, ./plugins/weft-local/internal/tools/gendocregions, release-planning-size]
+    description: Release-size advisory threshold from the weft-local plan review.
+    target: sdlc-contract/docs/release-planning.md
+    timeout: 30s
+  daemon-stdio-methods:
+    command: [go, run, ./plugins/weft-local/internal/tools/gendocregions, daemon-methods]
+    description: Daemon wire methods registered by the normal weft-local stdio server.
+    target: docs/architecture/daemon-stdio-protocol.md
+    timeout: 30s
+  adhoc-troubleshooting:
+    command: [go, run, ./tools/gen-dispatch-doc-region, adhoc-troubleshooting]
+    description: Ad hoc refusal reasons and remedies from the dispatch presentation catalog.
+    target: docs/architecture/runner-contract.md
+    timeout: 60s
+  dispatch-interface-reference:
+    command: [go, run, ./tools/gen-dispatch-doc-region]
+    description: Dispatch command flags and MCP enqueue parameters.
+    target: plugins/weft-local/docs/multi-executor.md
+    timeout: 60s
+  dispatch-task-lifecycle:
+    command: [go, run, ./tools/gen-dispatch-doc-region]
+    description: Dispatch command flags and MCP enqueue parameters.
+    target: sdlc-contract/docs/task-lifecycle.md
+    timeout: 60s
+  dispatch-supervision:
+    command: [go, run, ./tools/gen-dispatch-doc-region]
+    description: Dispatch command flags and MCP enqueue parameters.
+    target: sdlc-contract/docs/agent-supervision.md
+    timeout: 60s
+  dispatch-burndown-skill:
+    command: [go, run, ./tools/gen-dispatch-doc-region]
+    description: Dispatch command flags and MCP enqueue parameters.
+    target: plugins/weft-sdlc/skills/agent-dispatch-burndown.md
+    timeout: 60s
+  land-exit-status:
+    command: [go, run, ./tools/gen-land-doc-region, land-exit-status]
+    description: Foreground landing outcomes and process exit values.
+    target: docs/architecture/result-landing.md
+    timeout: 30s
+  land-reasons:
+    command: [go, run, ./tools/gen-land-doc-region, land-reasons]
+    description: Release I landing reason codes.
+    target: docs/architecture/result-landing.md
+    timeout: 30s

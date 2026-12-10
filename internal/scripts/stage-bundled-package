@@ -1,0 +1,198 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
+SRC="$ROOT/plugins/weft-local"
+OUT_ROOT="${STAGE_BUNDLED_OUT_ROOT:-$ROOT/internal/plugin/bundled}"
+DST="$OUT_ROOT/staged/weft-local"
+INV="$OUT_ROOT/inventory.json"
+# Test-only injection used solely by stage-bundled-package-selftest to prove the
+# collision guard fires without dirtying the repository.
+SELFTEST_EXTRA_DOC_DIR="${STAGE_BUNDLED_SELFTEST_EXTRA_DOC_DIR:-}"
+CAP=$(cd "$ROOT" && go run ./internal/scripts/bundledcap)
+case "$CAP" in
+	''|0|*[!0-9]*)
+		echo "stage-bundled-package: ERROR bundled cap not a positive integer: '$CAP'" >&2
+		exit 1
+		;;
+esac
+
+command -v jq >/dev/null || {
+	echo "stage-bundled-package: jq is required (brew install jq / apt install jq)" >&2
+	exit 1
+}
+# Pick a sha256 tool: sha256sum is the GNU coreutils default on Linux;
+# shasum -a 256 is the macOS / Perl-shipped default. Either produces the
+# same on-disk format (`<hex> <filename>`), so consumers downstream don't
+# care which fired. Matches the SHA256SUM detection pattern in Makefile's
+# release-snapshot target.
+if command -v sha256sum >/dev/null; then
+	sha256_cmd="sha256sum"
+elif command -v shasum >/dev/null; then
+	sha256_cmd="shasum -a 256"
+else
+	echo "stage-bundled-package: a sha256 tool is required (install coreutils or perl)" >&2
+	exit 1
+fi
+
+# run_sorted_find writes a NUL-delimited, LC_ALL=C-sorted `find` listing to
+# the file named by $1. A `done < <(...)` process substitution never lets the
+# parent shell reap the producer's exit status, so under `set -euo pipefail`
+# a find/sort failure is silently swallowed and staging proceeds against a
+# partial/empty list. Routing through a status-checked temp file (pipefail
+# makes the pipeline return a nonzero find OR sort status) surfaces the
+# failure and aborts.
+run_sorted_find() {
+	local out="$1"
+	shift
+	if ! find "$@" -print0 | LC_ALL=C sort -z >"$out"; then
+		echo "stage-bundled-package: ERROR failed to enumerate files (find $* | sort failed); staging aborted to avoid a partial/empty file list" >&2
+		exit 1
+	fi
+}
+
+WORK_TMP="$(mktemp -d)"
+# The gitignored runtime binary that `make build` stages is the other half of
+# the staged tree. Restaging must not destroy it: save it before the delete and
+# put it back after the touch-normalisation, so its bytes, mode and mtime are
+# unchanged. The EXIT trap restores it if the script stops before doing so, so
+# an interrupted restage never loses the build artifact.
+SAVED_BINARY="$WORK_TMP/weft-local.bin"
+restore_saved_binary() {
+	if [ -f "$SAVED_BINARY" ] && [ ! -e "$DST/bin/weft-local" ]; then
+		if ! { mkdir -p "$DST/bin" && cp -p "$SAVED_BINARY" "$DST/bin/weft-local"; }; then
+			# Never discard the only copy: leave it and say where it is.
+			echo "stage-bundled-package: could not restore the built binary to $DST/bin/weft-local; it is kept at $SAVED_BINARY" >&2
+			return
+		fi
+	fi
+	rm -rf "$WORK_TMP"
+}
+trap restore_saved_binary EXIT
+trap 'exit 1' INT TERM
+
+if [ -e "$DST/bin/weft-local" ]; then
+	cp -p "$DST/bin/weft-local" "$SAVED_BINARY"
+fi
+
+rm -rf "$DST"
+mkdir -p "$DST" "$DST/workflows" "$DST/docs" "$DST/schemas" "$DST/skills" "$DST/bin"
+
+copy_matching() {
+	local src_dir="$1"
+	local pattern="$2"
+	local dst_dir="$3"
+	local file
+	local dst_file
+	local list_file
+
+	if [ ! -d "$src_dir" ]; then
+		echo "stage-bundled-package: ERROR source directory '$src_dir' does not exist; cannot stage '$pattern' files from it." >&2
+		exit 1
+	fi
+
+	list_file="$(mktemp "$WORK_TMP/XXXXXX")"
+	run_sorted_find "$list_file" "$src_dir" -maxdepth 1 -type f -name "$pattern"
+
+	# NUL-delimited iteration + tab/newline rejection, matching the
+	# inventory-generation loop below so the two loops in this file do not
+	# disagree about robustness. Staged source paths are controlled (committed
+	# ASCII bundled-source filenames), so reject the pathological case loudly
+	# rather than let a newline split an iteration.
+	while IFS= read -r -d '' file; do
+		case "$file" in
+			*$'\t'*|*$'\n'*)
+				printf 'stage-bundled-package: ERROR source path contains a tab or newline and cannot be staged: %q\n' "$file" >&2
+				exit 1
+				;;
+		esac
+		dst_file="$dst_dir/$(basename "$file")"
+		if [ -e "$dst_file" ]; then
+			echo "stage-bundled-package: ERROR destination '$dst_file' already exists; incoming source '$file' would overwrite it. The two source trees must not publish the same basename; delete the stale copy or rename it." >&2
+			exit 1
+		fi
+		cp "$file" "$dst_file"
+	done <"$list_file"
+}
+
+cp "$SRC/plugin.yaml" "$DST/plugin.yaml"
+copy_matching "$SRC/workflows" '*.yaml' "$DST/workflows"
+# The canonical SDLC lifecycle workflows (software-engineering, design-lifecycle,
+# release-lifecycle, escalation-lifecycle) live in the sdlc-contract module and
+# are embedded in the plugin binary at build time. Stage them into the bundled
+# package too so host-side workflow resolution from the materialized bundled
+# cache (e.g. `weft init` reading the software-engineering lifecycle) works
+# without the legacy in-process plugin registration removed in v10 P3. Before
+# P3 the in-process plugin served these directly; once the bundled-stdio path
+# became the only path, an incomplete staged workflow set broke a clean
+# (no `make install`) `weft init`.
+copy_matching "$ROOT/sdlc-contract/workflows" '*.yaml' "$DST/workflows"
+copy_matching "$SRC/docs" '*.md' "$DST/docs"
+# sdlc-contract owns every shared SDLC doc body; plugins/weft-local/docs contains
+# only plugin-local topics. Stage both roots, with copy_matching's collision
+# guard enforcing that they remain disjoint rather than relying on convention.
+# This lets host-side docs resolution from the materialized bundled cache serve
+# the full shared topic set. Both host-side readers reach Discovered.ReadFile:
+# RegisterManagedPluginDocs at boot (publishing the ranked ReplacePluginTopicSet
+# scope) and RegisterDiscoveredPluginDocs for the CLI scan (registerBundleDocs).
+copy_matching "$ROOT/sdlc-contract/docs" '*.md' "$DST/docs"
+if [ -n "$SELFTEST_EXTRA_DOC_DIR" ]; then
+	copy_matching "$SELFTEST_EXTRA_DOC_DIR" '*.md' "$DST/docs"
+fi
+copy_matching "$SRC/schemas" '*.json' "$DST/schemas"
+copy_matching "$SRC/skills" '*.md' "$DST/skills"
+
+cat >"$DST/bin/weft-local.placeholder" <<'EOF'
+WEFT-BUNDLED-BINARY-PLACEHOLDER-V1
+Replaced by P2 standalone plugin binary build.
+EOF
+
+find "$DST" -exec touch -t 200001010000 {} +
+
+# Restore the saved binary after the mtime normalisation so its own mtime is
+# exactly what it was before restaging.
+if [ -f "$SAVED_BINARY" ]; then
+	cp -p "$SAVED_BINARY" "$DST/bin/weft-local"
+fi
+
+aggregate=0
+entries_tsv=""
+inv_list_file="$(mktemp "$WORK_TMP/XXXXXX")"
+run_sorted_find "$inv_list_file" "$OUT_ROOT/staged" -type f
+while IFS= read -r -d '' abs; do
+	# The runtime binary is a platform-specific build artifact that the
+	# committed, platform-neutral inventory intentionally omits
+	# (internal/plugin/bundled/bundled_test.go). Skip it so the inventory and
+	# aggregate are byte-identical whether or not a built binary is preserved.
+	if [ "$abs" = "$DST/bin/weft-local" ]; then
+		continue
+	fi
+	rel="${abs#"$OUT_ROOT"/}"
+	# inventory.json serializes entries as tab-delimited rows; a tab or newline
+	# in a staged path would corrupt that encoding. Staged paths are controlled
+	# (committed ASCII bundled-source filenames), so reject the pathological case
+	# loudly rather than silently emit a malformed inventory.
+	case "$rel" in
+		*$'\t'*|*$'\n'*)
+			printf 'stage-bundled-package: ERROR staged path contains a tab or newline and cannot be encoded in inventory TSV: %q\n' "$rel" >&2
+			exit 1
+			;;
+	esac
+	sz=$(wc -c <"$abs" | tr -d ' ')
+	sh=$($sha256_cmd "$abs" | awk '{print $1}')
+	aggregate=$((aggregate + sz))
+	entries_tsv+="${rel}"$'\t'"${sz}"$'\t'"${sh}"$'\n'
+done <"$inv_list_file"
+
+if [ "$aggregate" -gt "$CAP" ]; then
+	echo "stage-bundled-package: ERROR aggregate size $aggregate exceeds aggregate cap ($CAP bytes)" >&2
+	exit 1
+fi
+
+entries_json=$(printf '%s' "$entries_tsv" | jq -Rsn \
+	'input | split("\n")[:-1] | map(split("\t")) | map({path: .[0], size_bytes: (.[1]|tonumber), sha256: .[2]})')
+
+printf '%s\n' "$entries_json" | jq --argjson agg "$aggregate" \
+	'{entries: ., aggregate_size_bytes: $agg}' >"$INV"
+
+echo "stage-bundled-package: OK aggregate=${aggregate} bytes, entries=$(jq '.entries | length' "$INV")"

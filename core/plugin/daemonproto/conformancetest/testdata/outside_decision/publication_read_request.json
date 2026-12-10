@@ -1,0 +1,23 @@
+{
+  "version": 1,
+  "expected_provider_namespace": "ns-fixture",
+  "reader": {
+    "source": {
+      "kind": "worker",
+      "admission": {
+        "provider_namespace": "ns-fixture",
+        "repo_root": "/fixture/project",
+        "provider_admission_key": "opaque-provider-key-fixture",
+        "run_id": "run-fixture"
+      },
+      "entity_ref": "item-fixture",
+      "attempt": 1,
+      "execution_id": "exec-fixture",
+      "lease_generation": "1",
+      "lease_reference_digest": "f0630284915aa3815ae5e27808b61008487d082cdf0f30804425534362960f05"
+    },
+    "receipt_id": ""
+  },
+  "outcome_id": "outcome-fixture",
+  "request_digest": "f4311ac2b3e156cc5f4993b7e79d01b90e4bb2cb46eb4a57ffc8fb7fb69b9c8e"
+}

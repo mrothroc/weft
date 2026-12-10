@@ -1,0 +1,723 @@
+[
+  {
+    "name": "check-lock-selftest",
+    "kind": "gate",
+    "paths": [
+      "internal/scripts/check-lock"
+    ]
+  },
+  {
+    "name": "check-shard-selftest",
+    "kind": "gate",
+    "paths": [
+      "tools/check-shard"
+    ]
+  },
+  {
+    "name": "check-workflow-visibility-selftest",
+    "kind": "gate",
+    "paths": [
+      ".github/workflows",
+      "core/go.mod",
+      "core/go.sum",
+      "go.mod",
+      "go.sum",
+      "go.work",
+      "go.work.sum",
+      "internal/scripts/check-workflow-visibility",
+      "internal/scripts/check-workflow-visibility-selftest",
+      "plugins/weft-local/internal/tools/genfreshnessregions",
+      "sdlc-contract/go.mod",
+      "sdlc-contract/go.sum"
+    ]
+  },
+  {
+    "name": "go-work-modules-selftest",
+    "kind": "gate",
+    "paths": [
+      "core/go.mod",
+      "core/go.sum",
+      "go.mod",
+      "go.sum",
+      "go.work",
+      "go.work.sum",
+      "internal/scripts/check-build-toolchain",
+      "internal/scripts/go-toolchain-pin.sh",
+      "internal/scripts/go-work-modules",
+      "sdlc-contract/go.mod",
+      "sdlc-contract/go.sum"
+    ]
+  },
+  {
+    "name": "guard-old-history-selftest",
+    "kind": "gate",
+    "paths": [
+      ".githooks/pre-push",
+      "internal/scripts/guard-old-history",
+      "internal/scripts/guard-old-history-selftest"
+    ]
+  },
+  {
+    "name": "publication-cut-selftest",
+    "kind": "gate",
+    "paths": [
+      "internal/scripts/publication-cut",
+      "internal/scripts/publication-cut-selftest"
+    ]
+  },
+  {
+    "name": "lint-absolute-symlinks-selftest",
+    "kind": "gate",
+    "paths": [
+      "core/go.mod",
+      "core/go.sum",
+      "go.mod",
+      "go.sum",
+      "go.work",
+      "go.work.sum",
+      "sdlc-contract/go.mod",
+      "sdlc-contract/go.sum",
+      "tools/lint-absolute-symlinks"
+    ]
+  },
+  {
+    "name": "lint-comment-id-leak-selftest",
+    "kind": "gate",
+    "paths": [
+      "core/go.mod",
+      "core/go.sum",
+      "go.mod",
+      "go.sum",
+      "go.work",
+      "go.work.sum",
+      "sdlc-contract/go.mod",
+      "sdlc-contract/go.sum",
+      "tools/lint-comment-id-leak"
+    ]
+  },
+  {
+    "name": "lint-docs-identifiers-selftest",
+    "kind": "gate",
+    "paths": [
+      "internal/scripts/lint-docs-identifiers",
+      "internal/scripts/lint-docs-identifiers-selftest"
+    ]
+  },
+  {
+    "name": "lint-docs-vocab-selftest",
+    "kind": "gate",
+    "paths": [
+      "core/go.mod",
+      "core/go.sum",
+      "go.mod",
+      "go.sum",
+      "go.work",
+      "go.work.sum",
+      "sdlc-contract/go.mod",
+      "sdlc-contract/go.sum",
+      "tools/lint-docs-vocab",
+      "tools/lintvocab"
+    ]
+  },
+  {
+    "name": "lint-file-length-selftest",
+    "kind": "gate",
+    "paths": [
+      ".githooks/pre-commit",
+      "internal/scripts/file-length-allowlist.txt",
+      "internal/scripts/file-length-config.sh",
+      "internal/scripts/lint-file-length"
+    ]
+  },
+  {
+    "name": "lint-gofmt-selftest",
+    "kind": "gate",
+    "paths": [
+      "core/go.mod",
+      "core/go.sum",
+      "go.mod",
+      "go.sum",
+      "go.work",
+      "go.work.sum",
+      "internal/scripts/file-length-allowlist.txt",
+      "internal/scripts/file-length-config.sh",
+      "internal/scripts/go-toolchain-pin.sh",
+      "internal/scripts/lint-gofmt",
+      "sdlc-contract/go.mod",
+      "sdlc-contract/go.sum"
+    ]
+  },
+  {
+    "name": "lint-home-resolution-selftest",
+    "kind": "gate",
+    "paths": [
+      "core/go.mod",
+      "core/go.sum",
+      "go.mod",
+      "go.sum",
+      "go.work",
+      "go.work.sum",
+      "sdlc-contract/go.mod",
+      "sdlc-contract/go.sum",
+      "tools/internal/lintwalk",
+      "tools/lint-home-resolution"
+    ]
+  },
+  {
+    "name": "lint-oss-product-refs-selftest",
+    "kind": "gate",
+    "paths": [
+      "core/go.mod",
+      "core/go.sum",
+      "go.mod",
+      "go.sum",
+      "go.work",
+      "go.work.sum",
+      "sdlc-contract/go.mod",
+      "sdlc-contract/go.sum",
+      "tools/lint-oss-product-refs"
+    ]
+  },
+  {
+    "name": "lint-skill-topics-selftest",
+    "kind": "gate",
+    "paths": [
+      "core/go.mod",
+      "core/go.sum",
+      "go.mod",
+      "go.sum",
+      "go.work",
+      "go.work.sum",
+      "internal/mcp/docs",
+      "plugins/weft-local/docs",
+      "sdlc-contract/docs",
+      "sdlc-contract/go.mod",
+      "sdlc-contract/go.sum",
+      "tools/lint-skill-topics"
+    ]
+  },
+  {
+    "name": "lint-test-history-selftest",
+    "kind": "gate",
+    "paths": [
+      "core/go.mod",
+      "core/go.sum",
+      "go.mod",
+      "go.sum",
+      "go.work",
+      "go.work.sum",
+      "sdlc-contract/go.mod",
+      "sdlc-contract/go.sum",
+      "tools/lint-test-history"
+    ]
+  },
+  {
+    "name": "lint-wire-payload-shape-name-selftest",
+    "kind": "gate",
+    "paths": [
+      "core/go.mod",
+      "core/go.sum",
+      "core/plugin/transport",
+      "core/result",
+      "go.mod",
+      "go.sum",
+      "go.work",
+      "go.work.sum",
+      "plugins/weft-local/internal/review",
+      "plugins/weft-local/reviewadapter/codereviewwire",
+      "sdlc-contract/go.mod",
+      "sdlc-contract/go.sum",
+      "tools/lint-wire-payload-shape"
+    ]
+  },
+  {
+    "name": "lint-wire-payload-shape-protocolerror-selftest",
+    "kind": "gate",
+    "paths": [
+      "core/go.mod",
+      "core/go.sum",
+      "core/plugin/transport",
+      "core/result",
+      "go.mod",
+      "go.sum",
+      "go.work",
+      "go.work.sum",
+      "plugins/weft-local/internal/review",
+      "plugins/weft-local/reviewadapter/codereviewwire",
+      "sdlc-contract/go.mod",
+      "sdlc-contract/go.sum",
+      "tools/lint-wire-payload-shape"
+    ]
+  },
+  {
+    "name": "lint-wire-payload-shape-selftest",
+    "kind": "gate",
+    "paths": [
+      "core/go.mod",
+      "core/go.sum",
+      "core/plugin/transport",
+      "core/result",
+      "go.mod",
+      "go.sum",
+      "go.work",
+      "go.work.sum",
+      "plugins/weft-local/internal/review",
+      "plugins/weft-local/reviewadapter/codereviewwire",
+      "sdlc-contract/go.mod",
+      "sdlc-contract/go.sum",
+      "tools/lint-wire-payload-shape"
+    ]
+  },
+  {
+    "name": "lint-wire-payload-shape-usage-selftest",
+    "kind": "gate",
+    "paths": [
+      "core/go.mod",
+      "core/go.sum",
+      "core/plugin/transport",
+      "core/result",
+      "go.mod",
+      "go.sum",
+      "go.work",
+      "go.work.sum",
+      "plugins/weft-local/internal/review",
+      "plugins/weft-local/reviewadapter/codereviewwire",
+      "sdlc-contract/go.mod",
+      "sdlc-contract/go.sum",
+      "tools/lint-wire-payload-shape"
+    ]
+  },
+  {
+    "name": "lint-wire-payload-shape-violation-selftest",
+    "kind": "gate",
+    "paths": [
+      "core/go.mod",
+      "core/go.sum",
+      "core/plugin/transport",
+      "core/result",
+      "go.mod",
+      "go.sum",
+      "go.work",
+      "go.work.sum",
+      "plugins/weft-local/internal/review",
+      "plugins/weft-local/reviewadapter/codereviewwire",
+      "sdlc-contract/go.mod",
+      "sdlc-contract/go.sum",
+      "tools/lint-wire-payload-shape"
+    ]
+  },
+  {
+    "name": "stage-bundled-package-selftest",
+    "kind": "gate",
+    "paths": [
+      "core/go.mod",
+      "core/go.sum",
+      "go.mod",
+      "go.sum",
+      "go.work",
+      "go.work.sum",
+      "internal/plugin/bundled/bundledcap",
+      "internal/scripts/bundledcap",
+      "internal/scripts/stage-bundled-package",
+      "plugins/weft-local/docs",
+      "plugins/weft-local/plugin.yaml",
+      "plugins/weft-local/schemas",
+      "plugins/weft-local/skills",
+      "plugins/weft-local/workflows",
+      "sdlc-contract/docs",
+      "sdlc-contract/go.mod",
+      "sdlc-contract/go.sum",
+      "sdlc-contract/workflows"
+    ]
+  },
+  {
+    "name": "verify-bundled-package-selftest",
+    "kind": "gate",
+    "paths": [
+      "core/go.mod",
+      "core/go.sum",
+      "go.mod",
+      "go.sum",
+      "go.work",
+      "go.work.sum",
+      "internal/plugin/bundled/bundledcap",
+      "internal/plugin/bundled/inventory.json",
+      "internal/scripts/bundledcap",
+      "internal/scripts/stage-bundled-package",
+      "internal/scripts/verify-bundled-compare",
+      "plugins/weft-local/docs",
+      "plugins/weft-local/plugin.yaml",
+      "plugins/weft-local/schemas",
+      "plugins/weft-local/skills",
+      "plugins/weft-local/workflows",
+      "sdlc-contract/docs",
+      "sdlc-contract/go.mod",
+      "sdlc-contract/go.sum",
+      "sdlc-contract/workflows"
+    ]
+  },
+  {
+    "name": "verify-doc-regions-selftest",
+    "kind": "gate",
+    "paths": [
+      ".weft/doc-generators.yaml",
+      "core/execproc",
+      "core/go.mod",
+      "core/go.sum",
+      "go.mod",
+      "go.sum",
+      "go.work",
+      "go.work.sum",
+      "internal/storepaths",
+      "plugins/weft-local/internal/docregions",
+      "plugins/weft-local/internal/tools/docregions",
+      "sdlc-contract/go.mod",
+      "sdlc-contract/go.sum"
+    ]
+  },
+  {
+    "name": "verify-generated-selftest",
+    "kind": "gate",
+    "paths": [
+      ".github/workflows",
+      ".weft/doc-generators.yaml",
+      ".weft/process.yaml",
+      "core/execproc",
+      "core/executor",
+      "core/gitcompat",
+      "core/go.mod",
+      "core/go.sum",
+      "core/process",
+      "core/worker",
+      "go.mod",
+      "go.sum",
+      "go.work",
+      "go.work.sum",
+      "internal/cli/recoverbindingflags",
+      "internal/freshness",
+      "internal/mcp",
+      "internal/plugin",
+      "internal/scripts/verify-generated-drift",
+      "internal/skillmetadata",
+      "internal/storepaths",
+      "plugins/weft-local",
+      "plugins/weft-platform",
+      "plugins/weft-sdlc",
+      "sdlc-contract",
+      "sdlc-contract/go.mod",
+      "sdlc-contract/go.sum",
+      "tools/check-cpu-budget",
+      "tools/gen-lifecycle",
+      "tools/gen-plan-review-scoring",
+      "tools/gen-served-docs",
+      "tools/gen-skill-descriptions",
+      "tools/gen-weft-process",
+      "tools/verify-generated"
+    ]
+  },
+  {
+    "name": "verify-golangci-lint-version-selftest",
+    "kind": "gate",
+    "paths": [
+      ".githooks",
+      ".golangci.yml",
+      "core/go.mod",
+      "core/go.sum",
+      "go.mod",
+      "go.sum",
+      "go.work",
+      "go.work.sum",
+      "internal/scripts/file-length-allowlist.txt",
+      "internal/scripts/file-length-config.sh",
+      "internal/scripts/go-toolchain-pin.sh",
+      "internal/scripts/golangci-config-verify",
+      "internal/scripts/golangci-lint-bin",
+      "internal/scripts/golangci-lint.sum",
+      "internal/scripts/golangci_lint_bin_test.go",
+      "internal/scripts/pre-commit-packages-selftest",
+      "sdlc-contract/go.mod",
+      "sdlc-contract/go.sum",
+      "tools/lint-comment-id-leak"
+    ]
+  },
+  {
+    "name": "verify-hook-gofmt-selftest",
+    "kind": "gate",
+    "paths": [
+      ".githooks",
+      ".golangci.yml",
+      "core/go.mod",
+      "core/go.sum",
+      "go.mod",
+      "go.sum",
+      "go.work",
+      "go.work.sum",
+      "internal/scripts/file-length-allowlist.txt",
+      "internal/scripts/file-length-config.sh",
+      "internal/scripts/go-toolchain-pin.sh",
+      "internal/scripts/golangci-config-verify",
+      "internal/scripts/golangci-lint-bin",
+      "internal/scripts/golangci-lint.sum",
+      "internal/scripts/guard-old-history",
+      "internal/scripts/hook-gofmt-selftest",
+      "internal/scripts/lint-gofmt",
+      "internal/scripts/verify-bundled-compare",
+      "internal/scripts/verify-generated-drift",
+      "sdlc-contract/go.mod",
+      "sdlc-contract/go.sum",
+      "tools/lint-comment-id-leak"
+    ]
+  },
+  {
+    "name": "verify-linux-crosscompile-selftest",
+    "kind": "gate",
+    "paths": [
+      "core/go.mod",
+      "core/go.sum",
+      "go.mod",
+      "go.sum",
+      "go.work",
+      "go.work.sum",
+      "internal/scripts/verify-linux-crosscompile",
+      "sdlc-contract/go.mod",
+      "sdlc-contract/go.sum"
+    ]
+  },
+  {
+    "name": "verify-module-selfcontained-selftest",
+    "kind": "gate",
+    "paths": [
+      "core/go.mod",
+      "core/go.sum",
+      "go.mod",
+      "go.sum",
+      "go.work",
+      "go.work.sum",
+      "sdlc-contract/go.mod",
+      "sdlc-contract/go.sum",
+      "tools/verify-module-selfcontained"
+    ]
+  },
+  {
+    "name": "verify-pre-commit-packages-selftest",
+    "kind": "gate",
+    "paths": [
+      ".githooks",
+      ".golangci.yml",
+      "core/go.mod",
+      "core/go.sum",
+      "go.mod",
+      "go.sum",
+      "go.work",
+      "go.work.sum",
+      "internal/scripts/file-length-allowlist.txt",
+      "internal/scripts/file-length-config.sh",
+      "internal/scripts/go-toolchain-pin.sh",
+      "internal/scripts/golangci-config-verify",
+      "internal/scripts/golangci-lint-bin",
+      "internal/scripts/golangci-lint.sum",
+      "internal/scripts/golangci_lint_bin_test.go",
+      "internal/scripts/pre-commit-packages-selftest",
+      "sdlc-contract/go.mod",
+      "sdlc-contract/go.sum",
+      "tools/lint-comment-id-leak"
+    ]
+  },
+  {
+    "name": "verify-windows-test-vet-selftest",
+    "kind": "gate",
+    "paths": [
+      "core/go.mod",
+      "core/go.sum",
+      "go.mod",
+      "go.sum",
+      "go.work",
+      "go.work.sum",
+      "internal/scripts/go-work-modules",
+      "internal/scripts/verify-windows-test-vet",
+      "internal/scripts/verify-windows-test-vet-selftest",
+      "sdlc-contract/go.mod",
+      "sdlc-contract/go.sum"
+    ]
+  },
+  {
+    "name": "wefthq.dev/weft/internal/scripts",
+    "kind": "package",
+    "paths": [
+      ".githooks",
+      ".golangci.yml",
+      "core/go.mod",
+      "core/go.sum",
+      "go.mod",
+      "go.sum",
+      "go.work",
+      "go.work.sum",
+      "internal/scripts",
+      "sdlc-contract/go.mod",
+      "sdlc-contract/go.sum",
+      "tools/check-selection",
+      "tools/internal/lintwalk",
+      "tools/lint-comment-id-leak",
+      "tools/lint-core-purity"
+    ]
+  },
+  {
+    "name": "wefthq.dev/weft/test/e2e/capstones/workerhardening",
+    "kind": "package",
+    "paths": [
+      "test/e2e/testdata/worker-hardening"
+    ],
+    "package_dirs": [
+      "core/execproc",
+      "core/executor",
+      "core/gate",
+      "core/gitcompat",
+      "core/plugin/daemonproto",
+      "core/plugin/transport",
+      "core/runfailure",
+      "core/testutil/fixturephase",
+      "core/testutil/workspacerecordfake",
+      "core/worker",
+      "internal/cli",
+      "internal/daemon/daemonproto",
+      "internal/daemon/dispatch",
+      "internal/daemon/dispatch/admissionstore",
+      "internal/daemon/runcomposition",
+      "internal/executor",
+      "internal/executor/cliexec",
+      "internal/executor/executortest",
+      "internal/mcp",
+      "internal/plugin",
+      "internal/plugin/bundled",
+      "internal/process",
+      "internal/procidentity",
+      "internal/testutil/e2ehost",
+      "plugins/weft-local",
+      "plugins/weft-local/internal/storage",
+      "plugins/weft-local/internal/storage/sqlite",
+      "plugins/weft-local/pluginserver",
+      "plugins/weft-local/runtimeexecutor",
+      "test/e2e/capstones/workerhardening",
+      "test/e2e/internal/e2eutil"
+    ]
+  },
+  {
+    "name": "wefthq.dev/weft/tools/check-runtime-isolation",
+    "kind": "package",
+    "paths": [
+      "core/execproc",
+      "core/go.mod",
+      "core/go.sum",
+      "core/jsonstrict",
+      "core/timefmt",
+      "go.mod",
+      "go.sum",
+      "go.work",
+      "go.work.sum",
+      "internal/authconfig",
+      "internal/pathutil",
+      "internal/plugin",
+      "internal/procidentity",
+      "internal/scripts/check-build-toolchain",
+      "internal/scripts/check-lock",
+      "internal/scripts/go-toolchain-pin.sh",
+      "internal/worker/runtimepath",
+      "sdlc-contract/go.mod",
+      "sdlc-contract/go.sum",
+      "tools/check-cpu-budget",
+      "tools/check-runtime-isolation"
+    ]
+  },
+  {
+    "name": "wefthq.dev/weft/tools/check-runtime-isolation/probe",
+    "kind": "package",
+    "paths": [
+      "core/execproc",
+      "core/go.mod",
+      "core/go.sum",
+      "core/jsonstrict",
+      "core/timefmt",
+      "go.mod",
+      "go.sum",
+      "go.work",
+      "go.work.sum",
+      "internal/authconfig",
+      "internal/pathutil",
+      "internal/plugin",
+      "internal/procidentity",
+      "internal/scripts/check-build-toolchain",
+      "internal/scripts/check-lock",
+      "internal/scripts/go-toolchain-pin.sh",
+      "internal/worker/runtimepath",
+      "sdlc-contract/go.mod",
+      "sdlc-contract/go.sum",
+      "tools/check-cpu-budget",
+      "tools/check-runtime-isolation"
+    ]
+  },
+  {
+    "name": "wefthq.dev/weft/tools/lint-oss-product-refs",
+    "kind": "package",
+    "paths": [
+      "core/go.mod",
+      "core/go.sum",
+      "go.mod",
+      "go.sum",
+      "go.work",
+      "go.work.sum",
+      "sdlc-contract/go.mod",
+      "sdlc-contract/go.sum",
+      "tools/lint-oss-product-refs"
+    ]
+  },
+  {
+    "name": "wefthq.dev/weft/tools/verify-module-selfcontained",
+    "kind": "package",
+    "paths": [
+      "core/go.mod",
+      "core/go.sum",
+      "go.mod",
+      "go.sum",
+      "go.work",
+      "go.work.sum",
+      "sdlc-contract/go.mod",
+      "sdlc-contract/go.sum",
+      "tools/verify-module-selfcontained"
+    ]
+  },
+  {
+    "name": "^TestAUCapstone$/^freshness$/^(replacement|missing)$",
+    "kind": "test",
+    "paths": [
+      "internal/freshness",
+      "internal/mcp/stale_binary.go",
+      "internal/mcp/stale_binary_provenance.go",
+      "internal/mcp/daemon_freshness.go",
+      "test/e2e/capstones/au_capstone_runtime_test.go",
+      "test/e2e/capstones/au_capstone_harness_test.go"
+    ]
+  },
+  {
+    "name": "^TestEngineResolutionGuardMutations$",
+    "kind": "test",
+    "paths": [
+      "core/executor",
+      "core/go.mod",
+      "core/go.sum",
+      "core/worker",
+      "go.mod",
+      "go.sum",
+      "go.work",
+      "go.work.sum",
+      "internal/app",
+      "internal/app/engine_resolution_guard_test.go",
+      "internal/app/enqueuer_policy_guard_test.go",
+      "internal/cli",
+      "internal/daemon",
+      "internal/executor",
+      "internal/mcp",
+      "sdlc-contract/go.mod",
+      "sdlc-contract/go.sum"
+    ]
+  }
+]

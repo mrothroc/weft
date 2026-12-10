@@ -1,0 +1,61 @@
+process:
+  name: escalation-lifecycle
+  version: "1.0"
+  description: "Escalation lifecycle with a deterministic resolution gate"
+
+states:
+  - name: pending
+    claimable: true
+    claim_target: acknowledged
+  - name: acknowledged
+  - name: resolved
+    terminal: true
+    terminal_kind: success
+    terminal_order: 0
+  - name: dismissed
+    terminal: true
+    terminal_kind: success
+    terminal_order: 1
+
+initial: pending
+
+transitions:
+  - from: pending
+    to: [acknowledged, resolved, dismissed]
+  - from: acknowledged
+    to: [resolved, dismissed]
+
+universal_transitions: []
+
+gate_bindings:
+  - transition: {from: acknowledged, to: resolved}
+    gate: escalation_resolution_complete
+    auto: false
+  - transition: {from: pending, to: resolved}
+    gate: escalation_resolution_complete
+    auto: false
+
+preconditions: []
+
+gates:
+  escalation_resolution_complete:
+    deterministic:
+      - resolution_evidence_present
+      - resolved_by_stamped
+      - resolved_at_stamped
+    stochastic: []
+    dimensions: {}
+    threshold: 1.0
+
+hints:
+  transition.acknowledged: >
+    Escalation acknowledged.
+  transition.resolved: >
+    Escalation resolved.
+  transition.dismissed: >
+    Escalation dismissed.
+
+params:
+  claim_timeout: 30m
+  max_attempts: 3
+  poison_task_escalation: false

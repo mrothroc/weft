@@ -1,0 +1,159 @@
+{
+  "queued": {
+    "items": [
+      {
+        "queue_id": "<id>",
+        "task_id": "<id>",
+        "state": "queued",
+        "terminal_kind": null,
+        "lease_holder": null,
+        "enqueued_at": "<time>",
+        "leased_at": null,
+        "lease_expires_at": null,
+        "terminal_at": null
+      }
+    ],
+    "pagination": {
+      "limit": 50,
+      "offset": 0,
+      "count": 1,
+      "has_more": false
+    },
+    "applied_filters": {
+      "scope": {
+        "project_ids": [],
+        "all_projects": true
+      },
+      "source": "all",
+      "task_id": "<id>",
+      "state": ""
+    }
+  },
+  "leased": {
+    "items": [
+      {
+        "queue_id": "<id>",
+        "task_id": "<id>",
+        "state": "leased",
+        "terminal_kind": null,
+        "lease_holder": "weft-local-worker",
+        "enqueued_at": "<time>",
+        "leased_at": "<time>",
+        "lease_expires_at": "<time>",
+        "terminal_at": null
+      }
+    ],
+    "pagination": {
+      "limit": 50,
+      "offset": 0,
+      "count": 1,
+      "has_more": false
+    },
+    "applied_filters": {
+      "scope": {
+        "project_ids": [],
+        "all_projects": true
+      },
+      "source": "all",
+      "task_id": "<id>",
+      "state": ""
+    }
+  },
+  "completed": {
+    "items": [
+      {
+        "queue_id": "<id>",
+        "task_id": "<id>",
+        "state": "terminal",
+        "terminal_kind": "completed",
+        "lease_holder": "weft-local-worker",
+        "enqueued_at": "<time>",
+        "leased_at": "<time>",
+        "lease_expires_at": null,
+        "terminal_at": "<time>"
+      }
+    ],
+    "pagination": {
+      "limit": 50,
+      "offset": 0,
+      "count": 1,
+      "has_more": false
+    },
+    "applied_filters": {
+      "scope": {
+        "project_ids": [],
+        "all_projects": true
+      },
+      "source": "all",
+      "task_id": "<id>",
+      "state": ""
+    }
+  },
+  "failed": {
+    "items": [
+      {
+        "queue_id": "<id>",
+        "task_id": "<id>",
+        "state": "terminal",
+        "terminal_kind": "failed",
+        "lease_holder": "weft-local-worker",
+        "enqueued_at": "<time>",
+        "leased_at": "<time>",
+        "lease_expires_at": null,
+        "terminal_at": "<time>"
+      }
+    ],
+    "pagination": {
+      "limit": 50,
+      "offset": 0,
+      "count": 1,
+      "has_more": false
+    },
+    "applied_filters": {
+      "scope": {
+        "project_ids": [],
+        "all_projects": true
+      },
+      "source": "all",
+      "task_id": "<id>",
+      "state": ""
+    }
+  },
+  "refusals": [
+    {
+      "params": {
+        "action": "list_queue",
+        "all_projects": true,
+        "limit": 0
+      },
+      "code": "INVALID_PARAMS",
+      "message": "limit must be between 1 and 200"
+    },
+    {
+      "params": {
+        "action": "list_queue",
+        "all_projects": true,
+        "state": "failed"
+      },
+      "code": "INVALID_PARAMS",
+      "message": "state must be queued, leased or terminal"
+    },
+    {
+      "params": {
+        "action": "list_queue",
+        "all_projects": true,
+        "project_id": "project"
+      },
+      "code": "INVALID_PARAMS",
+      "message": "Use either --project-id or --all-projects, not both."
+    },
+    {
+      "params": {
+        "action": "list_queue",
+        "task_id": "task"
+      },
+      "code": "WORKSPACE_SCOPE_REQUIRED",
+      "message": "No project scope resolved. Bind this checkout with 'weft workspace bind <workspace-name>' and assign a project, pass --project-id <project-id>, or explicitly pass --all-projects."
+    }
+  ]
+}

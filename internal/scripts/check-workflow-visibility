@@ -1,0 +1,16 @@
+#!/usr/bin/env bash
+# Build a temporary checker so its native exit code survives.
+set -euo pipefail
+
+if (( $# > 1 )); then
+    echo 'usage: check-workflow-visibility [root]' >&2
+    exit 2
+fi
+repo="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd -P)" || exit 2
+scratch="$(mktemp -d "${TMPDIR:-/tmp}/weft-workflow-visibility.XXXXXXXX")" || exit 2
+trap 'rm -rf -- "$scratch"' EXIT
+if ! (cd "$repo" && go build -o "$scratch/check" ./plugins/weft-local/internal/tools/genfreshnessregions); then
+    echo 'ERROR: check-workflow-visibility: cannot build workflow checker' >&2
+    exit 2
+fi
+"$scratch/check" workflow-visibility "${1:-$repo}"

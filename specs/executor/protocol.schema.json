@@ -1,0 +1,15 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Executor Protocol",
+  "description": "Line-delimited JSON protocol between weft and executors",
+  "$defs": {
+    "action": {"type": "string", "enum": ["execute", "progress", "complete", "failed", "escalate"]},
+    "evidence": {"type": "object", "required": ["type", "content", "source"], "properties": {"type": {"type": "string"}, "content": {"type": "string"}, "source": {"type": "string"}}},
+    "execute_request": {"type": "object", "required": ["action", "quest"], "properties": {"action": {"const": "execute"}, "quest": {"type": "object"}}},
+    "progress_event": {"type": "object", "required": ["action", "task_id", "percentage", "message"], "properties": {"action": {"const": "progress"}, "task_id": {"type": "string"}, "percentage": {"type": "integer", "minimum": 0, "maximum": 100}, "message": {"type": "string"}}},
+    "complete_event": {"type": "object", "required": ["action", "task_id", "evidence"], "properties": {"action": {"const": "complete"}, "task_id": {"type": "string"}, "evidence": {"type": "array", "items": {"$ref": "#/$defs/evidence"}}}},
+    "failed_event": {"type": "object", "required": ["action", "task_id", "reason"], "properties": {"action": {"const": "failed"}, "task_id": {"type": "string"}, "reason": {"type": "string"}, "attempt_count": {"type": "integer"}}},
+    "escalate_event": {"type": "object", "required": ["action", "task_id", "question", "options"], "properties": {"action": {"const": "escalate"}, "task_id": {"type": "string"}, "question": {"type": "string"}, "options": {"type": "array", "items": {"type": "string"}}}}
+  },
+  "oneOf": [{"$ref": "#/$defs/execute_request"}, {"$ref": "#/$defs/progress_event"}, {"$ref": "#/$defs/complete_event"}, {"$ref": "#/$defs/failed_event"}, {"$ref": "#/$defs/escalate_event"}]
+}

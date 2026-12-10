@@ -1,0 +1,61 @@
+{
+  "name": "02_typical",
+  "description": "Five tasks with simple linear deps. All well-formed. No findings expected.",
+  "release": {
+    "id": "rel-corpus-02",
+    "name": "v1.1 typical release",
+    "status": "planned"
+  },
+  "tasks": [
+    {
+      "id": "task-a",
+      "title": "Schema migration",
+      "acceptance_criteria": "ALTER TABLE applied; rollback script committed",
+      "wsjf_user_value": 2, "wsjf_time_criticality": 3, "wsjf_risk_reduction": 4, "wsjf_job_size": 8, "estimated_hours": 3,
+      "depends_on": [],
+      "status": "todo",
+      "description": "Add nullable email column to users.",
+      "priority": "high"
+    },
+    {
+      "id": "task-b",
+      "title": "Read path query",
+      "acceptance_criteria": "GET /users returns email when present",
+      "estimated_hours": 2,
+      "depends_on": ["task-a"],
+      "status": "todo",
+      "description": "Update SELECT statement and DTO.",
+      "priority": "medium"
+    },
+    {
+      "id": "task-c",
+      "title": "Write path validation",
+      "acceptance_criteria": "POST/PATCH email validated as RFC 5322",
+      "estimated_hours": 2,
+      "depends_on": ["task-a"],
+      "status": "todo",
+      "description": "Reject malformed addresses with 400.",
+      "priority": "medium"
+    },
+    {
+      "id": "task-d",
+      "title": "Wire profile UI to new field",
+      "acceptance_criteria": "Profile page shows and edits email",
+      "estimated_hours": 4,
+      "depends_on": ["task-b", "task-c"],
+      "status": "todo",
+      "description": "Frontend integration for the new column.",
+      "priority": "medium"
+    },
+    {
+      "id": "task-e",
+      "title": "Smoke e2e",
+      "acceptance_criteria": "Cypress test creates a user, edits email, reloads, asserts persistence",
+      "estimated_hours": 2,
+      "depends_on": ["task-d"],
+      "status": "todo",
+      "description": "End-to-end coverage.",
+      "priority": "low"
+    }
+  ]
+}

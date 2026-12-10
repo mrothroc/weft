@@ -1,0 +1,62 @@
+[extend]
+useDefault = true
+
+# Gitleaks v8.30.1 attaches targetRules allowlists after loading the defaults.
+# This keeps each default detector active outside its reviewed paths.
+
+# The policy differential test uses synthetic tokens to exercise redaction.
+[[allowlists]]
+targetRules = ["aws-access-token"]
+paths = [
+  '^internal/redaction/policy_filter_differential_test\.go$',
+]
+
+# The policy differential test uses synthetic tokens to exercise redaction.
+[[allowlists]]
+targetRules = ["jwt"]
+paths = [
+  '^internal/redaction/policy_filter_differential_test\.go$',
+]
+
+# The policy differential test uses synthetic tokens to exercise redaction.
+[[allowlists]]
+targetRules = ["slack-legacy-workspace-token"]
+paths = [
+  '^internal/redaction/policy_filter_differential_test\.go$',
+]
+
+# These test files and the static gate fixture supply synthetic keys to exercise detection and redaction.
+[[allowlists]]
+targetRules = ["generic-api-key"]
+paths = [
+  '^core/executor/workspace_tmpdir_private_test\.go$',
+  '^core/executor/workspace_worktree_record_v2_test\.go$',
+  '^internal/cli/worker_capture_incident_test\.go$',
+  '^internal/daemon/poolstore/enrollment_test\.go$',
+  '^internal/redaction/stream_test\.go$',
+  '^internal/testutil/cliartifact/phase2_b_overlay_admission_test\.go$',
+  '^internal/worker/logsink/logsink_test\.go$',
+  '^internal/worker/logsink/redact_test\.go$',
+  '^plugins/weft\-local/gate_protocol_integration_test\.go$',
+  '^plugins/weft\-local/gates/code/secret_values_test\.go$',
+  '^plugins/weft\-local/gates/code/static_test\.go$',
+  '^plugins/weft\-local/gates/code/testdata/staticgate/aws_secret\.go\.txt$',
+  '^test/e2e/capstones/pluginplacement/plugin_placement_capstone_test\.go$',
+]
+
+# These redaction tests use fixture private-key text to verify filtering.
+[[allowlists]]
+targetRules = ["private-key"]
+paths = [
+  '^internal/cli/worker_log_capture_handler_test\.go$',
+  '^internal/redaction/policy_test\.go$',
+  '^internal/worker/logsink/generation_test\.go$',
+  '^internal/worker/logsink/redact_test\.go$',
+]
+
+# The generated maintenance source contains a Go method identifier that matches the Vault token pattern.
+[[allowlists]]
+targetRules = ["vault-service-token"]
+paths = [
+  '^plugins/weft\-local/internal/storage/sqlite/maintenance_sources\.go$',
+]

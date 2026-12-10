@@ -1,0 +1,33 @@
+{
+  "$comment": "Worker API completion schema, amended by the server-side grant lookup decision (KB afaabd8e). Generator annotations omitted.",
+  "properties": {
+    "completion_evidence": {"$ref": "#/components/schemas/CompletionEvidence"}
+  },
+  "components": {
+    "schemas": {
+      "CompletionEvidence": {
+        "type": "object", "additionalProperties": false,
+        "required": ["version", "run_id", "execution_id", "lease_generation", "engine", "invocations"],
+        "properties": {
+          "version": {"type": "integer", "enum": [1]},
+          "run_id": {"type": "string", "minLength": 1},
+          "execution_id": {"type": "string", "minLength": 1},
+          "lease_generation": {"type": "string", "minLength": 1},
+          "engine": {"type": "string", "minLength": 1},
+          "invocations": {"type": "array", "minItems": 1, "maxItems": 32,
+            "items": {"$ref": "#/components/schemas/CompletionEvidenceInvocation"}}
+        }
+      },
+      "CompletionEvidenceInvocation": {
+        "type": "object", "additionalProperties": false,
+        "required": ["stage_id", "invocation_id", "successful_completions"],
+        "properties": {
+          "stage_id": {"type": "string", "minLength": 1, "maxLength": 128},
+          "invocation_id": {"type": "string", "minLength": 1, "maxLength": 128},
+          "successful_completions": {"type": "integer", "minimum": 0, "maximum": 4294967295},
+          "failure_code": {"type": "string", "enum": ["provider_auth", "provider_unavailable", "zero_completions", "evidence_unavailable"]}
+        }
+      }
+    }
+  }
+}

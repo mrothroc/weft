@@ -1,0 +1,53 @@
+#!/bin/sh
+# No-op in CI before building any helper. Nested checks reuse their parent's slot.
+set -eu
+[ "$#" -gt 0 ] || { echo "usage: run COMMAND [ARG ...]" >&2; exit 2; }
+# Validated before every bypass, so a malformed host setting is refused on every path.
+if [ -n "${WEFT_CHECK_CPU_SLOTS+set}" ]; then
+    case "$WEFT_CHECK_CPU_SLOTS" in
+        ''|*[!0-9]*|0*) echo 'CPU limiter: WEFT_CHECK_CPU_SLOTS must be a positive integer' >&2; exit 2 ;;
+    esac
+fi
+if [ "${WEFT_CHECK_NO_CPU_LIMIT:-}" = 1 ] || [ "${WEFT_CHECK_CPU_ACTIVE:-}" = 1 ]; then exec "$@"; fi
+case "${CI:-}:${GITHUB_ACTIONS:-}" in true:*|TRUE:*|1:*|*:true|*:TRUE) exec "$@" ;; esac
+cpus=$(getconf _NPROCESSORS_ONLN 2>/dev/null || getconf NPROCESSORS_ONLN) || exit 2
+case "$cpus" in ''|*[!0-9]*|0) echo 'CPU limiter: cannot determine CPU count' >&2; exit 2 ;; esac
+budget=$(( (cpus - 2) / 2 )); [ "$budget" -ge 1 ] || budget=1
+if [ -n "${GOMAXPROCS:-}" ]; then
+    case "$GOMAXPROCS" in *[!0-9]*|0) echo 'CPU limiter: invalid GOMAXPROCS' >&2; exit 2 ;; esac
+    [ "$GOMAXPROCS" -ge "$budget" ] || budget=$GOMAXPROCS
+fi
+# Bootstrap only: bound Go before compiling the stdlib-only helper. The helper
+# computes the check's slots and budget from the CPU count, the configured slot
+# count (empty means its default) and the caller's original Go limits.
+# Bootstrap one package at a time, respecting even a caller's -p=1 limit.
+export WEFT_CHECK_CPU_COUNT=$cpus
+export WEFT_CHECK_CPU_SLOTS_CONFIGURED=${WEFT_CHECK_CPU_SLOTS:-}
+export WEFT_CHECK_CPU_ORIGINAL_GOMAXPROCS=${GOMAXPROCS:-}
+export WEFT_CHECK_CPU_ORIGINAL_GOFLAGS=${GOFLAGS:-}
+export GOMAXPROCS=$budget
+export GOFLAGS="${GOFLAGS:-} -p=1"
+helper_dir=$(mktemp -d "${TMPDIR:-/tmp}/weft-cpu-helper.XXXXXX")
+trap 'rm -rf "$helper_dir"' EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
+source_dir=$(CDPATH='' cd "$(dirname "$0")" && pwd)
+go build -o "$helper_dir/run" "$source_dir/main.go" "$source_dir/lock_unix.go"
+# Build rather than go run: preserve the checked command's exact exit status.
+# Forward signals sent to this launcher, not only terminal process-group signals.
+child=
+forward() {
+    if [ -n "$child" ]; then
+        kill -s "$1" "$child" 2>/dev/null || :
+        wait "$child" || :
+    fi
+    exit "$2"
+}
+trap 'forward INT 130' INT
+trap 'forward TERM 143' TERM
+trap 'forward HUP 129' HUP
+"$helper_dir/run" "$@" <&0 &
+child=$!
+status=0
+wait "$child" || status=$?
+exit "$status"

@@ -1,0 +1,41 @@
+{
+  "name": "05_circular_dep",
+  "description": "Three tasks forming a dependency cycle. Triggers CRITICAL Dependencies finding.",
+  "release": {
+    "id": "rel-corpus-05",
+    "name": "v1.4 cycle release",
+    "status": "planned"
+  },
+  "tasks": [
+    {
+      "id": "task-x",
+      "title": "Cycle node X",
+      "acceptance_criteria": "Implements X based on Y output",
+      "estimated_hours": 2,
+      "depends_on": ["task-z"],
+      "status": "todo",
+      "description": "First node in cycle.",
+      "priority": "medium"
+    },
+    {
+      "id": "task-y",
+      "title": "Cycle node Y",
+      "acceptance_criteria": "Implements Y based on X output",
+      "estimated_hours": 2,
+      "depends_on": ["task-x"],
+      "status": "todo",
+      "description": "Second node in cycle.",
+      "priority": "medium"
+    },
+    {
+      "id": "task-z",
+      "title": "Cycle node Z",
+      "acceptance_criteria": "Implements Z based on Y output",
+      "estimated_hours": 2,
+      "depends_on": ["task-y"],
+      "status": "todo",
+      "description": "Third node in cycle.",
+      "priority": "medium"
+    }
+  ]
+}

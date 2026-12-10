@@ -1,0 +1,160 @@
+#!/usr/bin/env python3
+"""Run a command under a fresh per-run HOME watched by the isolation checker.
+
+Usage: run-isolated <home-dir> <command> [args ...]
+
+KB eb256a90 (operator decision, 2026-11-19): isolation-checked runs — `make
+check` and the deploy gates — use a fresh per-run HOME inside the worktree
+instead of the shared ~/.weft. The checker (check.py) watches
+Path.home()/.weft, which the per-run HOME redirects, so a test that leaks into
+$HOME/.weft is still caught while operator weft calls on the real ~/.weft no
+longer pollute a run.
+
+This runner:
+
+  * takes the leaf home directory to create, refuses a relative path, the
+    invoking user's real HOME, and an existing directory;
+  * requires the home's parent to end in ".noindex" so Spotlight does not index
+    the per-run homes (a precaution; Spotlight was not proven to cause the
+    2026-11-19 load observation);
+  * creates that leaf 0700 and pins GOPATH, GOMODCACHE, GOCACHE,
+    XDG_CACHE_HOME and GIT_CONFIG_GLOBAL to the invoking user's real locations,
+    so only HOME moves (the Go and Git caches stay shared and warm);
+  * unsets WEFT_RUNTIME_DIR (a non-empty override is refused by the checker);
+  * execs `python3 tools/check-runtime-isolation/check.py <command>` from the
+    repository root, so its exit status is the checker's.
+
+The caller chooses the leaf path (which must not exist); this script creates
+it, so a reused path is a hard refusal rather than a silent reuse. On macOS
+GOCACHE defaults to <real-home>/Library/Caches/go-build; elsewhere it is the
+default `go env GOCACHE` under the real HOME, never a hard-coded path. An
+explicit GOCACHE/GOMODCACHE/GOPATH/XDG_CACHE_HOME/GIT_CONFIG_GLOBAL in the
+environment is preserved.
+
+See README.md and docs/maintainer-guide.md (Verification traps).
+"""
+
+import os
+import shutil
+import subprocess
+import sys
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+REPO_ROOT = HERE.parents[1]
+CHECKER = HERE / "check.py"
+
+
+def interpreter():
+    return sys.executable or shutil.which("python3") or "python3"
+
+
+def refuse(message):
+    print(f"run-isolated: {message}", file=sys.stderr)
+    return 2
+
+
+def real_home():
+    """The invoking user's HOME, never the account database."""
+    home = os.environ.get("HOME")
+    if not home:
+        return None
+    return Path(home)
+
+
+def default_gocache(real):
+    """The default Go build cache under the real HOME.
+
+    macOS has a stable, documented default; other platforms are asked through
+    `go env GOCACHE` with HOME set to the real home and any inherited GOCACHE
+    removed, so the answer is the default rather than an inherited override.
+    """
+    if sys.platform == "darwin":
+        return str(real / "Library" / "Caches" / "go-build")
+    env = {key: value for key, value in os.environ.items() if key != "GOCACHE"}
+    env["HOME"] = str(real)
+    try:
+        output = subprocess.check_output(
+            ["go", "env", "GOCACHE"], env=env, text=True, stderr=subprocess.DEVNULL
+        ).strip()
+    except (OSError, subprocess.CalledProcessError):
+        output = ""
+    if output and output != "off":
+        return output
+    return str(real / ".cache" / "go-build")
+
+
+def pinned_environment(home, real):
+    gopath = os.environ.get("GOPATH") or str(real / "go")
+    gomodcache = os.environ.get("GOMODCACHE") or os.path.join(gopath, "pkg", "mod")
+    gocache = os.environ.get("GOCACHE") or default_gocache(real)
+    xdg = os.environ.get("XDG_CACHE_HOME") or str(real / ".cache")
+    gitconfig = os.environ.get("GIT_CONFIG_GLOBAL") or str(real / ".gitconfig")
+
+    env = dict(os.environ)
+    env["HOME"] = str(home)
+    env["GOPATH"] = gopath
+    env["GOMODCACHE"] = gomodcache
+    env["GOCACHE"] = gocache
+    env["XDG_CACHE_HOME"] = xdg
+    env["GIT_CONFIG_GLOBAL"] = gitconfig
+    env.pop("WEFT_RUNTIME_DIR", None)
+    return env, {
+        "GOPATH": gopath,
+        "GOMODCACHE": gomodcache,
+        "GOCACHE": gocache,
+        "XDG_CACHE_HOME": xdg,
+        "GIT_CONFIG_GLOBAL": gitconfig,
+    }
+
+
+def main(argv):
+    if len(argv) < 3:
+        print("usage: run-isolated <home-dir> <command> [args ...]", file=sys.stderr)
+        return 2
+
+    raw_home, command = argv[1], argv[2:]
+    if not os.path.isabs(raw_home):
+        return refuse(f"home directory must be absolute: {raw_home}")
+    # Resolve symlinked ancestors: the checker's identity probe opens every
+    # ancestor with O_NOFOLLOW, so a home reached through a symlink (macOS
+    # /tmp -> /private/tmp) would otherwise fail as an operational error.
+    home = Path(os.path.realpath(raw_home))
+
+    real = real_home()
+    if real is None:
+        return refuse("HOME is not set; cannot pin the invoking user's real locations")
+    if home == real.resolve():
+        return refuse(f"home directory must not be the invoking user's real HOME: {home}")
+
+    parent = home.parent
+    if not parent.name.endswith(".noindex"):
+        return refuse(
+            f"home's parent directory must end in '.noindex' (Spotlight exclusion): {parent}"
+        )
+    if home.exists():
+        return refuse(f"home directory already exists: {home}")
+
+    try:
+        home.mkdir(mode=0o700, parents=True)
+        os.chmod(home, 0o700)
+    except OSError as error:
+        return refuse(f"could not create home directory {home}: {error}")
+
+    env, caches = pinned_environment(home, real)
+    print(
+        f"run-isolated: HOME={home} "
+        + " ".join(f"{key}={value}" for key, value in caches.items()),
+        file=sys.stderr,
+        flush=True,
+    )
+
+    os.chdir(REPO_ROOT)
+    try:
+        os.execvpe(interpreter(), [interpreter(), str(CHECKER), *command], env)
+    except OSError as error:
+        return refuse(f"could not exec the checker {CHECKER}: {error}")
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv))

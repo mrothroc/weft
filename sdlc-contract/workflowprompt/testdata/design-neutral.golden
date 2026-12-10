@@ -1,0 +1,45 @@
+You are in the DESIGN stage. Do NOT write implementation code yet.
+
+Write six Markdown files at the declared output paths:
+- .weft/artifacts/problem_analysis.md — context, requirements, constraints
+- .weft/artifacts/proposed_solution.md — approach, architecture, alternatives
+- .weft/artifacts/implementation_plan.md — phases with concrete steps
+- .weft/artifacts/technical_decisions.md — contracts and technical choices
+- .weft/artifacts/testing_strategy.md — objective verification and negative controls
+- .weft/artifacts/risk_assessment.md — risks and mitigations
+
+Each file must contain substantive, non-whitespace section content. Write the
+bodies shown by these format examples, omitting the example fences. The runner
+supplies top-level section wrappers. Keep the literal nested tags shown below;
+Markdown headings alone do not satisfy those required nested elements. Replace
+the example prose with reasoning specific to this task.
+
+```artifact:problem_analysis
+Explain the problem, requirements and constraints.
+```
+```artifact:proposed_solution
+Explain the chosen approach.
+<alternatives_considered>Describe at least one alternative and its trade-off.</alternatives_considered>
+```
+```artifact:implementation_plan
+<phases>Describe at least one phase with concrete steps and verification.</phases>
+```
+```artifact:technical_decisions
+Explain the contracts and technical choices.
+```
+```artifact:testing_strategy
+Describe objective verification and negative controls.
+```
+```artifact:risk_assessment
+Explain risks and mitigations.
+```
+
+Finish the files before exiting. The runner reads the completed files after you
+exit and stores and reviews them under your executing identity. Runner feedback
+may require a fresh author visit; revise the declared files in that visit.
+
+The runner owns storage and review. Implementation requires approval of the
+current stored revision through the provider's review process. Approval of an
+earlier revision does not approve a revised design.
+
+Here is the task to design:

@@ -1,0 +1,138 @@
+#!/usr/bin/env bash
+# verify-bundled-compare -- the COMPARISON half of `make verify-bundled-package`.
+#
+# Usage:
+#   verify-bundled-compare <fresh-staged-dir> <committed-staged-dir> \
+#                          <fresh-inventory> <committed-inventory> <cap>
+#
+# This script does NOT stage anything. Staging (mktemp, running the real
+# internal/scripts/stage-bundled-package with STAGE_BUNDLED_OUT_ROOT, copying the
+# committed tree, dropping the runtime binary) stays in the make target, which
+# then calls this script so the target AND verify-bundled-package-selftest drive
+# the SAME comparison code.
+#
+# Refusals performed here, in the target's original order:
+#   1. a committed artifact missing before verification
+#   2. freshly-staged tree differs from the committed staged tree
+#   3. inventory.json differs from the staged content
+#   4. aggregate_size_bytes unreadable/malformed, or the cap not a positive integer
+#   5. aggregate_size_bytes exceeds the cap
+#   6. manifest entry absent (or not exactly once), or no non-empty binary entry
+#
+# Exit: 0 clean / 1 any refusal / 2 could not evaluate (argument misuse, a
+# diff/cmp operational error, or jq not on PATH).
+set -e
+set -u
+
+if [ "$#" -ne 5 ]; then
+	echo "ERROR: verify-bundled-compare: expected 5 arguments (fresh-staged-dir committed-staged-dir fresh-inventory committed-inventory cap), got $#" >&2
+	exit 2
+fi
+
+fresh_staged="$1"
+committed_staged="$2"
+fresh_inv="$3"
+committed_inv="$4"
+cap="$5"
+
+# --- refusal 1: committed artifact missing before verification -----------------
+missing=false
+for path in "$committed_staged" "$committed_inv"; do
+	if [ ! -e "$path" ]; then
+		echo "ERROR: bundled-plugin staging artifact missing before verification: $path"
+		missing=true
+	fi
+done
+if [ "$missing" = "true" ]; then
+	echo "Run 'make stage-bundled-package' and commit the result."
+	exit 1
+fi
+
+# --- refusal 2: freshly-staged tree differs from the committed staged tree -----
+# `diff -qr` exits 0 identical / 1 differences / 2+ operational error. Discriminate
+# the status rather than inverting it with `!`, or an operational error is reported
+# as a content finding and sends the reader to a remedy that cannot help.
+diff_status=0
+diff -qr "$fresh_staged" "$committed_staged" >/dev/null || diff_status=$?
+if [ "$diff_status" -gt 1 ]; then
+	echo "ERROR: verify-bundled-compare could not evaluate the staged tree (diff exited $diff_status)." >&2
+	exit 2
+fi
+if [ "$diff_status" -eq 1 ]; then
+	echo "ERROR: bundled-plugin staged tree differs from generated output. Run 'make stage-bundled-package' and commit the result."
+	diff -qr "$fresh_staged" "$committed_staged" \
+		| sed -e "s|$committed_staged|internal/plugin/bundled/staged|g" \
+			-e "s|$fresh_staged|(freshly generated)|g" \
+			-e 's/^/  /'
+	exit 1
+fi
+
+# --- refusal 3: inventory.json differs from the staged content ----------------
+# `cmp -s` exits 0 same / 1 differ / 2+ operational error; same discrimination.
+cmp_status=0
+cmp -s "$fresh_inv" "$committed_inv" || cmp_status=$?
+if [ "$cmp_status" -gt 1 ]; then
+	echo "ERROR: verify-bundled-compare could not evaluate the inventory (cmp exited $cmp_status)." >&2
+	exit 2
+fi
+if [ "$cmp_status" -eq 1 ]; then
+	echo "ERROR: bundled-plugin inventory differs from staged content. Run 'make stage-bundled-package' and commit the result."
+	git --no-pager diff --no-index --stat "$fresh_inv" "$committed_inv" || true
+	exit 1
+fi
+
+# --- could not evaluate: jq not resolvable ------------------------------------
+# Every inventory read below runs jq, and each treats an unreadable result as a
+# malformed committed inventory (exit 1). Resolve jq first so its absence, an
+# environment failure, exits 2 naming jq instead of sending the reader to fix an
+# inventory that is not broken.
+if ! command -v jq >/dev/null 2>&1; then
+	echo "ERROR: verify-bundled-compare could not evaluate the inventory: jq is not on PATH. Install jq and rerun." >&2
+	exit 2
+fi
+
+# --- refusal 4a: aggregate_size_bytes unreadable/malformed --------------------
+agg=$(jq '.aggregate_size_bytes' "$committed_inv" || true)
+case "$agg" in ''|*[!0-9]*) echo "ERROR: could not read aggregate_size_bytes from bundled inventory (malformed inventory.json)"; exit 1;; esac
+
+# --- refusal 4b: cap not a positive integer -----------------------------------
+case "$cap" in ''|0|*[!0-9]*) echo "ERROR: bundled cap not a positive integer: '$cap'"; exit 1;; esac
+
+# --- refusal 5: aggregate exceeds cap ----------------------------------------
+if [ "$agg" -gt "$cap" ]; then
+	echo "ERROR: bundled-plugin aggregate size $agg exceeds aggregate cap ($cap bytes). Trim assets before committing."
+	exit 1
+fi
+
+# --- refusal 6a: manifest entry present exactly once -------------------------
+# jq is null-safe ((.entries // [])), so a malformed inventory yields 0 rather
+# than a jq error, and the refusal fires for the RIGHT reason. The case then
+# guards the "could not evaluate" path independently of set -e: an unreadable
+# result MUST NOT resolve to PASS. Each validation names WHICH count it could not
+# read, so a selftest can isolate one validation from the other (a shared message
+# would let either satisfy an arm written for the other).
+manifest_present=$(jq '[(.entries // [])[] | select(.path == "staged/weft-local/plugin.yaml")] | length' "$committed_inv" 2>/dev/null || true)
+case "$manifest_present" in ''|*[!0-9]*) echo "ERROR: could not read the bundled inventory manifest entry count (malformed inventory.json)"; exit 1;; esac
+if [ "$manifest_present" -ne 1 ]; then
+	echo "ERROR: bundled-plugin inventory is missing the weft-local manifest entry (staged/weft-local/plugin.yaml)."
+	exit 1
+fi
+
+# --- refusal 6b: at least one non-empty binary entry -------------------------
+# This is a well-formedness assertion over the COMMITTED inventory,
+# NOT proof that a usable binary is present. The runnable plugin binary is
+# gitignored and produced by `make build` / `stage-bundled-binary`; a check over
+# committed state could never establish it. What actually keeps a placeholder-only
+# tree out of a test run is the Makefile's staging dependency: `build`, `test`,
+# `test-integration` and `parity-suite` each depend on `stage-bundled-binary`,
+# so the real binary is compiled into the embed tree before any host-booting
+# test runs. The success message below says "a runnable binary
+# is not established here" so a reader does not infer more.
+bin_count=$(jq '[(.entries // [])[] | select(.path | startswith("staged/weft-local/bin/")) | select(.size_bytes > 0)] | length' "$committed_inv" 2>/dev/null || true)
+case "$bin_count" in ''|*[!0-9]*) echo "ERROR: could not read the bundled inventory binary entry count (malformed inventory.json)"; exit 1;; esac
+if [ "$bin_count" -lt 1 ]; then
+	echo "ERROR: bundled-plugin inventory has no non-empty entry under staged/weft-local/bin/."
+	exit 1
+fi
+
+echo "verify-bundled-package: OK (aggregate=$agg bytes; inventory well-formed: manifest entry present, $bin_count non-empty entries under staged/weft-local/bin/; a runnable binary is not established here)"

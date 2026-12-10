@@ -1,0 +1,15 @@
+v8.3 neutral fixture routing baseline
+Captured on: 2026-06-01
+Host: darwin/arm64, Apple M1 Max
+
+Command:
+go test ./internal/plugin/integration -run '^$' -bench '^BenchmarkV83FixtureRouting$' -benchmem -count=10
+
+benchstat:
+sec/op:     V83FixtureRouting-10  3.862 us +/- 7%
+B/op:       V83FixtureRouting-10  2.997 KiB +/- 0%
+allocs/op:  V83FixtureRouting-10  54.00 +/- 0%
+
+The in-process 5ms p95 routing test was removed: its budget had no
+user-visible consequence. Routing through the proxy is checked by
+TestV83NeutralFixtureContractsInteroperate; measure latency with the benchmark.

@@ -1,0 +1,122 @@
+#!/usr/bin/env bash
+# Lint every go.work module for each requested GOOS.
+# Exit 1: ineffassign findings. Exit 2: could not evaluate.
+set -u
+
+refuse() {
+    printf 'ERROR: verify-ineffassign: %s\n' "$*" >&2
+    exit 2
+}
+
+if [ "$#" -lt 3 ]; then
+    echo 'Usage: verify-ineffassign WORKSPACE_ROOT GOLANGCI_BIN GOOS [GOOS ...]' >&2
+    exit 2
+fi
+workspace=$1
+bin=$2
+shift 2
+for goos in "$@"; do
+    case "$goos" in
+        darwin|linux|windows) ;;
+        *) refuse "unsupported GOOS '$goos'" ;;
+    esac
+done
+if [ ! -f "$bin" ] || [ ! -x "$bin" ]; then
+    refuse "cannot execute the pinned golangci-lint at '$bin'"
+fi
+case "$bin" in
+    /*) ;;
+    *) bin="$PWD/$bin" ;;
+esac
+root=$(cd "$workspace" && pwd -P) || refuse "cannot locate workspace at '$workspace'"
+[ -r "$root/go.work" ] || refuse "cannot read $root/go.work"
+script_dir=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P) || refuse 'cannot locate module enumerator'
+config="$script_dir/../../.golangci.yml"
+
+# Both Go commands must see the same workspace and target.
+export GOWORK="$root/go.work"
+modules=$(cd "$root" && "$script_dir/go-work-modules")
+modules_status=$?
+if [ "$modules_status" -ne 0 ] || [ -z "$modules" ]; then
+    refuse 'cannot enumerate workspace modules'
+fi
+scratchdir=$(mktemp -d "${TMPDIR:-/tmp}/weft_ineffassign.XXXXXX") || refuse 'cannot create temporary cache and report'
+report="$scratchdir/report.json"
+trap 'rm -rf "$scratchdir"' EXIT
+trap 'exit 2' INT TERM
+unset GOLANGCI_LINT_CACHEPROG
+
+lint_module() {
+    local directory=$1 packages status counts
+    if [ ! -r "$directory/go.mod" ]; then
+        echo "ERROR: verify-ineffassign: cannot read $directory/go.mod" >&2
+        return 2
+    fi
+    packages=$(go -C "$directory" list ./...)
+    status=$?
+    if [ "$status" -ne 0 ]; then
+        echo "ERROR: verify-ineffassign: go list failed for GOOS=$GOOS module=$module (exit $status)" >&2
+        return 2
+    fi
+    package_count=$(awk 'NF { count++ } END { print count + 0 }' <<<"$packages") || return 2
+    if [ "$package_count" -eq 0 ]; then
+        echo "ERROR: verify-ineffassign: GOOS=$GOOS module=$module would lint nothing" >&2
+        return 2
+    fi
+
+    # v2.14.0 can hash compiled and ignored files alike, reusing findings
+    # across GOOS values. Keep each platform's lint cache private to this run.
+    (cd "$directory" && GOLANGCI_LINT_CACHE="$scratchdir/$GOOS" \
+        "$bin" run --config "$config" --enable-only ineffassign \
+        --issues-exit-code=1 --allow-parallel-runners --path-mode=abs \
+        --output.text.path= --output.json.path=stdout --show-stats=false ./...) >"$report"
+    status=$?
+    if [ "$status" -ne 0 ] && [ "$status" -ne 1 ]; then
+        echo "ERROR: verify-ineffassign: linter failed for GOOS=$GOOS module=$module (exit $status)" >&2
+        return 2
+    fi
+
+    # golangci-lint can report a typecheck error as an issue with exit 1.
+    # Require one complete report and evidence that ineffassign was enabled.
+    counts=$(jq -ers '
+        if length != 1 then error("expected one lint report") else .[0] end
+        | if (.Issues | type) != "array" or
+             (any(.Report.Linters[]; .Name == "ineffassign" and .Enabled == true) | not)
+          then error("expected issues array and enabled ineffassign") else . end
+        | ([.Issues[] | select(.FromLinter == "ineffassign")] | length) as $findings
+        | [$findings, (.Issues | length), ((.Report.Error // "") != "")] | @tsv
+    ' "$report")
+    if [ "$?" -ne 0 ]; then
+        echo "ERROR: verify-ineffassign: invalid linter report for GOOS=$GOOS module=$module" >&2
+        return 2
+    fi
+    local issue_count logged_error
+    IFS=$'\t' read -r finding_count issue_count logged_error <<<"$counts"
+    jq -r '.Issues[] | "\(.Pos.Filename):\(.Pos.Line):\(.Pos.Column): \(.Text) (\(.FromLinter))"' "$report" || return 2
+    if [ "$logged_error" = true ] || [ "$issue_count" -ne "$finding_count" ] ||
+        { [ "$status" -eq 0 ] && [ "$finding_count" -ne 0 ]; } ||
+        { [ "$status" -eq 1 ] && [ "$finding_count" -eq 0 ]; }; then
+        echo "ERROR: verify-ineffassign: could not evaluate linter results for GOOS=$GOOS module=$module (linter exit $status)" >&2
+        return 2
+    fi
+    return "$status"
+}
+
+result=0
+for goos in "$@"; do
+    export GOOS="$goos"
+    while IFS= read -r module; do
+        case "$module" in
+            /*) directory=$module ;;
+            *) directory="$root/$module" ;;
+        esac
+        package_count=0
+        finding_count=0
+        lint_module "$directory"
+        status=$?
+        printf 'verify-ineffassign: GOOS=%s module=%s packages=%s findings=%s exit=%s\n' \
+            "$GOOS" "$module" "$package_count" "$finding_count" "$status"
+        if [ "$status" -gt "$result" ]; then result=$status; fi
+    done <<<"$modules"
+done
+exit "$result"

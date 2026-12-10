@@ -1,0 +1,43 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "HydratedQuest",
+  "description": "Complete execution context for an executor",
+  "type": "object",
+  "required": ["task", "process", "context", "verification"],
+  "properties": {
+    "task": {
+      "type": "object",
+      "required": ["id", "title", "status"],
+      "properties": {
+        "id": {"type": "string"},
+        "title": {"type": "string"},
+        "description": {"type": "string"},
+        "acceptance_criteria": {"type": "string"},
+        "status": {"type": "string"},
+        "priority": {"type": "string"}
+      }
+    },
+    "process": {
+      "type": "object",
+      "properties": {
+        "current_state": {"type": "string"},
+        "available_transitions": {"type": "array", "items": {"type": "string"}},
+        "gate_requirements": {"type": "array", "items": {"type": "object", "properties": {"transition_from": {"type": "string"}, "transition_to": {"type": "string"}, "gate_type": {"type": "string"}}}}
+      }
+    },
+    "context": {
+      "type": "object",
+      "properties": {
+        "project": {"type": "object", "properties": {"name": {"type": "string"}, "description": {"type": "string"}}},
+        "release": {"type": "object", "properties": {"name": {"type": "string"}, "description": {"type": "string"}, "status": {"type": "string"}}},
+        "design": {"type": "object", "properties": {"content": {"type": "string"}, "review_feedback": {"type": "string"}}},
+        "dependencies": {"type": "array", "items": {"type": "object", "properties": {"task_id": {"type": "string"}, "title": {"type": "string"}, "status": {"type": "string"}}}},
+        "knowledge": {"type": "array", "items": {"type": "object", "properties": {"id": {"type": "string"}, "title": {"type": "string"}, "rationale": {"type": "string"}, "status": {"type": "string"}, "decision_type": {"type": "string"}}}}
+      }
+    },
+    "verification": {
+      "type": "array",
+      "items": {"type": "object", "properties": {"command": {"type": "string"}, "expected_exit_code": {"type": "integer"}, "description": {"type": "string"}, "timeout": {"type": "string"}}}
+    }
+  }
+}

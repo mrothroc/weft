@@ -1,0 +1,187 @@
+process:
+  name: widget-delivery
+  version: "1.0"
+  description: "Draft-gated widget delivery workflow (neutral fixture mirroring a full multi-stage, gate-bound process topology)"
+
+states:
+  - name: todo
+    claimable: true
+    claim_target: claimed
+  - name: claimed
+  - name: needs_draft
+    claimable: true
+    claim_target: claimed
+    executor_action: draft
+    prompt_template: |
+      You are in the DRAFT stage. Do NOT assemble the widget yet.
+
+      Your job is to produce a draft specification for this work item.
+      After writing the draft, submit it for review. If the review returns
+      NEEDS_REVISION, read the feedback and revise. Only after APPROVED
+      should you consider the draft stage complete.
+
+      Here is the work item to draft:
+  - name: draft_ready
+    escalation_state: escalated
+    retry_prompt: |
+      Revise the draft to satisfy the gate findings below. Keep the draft
+      aligned with the work-item scope. Apply auto-fixable findings directly.
+      For human-decision findings, present exactly 3 options with context as
+      a structured escalation question. Treat escalate-only findings as
+      escalation context.
+  - name: ready_for_assembly
+    claimable: true
+    claim_target: claimed
+  - name: assembling
+    executor_action: assemble
+    escalation_state: escalated
+    retry_prompt: |
+      Revise the assembly using the gate findings below. Apply auto-fixable
+      findings directly. For human-decision findings, present exactly 3
+      options with context as a structured escalation question. Treat
+      escalate-only findings as escalation context.
+  - name: checked
+  - name: reviewing
+    retry_prompt: |
+      Address the review findings below and update the assembly. Preserve
+      accepted behavior while resolving the flagged issues before retrying.
+  - name: waiting_for_human
+    escalation_handler: waiting_for_human
+  - name: escalated
+    escalation_handler: escalated
+  - name: blocked
+  - name: completed
+    terminal: true
+    terminal_kind: success
+    terminal_order: 0
+  - name: cancelled
+    terminal: true
+    terminal_kind: failure
+    terminal_order: 0
+
+initial: todo
+
+transitions:
+  - from: todo
+    to: [claimed, needs_draft, blocked]
+  - from: claimed
+    to: [assembling, needs_draft, todo, blocked]
+  - from: assembling
+    to: [checked, reviewing, blocked, todo]
+  - from: checked
+    to: [reviewing, escalated, waiting_for_human, assembling, todo]
+  - from: reviewing
+    to: [completed, escalated, assembling, todo]
+  - from: waiting_for_human
+    to: [assembling]
+  - from: escalated
+    to: [assembling]
+  - from: needs_draft
+    to: [draft_ready, claimed, todo]
+  - from: draft_ready
+    to: [ready_for_assembly, needs_draft]
+  - from: ready_for_assembly
+    to: [claimed, todo]
+  - from: blocked
+    to: [todo]
+  - from: completed
+    to: [todo]
+  - from: cancelled
+    to: [todo]
+
+universal_transitions: [cancelled]
+
+gate_bindings:
+  - transition: {from: draft_ready, to: ready_for_assembly}
+    gate: draft_review
+    auto: true
+  - transition: {from: assembling, to: checked}
+    gate: final_check
+    auto: false
+  - transition: {from: assembling, to: checked}
+    gate: intake_check
+    auto: false
+  - transition: {from: assembling, to: checked}
+    gate: quality_review
+    auto: false
+
+preconditions: []
+
+gates:
+  draft_review:
+    deterministic: [structural]
+    stochastic: []
+    dimensions:
+      completeness: 0.30
+      trade_off_analysis: 0.20
+      actionability: 0.25
+      alignment: 0.15
+      depth: 0.10
+    threshold: 0.70
+  quality_review:
+    deterministic: [static]
+    stochastic: []
+    dimensions:
+      soundness: 0.50
+      maintainability: 0.30
+      best_practices: 0.20
+    threshold: 0.70
+  final_check:
+    deterministic: [build-test]
+    stochastic: []
+    dimensions: {}
+    threshold: 1.0
+  intake_check:
+    deterministic: []
+    stochastic: []
+    dimensions: {}
+    threshold: 1.0
+  clean_check:
+    deterministic: []
+    stochastic: []
+    dimensions: {}
+    threshold: 1.0
+
+hints:
+  transition.needs_draft: >
+    Work item is in the draft stage. Await or produce a draft before assembly.
+  transition.completed: >
+    Work item completed. Verify all checks passed before marking done.
+  transition.blocked: >
+    Work item blocked. Specify the blocker in the reason field.
+  escalation_handler.escalated: >
+    Human input is required for work item {task_id}. Surface the exact
+    question, include the current worktree path ({worktree_path}), and pause
+    execution until the escalation is resolved.
+  escalation_handler.waiting_for_human: >
+    Human input is required for work item {task_id}. Surface the exact
+    question, include the current worktree path ({worktree_path}), and pause
+    execution until the escalation is resolved.
+
+escalation:
+  - gate: quality_review
+    after_attempts: 3
+    need: debugging
+    strategy: different_engine
+    message: >
+      Multiple quality review attempts failed. Dispatching to a different
+      engine with debugging strengths for a fresh perspective.
+  - gate: draft_review
+    after_attempts: 2
+    need: broad-context
+    strategy: different_engine
+    message: >
+      Draft review revision budget exhausted. Escalating to a different
+      engine for an alternative approach.
+  - gate: clean_check
+    after_attempts: 3
+    need: debugging
+    strategy: different_engine
+    message: >
+      Clean check failed after multiple attempts. Dispatching to a different
+      engine to resolve remaining findings.
+
+params:
+  claim_timeout: 30m
+  max_attempts: 3
+  poison_task_escalation: true

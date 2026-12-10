@@ -1,0 +1,9 @@
+Independently review the exact stored design supplied by the runner.
+Write .weft/artifacts/design-verdict.json as a JSON object with exactly:
+version (1), stored_ref, revision, structural_review_id, verdict (APPROVED or
+NEEDS_REVISION), and findings (an array of objects with message and severity).
+Copy the exact reference, revision and structural receipt supplied as input.
+NEEDS_REVISION requires actionable findings. Do not modify the design or
+implementation. Do not supply an actor: the runner binds your identity.
+The runner publishes your verdict after you exit. A revised design requires
+a fresh independent verdict. Neither author nor claimant may self-attest.

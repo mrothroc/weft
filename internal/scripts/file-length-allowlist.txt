@@ -1,0 +1,26 @@
+# internal/scripts/file-length-allowlist.txt — file-length cap exemptions for lint-file-length.
+#
+# This file lists tracked .go files that are exempted from the
+# `make lint-file-length` 1000-line cap (1500 for *_test.go). Each line is a
+# repo-rooted path. Blank lines and `#` comments are ignored. Trailing
+# `# rationale` comments on entry lines are stripped before matching.
+#
+# MONOTONIC-SHRINK INVARIANT:
+#   * Adding an entry requires explicit human review on the PR (this file is a
+#     governance surface, not a parking lot).
+#   * The scanner FAILS if an allowlisted file is missing (deleted) or under
+#     the cap. Both mean the entry is stale — REMOVE it as part of the PR
+#     that shrinks the file.
+#   * Splits track removal: every file-split PR ends with a line removed here.
+#
+# To audit current entries:
+#   make lint-file-length
+#
+# To force-add an entry (NEW oversize file you cannot defer splitting):
+#   echo 'path/to/file.go' >> internal/scripts/file-length-allowlist.txt
+#   # Reviewer will challenge this in PR review.
+
+# weft has no production .go files over the 1000-line cap as of v7.18 (only
+# test files, which are under the 1500-line test cap). This allowlist
+# intentionally starts EMPTY — every entry added in the future must include a
+# tracking task ID and a removal plan.

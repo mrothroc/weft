@@ -1,0 +1,223 @@
+package verification
+
+import (
+	"bytes"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"path/filepath"
+	"strings"
+	"time"
+
+	"gopkg.in/yaml.v3"
+
+	"wefthq.dev/weft/core/process"
+)
+
+const (
+	commandsKey          = "verification.commands"
+	goTestKey            = "verification.go_test"
+	testTimeoutKey       = "verification.test_timeout"
+	workflowPolicyPath   = ".weft/process.yaml"
+	standalonePolicyPath = ".weft/verification.yaml"
+)
+
+// Policy is the compiled command plan used for evaluation and landing planning.
+type Policy struct {
+	Source      string
+	Commands    [][]string
+	GoTest      []string
+	TestTimeout time.Duration
+	bound       bool
+}
+
+func loadVerificationPolicy(root string) (Policy, error) {
+	workflow, err := process.LoadProjectWorkflowFile(root)
+	if err != nil {
+		var syntax *process.YAMLSyntaxError
+		if errors.As(err, &syntax) {
+			return Policy{}, fmt.Errorf("YAML syntax error reading %s: %w", commandsKey, err)
+		}
+		return Policy{}, err
+	}
+	if workflow != nil && workflow.Tier == 1 {
+		block, err := workflowVerificationBlock(workflow.Path, workflow.Data)
+		if err != nil {
+			return Policy{}, err
+		}
+		if block != nil {
+			policy, err := compileWorkflowPolicy(workflow.Path, block)
+			policy.Source = workflowPolicyPath
+			return policy, err
+		}
+	}
+	path := filepath.Join(root, standalonePolicyPath)
+	data, err := readPolicyFile(root, standalonePolicyPath)
+	if data == nil || err != nil {
+		return Policy{}, err
+	}
+	return compileStandalonePolicy(path, data)
+}
+
+func workflowVerificationBlock(path string, data []byte) (*yaml.Node, error) {
+	var doc yaml.Node
+	if err := yaml.Unmarshal(data, &doc); err != nil {
+		return nil, fmt.Errorf("%s: YAML syntax error reading %s: %w", path, commandsKey, err)
+	}
+	if len(doc.Content) > 0 && doc.Content[0].Kind == yaml.MappingNode {
+		top := doc.Content[0].Content
+		for i := 0; i < len(top); i += 2 {
+			if top[i].Value == "verification" {
+				return top[i+1], nil
+			}
+		}
+	}
+	return nil, nil
+}
+
+func compileStandalonePolicy(path string, data []byte) (Policy, error) {
+	decoder := yaml.NewDecoder(bytes.NewReader(data))
+	var doc, trailing yaml.Node
+	if err := decoder.Decode(&doc); err != nil {
+		return Policy{}, fmt.Errorf("%s: %w", path, err)
+	}
+	if err := decoder.Decode(&trailing); !errors.Is(err, io.EOF) {
+		if err != nil {
+			return Policy{}, fmt.Errorf("%s: %w", path, err)
+		}
+		return Policy{}, commandSchemaError(path, "verification", "expected one YAML document")
+	}
+	if len(doc.Content) != 1 || !singleYAMLField(doc.Content[0], "verification") ||
+		!singleYAMLField(doc.Content[0].Content[1], "commands") {
+		return Policy{}, commandSchemaError(path, commandsKey, "expected a verification mapping containing only commands")
+	}
+	commands := doc.Content[0].Content[1].Content[1]
+	if commands.Kind != yaml.SequenceNode || len(commands.Content) == 0 {
+		return Policy{}, commandSchemaError(path, commandsKey, "expected a nonempty sequence of argv lists")
+	}
+	plan, err := parseCommandList(path, commands)
+	return Policy{Source: standalonePolicyPath, Commands: plan}, err
+}
+
+func singleYAMLField(node *yaml.Node, key string) bool {
+	return node.Kind == yaml.MappingNode && len(node.Content) == 2 &&
+		node.Content[0].Kind == yaml.ScalarNode && node.Content[0].Tag == "!!str" && node.Content[0].Value == key
+}
+
+func compileWorkflowPolicy(path string, block *yaml.Node) (Policy, error) {
+	if block.Kind != yaml.MappingNode {
+		return Policy{}, commandSchemaError(path, "verification", "expected a mapping")
+	}
+	entries := make(map[string]*yaml.Node, 3)
+	for i := 0; i < len(block.Content); i += 2 {
+		key := block.Content[i]
+		if key.Kind != yaml.ScalarNode || key.Tag != "!!str" {
+			return Policy{}, commandSchemaError(path, "verification", "expected a commands key")
+		}
+		keyPath := "verification." + key.Value
+		if keyPath != commandsKey && keyPath != goTestKey && keyPath != testTimeoutKey {
+			return Policy{}, commandSchemaError(path, keyPath, "unknown key")
+		}
+		if entries[keyPath] != nil {
+			return Policy{}, commandSchemaError(path, keyPath, "duplicate key")
+		}
+		entries[keyPath] = block.Content[i+1]
+	}
+	commands, goTest := entries[commandsKey], entries[goTestKey]
+	if commands != nil && goTest != nil {
+		return Policy{}, commandSchemaError(path, "verification", "declare either "+commandsKey+" or "+goTestKey+", not both")
+	}
+	var policy Policy
+	if timeout := entries[testTimeoutKey]; timeout != nil {
+		if commands != nil {
+			return Policy{}, commandSchemaError(path, testTimeoutKey, "cannot be used with "+commandsKey)
+		}
+		if timeout.Kind != yaml.ScalarNode || timeout.Tag != "!!str" {
+			return Policy{}, commandSchemaError(path, testTimeoutKey, "expected a positive Go duration string")
+		}
+		parsed, err := time.ParseDuration(timeout.Value)
+		if err != nil || parsed <= 0 {
+			return Policy{}, commandSchemaError(path, testTimeoutKey, "expected a positive Go duration string")
+		}
+		policy.TestTimeout = parsed
+	}
+	if goTest != nil {
+		argv, err := parseArgv(path, goTestKey, goTest)
+		if err != nil {
+			return Policy{}, err
+		}
+		policy.GoTest = argv
+	}
+	if commands != nil {
+		var err error
+		policy.Commands, err = parseCommandList(path, commands)
+		return policy, err
+	}
+	return policy, nil
+}
+
+func parseCommandList(path string, commands *yaml.Node) ([][]string, error) {
+	if commands.Kind != yaml.SequenceNode {
+		return nil, commandSchemaError(path, commandsKey, "expected a sequence of argv lists")
+	}
+	var plan [][]string
+	for i, command := range commands.Content {
+		key := fmt.Sprintf("%s[%d]", commandsKey, i)
+		argv, err := parseArgv(path, key, command)
+		if err != nil {
+			return nil, err
+		}
+		plan = append(plan, argv)
+	}
+	return plan, nil
+}
+
+func parseArgv(path, key string, node *yaml.Node) ([]string, error) {
+	if node.Kind != yaml.SequenceNode || len(node.Content) == 0 {
+		return nil, commandSchemaError(path, key, fmt.Sprintf("line %d, column %d: expected a nonempty argv list", node.Line, node.Column))
+	}
+	argv := make([]string, 0, len(node.Content))
+	for i, arg := range node.Content {
+		argKey := fmt.Sprintf("%s[%d]", key, i)
+		if arg.Kind != yaml.ScalarNode || arg.Tag != "!!str" || strings.ContainsRune(arg.Value, 0) {
+			return nil, commandSchemaError(path, argKey, fmt.Sprintf("line %d, column %d: expected a string without NUL bytes", arg.Line, arg.Column))
+		}
+		if i == 0 && strings.TrimSpace(arg.Value) == "" {
+			return nil, commandSchemaError(path, argKey, fmt.Sprintf("line %d, column %d: expected a nonblank executable", arg.Line, arg.Column))
+		}
+		argv = append(argv, arg.Value)
+	}
+	return argv, nil
+}
+
+func commandSchemaError(path, key, reason string) error {
+	return fmt.Errorf("%s: verification schema error at %s: %s", path, key, reason)
+}
+
+func rootModuleExists(root string) (bool, error) {
+	path := filepath.Join(root, "go.mod")
+	if _, err := os.Lstat(path); errors.Is(err, os.ErrNotExist) {
+		return false, nil
+	} else if err != nil {
+		return false, fmt.Errorf("inspect %s: %w", path, err)
+	}
+	info, err := os.Stat(path)
+	if err != nil {
+		return false, fmt.Errorf("inspect %s: %w", path, err)
+	}
+	if !info.Mode().IsRegular() {
+		return false, fmt.Errorf("%s: expected a regular file", path)
+	}
+	return true, nil
+}
+
+func declaredCommandEnvironment(root string) []string {
+	env := []string{"LANG=C", "LC_ALL=C", "TZ=UTC", "NO_COLOR=1", "GIT_TERMINAL_PROMPT=0", "PWD=" + root}
+	for _, key := range []string{"PATH", "HOME", "TMPDIR", "GOTMPDIR", "GOCACHE", "GOPATH", "GOMODCACHE", "XDG_CACHE_HOME", "GOMAXPROCS"} {
+		if value, ok := os.LookupEnv(key); ok {
+			env = append(env, key+"="+value)
+		}
+	}
+	return env
+}

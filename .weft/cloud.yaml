@@ -1,0 +1,5 @@
+# Cloud worker configuration for weft core.
+
+toolchain:
+  - name: go
+    version: "1.25.0"

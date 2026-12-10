@@ -1,0 +1,116 @@
+#!/usr/bin/env bash
+# guard-old-history <remote-name> <remote-url> — refuses a push that would put
+# the repository's pre-publication history into a repository that no longer has
+# it. Called from .githooks/pre-push with git's ref lines on stdin:
+#   <local ref> <local oid> <remote ref> <remote oid>
+#
+# For publication the repository is recreated from a single new root, and the
+# old history lives only in a private archive. The repository has been re-cut
+# more than once, so it has several pre-publication roots; every existing clone
+# still holds the objects under each of them. One push of an unrebuilt branch
+# or of `--tags` would put old history into the new repository. The guard
+# activates by itself: before the cutover the remote's main descends from a
+# pre-publication root and every push is allowed; after it the remote's main
+# does not, and old ancestry is refused.
+#
+# Decision table, evaluated per pushed ref and per pre-publication root, in
+# order:
+#   0. local oid all zeros (a deletion): allow; nothing is uploaded.
+#   1. shallow repository: cannot decide ancestry; refuse (exit 2).
+#   2. root object absent locally: allow; nothing here can descend from it
+#      (fresh clones of the new repository, new workspaces, new contributors).
+#   3. pushed commit does not descend from the root: allow.
+#   4. it does, and the remote has no main (an empty repository): refuse.
+#   5. it does, and the remote's main object is missing locally: refuse (exit 2)
+#      and ask for a fetch.
+#   6. it does, and the remote's main also descends from the root (the old
+#      repository, before the cutover): allow.
+#   7. otherwise (old ancestry into the new repository): refuse.
+# A pushed ref is allowed only if every root allows it; one root that refuses
+# (or cannot be evaluated) decides the push. Rows 2 and 6 are therefore per
+# root, not global. Any git status other than 0 or 1 from cat-file or
+# merge-base means the guard cannot evaluate, and the push is refused (exit 2).
+#
+# WEFT_GUARD_OLD_ROOTS overrides the pre-publication roots with a
+# space-separated list; the selftest uses it to point the guard at fixture
+# histories. Leave it unset in real use.
+#
+# Exit codes: 0 = allow; 1 = refuse (old history); 2 = cannot evaluate (refuse).
+set -u
+
+OLD_ROOTS="${WEFT_GUARD_OLD_ROOTS:-da2987785736355a432252294ec3972a6a673a9c c58a031f7cf2946029b5d0776e4d27d4b5f114a2}"
+old_roots=()
+read -r -a old_roots <<< "$OLD_ROOTS"
+remote_url="${2:-${1:-}}"
+zero="$(printf '%040d' 0)"   # git's all-zero object name
+
+cannot() { echo "guard-old-history: cannot evaluate: $*; push refused." >&2; exit 2; }
+
+refuse() {
+    local ref="$1" root="$2"
+    echo "ERROR: guard-old-history: $ref carries the repository's pre-publication history (it descends from a pre-publication root ${root:0:12})," >&2
+    echo "  and $remote_url does not hold that history. Pushing it would publish the old history again." >&2
+    echo "  Rebuild the branch on the new root instead: git rebase --onto <new-root> <old-main> <branch>" >&2
+    echo "  (see the publication cutover runbook). Old tags stay in the private archive; do not push them." >&2
+    exit 1
+}
+
+[ -n "$remote_url" ] || cannot "no remote given (usage: guard-old-history <remote-name> <remote-url>)"
+
+shallow="$(git rev-parse --is-shallow-repository 2>/dev/null)" || cannot "git rev-parse --is-shallow-repository failed"
+
+# Row 2 (once per root): is the root object present locally? Kept as a parallel
+# indexed array so the per-ref loop below can consult each root in order.
+have_root=()
+for root in "${old_roots[@]}"; do
+    git cat-file -e "$root^{commit}" 2>/dev/null
+    case $? in
+        0) have_root+=(1) ;;
+        1|128) have_root+=(0) ;;
+        *) cannot "git cat-file failed on the pre-publication root ${root:0:12}" ;;
+    esac
+done
+
+remote_main=""   # "", "none", "missing" or the remote main's object name
+remote_main_status() {
+    [ -n "$remote_main" ] && return
+    local out rc=0
+    out="$(git ls-remote "$remote_url" refs/heads/main 2>/dev/null)" || rc=$?
+    [ "$rc" -eq 0 ] || cannot "git ls-remote $remote_url failed (rc=$rc)"
+    if [ -z "$out" ]; then remote_main=none; return; fi
+    local sha="${out%%[[:space:]]*}"
+    if ! git cat-file -e "$sha^{commit}" 2>/dev/null; then remote_main=missing; return; fi
+    remote_main="$sha"
+}
+
+while read -r local_ref local_sha _ _; do
+    [ -n "${local_sha:-}" ] || continue
+    [ "$local_sha" = "$zero" ] && continue                                     # row 0
+    [ "$shallow" = "true" ] && cannot "the repository is shallow, so ancestry cannot be decided"   # row 1
+    i=0
+    for root in "${old_roots[@]}"; do
+        have="${have_root[$i]}"
+        i=$((i + 1))
+        [ "$have" -eq 0 ] && continue                                          # row 2 for this root
+        git merge-base --is-ancestor "$root" "$local_sha" 2>/dev/null
+        case $? in
+            1) continue ;;                                                     # row 3 for this root
+            0) ;;
+            *) cannot "git merge-base failed on $local_ref ($local_sha)" ;;
+        esac
+        remote_main_status
+        case "$remote_main" in
+            none) refuse "$local_ref (into a repository with no main yet)" "$root" ;;      # row 4
+            missing) cannot "the remote's main is not present locally; run git fetch and push again" ;;  # row 5
+            *)
+                git merge-base --is-ancestor "$root" "$remote_main" 2>/dev/null
+                case $? in
+                    0) continue ;;                                         # row 6 for this root
+                    1) refuse "$local_ref" "$root" ;;                      # row 7
+                    *) cannot "git merge-base failed on the remote's main ${remote_main:0:12}" ;;
+                esac
+                ;;
+        esac
+    done
+done
+exit 0

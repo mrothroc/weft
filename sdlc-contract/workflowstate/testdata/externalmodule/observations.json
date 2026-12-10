@@ -1,0 +1,1050 @@
+[
+{"Scenario":{"Definition":{"Canonical":"software-engineering","Inline":null},"RequestedProcess":"software-engineering","InitialStatus":"needs_design","ReleaseStatus":"in_progress","Claimed":true,"DesignHistory":false,"AuditedClear":false,"Operations":[{"Kind":"entry","Producer":"worker","From":{"Present":true,"Value":""},"State":"needs_design","Status":"","RecordedState":null},{"Kind":"progress","Producer":"worker","From":{"Present":false,"Value":null},"State":"","Status":"","RecordedState":null}]},"Observation":{"Steps":[{"Status":"needs_design","Owner":"owner","Echo":"needs_design"},{"Status":"needs_design","Owner":"owner"}]}},
+{"Scenario":{"Definition":{"Canonical":"software-engineering","Inline":null},"RequestedProcess":"software-engineering","InitialStatus":"needs_design","ReleaseStatus":"in_progress","Claimed":true,"DesignHistory":false,"AuditedClear":true,"Operations":[{"Kind":"approve","Producer":"","From":{"Present":false,"Value":null},"State":"","Status":"","RecordedState":null},{"Kind":"entry","Producer":"lifecycle","From":{"Present":true,"Value":"claimed"},"State":"in_progress","Status":"","RecordedState":null}]},"Observation":{"Steps":[{"Status":"claimed","Owner":"owner"},{"Status":"in_progress","Owner":"owner","Echo":"in_progress"}]}},
+{"Scenario":{"Definition":{"Canonical":"software-engineering","Inline":null},"RequestedProcess":"software-engineering","InitialStatus":"needs_design","ReleaseStatus":"in_progress","Claimed":true,"DesignHistory":false,"AuditedClear":true,"Operations":[{"Kind":"entry","Producer":"lifecycle","From":{"Present":true,"Value":"claimed"},"State":"in_progress","Status":"","RecordedState":null}]},"Observation":{"Steps":[{"Status":"claimed","Owner":"owner","Code":"REPORT_REFUSED","Message":"audited design clear authorises handoff; approved design required: designs review or audited operator override approval"}]}},
+{"Scenario":{"Definition":{"Canonical":"","Inline":{"Name":"availability","Initial":"working","States":[{"Name":"working","ExecutorAction":"execute","Claimable":false,"ClaimTarget":"","Terminal":false,"TerminalKind":"","TerminalOrder":0},{"Name":"checked","ExecutorAction":"","Claimable":false,"ClaimTarget":"","Terminal":true,"TerminalKind":"success","TerminalOrder":0}],"Transitions":[{"From":"working","To":["checked"]}],"UniversalTransitions":null,"Preconditions":null}},"RequestedProcess":"","InitialStatus":"todo","ReleaseStatus":"in_progress","Claimed":true,"DesignHistory":false,"AuditedClear":false,"Operations":[{"Kind":"entry","Producer":"service","From":{"Present":true,"Value":""},"State":"working","Status":"","RecordedState":null},{"Kind":"entry","Producer":"service","From":{"Present":true,"Value":""},"State":"working","Status":"","RecordedState":null},{"Kind":"entry","Producer":"service","From":{"Present":true,"Value":""},"State":"checked","Status":"","RecordedState":null}]},"Observation":{"Steps":[{"Status":"in_progress","Owner":"owner","Counts":{"Storage":1,"Execution":0,"Release":0,"Design":0}},{"Status":"in_progress","Owner":"owner"},{"Status":"in_progress","Owner":"owner"}]}},
+{"Scenario":{"Definition":{"Canonical":"","Inline":{"Name":"availability","Initial":"working","States":[{"Name":"working","ExecutorAction":"implement","Claimable":false,"ClaimTarget":"","Terminal":false,"TerminalKind":"","TerminalOrder":0},{"Name":"checked","ExecutorAction":"","Claimable":false,"ClaimTarget":"","Terminal":true,"TerminalKind":"success","TerminalOrder":0}],"Transitions":[{"From":"working","To":["checked"]}],"UniversalTransitions":null,"Preconditions":null}},"RequestedProcess":"","InitialStatus":"todo","ReleaseStatus":"in_progress","Claimed":true,"DesignHistory":false,"AuditedClear":false,"Operations":[{"Kind":"entry","Producer":"service","From":{"Present":true,"Value":""},"State":"working","Status":"","RecordedState":null},{"Kind":"entry","Producer":"service","From":{"Present":true,"Value":""},"State":"working","Status":"","RecordedState":null},{"Kind":"entry","Producer":"service","From":{"Present":true,"Value":""},"State":"checked","Status":"","RecordedState":null}]},"Observation":{"Steps":[{"Status":"in_progress","Owner":"owner","Counts":{"Storage":1,"Execution":0,"Release":0,"Design":0}},{"Status":"in_progress","Owner":"owner"},{"Status":"in_progress","Owner":"owner"}]}},
+{"Scenario":{"Definition":{"Canonical":"","Inline":{"Name":"custom-entry","Initial":"prepared","States":[{"Name":"prepared","ExecutorAction":"","Claimable":false,"ClaimTarget":"","Terminal":false,"TerminalKind":"","TerminalOrder":0},{"Name":"working","ExecutorAction":"execute","Claimable":false,"ClaimTarget":"","Terminal":false,"TerminalKind":"","TerminalOrder":0},{"Name":"checked","ExecutorAction":"","Claimable":false,"ClaimTarget":"","Terminal":true,"TerminalKind":"success","TerminalOrder":0}],"Transitions":[{"From":"prepared","To":["working"]},{"From":"working","To":["checked"]}],"UniversalTransitions":null,"Preconditions":[{"From":"prepared","To":"working","Check":"release_in_progress"}]}},"RequestedProcess":"","InitialStatus":"todo","ReleaseStatus":"planned","Claimed":true,"DesignHistory":false,"AuditedClear":false,"Operations":[{"Kind":"entry","Producer":"service","From":{"Present":true,"Value":""},"State":"prepared","Status":"","RecordedState":null},{"Kind":"entry","Producer":"service","From":{"Present":true,"Value":"prepared"},"State":"working","Status":"","RecordedState":null}]},"Observation":{"Steps":[{"Status":"claimed","Owner":"owner"},{"Status":"claimed","Owner":"owner","Code":"INVALID","Counts":{"Storage":0,"Execution":1,"Release":1,"Design":0},"Message":"release is still in \"planned\""}]}},
+{"Scenario":{"Definition":{"Canonical":"","Inline":{"Name":"custom-entry","Initial":"prepared","States":[{"Name":"prepared","ExecutorAction":"","Claimable":false,"ClaimTarget":"","Terminal":false,"TerminalKind":"","TerminalOrder":0},{"Name":"working","ExecutorAction":"execute","Claimable":false,"ClaimTarget":"","Terminal":false,"TerminalKind":"","TerminalOrder":0},{"Name":"polished","ExecutorAction":"transform","Claimable":false,"ClaimTarget":"","Terminal":false,"TerminalKind":"","TerminalOrder":0},{"Name":"checked","ExecutorAction":"","Claimable":false,"ClaimTarget":"","Terminal":true,"TerminalKind":"success","TerminalOrder":0}],"Transitions":[{"From":"prepared","To":["working"]},{"From":"working","To":["polished"]},{"From":"polished","To":["checked"]}],"UniversalTransitions":null,"Preconditions":[{"From":"prepared","To":"working","Check":"release_in_progress"},{"From":"working","To":"polished","Check":"approved_design_if_required"}]}},"RequestedProcess":"","InitialStatus":"needs_design","ReleaseStatus":"in_progress","Claimed":true,"DesignHistory":true,"AuditedClear":false,"Operations":[{"Kind":"entry","Producer":"service","From":{"Present":true,"Value":"prepared"},"State":"working","Status":"","RecordedState":null},{"Kind":"entry","Producer":"service","From":{"Present":true,"Value":"working"},"State":"polished","Status":"","RecordedState":null},{"Kind":"approve","Producer":"","From":{"Present":false,"Value":null},"State":"","Status":"","RecordedState":null},{"Kind":"entry","Producer":"service","From":{"Present":true,"Value":"working"},"State":"polished","Status":"","RecordedState":null}]},"Observation":{"Steps":[{"Status":"in_progress","Owner":"owner","Counts":{"Storage":0,"Execution":1,"Release":1,"Design":0}},{"Status":"in_progress","Owner":"owner","Code":"INVALID","Counts":{"Storage":0,"Execution":1,"Release":0,"Design":1},"Message":"approved design required"},{"Status":"in_progress","Owner":"owner"},{"Status":"in_progress","Owner":"owner","Counts":{"Storage":0,"Execution":1,"Release":0,"Design":1}}]}},
+{"Scenario":{"Definition":{"Canonical":"software-engineering","Inline":null},"RequestedProcess":"software-engineering","InitialStatus":"todo","ReleaseStatus":"in_progress","Claimed":true,"DesignHistory":false,"AuditedClear":false,"Operations":[{"Kind":"transition","Producer":"","From":{"Present":false,"Value":null},"State":"in_progress","Status":"","RecordedState":null},{"Kind":"entry","Producer":"service","From":{"Present":true,"Value":""},"State":"in_progress","Status":"","RecordedState":null}]},"Observation":{"Steps":[{"Status":"in_progress","Owner":"owner","Counts":{"Storage":1,"Execution":0,"Release":1,"Design":1}},{"Status":"in_progress","Owner":"owner"}]}},
+{"Scenario":{"Definition":{"Canonical":"","Inline":{"Name":"custom-entry","Initial":"prepared","States":[{"Name":"prepared","ExecutorAction":"","Claimable":false,"ClaimTarget":"","Terminal":false,"TerminalKind":"","TerminalOrder":0},{"Name":"working","ExecutorAction":"execute","Claimable":false,"ClaimTarget":"","Terminal":false,"TerminalKind":"","TerminalOrder":0},{"Name":"checked","ExecutorAction":"","Claimable":false,"ClaimTarget":"","Terminal":true,"TerminalKind":"success","TerminalOrder":0}],"Transitions":[{"From":"prepared","To":["working"]},{"From":"working","To":["working","checked"]}],"UniversalTransitions":null,"Preconditions":[{"From":"prepared","To":"working","Check":"release_in_progress"},{"From":"working","To":"working","Check":"release_in_progress"}]}},"RequestedProcess":"","InitialStatus":"todo","ReleaseStatus":"in_progress","Claimed":true,"DesignHistory":false,"AuditedClear":false,"Operations":[{"Kind":"entry","Producer":"service","From":{"Present":true,"Value":"prepared"},"State":"working","Status":"","RecordedState":null},{"Kind":"entry","Producer":"service","From":{"Present":true,"Value":"working"},"State":"working","Status":"","RecordedState":null}]},"Observation":{"Steps":[{"Status":"in_progress","Owner":"owner","Counts":{"Storage":0,"Execution":1,"Release":1,"Design":0}},{"Status":"in_progress","Owner":"owner","Counts":{"Storage":0,"Execution":1,"Release":1,"Design":0}}]}},
+{"Scenario":{"Definition":{"Canonical":"software-engineering","Inline":null},"RequestedProcess":"software-engineering","InitialStatus":"todo","ReleaseStatus":"in_progress","Claimed":true,"DesignHistory":false,"AuditedClear":false,"Operations":[{"Kind":"entry","Producer":"service","From":{"Present":true,"Value":""},"State":"in_progress","Status":"","RecordedState":null},{"Kind":"entry","Producer":"service","From":{"Present":true,"Value":""},"State":"in_progress","Status":"","RecordedState":null}]},"Observation":{"Steps":[{"Status":"in_progress","Owner":"owner","Counts":{"Storage":1,"Execution":0,"Release":1,"Design":1}},{"Status":"in_progress","Owner":"owner"}]}},
+{"Scenario":{"Definition":{"Canonical":"software-engineering","Inline":null},"RequestedProcess":"software-engineering","InitialStatus":"todo","ReleaseStatus":"in_progress","Claimed":true,"DesignHistory":false,"AuditedClear":false,"Operations":[{"Kind":"entry","Producer":"service","From":{"Present":true,"Value":"claimed"},"State":"in_progress","Status":"","RecordedState":null},{"Kind":"entry","Producer":"service","From":{"Present":true,"Value":""},"State":"in_progress","Status":"","RecordedState":null}]},"Observation":{"Steps":[{"Status":"in_progress","Owner":"owner","Counts":{"Storage":0,"Execution":1,"Release":1,"Design":1}},{"Status":"in_progress","Owner":"owner"}]}},
+{"Scenario":{"Definition":{"Canonical":"","Inline":{"Name":"custom-entry","Initial":"prepared","States":[{"Name":"prepared","ExecutorAction":"","Claimable":false,"ClaimTarget":"","Terminal":false,"TerminalKind":"","TerminalOrder":0},{"Name":"working","ExecutorAction":"execute","Claimable":false,"ClaimTarget":"","Terminal":false,"TerminalKind":"","TerminalOrder":0},{"Name":"checked","ExecutorAction":"","Claimable":false,"ClaimTarget":"","Terminal":true,"TerminalKind":"success","TerminalOrder":0}],"Transitions":[{"From":"prepared","To":["working"]},{"From":"working","To":["checked"]}],"UniversalTransitions":null,"Preconditions":[{"From":"prepared","To":"working","Check":"release_in_progress"}]}},"RequestedProcess":"","InitialStatus":"todo","ReleaseStatus":"planned","Claimed":true,"DesignHistory":false,"AuditedClear":false,"Operations":[{"Kind":"entry","Producer":"service","From":{"Present":true,"Value":"checked"},"State":"working","Status":"","RecordedState":null}]},"Observation":{"Steps":[{"Status":"claimed","Owner":"owner","Code":"INVALID","Message":"undeclared workflow edge"}]}},
+{"Scenario":{"Definition":{"Canonical":"","Inline":{"Name":"custom-entry","Initial":"prepared","States":[{"Name":"prepared","ExecutorAction":"","Claimable":false,"ClaimTarget":"","Terminal":false,"TerminalKind":"","TerminalOrder":0},{"Name":"working","ExecutorAction":"execute","Claimable":false,"ClaimTarget":"","Terminal":false,"TerminalKind":"","TerminalOrder":0},{"Name":"checked","ExecutorAction":"","Claimable":false,"ClaimTarget":"","Terminal":true,"TerminalKind":"success","TerminalOrder":0}],"Transitions":[{"From":"prepared","To":["working"]},{"From":"working","To":["checked"]}],"UniversalTransitions":null,"Preconditions":[{"From":"prepared","To":"working","Check":"release_in_progress"}]}},"RequestedProcess":"","InitialStatus":"todo","ReleaseStatus":"planned","Claimed":true,"DesignHistory":false,"AuditedClear":false,"Operations":[{"Kind":"entry","Producer":"service","From":{"Present":true,"Value":"unknown"},"State":"working","Status":"","RecordedState":null}]},"Observation":{"Steps":[{"Status":"claimed","Owner":"owner","Code":"INVALID","Message":"undeclared workflow edge"}]}},
+{"Scenario":{"Definition":{"Canonical":"","Inline":{"Name":"custom-entry","Initial":"prepared","States":[{"Name":"prepared","ExecutorAction":"","Claimable":false,"ClaimTarget":"","Terminal":false,"TerminalKind":"","TerminalOrder":0},{"Name":"working","ExecutorAction":"execute","Claimable":false,"ClaimTarget":"","Terminal":false,"TerminalKind":"","TerminalOrder":0},{"Name":"checked","ExecutorAction":"","Claimable":false,"ClaimTarget":"","Terminal":true,"TerminalKind":"success","TerminalOrder":0}],"Transitions":[{"From":"prepared","To":["working"]},{"From":"working","To":["checked"]}],"UniversalTransitions":null,"Preconditions":[{"From":"prepared","To":"working","Check":"release_in_progress"}]}},"RequestedProcess":"","InitialStatus":"todo","ReleaseStatus":"planned","Claimed":true,"DesignHistory":false,"AuditedClear":false,"Operations":[{"Kind":"entry","Producer":"service","From":{"Present":true,"Value":"working"},"State":"prepared","Status":"","RecordedState":null}]},"Observation":{"Steps":[{"Status":"claimed","Owner":"owner","Code":"INVALID","Message":"undeclared workflow edge"}]}},
+{"Scenario":{"Definition":{"Canonical":"","Inline":{"Name":"ungated-design","Initial":"designing","States":[{"Name":"designing","ExecutorAction":"design","Claimable":false,"ClaimTarget":"","Terminal":false,"TerminalKind":"","TerminalOrder":0},{"Name":"working","ExecutorAction":"execute","Claimable":false,"ClaimTarget":"","Terminal":false,"TerminalKind":"","TerminalOrder":0},{"Name":"checked","ExecutorAction":"","Claimable":false,"ClaimTarget":"","Terminal":true,"TerminalKind":"success","TerminalOrder":0}],"Transitions":[{"From":"designing","To":["working"]},{"From":"working","To":["checked"]}],"UniversalTransitions":null,"Preconditions":null}},"RequestedProcess":"","InitialStatus":"todo","ReleaseStatus":"in_progress","Claimed":true,"DesignHistory":false,"AuditedClear":false,"Operations":[{"Kind":"entry","Producer":"service","From":{"Present":true,"Value":""},"State":"designing","Status":"","RecordedState":null},{"Kind":"entry","Producer":"service","From":{"Present":true,"Value":"designing"},"State":"working","Status":"","RecordedState":null}]},"Observation":{"Steps":[{"Code":"","ErrorKind":"","Reason":"","Message":"","StartState":"","Source":"","ProcessName":"","Echo":"","Status":"needs_design","Owner":"owner","Counts":{"Storage":1,"Execution":0,"Release":0,"Design":0}},{"Code":"INVALID","ErrorKind":"","Reason":"","Message":"workflow state \"working\" intends \"in_progress\" from status \"needs_design\" out of order: invalid","StartState":"","Source":"","ProcessName":"","Echo":"","Status":"needs_design","Owner":"owner","Counts":{"Storage":0,"Execution":0,"Release":0,"Design":0}}]}},
+{"Scenario":{"Definition":{"Canonical":"software-engineering","Inline":null},"RequestedProcess":"software-engineering","InitialStatus":"todo","ReleaseStatus":"in_progress","Claimed":true,"DesignHistory":false,"AuditedClear":false,"Operations":[{"Kind":"entry","Producer":"lifecycle","From":{"Present":false,"Value":null},"State":"in_progress","Status":"","RecordedState":null}]},"Observation":{"Steps":[{"Status":"claimed","Owner":"owner","Code":"INVALID_PARAMS","Message":"workflow state requires from"}]}},
+{"Scenario":{"Definition":{"Canonical":"software-engineering","Inline":null},"RequestedProcess":"software-engineering","InitialStatus":"todo","ReleaseStatus":"in_progress","Claimed":true,"DesignHistory":false,"AuditedClear":false,"Operations":[{"Kind":"entry","Producer":"worker","From":{"Present":false,"Value":null},"State":"in_progress","Status":"","RecordedState":null}]},"Observation":{"Steps":[{"Status":"claimed","Owner":"owner","Code":"INVALID_PARAMS","Message":"workflow state requires from"}]}},
+{"Scenario":{"Definition":{"Canonical":"software-engineering","Inline":null},"RequestedProcess":"software-engineering","InitialStatus":"todo","ReleaseStatus":"in_progress","Claimed":true,"DesignHistory":false,"AuditedClear":false,"Operations":[{"Kind":"entry","Producer":"lifecycle","From":{"Present":true,"Value":null},"State":"in_progress","Status":"","RecordedState":null}]},"Observation":{"Steps":[{"Status":"claimed","Owner":"owner","Code":"INVALID_PARAMS","Message":"workflow state requires from"}]}},
+{"Scenario":{"Definition":{"Canonical":"software-engineering","Inline":null},"RequestedProcess":"software-engineering","InitialStatus":"todo","ReleaseStatus":"in_progress","Claimed":true,"DesignHistory":false,"AuditedClear":false,"Operations":[{"Kind":"entry","Producer":"worker","From":{"Present":true,"Value":null},"State":"in_progress","Status":"","RecordedState":null}]},"Observation":{"Steps":[{"Status":"claimed","Owner":"owner","Code":"INVALID_PARAMS","Message":"workflow state requires from"}]}},
+{"Scenario":{"Definition":{"Canonical":"software-engineering","Inline":null},"RequestedProcess":"software-engineering","InitialStatus":"needs_design","ReleaseStatus":"in_progress","Claimed":true,"DesignHistory":false,"AuditedClear":false,"Operations":[{"Kind":"entry","Producer":"worker","From":{"Present":true,"Value":""},"State":"needs_design","Status":"","RecordedState":null},{"Kind":"entry","Producer":"worker","From":{"Present":true,"Value":"needs_design"},"State":"design_ready","Status":"","RecordedState":null},{"Kind":"entry","Producer":"worker","From":{"Present":true,"Value":"design_ready"},"State":"ready_for_implementation","Status":"","RecordedState":null},{"Kind":"entry","Producer":"worker","From":{"Present":true,"Value":"ready_for_implementation"},"State":"claimed","Status":"","RecordedState":null},{"Kind":"approve","Producer":"","From":{"Present":false,"Value":null},"State":"","Status":"","RecordedState":null},{"Kind":"entry","Producer":"worker","From":{"Present":true,"Value":"claimed"},"State":"in_progress","Status":"","RecordedState":null}]},"Observation":{"Steps":[{"Status":"needs_design","Owner":"owner","Echo":"needs_design"},{"Status":"design_ready","Owner":"owner","Echo":"design_ready"},{"Status":"ready_for_implementation","Owner":"owner","Echo":"ready_for_implementation"},{"Status":"claimed","Owner":"owner","Echo":"claimed"},{"Status":"claimed","Owner":"owner"},{"Status":"in_progress","Owner":"owner","Echo":"in_progress"}]}},
+{"Scenario":{"Definition":{"Canonical":"software-engineering","Inline":null},"RequestedProcess":"software-engineering","InitialStatus":"needs_design","ReleaseStatus":"in_progress","Claimed":true,"DesignHistory":false,"AuditedClear":false,"Operations":[{"Kind":"entry","Producer":"worker","From":{"Present":true,"Value":""},"State":"needs_design","Status":"","RecordedState":null},{"Kind":"entry","Producer":"worker","From":{"Present":true,"Value":"needs_design"},"State":"design_ready","Status":"","RecordedState":null},{"Kind":"entry","Producer":"worker","From":{"Present":true,"Value":"design_ready"},"State":"ready_for_implementation","Status":"","RecordedState":null},{"Kind":"entry","Producer":"worker","From":{"Present":true,"Value":"ready_for_implementation"},"State":"claimed","Status":"","RecordedState":null},{"Kind":"entry","Producer":"worker","From":{"Present":true,"Value":"claimed"},"State":"in_progress","Status":"","RecordedState":null}]},"Observation":{"Steps":[{"Status":"needs_design","Owner":"owner","Echo":"needs_design"},{"Status":"design_ready","Owner":"owner","Echo":"design_ready"},{"Status":"ready_for_implementation","Owner":"owner","Echo":"ready_for_implementation"},{"Status":"claimed","Owner":"owner","Echo":"claimed"},{"Status":"claimed","Owner":"owner","Code":"REPORT_REFUSED","Message":"approved design required"}]}},
+{"Scenario":{"Definition":{"Canonical":"software-engineering","Inline":null},"RequestedProcess":"software-engineering","InitialStatus":"needs_design","ReleaseStatus":"in_progress","Claimed":true,"DesignHistory":false,"AuditedClear":false,"Operations":[{"Kind":"entry","Producer":"lifecycle","From":{"Present":true,"Value":""},"State":"needs_design","Status":"","RecordedState":null},{"Kind":"entry","Producer":"lifecycle","From":{"Present":true,"Value":"needs_design"},"State":"design_ready","Status":"","RecordedState":null},{"Kind":"entry","Producer":"lifecycle","From":{"Present":true,"Value":"design_ready"},"State":"ready_for_implementation","Status":"","RecordedState":null},{"Kind":"entry","Producer":"lifecycle","From":{"Present":true,"Value":"ready_for_implementation"},"State":"claimed","Status":"","RecordedState":null},{"Kind":"entry","Producer":"lifecycle","From":{"Present":true,"Value":"claimed"},"State":"in_progress","Status":"","RecordedState":null},{"Kind":"approve","Producer":"","From":{"Present":false,"Value":null},"State":"","Status":"","RecordedState":null},{"Kind":"entry","Producer":"lifecycle","From":{"Present":true,"Value":"claimed"},"State":"in_progress","Status":"","RecordedState":null}]},"Observation":{"Steps":[{"Status":"needs_design","Owner":"owner","Echo":"needs_design"},{"Status":"design_ready","Owner":"owner","Echo":"design_ready"},{"Status":"ready_for_implementation","Owner":"owner","Echo":"ready_for_implementation"},{"Status":"claimed","Owner":"owner","Echo":"claimed"},{"Status":"claimed","Owner":"owner","Code":"REPORT_REFUSED","Message":"approved design required"},{"Status":"claimed","Owner":"owner"},{"Status":"in_progress","Owner":"owner","Echo":"in_progress"}]}},
+{"Scenario":{"Definition":{"Canonical":"software-engineering","Inline":null},"RequestedProcess":"software-engineering","InitialStatus":"cancelled","ReleaseStatus":"in_progress","Claimed":false,"DesignHistory":false,"AuditedClear":false,"Operations":[{"Kind":"start","Producer":"","From":{"Present":false,"Value":null},"State":"","Status":"cancelled","RecordedState":null}]},"Observation":{"Steps":[{"Status":"cancelled","Owner":"","Code":"WORKFLOW_START_DECLINED","Message":"process software-engineering; state \"cancelled\"; task status \"cancelled\"; non-work entry or terminal","ErrorKind":"workflow_start_declined","Reason":"no_reachable_entry"}]}},
+{"Scenario":{"Definition":{"Canonical":"software-engineering","Inline":null},"RequestedProcess":"software-engineering","InitialStatus":"completed","ReleaseStatus":"in_progress","Claimed":false,"DesignHistory":false,"AuditedClear":false,"Operations":[{"Kind":"start","Producer":"","From":{"Present":false,"Value":null},"State":"","Status":"completed","RecordedState":null}]},"Observation":{"Steps":[{"Status":"completed","Owner":"","Code":"WORKFLOW_START_DECLINED","Message":"process software-engineering; state \"completed\"; task status \"completed\"; non-work entry or terminal","ErrorKind":"workflow_start_declined","Reason":"no_reachable_entry"}]}},
+{"Scenario":{"Definition":{"Canonical":"","Inline":{"Name":"example","Initial":"queued","States":[{"Name":"queued","ExecutorAction":"","Claimable":true,"ClaimTarget":"processing","Terminal":false,"TerminalKind":"","TerminalOrder":0},{"Name":"processing","ExecutorAction":"","Claimable":false,"ClaimTarget":"","Terminal":false,"TerminalKind":"","TerminalOrder":0},{"Name":"done","ExecutorAction":"","Claimable":false,"ClaimTarget":"","Terminal":true,"TerminalKind":"success","TerminalOrder":0},{"Name":"failed","ExecutorAction":"","Claimable":false,"ClaimTarget":"","Terminal":false,"TerminalKind":"","TerminalOrder":0},{"Name":"cancelled","ExecutorAction":"","Claimable":false,"ClaimTarget":"","Terminal":true,"TerminalKind":"failure","TerminalOrder":0}],"Transitions":[{"From":"queued","To":["processing","cancelled"]},{"From":"processing","To":["done","failed"]},{"From":"failed","To":["queued"]}],"UniversalTransitions":["cancelled"],"Preconditions":null}},"RequestedProcess":"default","InitialStatus":"todo","ReleaseStatus":"in_progress","Claimed":false,"DesignHistory":false,"AuditedClear":false,"Operations":[{"Kind":"start","Producer":"","From":{"Present":false,"Value":null},"State":"","Status":"processing","RecordedState":null}]},"Observation":{"Steps":[{"Status":"todo","Owner":"","StartState":"processing","Source":"status_match","ProcessName":"example"}]}},
+{"Scenario":{"Definition":{"Canonical":"software-engineering","Inline":null},"RequestedProcess":"software-engineering","InitialStatus":"needs_design","ReleaseStatus":"in_progress","Claimed":false,"DesignHistory":false,"AuditedClear":false,"Operations":[{"Kind":"start","Producer":"","From":{"Present":false,"Value":null},"State":"","Status":"needs_design","RecordedState":null}]},"Observation":{"Steps":[{"Status":"needs_design","Owner":"","StartState":"needs_design","Source":"status_match","ProcessName":"software-engineering"}]}},
+{"Scenario":{"Definition":{"Canonical":"","Inline":{"Name":"example","Initial":"queued","States":[{"Name":"queued","ExecutorAction":"","Claimable":true,"ClaimTarget":"processing","Terminal":false,"TerminalKind":"","TerminalOrder":0},{"Name":"processing","ExecutorAction":"","Claimable":false,"ClaimTarget":"","Terminal":false,"TerminalKind":"","TerminalOrder":0},{"Name":"done","ExecutorAction":"","Claimable":false,"ClaimTarget":"","Terminal":true,"TerminalKind":"success","TerminalOrder":0},{"Name":"failed","ExecutorAction":"","Claimable":false,"ClaimTarget":"","Terminal":false,"TerminalKind":"","TerminalOrder":0},{"Name":"cancelled","ExecutorAction":"","Claimable":false,"ClaimTarget":"","Terminal":true,"TerminalKind":"failure","TerminalOrder":0}],"Transitions":[{"From":"queued","To":["processing","cancelled"]},{"From":"processing","To":["done","failed"]},{"From":"failed","To":["queued"]}],"UniversalTransitions":["cancelled"],"Preconditions":null}},"RequestedProcess":"default","InitialStatus":"todo","ReleaseStatus":"in_progress","Claimed":false,"DesignHistory":false,"AuditedClear":false,"Operations":[{"Kind":"start","Producer":"","From":{"Present":false,"Value":null},"State":"","Status":"","RecordedState":null}]},"Observation":{"Steps":[{"Status":"todo","Owner":"","StartState":"queued","Source":"initial","ProcessName":"example"}]}},
+{"Scenario":{"Definition":{"Canonical":"","Inline":{"Name":"opaque","Initial":"before","States":[{"Name":"before","ExecutorAction":"","Claimable":false,"ClaimTarget":"","Terminal":false,"TerminalKind":"","TerminalOrder":0},{"Name":"work","ExecutorAction":"transform","Claimable":false,"ClaimTarget":"","Terminal":false,"TerminalKind":"","TerminalOrder":0},{"Name":"tail","ExecutorAction":"","Claimable":false,"ClaimTarget":"","Terminal":false,"TerminalKind":"","TerminalOrder":0},{"Name":"review","ExecutorAction":"","Claimable":false,"ClaimTarget":"","Terminal":false,"TerminalKind":"","TerminalOrder":0},{"Name":"final","ExecutorAction":"","Claimable":false,"ClaimTarget":"","Terminal":true,"TerminalKind":"success","TerminalOrder":0}],"Transitions":[{"From":"before","To":["work"]},{"From":"work","To":["tail"]},{"From":"tail","To":["review","work"]},{"From":"review","To":["final","work"]}],"UniversalTransitions":null,"Preconditions":null}},"RequestedProcess":"default","InitialStatus":"todo","ReleaseStatus":"in_progress","Claimed":false,"DesignHistory":false,"AuditedClear":false,"Operations":[{"Kind":"start","Producer":"","From":{"Present":false,"Value":null},"State":"","Status":"tail","RecordedState":null}]},"Observation":{"Steps":[{"Status":"todo","Owner":"","Code":"WORKFLOW_START_DECLINED","Message":"process opaque; state \"tail\"; task status \"tail\"; non-work entry or terminal","ErrorKind":"workflow_start_declined","Reason":"no_reachable_entry"}]}},
+{"Scenario":{"Definition":{"Canonical":"","Inline":{"Name":"opaque","Initial":"before","States":[{"Name":"before","ExecutorAction":"","Claimable":false,"ClaimTarget":"","Terminal":false,"TerminalKind":"","TerminalOrder":0},{"Name":"work","ExecutorAction":"transform","Claimable":false,"ClaimTarget":"","Terminal":false,"TerminalKind":"","TerminalOrder":0},{"Name":"tail","ExecutorAction":"","Claimable":false,"ClaimTarget":"","Terminal":false,"TerminalKind":"","TerminalOrder":0},{"Name":"review","ExecutorAction":"","Claimable":false,"ClaimTarget":"","Terminal":false,"TerminalKind":"","TerminalOrder":0},{"Name":"final","ExecutorAction":"","Claimable":false,"ClaimTarget":"","Terminal":true,"TerminalKind":"success","TerminalOrder":0}],"Transitions":[{"From":"before","To":["work"]},{"From":"work","To":["tail"]},{"From":"tail","To":["review","work"]},{"From":"review","To":["tail","final","work"]}],"UniversalTransitions":null,"Preconditions":null}},"RequestedProcess":"default","InitialStatus":"todo","ReleaseStatus":"in_progress","Claimed":false,"DesignHistory":false,"AuditedClear":false,"Operations":[{"Kind":"start","Producer":"","From":{"Present":false,"Value":null},"State":"","Status":"tail","RecordedState":null}]},"Observation":{"Steps":[{"Status":"todo","Owner":"","Code":"WORKFLOW_START_DECLINED","Message":"process opaque; state \"tail\"; task status \"tail\"; non-work entry or terminal","ErrorKind":"workflow_start_declined","Reason":"no_reachable_entry"}]}},
+{"Scenario":{"Definition":{"Canonical":"","Inline":{"Name":"opaque","Initial":"before","States":[{"Name":"before","ExecutorAction":"","Claimable":false,"ClaimTarget":"","Terminal":false,"TerminalKind":"","TerminalOrder":0},{"Name":"work","ExecutorAction":"","Claimable":false,"ClaimTarget":"","Terminal":false,"TerminalKind":"","TerminalOrder":0},{"Name":"tail","ExecutorAction":"","Claimable":false,"ClaimTarget":"","Terminal":false,"TerminalKind":"","TerminalOrder":0},{"Name":"review","ExecutorAction":"","Claimable":false,"ClaimTarget":"","Terminal":false,"TerminalKind":"","TerminalOrder":0},{"Name":"final","ExecutorAction":"","Claimable":false,"ClaimTarget":"","Terminal":true,"TerminalKind":"success","TerminalOrder":0}],"Transitions":[{"From":"before","To":["work"]},{"From":"work","To":["tail"]},{"From":"tail","To":["review","work"]},{"From":"review","To":["final","work"]}],"UniversalTransitions":null,"Preconditions":null}},"RequestedProcess":"default","InitialStatus":"todo","ReleaseStatus":"in_progress","Claimed":false,"DesignHistory":false,"AuditedClear":false,"Operations":[{"Kind":"start","Producer":"","From":{"Present":false,"Value":null},"State":"","Status":"tail","RecordedState":null}]},"Observation":{"Steps":[{"Status":"todo","Owner":"","StartState":"tail","Source":"status_match","ProcessName":"opaque"}]}},
+{"Scenario":{"Definition":{"Canonical":"","Inline":{"Name":"opaque","Initial":"before","States":[{"Name":"before","ExecutorAction":"","Claimable":false,"ClaimTarget":"","Terminal":false,"TerminalKind":"","TerminalOrder":0},{"Name":"work","ExecutorAction":"transform","Claimable":false,"ClaimTarget":"","Terminal":false,"TerminalKind":"","TerminalOrder":0},{"Name":"tail","ExecutorAction":"","Claimable":false,"ClaimTarget":"","Terminal":false,"TerminalKind":"","TerminalOrder":0},{"Name":"review","ExecutorAction":"","Claimable":false,"ClaimTarget":"","Terminal":false,"TerminalKind":"","TerminalOrder":0},{"Name":"final","ExecutorAction":"","Claimable":false,"ClaimTarget":"","Terminal":true,"TerminalKind":"success","TerminalOrder":0}],"Transitions":[{"From":"before","To":["work"]},{"From":"work","To":["tail"]},{"From":"tail","To":["review","work"]},{"From":"review","To":["final","work"]}],"UniversalTransitions":null,"Preconditions":null}},"RequestedProcess":"default","InitialStatus":"todo","ReleaseStatus":"in_progress","Claimed":false,"DesignHistory":false,"AuditedClear":false,"Operations":[{"Kind":"start","Producer":"","From":{"Present":false,"Value":null},"State":"","Status":"before","RecordedState":null}]},"Observation":{"Steps":[{"Status":"todo","Owner":"","StartState":"before","Source":"status_match","ProcessName":"opaque"}]}},
+{"Scenario":{"Definition":{"Canonical":"","Inline":{"Name":"opaque","Initial":"before","States":[{"Name":"work","ExecutorAction":"transform","Claimable":false,"ClaimTarget":"","Terminal":false,"TerminalKind":"","TerminalOrder":0},{"Name":"before","ExecutorAction":"","Claimable":false,"ClaimTarget":"","Terminal":false,"TerminalKind":"","TerminalOrder":0},{"Name":"tail","ExecutorAction":"","Claimable":false,"ClaimTarget":"","Terminal":false,"TerminalKind":"","TerminalOrder":0},{"Name":"review","ExecutorAction":"","Claimable":false,"ClaimTarget":"","Terminal":false,"TerminalKind":"","TerminalOrder":0},{"Name":"final","ExecutorAction":"","Claimable":false,"ClaimTarget":"","Terminal":true,"TerminalKind":"success","TerminalOrder":0}],"Transitions":[{"From":"before","To":["work"]},{"From":"work","To":["tail"]},{"From":"tail","To":["review","work"]},{"From":"review","To":["final","work"]}],"UniversalTransitions":null,"Preconditions":null}},"RequestedProcess":"default","InitialStatus":"todo","ReleaseStatus":"in_progress","Claimed":false,"DesignHistory":false,"AuditedClear":false,"Operations":[{"Kind":"start","Producer":"","From":{"Present":false,"Value":null},"State":"","Status":"tail","RecordedState":null}]},"Observation":{"Steps":[{"Status":"todo","Owner":"","Code":"WORKFLOW_START_DECLINED","Message":"process opaque; state \"tail\"; task status \"tail\"; non-work entry or terminal","ErrorKind":"workflow_start_declined","Reason":"no_reachable_entry"}]}},
+{"Scenario":{"Definition":{"Canonical":"","Inline":{"Name":"opaque","Initial":"before","States":[{"Name":"before","ExecutorAction":"","Claimable":false,"ClaimTarget":"","Terminal":false,"TerminalKind":"","TerminalOrder":0},{"Name":"work","ExecutorAction":"transform","Claimable":false,"ClaimTarget":"","Terminal":false,"TerminalKind":"","TerminalOrder":0},{"Name":"tail","ExecutorAction":"","Claimable":false,"ClaimTarget":"","Terminal":false,"TerminalKind":"","TerminalOrder":0},{"Name":"review","ExecutorAction":"","Claimable":false,"ClaimTarget":"","Terminal":false,"TerminalKind":"","TerminalOrder":0},{"Name":"final","ExecutorAction":"","Claimable":false,"ClaimTarget":"","Terminal":true,"TerminalKind":"success","TerminalOrder":0}],"Transitions":[{"From":"before","To":["work"]},{"From":"work","To":["tail"]},{"From":"tail","To":["work","review"]},{"From":"review","To":["final","work"]}],"UniversalTransitions":null,"Preconditions":null}},"RequestedProcess":"default","InitialStatus":"todo","ReleaseStatus":"in_progress","Claimed":false,"DesignHistory":false,"AuditedClear":false,"Operations":[{"Kind":"start","Producer":"","From":{"Present":false,"Value":null},"State":"","Status":"tail","RecordedState":null}]},"Observation":{"Steps":[{"Status":"todo","Owner":"","StartState":"tail","Source":"status_match","ProcessName":"opaque"}]}},
+{"Scenario":{"Definition":{"Canonical":"","Inline":{"Name":"opaque","Initial":"before","States":[{"Name":"before","ExecutorAction":"","Claimable":false,"ClaimTarget":"","Terminal":false,"TerminalKind":"","TerminalOrder":0},{"Name":"work","ExecutorAction":"transform","Claimable":false,"ClaimTarget":"","Terminal":false,"TerminalKind":"","TerminalOrder":0},{"Name":"tail","ExecutorAction":"","Claimable":false,"ClaimTarget":"","Terminal":false,"TerminalKind":"","TerminalOrder":0},{"Name":"review","ExecutorAction":"","Claimable":false,"ClaimTarget":"","Terminal":false,"TerminalKind":"","TerminalOrder":0},{"Name":"final","ExecutorAction":"","Claimable":false,"ClaimTarget":"","Terminal":true,"TerminalKind":"success","TerminalOrder":0}],"Transitions":[{"From":"before","To":["work"]},{"From":"work","To":["tail"]},{"From":"tail","To":["review","work"]},{"From":"review","To":["work","final"]}],"UniversalTransitions":null,"Preconditions":null}},"RequestedProcess":"default","InitialStatus":"todo","ReleaseStatus":"in_progress","Claimed":false,"DesignHistory":false,"AuditedClear":false,"Operations":[{"Kind":"start","Producer":"","From":{"Present":false,"Value":null},"State":"","Status":"review","RecordedState":null}]},"Observation":{"Steps":[{"Status":"todo","Owner":"","Code":"WORKFLOW_START_DECLINED","Message":"process opaque; state \"review\"; task status \"review\"; non-work entry or terminal","ErrorKind":"workflow_start_declined","Reason":"no_reachable_entry"}]}},
+{"Scenario":{"Definition":{"Canonical":"","Inline":{"Name":"opaque","Initial":"before","States":[{"Name":"before","ExecutorAction":"","Claimable":false,"ClaimTarget":"","Terminal":false,"TerminalKind":"","TerminalOrder":0},{"Name":"work","ExecutorAction":"transform","Claimable":false,"ClaimTarget":"","Terminal":false,"TerminalKind":"","TerminalOrder":0},{"Name":"tail","ExecutorAction":"","Claimable":false,"ClaimTarget":"","Terminal":false,"TerminalKind":"","TerminalOrder":0},{"Name":"review","ExecutorAction":"","Claimable":false,"ClaimTarget":"","Terminal":false,"TerminalKind":"","TerminalOrder":0},{"Name":"final","ExecutorAction":"","Claimable":false,"ClaimTarget":"","Terminal":true,"TerminalKind":"success","TerminalOrder":0}],"Transitions":[{"From":"before","To":["work"]},{"From":"work","To":["tail"]},{"From":"tail","To":["review","work"]},{"From":"review","To":["final","work"]}],"UniversalTransitions":["final"],"Preconditions":null}},"RequestedProcess":"default","InitialStatus":"todo","ReleaseStatus":"in_progress","Claimed":false,"DesignHistory":false,"AuditedClear":false,"Operations":[{"Kind":"start","Producer":"","From":{"Present":false,"Value":null},"State":"","Status":"before","RecordedState":null}]},"Observation":{"Steps":[{"Status":"todo","Owner":"","Code":"WORKFLOW_START_DECLINED","Message":"process opaque; state \"before\"; task status \"before\"; non-work entry or terminal","ErrorKind":"workflow_start_declined","Reason":"no_reachable_entry"}]}},
+{"Scenario":{"Definition":{"Canonical":"","Inline":{"Name":"opaque","Initial":"before","States":[{"Name":"before","ExecutorAction":"","Claimable":false,"ClaimTarget":"","Terminal":false,"TerminalKind":"","TerminalOrder":0},{"Name":"work","ExecutorAction":"transform","Claimable":false,"ClaimTarget":"","Terminal":false,"TerminalKind":"","TerminalOrder":0},{"Name":"tail","ExecutorAction":"","Claimable":false,"ClaimTarget":"","Terminal":false,"TerminalKind":"","TerminalOrder":0},{"Name":"review","ExecutorAction":"","Claimable":false,"ClaimTarget":"","Terminal":false,"TerminalKind":"","TerminalOrder":0},{"Name":"final","ExecutorAction":"","Claimable":false,"ClaimTarget":"","Terminal":true,"TerminalKind":"success","TerminalOrder":0}],"Transitions":[{"From":"before","To":["work"]},{"From":"work","To":["tail"]},{"From":"tail","To":["review","work"]},{"From":"review","To":["final","work"]}],"UniversalTransitions":null,"Preconditions":null}},"RequestedProcess":"default","InitialStatus":"todo","ReleaseStatus":"in_progress","Claimed":false,"DesignHistory":false,"AuditedClear":false,"Operations":[{"Kind":"start","Producer":"","From":{"Present":false,"Value":null},"State":"","Status":"work","RecordedState":null}]},"Observation":{"Steps":[{"Status":"todo","Owner":"","StartState":"work","Source":"status_match","ProcessName":"opaque"}]}},
+{"Scenario":{"Definition":{"Canonical":"","Inline":{"Name":"example","Initial":"queued","States":[{"Name":"queued","ExecutorAction":"","Claimable":true,"ClaimTarget":"processing","Terminal":false,"TerminalKind":"","TerminalOrder":0},{"Name":"processing","ExecutorAction":"","Claimable":false,"ClaimTarget":"","Terminal":false,"TerminalKind":"","TerminalOrder":0},{"Name":"done","ExecutorAction":"","Claimable":false,"ClaimTarget":"","Terminal":true,"TerminalKind":"success","TerminalOrder":0},{"Name":"failed","ExecutorAction":"","Claimable":false,"ClaimTarget":"","Terminal":false,"TerminalKind":"","TerminalOrder":0},{"Name":"cancelled","ExecutorAction":"","Claimable":false,"ClaimTarget":"","Terminal":true,"TerminalKind":"failure","TerminalOrder":0}],"Transitions":[{"From":"queued","To":["processing","cancelled"]},{"From":"processing","To":["done","failed"]},{"From":"failed","To":["queued"]}],"UniversalTransitions":["cancelled"],"Preconditions":null}},"RequestedProcess":"default","InitialStatus":"todo","ReleaseStatus":"in_progress","Claimed":false,"DesignHistory":false,"AuditedClear":false,"Operations":[{"Kind":"start","Producer":"","From":{"Present":false,"Value":null},"State":"","Status":"todo","RecordedState":null}]},"Observation":{"Steps":[{"Status":"todo","Owner":"","StartState":"queued","Source":"initial","ProcessName":"example"}]}},
+{"Scenario":{"Definition":{"Canonical":"software-engineering","Inline":null},"RequestedProcess":"software-engineering","InitialStatus":"needs_design","ReleaseStatus":"in_progress","Claimed":false,"DesignHistory":false,"AuditedClear":false,"Operations":[{"Kind":"start","Producer":"","From":{"Present":false,"Value":null},"State":"","Status":"needs_design","RecordedState":"reviewing"}]},"Observation":{"Steps":[{"Status":"needs_design","Owner":"","Code":"WORKFLOW_START_DECLINED","Message":"process software-engineering; state \"reviewing\"; task status \"needs_design\"; non-work entry or terminal","ErrorKind":"workflow_start_declined","Reason":"no_reachable_entry"}]}},
+{"Scenario":{"Definition":{"Canonical":"","Inline":{"Name":"example","Initial":"queued","States":[{"Name":"queued","ExecutorAction":"","Claimable":true,"ClaimTarget":"processing","Terminal":false,"TerminalKind":"","TerminalOrder":0},{"Name":"processing","ExecutorAction":"","Claimable":false,"ClaimTarget":"","Terminal":false,"TerminalKind":"","TerminalOrder":0},{"Name":"done","ExecutorAction":"","Claimable":false,"ClaimTarget":"","Terminal":true,"TerminalKind":"success","TerminalOrder":0},{"Name":"failed","ExecutorAction":"","Claimable":false,"ClaimTarget":"","Terminal":false,"TerminalKind":"","TerminalOrder":0},{"Name":"cancelled","ExecutorAction":"","Claimable":false,"ClaimTarget":"","Terminal":true,"TerminalKind":"failure","TerminalOrder":0}],"Transitions":[{"From":"queued","To":["processing","cancelled"]},{"From":"processing","To":["done","failed"]},{"From":"failed","To":["queued"]}],"UniversalTransitions":["cancelled"],"Preconditions":null}},"RequestedProcess":"default","InitialStatus":"todo","ReleaseStatus":"in_progress","Claimed":false,"DesignHistory":false,"AuditedClear":false,"Operations":[{"Kind":"start","Producer":"","From":{"Present":false,"Value":null},"State":"","Status":"todo","RecordedState":"processing"}]},"Observation":{"Steps":[{"Status":"todo","Owner":"","StartState":"processing","Source":"recorded_state","ProcessName":"example"}]}},
+{"Scenario":{"Definition":{"Canonical":"","Inline":{"Name":"example","Initial":"queued","States":[{"Name":"queued","ExecutorAction":"","Claimable":true,"ClaimTarget":"processing","Terminal":false,"TerminalKind":"","TerminalOrder":0},{"Name":"processing","ExecutorAction":"","Claimable":false,"ClaimTarget":"","Terminal":false,"TerminalKind":"","TerminalOrder":0},{"Name":"done","ExecutorAction":"","Claimable":false,"ClaimTarget":"","Terminal":true,"TerminalKind":"success","TerminalOrder":0},{"Name":"failed","ExecutorAction":"","Claimable":false,"ClaimTarget":"","Terminal":false,"TerminalKind":"","TerminalOrder":0},{"Name":"cancelled","ExecutorAction":"","Claimable":false,"ClaimTarget":"","Terminal":true,"TerminalKind":"failure","TerminalOrder":0}],"Transitions":[{"From":"queued","To":["processing","cancelled"]},{"From":"processing","To":["done","failed"]},{"From":"failed","To":["queued"]}],"UniversalTransitions":["cancelled"],"Preconditions":null}},"RequestedProcess":"default","InitialStatus":"todo","ReleaseStatus":"in_progress","Claimed":false,"DesignHistory":false,"AuditedClear":false,"Operations":[{"Kind":"start","Producer":"","From":{"Present":false,"Value":null},"State":"","Status":"todo","RecordedState":"done"}]},"Observation":{"Steps":[{"Status":"todo","Owner":"","Code":"WORKFLOW_START_DECLINED","Message":"process example; state \"done\"; task status \"todo\"; non-work entry or terminal","ErrorKind":"workflow_start_declined","Reason":"no_reachable_entry"}]}},
+{"Scenario":{"Definition":{"Canonical":"software-engineering","Inline":null},"RequestedProcess":"software-engineering","InitialStatus":"verified","ReleaseStatus":"in_progress","Claimed":false,"DesignHistory":false,"AuditedClear":false,"Operations":[{"Kind":"start","Producer":"","From":{"Present":false,"Value":null},"State":"","Status":"verified","RecordedState":"needs_design"}]},"Observation":{"Steps":[{"Status":"verified","Owner":"","StartState":"needs_design","Source":"recorded_state","ProcessName":"software-engineering"}]}},
+{"Scenario":{"Definition":{"Canonical":"","Inline":{"Name":"as-plugin-file-process","Initial":"needs_design","States":[{"Name":"needs_design","ExecutorAction":"","Claimable":false,"ClaimTarget":"","Terminal":false,"TerminalKind":"","TerminalOrder":0},{"Name":"enrichment","ExecutorAction":"","Claimable":false,"ClaimTarget":"","Terminal":true,"TerminalKind":"success","TerminalOrder":0}],"Transitions":[{"From":"needs_design","To":["enrichment"]}],"UniversalTransitions":null,"Preconditions":null}},"RequestedProcess":"default","InitialStatus":"needs_design","ReleaseStatus":"in_progress","Claimed":false,"DesignHistory":false,"AuditedClear":false,"Operations":[{"Kind":"start","Producer":"","From":{"Present":false,"Value":null},"State":"","Status":"needs_design","RecordedState":null}]},"Observation":{"Steps":[{"Status":"needs_design","Owner":"","StartState":"needs_design","Source":"status_match","ProcessName":"as-plugin-file-process"}]}},
+{"Scenario":{"Definition":{"Canonical":"software-engineering","Inline":null},"RequestedProcess":"software-engineering","InitialStatus":"reviewing","ReleaseStatus":"in_progress","Claimed":false,"DesignHistory":false,"AuditedClear":false,"Operations":[{"Kind":"start","Producer":"","From":{"Present":false,"Value":null},"State":"","Status":"reviewing","RecordedState":null}]},"Observation":{"Steps":[{"Status":"reviewing","Owner":"","Code":"WORKFLOW_START_DECLINED","Message":"process software-engineering; state \"reviewing\"; task status \"reviewing\"; non-work entry or terminal","ErrorKind":"workflow_start_declined","Reason":"no_reachable_entry"}]}},
+{"Scenario":{"Definition":{"Canonical":"","Inline":{"Name":"terminal-initial","Initial":"finished","States":[{"Name":"finished","ExecutorAction":"","Claimable":false,"ClaimTarget":"","Terminal":true,"TerminalKind":"success","TerminalOrder":0}],"Transitions":null,"UniversalTransitions":null,"Preconditions":null}},"RequestedProcess":"default","InitialStatus":"todo","ReleaseStatus":"in_progress","Claimed":false,"DesignHistory":false,"AuditedClear":false,"Operations":[{"Kind":"start","Producer":"","From":{"Present":false,"Value":null},"State":"","Status":"todo","RecordedState":null}]},"Observation":{"Steps":[{"Status":"todo","Owner":"","Code":"WORKFLOW_START_DECLINED","Message":"process terminal-initial; state \"todo\"; task status \"todo\"; non-work entry or terminal","ErrorKind":"workflow_start_declined","Reason":"no_reachable_entry"}]}},
+{"Scenario":{"Definition":{"Canonical":"software-engineering","Inline":null},"RequestedProcess":"software-engineering","InitialStatus":"needs_design","ReleaseStatus":"in_progress","Claimed":false,"DesignHistory":false,"AuditedClear":false,"Operations":[{"Kind":"start","Producer":"","From":{"Present":false,"Value":null},"State":"","Status":"needs_design","RecordedState":"unknown"}]},"Observation":{"Steps":[{"Status":"needs_design","Owner":"","StartState":"needs_design","Source":"status_match","ProcessName":"software-engineering"}]}},
+{"Scenario":{"Definition":{"Canonical":"","Inline":{"Name":"example","Initial":"queued","States":[{"Name":"queued","ExecutorAction":"","Claimable":true,"ClaimTarget":"processing","Terminal":false,"TerminalKind":"","TerminalOrder":0},{"Name":"processing","ExecutorAction":"","Claimable":false,"ClaimTarget":"","Terminal":false,"TerminalKind":"","TerminalOrder":0},{"Name":"done","ExecutorAction":"","Claimable":false,"ClaimTarget":"","Terminal":true,"TerminalKind":"success","TerminalOrder":0},{"Name":"failed","ExecutorAction":"","Claimable":false,"ClaimTarget":"","Terminal":false,"TerminalKind":"","TerminalOrder":0},{"Name":"cancelled","ExecutorAction":"","Claimable":false,"ClaimTarget":"","Terminal":true,"TerminalKind":"failure","TerminalOrder":0}],"Transitions":[{"From":"queued","To":["processing","cancelled"]},{"From":"processing","To":["done","failed"]},{"From":"failed","To":["queued"]}],"UniversalTransitions":["cancelled"],"Preconditions":null}},"RequestedProcess":"default","InitialStatus":"todo","ReleaseStatus":"in_progress","Claimed":false,"DesignHistory":false,"AuditedClear":false,"Operations":[{"Kind":"start","Producer":"","From":{"Present":false,"Value":null},"State":"","Status":"not_a_real_status","RecordedState":null}]},"Observation":{"Steps":[{"Status":"todo","Owner":"","Code":"WORKFLOW_START_DECLINED","Message":"process example; state \"not_a_real_status\"; task status \"not_a_real_status\"; non-work entry or terminal","ErrorKind":"workflow_start_declined","Reason":"status_unowned"}]}},
+{"Scenario":{"Definition":{"Canonical":"software-engineering","Inline":null},"RequestedProcess":"software-engineering","InitialStatus":"verified","ReleaseStatus":"in_progress","Claimed":false,"DesignHistory":false,"AuditedClear":false,"Operations":[{"Kind":"start","Producer":"","From":{"Present":false,"Value":null},"State":"","Status":"verified","RecordedState":null}]},"Observation":{"Steps":[{"Status":"verified","Owner":"","Code":"WORKFLOW_START_DECLINED","Message":"process software-engineering; state \"verified\"; task status \"verified\"; non-work entry or terminal","ErrorKind":"workflow_start_declined","Reason":"no_reachable_entry"}]}},
+{
+  "Scenario": {
+    "Definition": {
+      "Canonical": "software-engineering"
+    },
+    "RequestedProcess": "software-engineering",
+    "InitialStatus": "todo",
+    "ReleaseStatus": "in_progress",
+    "Claimed": true,
+    "Dependencies": [
+      {
+        "ID": "prerequisite-a",
+        "Status": "todo"
+      },
+      {
+        "ID": "prerequisite-b",
+        "Status": "todo"
+      }
+    ],
+    "Operations": [
+      {
+        "Kind": "progress",
+        "Producer": "service",
+        "From": {
+          "Present": false,
+          "Value": null
+        },
+        "State": ""
+      },
+      {
+        "Kind": "entry",
+        "Producer": "service",
+        "From": {
+          "Present": true,
+          "Value": ""
+        },
+        "State": "in_progress"
+      },
+      {
+        "Kind": "complete_dependency",
+        "Producer": "",
+        "From": {
+          "Present": false,
+          "Value": null
+        },
+        "State": "",
+        "DependencyID": "*"
+      },
+      {
+        "Kind": "progress",
+        "Producer": "service",
+        "From": {
+          "Present": false,
+          "Value": null
+        },
+        "State": ""
+      },
+      {
+        "Kind": "entry",
+        "Producer": "service",
+        "From": {
+          "Present": true,
+          "Value": ""
+        },
+        "State": "in_progress"
+      }
+    ]
+  },
+  "Observation": {
+    "Steps": [
+      {
+        "Status": "claimed",
+        "Owner": "owner",
+        "Code": "",
+        "Echo": "",
+        "Message": ""
+      },
+      {
+        "Status": "claimed",
+        "Owner": "owner",
+        "Code": "INVALID",
+        "Echo": "",
+        "Message": "unfinished blocking task ids: prerequisite-a, prerequisite-b"
+      },
+      {
+        "Status": "claimed",
+        "Owner": "owner",
+        "Code": "",
+        "Echo": "",
+        "Message": ""
+      },
+      {
+        "Status": "claimed",
+        "Owner": "owner",
+        "Code": "",
+        "Echo": "",
+        "Message": ""
+      },
+      {
+        "Status": "in_progress",
+        "Owner": "owner",
+        "Code": "",
+        "Echo": "",
+        "Message": ""
+      }
+    ]
+  }
+},
+{
+  "Scenario": {
+    "Definition": {
+      "Canonical": "software-engineering"
+    },
+    "RequestedProcess": "software-engineering",
+    "InitialStatus": "todo",
+    "ReleaseStatus": "in_progress",
+    "Claimed": true,
+    "Dependencies": [
+      {
+        "ID": "prerequisite-a",
+        "Status": "cancelled"
+      },
+      {
+        "ID": "prerequisite-b",
+        "Status": "todo"
+      }
+    ],
+    "Operations": [
+      {
+        "Kind": "progress",
+        "Producer": "service",
+        "From": {
+          "Present": false,
+          "Value": null
+        },
+        "State": ""
+      },
+      {
+        "Kind": "entry",
+        "Producer": "service",
+        "From": {
+          "Present": true,
+          "Value": ""
+        },
+        "State": "in_progress"
+      },
+      {
+        "Kind": "complete_dependency",
+        "Producer": "",
+        "From": {
+          "Present": false,
+          "Value": null
+        },
+        "State": "",
+        "DependencyID": "*"
+      },
+      {
+        "Kind": "progress",
+        "Producer": "service",
+        "From": {
+          "Present": false,
+          "Value": null
+        },
+        "State": ""
+      },
+      {
+        "Kind": "entry",
+        "Producer": "service",
+        "From": {
+          "Present": true,
+          "Value": ""
+        },
+        "State": "in_progress"
+      }
+    ]
+  },
+  "Observation": {
+    "Steps": [
+      {
+        "Status": "claimed",
+        "Owner": "owner",
+        "Code": "",
+        "Echo": "",
+        "Message": ""
+      },
+      {
+        "Status": "claimed",
+        "Owner": "owner",
+        "Code": "INVALID",
+        "Echo": "",
+        "Message": "unfinished blocking task ids: prerequisite-a, prerequisite-b"
+      },
+      {
+        "Status": "claimed",
+        "Owner": "owner",
+        "Code": "",
+        "Echo": "",
+        "Message": ""
+      },
+      {
+        "Status": "claimed",
+        "Owner": "owner",
+        "Code": "",
+        "Echo": "",
+        "Message": ""
+      },
+      {
+        "Status": "in_progress",
+        "Owner": "owner",
+        "Code": "",
+        "Echo": "",
+        "Message": ""
+      }
+    ]
+  }
+},
+{
+  "Scenario": {
+    "Definition": {
+      "Canonical": "software-engineering"
+    },
+    "RequestedProcess": "software-engineering",
+    "InitialStatus": "needs_design",
+    "ReleaseStatus": "in_progress",
+    "Claimed": true,
+    "Dependencies": [
+      {
+        "ID": "prerequisite-a",
+        "Status": "todo"
+      }
+    ],
+    "Operations": [
+      {
+        "Kind": "entry",
+        "Producer": "service",
+        "From": {
+          "Present": true,
+          "Value": ""
+        },
+        "State": "needs_design"
+      },
+      {
+        "Kind": "entry",
+        "Producer": "service",
+        "From": {
+          "Present": true,
+          "Value": ""
+        },
+        "State": "in_progress"
+      },
+      {
+        "Kind": "progress",
+        "Producer": "service",
+        "From": {
+          "Present": false,
+          "Value": null
+        },
+        "State": ""
+      }
+    ]
+  },
+  "Observation": {
+    "Steps": [
+      {
+        "Status": "needs_design",
+        "Owner": "owner",
+        "Code": "",
+        "Echo": "",
+        "Message": ""
+      },
+      {
+        "Status": "needs_design",
+        "Owner": "owner",
+        "Code": "INVALID",
+        "Echo": "",
+        "Message": "needs_design design requirement; Unfinished blocking task ids: prerequisite-a"
+      },
+      {
+        "Status": "needs_design",
+        "Owner": "owner",
+        "Code": "",
+        "Echo": "",
+        "Message": ""
+      }
+    ]
+  }
+},
+{
+  "Scenario": {
+    "Definition": {
+      "Canonical": "software-engineering"
+    },
+    "RequestedProcess": "software-engineering",
+    "InitialStatus": "todo",
+    "ReleaseStatus": "in_progress",
+    "Claimed": true,
+    "Dependencies": [
+      {
+        "ID": "prerequisite-a",
+        "Status": "todo"
+      },
+      {
+        "ID": "prerequisite-b",
+        "Status": "todo"
+      }
+    ],
+    "Operations": [
+      {
+        "Kind": "progress",
+        "Producer": "worker",
+        "From": {
+          "Present": false,
+          "Value": null
+        },
+        "State": ""
+      },
+      {
+        "Kind": "entry",
+        "Producer": "worker",
+        "From": {
+          "Present": true,
+          "Value": ""
+        },
+        "State": "in_progress"
+      },
+      {
+        "Kind": "complete_dependency",
+        "Producer": "",
+        "From": {
+          "Present": false,
+          "Value": null
+        },
+        "State": "",
+        "DependencyID": "*"
+      },
+      {
+        "Kind": "progress",
+        "Producer": "worker",
+        "From": {
+          "Present": false,
+          "Value": null
+        },
+        "State": ""
+      },
+      {
+        "Kind": "entry",
+        "Producer": "worker",
+        "From": {
+          "Present": true,
+          "Value": ""
+        },
+        "State": "in_progress"
+      }
+    ]
+  },
+  "Observation": {
+    "Steps": [
+      {
+        "Status": "claimed",
+        "Owner": "owner",
+        "Code": "",
+        "Echo": "",
+        "Message": ""
+      },
+      {
+        "Status": "claimed",
+        "Owner": "owner",
+        "Code": "REPORT_REFUSED",
+        "Echo": "",
+        "Message": "unfinished blocking task ids: prerequisite-a, prerequisite-b"
+      },
+      {
+        "Status": "claimed",
+        "Owner": "owner",
+        "Code": "",
+        "Echo": "",
+        "Message": ""
+      },
+      {
+        "Status": "claimed",
+        "Owner": "owner",
+        "Code": "",
+        "Echo": "",
+        "Message": ""
+      },
+      {
+        "Status": "in_progress",
+        "Owner": "owner",
+        "Code": "",
+        "Echo": "in_progress",
+        "Message": ""
+      }
+    ]
+  }
+},
+{
+  "Scenario": {
+    "Definition": {
+      "Canonical": "software-engineering"
+    },
+    "RequestedProcess": "software-engineering",
+    "InitialStatus": "todo",
+    "ReleaseStatus": "in_progress",
+    "Claimed": true,
+    "Dependencies": [
+      {
+        "ID": "prerequisite-a",
+        "Status": "cancelled"
+      },
+      {
+        "ID": "prerequisite-b",
+        "Status": "todo"
+      }
+    ],
+    "Operations": [
+      {
+        "Kind": "progress",
+        "Producer": "worker",
+        "From": {
+          "Present": false,
+          "Value": null
+        },
+        "State": ""
+      },
+      {
+        "Kind": "entry",
+        "Producer": "worker",
+        "From": {
+          "Present": true,
+          "Value": ""
+        },
+        "State": "in_progress"
+      },
+      {
+        "Kind": "complete_dependency",
+        "Producer": "",
+        "From": {
+          "Present": false,
+          "Value": null
+        },
+        "State": "",
+        "DependencyID": "*"
+      },
+      {
+        "Kind": "progress",
+        "Producer": "worker",
+        "From": {
+          "Present": false,
+          "Value": null
+        },
+        "State": ""
+      },
+      {
+        "Kind": "entry",
+        "Producer": "worker",
+        "From": {
+          "Present": true,
+          "Value": ""
+        },
+        "State": "in_progress"
+      }
+    ]
+  },
+  "Observation": {
+    "Steps": [
+      {
+        "Status": "claimed",
+        "Owner": "owner",
+        "Code": "",
+        "Echo": "",
+        "Message": ""
+      },
+      {
+        "Status": "claimed",
+        "Owner": "owner",
+        "Code": "REPORT_REFUSED",
+        "Echo": "",
+        "Message": "unfinished blocking task ids: prerequisite-a, prerequisite-b"
+      },
+      {
+        "Status": "claimed",
+        "Owner": "owner",
+        "Code": "",
+        "Echo": "",
+        "Message": ""
+      },
+      {
+        "Status": "claimed",
+        "Owner": "owner",
+        "Code": "",
+        "Echo": "",
+        "Message": ""
+      },
+      {
+        "Status": "in_progress",
+        "Owner": "owner",
+        "Code": "",
+        "Echo": "in_progress",
+        "Message": ""
+      }
+    ]
+  }
+},
+{
+  "Scenario": {
+    "Definition": {
+      "Canonical": "software-engineering"
+    },
+    "RequestedProcess": "software-engineering",
+    "InitialStatus": "needs_design",
+    "ReleaseStatus": "in_progress",
+    "Claimed": true,
+    "Dependencies": [
+      {
+        "ID": "prerequisite-a",
+        "Status": "todo"
+      }
+    ],
+    "Operations": [
+      {
+        "Kind": "entry",
+        "Producer": "worker",
+        "From": {
+          "Present": true,
+          "Value": ""
+        },
+        "State": "needs_design"
+      },
+      {
+        "Kind": "entry",
+        "Producer": "worker",
+        "From": {
+          "Present": true,
+          "Value": ""
+        },
+        "State": "in_progress"
+      },
+      {
+        "Kind": "progress",
+        "Producer": "worker",
+        "From": {
+          "Present": false,
+          "Value": null
+        },
+        "State": ""
+      }
+    ]
+  },
+  "Observation": {
+    "Steps": [
+      {
+        "Status": "needs_design",
+        "Owner": "owner",
+        "Code": "",
+        "Echo": "needs_design",
+        "Message": ""
+      },
+      {
+        "Status": "needs_design",
+        "Owner": "owner",
+        "Code": "REPORT_REFUSED",
+        "Echo": "",
+        "Message": "needs_design design requirement; Unfinished blocking task ids: prerequisite-a"
+      },
+      {
+        "Status": "needs_design",
+        "Owner": "owner",
+        "Code": "",
+        "Echo": "",
+        "Message": ""
+      }
+    ]
+  }
+},
+{
+  "Scenario": {
+    "Definition": {
+      "Canonical": "software-engineering"
+    },
+    "RequestedProcess": "software-engineering",
+    "InitialStatus": "todo",
+    "ReleaseStatus": "in_progress",
+    "Claimed": true,
+    "Dependencies": [
+      {
+        "ID": "prerequisite-a",
+        "Status": "todo"
+      },
+      {
+        "ID": "prerequisite-b",
+        "Status": "todo"
+      }
+    ],
+    "Operations": [
+      {
+        "Kind": "progress",
+        "Producer": "lifecycle",
+        "From": {
+          "Present": false,
+          "Value": null
+        },
+        "State": ""
+      },
+      {
+        "Kind": "entry",
+        "Producer": "lifecycle",
+        "From": {
+          "Present": true,
+          "Value": ""
+        },
+        "State": "in_progress"
+      },
+      {
+        "Kind": "complete_dependency",
+        "Producer": "",
+        "From": {
+          "Present": false,
+          "Value": null
+        },
+        "State": "",
+        "DependencyID": "*"
+      },
+      {
+        "Kind": "progress",
+        "Producer": "lifecycle",
+        "From": {
+          "Present": false,
+          "Value": null
+        },
+        "State": ""
+      },
+      {
+        "Kind": "entry",
+        "Producer": "lifecycle",
+        "From": {
+          "Present": true,
+          "Value": ""
+        },
+        "State": "in_progress"
+      }
+    ]
+  },
+  "Observation": {
+    "Steps": [
+      {
+        "Status": "claimed",
+        "Owner": "owner",
+        "Code": "",
+        "Echo": "",
+        "Message": ""
+      },
+      {
+        "Status": "claimed",
+        "Owner": "owner",
+        "Code": "REPORT_REFUSED",
+        "Echo": "",
+        "Message": "unfinished blocking task ids: prerequisite-a, prerequisite-b"
+      },
+      {
+        "Status": "claimed",
+        "Owner": "owner",
+        "Code": "",
+        "Echo": "",
+        "Message": ""
+      },
+      {
+        "Status": "claimed",
+        "Owner": "owner",
+        "Code": "",
+        "Echo": "",
+        "Message": ""
+      },
+      {
+        "Status": "in_progress",
+        "Owner": "owner",
+        "Code": "",
+        "Echo": "in_progress",
+        "Message": ""
+      }
+    ]
+  }
+},
+{
+  "Scenario": {
+    "Definition": {
+      "Canonical": "software-engineering"
+    },
+    "RequestedProcess": "software-engineering",
+    "InitialStatus": "todo",
+    "ReleaseStatus": "in_progress",
+    "Claimed": true,
+    "Dependencies": [
+      {
+        "ID": "prerequisite-a",
+        "Status": "cancelled"
+      },
+      {
+        "ID": "prerequisite-b",
+        "Status": "todo"
+      }
+    ],
+    "Operations": [
+      {
+        "Kind": "progress",
+        "Producer": "lifecycle",
+        "From": {
+          "Present": false,
+          "Value": null
+        },
+        "State": ""
+      },
+      {
+        "Kind": "entry",
+        "Producer": "lifecycle",
+        "From": {
+          "Present": true,
+          "Value": ""
+        },
+        "State": "in_progress"
+      },
+      {
+        "Kind": "complete_dependency",
+        "Producer": "",
+        "From": {
+          "Present": false,
+          "Value": null
+        },
+        "State": "",
+        "DependencyID": "*"
+      },
+      {
+        "Kind": "progress",
+        "Producer": "lifecycle",
+        "From": {
+          "Present": false,
+          "Value": null
+        },
+        "State": ""
+      },
+      {
+        "Kind": "entry",
+        "Producer": "lifecycle",
+        "From": {
+          "Present": true,
+          "Value": ""
+        },
+        "State": "in_progress"
+      }
+    ]
+  },
+  "Observation": {
+    "Steps": [
+      {
+        "Status": "claimed",
+        "Owner": "owner",
+        "Code": "",
+        "Echo": "",
+        "Message": ""
+      },
+      {
+        "Status": "claimed",
+        "Owner": "owner",
+        "Code": "REPORT_REFUSED",
+        "Echo": "",
+        "Message": "unfinished blocking task ids: prerequisite-a, prerequisite-b"
+      },
+      {
+        "Status": "claimed",
+        "Owner": "owner",
+        "Code": "",
+        "Echo": "",
+        "Message": ""
+      },
+      {
+        "Status": "claimed",
+        "Owner": "owner",
+        "Code": "",
+        "Echo": "",
+        "Message": ""
+      },
+      {
+        "Status": "in_progress",
+        "Owner": "owner",
+        "Code": "",
+        "Echo": "in_progress",
+        "Message": ""
+      }
+    ]
+  }
+},
+{
+  "Scenario": {
+    "Definition": {
+      "Canonical": "software-engineering"
+    },
+    "RequestedProcess": "software-engineering",
+    "InitialStatus": "needs_design",
+    "ReleaseStatus": "in_progress",
+    "Claimed": true,
+    "Dependencies": [
+      {
+        "ID": "prerequisite-a",
+        "Status": "todo"
+      }
+    ],
+    "Operations": [
+      {
+        "Kind": "entry",
+        "Producer": "lifecycle",
+        "From": {
+          "Present": true,
+          "Value": ""
+        },
+        "State": "needs_design"
+      },
+      {
+        "Kind": "entry",
+        "Producer": "lifecycle",
+        "From": {
+          "Present": true,
+          "Value": ""
+        },
+        "State": "in_progress"
+      },
+      {
+        "Kind": "progress",
+        "Producer": "lifecycle",
+        "From": {
+          "Present": false,
+          "Value": null
+        },
+        "State": ""
+      }
+    ]
+  },
+  "Observation": {
+    "Steps": [
+      {
+        "Status": "needs_design",
+        "Owner": "owner",
+        "Code": "",
+        "Echo": "needs_design",
+        "Message": ""
+      },
+      {
+        "Status": "needs_design",
+        "Owner": "owner",
+        "Code": "REPORT_REFUSED",
+        "Echo": "",
+        "Message": "needs_design design requirement; Unfinished blocking task ids: prerequisite-a"
+      },
+      {
+        "Status": "needs_design",
+        "Owner": "owner",
+        "Code": "",
+        "Echo": "",
+        "Message": ""
+      }
+    ]
+  }
+},
+{
+  "Scenario": {
+    "Definition": {
+      "Inline": {
+        "Name": "custom-entry",
+        "Initial": "prepared",
+        "States": [
+          {
+            "Name": "prepared"
+          },
+          {
+            "Name": "working",
+            "ExecutorAction": "execute"
+          },
+          {
+            "Name": "checked",
+            "Terminal": true,
+            "TerminalKind": "success"
+          }
+        ],
+        "Transitions": [
+          {
+            "From": "prepared",
+            "To": [
+              "working"
+            ]
+          },
+          {
+            "From": "working",
+            "To": [
+              "checked"
+            ]
+          }
+        ],
+        "Preconditions": [
+          {
+            "From": "prepared",
+            "To": "working",
+            "Check": "release_in_progress"
+          }
+        ]
+      }
+    },
+    "RequestedProcess": "",
+    "InitialStatus": "todo",
+    "ReleaseStatus": "in_progress",
+    "Claimed": true,
+    "Dependencies": [
+      {
+        "ID": "prerequisite-a",
+        "Status": "todo"
+      }
+    ],
+    "Operations": [
+      {
+        "Kind": "entry",
+        "Producer": "service",
+        "From": {
+          "Present": true,
+          "Value": "prepared"
+        },
+        "State": "working"
+      },
+      {
+        "Kind": "complete_dependency",
+        "Producer": "",
+        "From": {
+          "Present": false,
+          "Value": null
+        },
+        "State": "",
+        "DependencyID": "*"
+      },
+      {
+        "Kind": "entry",
+        "Producer": "service",
+        "From": {
+          "Present": true,
+          "Value": "prepared"
+        },
+        "State": "working"
+      }
+    ]
+  },
+  "Observation": {
+    "Steps": [
+      {
+        "Status": "claimed",
+        "Owner": "owner",
+        "Code": "INVALID",
+        "Echo": "",
+        "Message": "unfinished blocking task ids: prerequisite-a"
+      },
+      {
+        "Status": "claimed",
+        "Owner": "owner",
+        "Code": "",
+        "Echo": "",
+        "Message": ""
+      },
+      {
+        "Status": "in_progress",
+        "Owner": "owner",
+        "Code": "",
+        "Echo": "",
+        "Message": ""
+      }
+    ]
+  }
+},
+{"Scenario":{"Dependencies":null,"Definition":{"Canonical":"software-engineering","Inline":null,"ProjectCopy":null},"RequestedProcess":"","InitialStatus":"claimed","ReleaseStatus":"","Claimed":true,"DesignHistory":false,"AuditedClear":false,"Operations":[{"Kind":"complete","DependencyID":"","Producer":"","From":{"Present":false,"Value":null},"State":"","Status":"","RecordedState":null,"TargetStatus":null,"Actor":"","FreshTask":false}]},"Observation":{"Steps":[{"Code":"","ErrorKind":"","Reason":"","Message":"","StartState":"","Source":"","ProcessName":"software-engineering","Echo":"","Status":"completed","RecordedState":"completed","Owner":"","Counts":{"Storage":0,"Execution":0,"Release":0,"Design":0},"Completion":{"Candidates":null,"LegalEntryStates":null,"HistoryDelta":1,"WorkDelta":1,"CounterDelta":1,"Completed":true,"Unchanged":false}}]}},
+{"Scenario":{"Dependencies":null,"Definition":{"Canonical":"","Inline":null,"ProjectCopy":{"Canonical":"software-engineering","Name":"stage-copy","Execution":{"in_progress":{"Engine":"codex","Model":"fixture-model","Options":{"reasoning_effort":"high"}}}}},"RequestedProcess":"","InitialStatus":"claimed","ReleaseStatus":"","Claimed":true,"DesignHistory":false,"AuditedClear":false,"Operations":[{"Kind":"complete","DependencyID":"","Producer":"","From":{"Present":false,"Value":null},"State":"","Status":"","RecordedState":null,"TargetStatus":null,"Actor":"","FreshTask":false}]},"Observation":{"Steps":[{"Code":"","ErrorKind":"","Reason":"","Message":"","StartState":"","Source":"","ProcessName":"stage-copy","Echo":"","Status":"completed","RecordedState":"completed","Owner":"","Counts":{"Storage":0,"Execution":0,"Release":0,"Design":0},"Completion":{"Candidates":null,"LegalEntryStates":null,"HistoryDelta":1,"WorkDelta":1,"CounterDelta":1,"Completed":true,"Unchanged":false}}]}},
+{"Scenario":{"Dependencies":null,"Definition":{"Canonical":"software-engineering","Inline":null,"ProjectCopy":null},"RequestedProcess":"","InitialStatus":"in_progress","ReleaseStatus":"","Claimed":true,"DesignHistory":false,"AuditedClear":false,"Operations":[{"Kind":"complete","DependencyID":"","Producer":"","From":{"Present":false,"Value":null},"State":"","Status":"","RecordedState":null,"TargetStatus":null,"Actor":"","FreshTask":false}]},"Observation":{"Steps":[{"Code":"","ErrorKind":"","Reason":"","Message":"","StartState":"","Source":"","ProcessName":"software-engineering","Echo":"","Status":"completed","RecordedState":"completed","Owner":"","Counts":{"Storage":0,"Execution":0,"Release":0,"Design":0},"Completion":{"Candidates":null,"LegalEntryStates":null,"HistoryDelta":1,"WorkDelta":1,"CounterDelta":1,"Completed":true,"Unchanged":false}}]}},
+{"Scenario":{"Dependencies":null,"Definition":{"Canonical":"","Inline":null,"ProjectCopy":{"Canonical":"software-engineering","Name":"stage-copy","Execution":{"in_progress":{"Engine":"codex","Model":"fixture-model","Options":{"reasoning_effort":"high"}}}}},"RequestedProcess":"","InitialStatus":"in_progress","ReleaseStatus":"","Claimed":true,"DesignHistory":false,"AuditedClear":false,"Operations":[{"Kind":"complete","DependencyID":"","Producer":"","From":{"Present":false,"Value":null},"State":"","Status":"","RecordedState":null,"TargetStatus":null,"Actor":"","FreshTask":false}]},"Observation":{"Steps":[{"Code":"","ErrorKind":"","Reason":"","Message":"","StartState":"","Source":"","ProcessName":"stage-copy","Echo":"","Status":"completed","RecordedState":"completed","Owner":"","Counts":{"Storage":0,"Execution":0,"Release":0,"Design":0},"Completion":{"Candidates":null,"LegalEntryStates":null,"HistoryDelta":1,"WorkDelta":1,"CounterDelta":1,"Completed":true,"Unchanged":false}}]}},
+{"Scenario":{"Dependencies":null,"Definition":{"Canonical":"","Inline":{"Name":"delivery","Initial":"queued","States":[{"Name":"queued","StatusProjection":"","ExecutorAction":"","Claimable":true,"ClaimTarget":"claimed","Terminal":false,"TerminalKind":"","TerminalOrder":0},{"Name":"claimed","StatusProjection":"","ExecutorAction":"implement","Claimable":false,"ClaimTarget":"","Terminal":false,"TerminalKind":"","TerminalOrder":0},{"Name":"checking","StorageProjection":"reviewing","StatusProjection":"","ExecutorAction":"","Claimable":false,"ClaimTarget":"","Terminal":false,"TerminalKind":"","TerminalOrder":0},{"Name":"parked","StorageProjection":"waiting_for_human","StatusProjection":"","ExecutorAction":"","Claimable":false,"ClaimTarget":"","Terminal":false,"TerminalKind":"","TerminalOrder":0},{"Name":"delivered","StatusProjection":"","ExecutorAction":"","Claimable":false,"ClaimTarget":"","Terminal":true,"TerminalKind":"success","TerminalOrder":9},{"Name":"shipped","StatusProjection":"","ExecutorAction":"","Claimable":false,"ClaimTarget":"","Terminal":true,"TerminalKind":"success","TerminalOrder":1},{"Name":"aborted","StatusProjection":"","ExecutorAction":"","Claimable":false,"ClaimTarget":"","Terminal":true,"TerminalKind":"failure","TerminalOrder":0}],"Transitions":[{"From":"queued","To":["claimed","checking","parked","delivered","shipped","aborted"]},{"From":"claimed","To":["delivered"]},{"From":"checking","To":["shipped"]}],"UniversalTransitions":null,"Preconditions":null},"ProjectCopy":null},"RequestedProcess":"","InitialStatus":"claimed","ReleaseStatus":"","Claimed":true,"DesignHistory":false,"AuditedClear":false,"Operations":[{"Kind":"complete","DependencyID":"","Producer":"","From":{"Present":false,"Value":null},"State":"","Status":"","RecordedState":null,"TargetStatus":null,"Actor":"","FreshTask":false}]},"Observation":{"Steps":[{"Code":"","ErrorKind":"","Reason":"","Message":"","StartState":"","Source":"","ProcessName":"delivery","Echo":"","Status":"delivered","RecordedState":"delivered","Owner":"","Counts":{"Storage":0,"Execution":0,"Release":0,"Design":0},"Completion":{"Candidates":null,"LegalEntryStates":null,"HistoryDelta":1,"WorkDelta":1,"CounterDelta":1,"Completed":true,"Unchanged":false}}]}},
+{"Scenario":{"Dependencies":null,"Definition":{"Canonical":"","Inline":{"Name":"delivery","Initial":"queued","States":[{"Name":"queued","StatusProjection":"","ExecutorAction":"","Claimable":true,"ClaimTarget":"processing","Terminal":false,"TerminalKind":"","TerminalOrder":0},{"Name":"processing","StatusProjection":"","ExecutorAction":"implement","Claimable":false,"ClaimTarget":"","Terminal":false,"TerminalKind":"","TerminalOrder":0},{"Name":"checking","StorageProjection":"reviewing","StatusProjection":"","ExecutorAction":"","Claimable":false,"ClaimTarget":"","Terminal":false,"TerminalKind":"","TerminalOrder":0},{"Name":"parked","StorageProjection":"waiting_for_human","StatusProjection":"","ExecutorAction":"","Claimable":false,"ClaimTarget":"","Terminal":false,"TerminalKind":"","TerminalOrder":0},{"Name":"delivered","StatusProjection":"","ExecutorAction":"","Claimable":false,"ClaimTarget":"","Terminal":true,"TerminalKind":"success","TerminalOrder":9},{"Name":"shipped","StatusProjection":"","ExecutorAction":"","Claimable":false,"ClaimTarget":"","Terminal":true,"TerminalKind":"success","TerminalOrder":1},{"Name":"aborted","StatusProjection":"","ExecutorAction":"","Claimable":false,"ClaimTarget":"","Terminal":true,"TerminalKind":"failure","TerminalOrder":0}],"Transitions":[{"From":"queued","To":["processing","checking","parked","delivered","shipped","aborted"]},{"From":"processing","To":["shipped"]},{"From":"checking","To":["shipped"]}],"UniversalTransitions":null,"Preconditions":null},"ProjectCopy":null},"RequestedProcess":"","InitialStatus":"processing","ReleaseStatus":"","Claimed":true,"DesignHistory":false,"AuditedClear":false,"Operations":[{"Kind":"complete","DependencyID":"","Producer":"","From":{"Present":false,"Value":null},"State":"","Status":"","RecordedState":null,"TargetStatus":null,"Actor":"","FreshTask":false}]},"Observation":{"Steps":[{"Code":"","ErrorKind":"","Reason":"","Message":"","StartState":"","Source":"","ProcessName":"delivery","Echo":"","Status":"shipped","RecordedState":"shipped","Owner":"","Counts":{"Storage":0,"Execution":0,"Release":0,"Design":0},"Completion":{"Candidates":null,"LegalEntryStates":null,"HistoryDelta":1,"WorkDelta":1,"CounterDelta":1,"Completed":true,"Unchanged":false}}]}},
+{"Scenario":{"Dependencies":null,"Definition":{"Canonical":"","Inline":{"Name":"delivery","Initial":"queued","States":[{"Name":"queued","StatusProjection":"","ExecutorAction":"","Claimable":true,"ClaimTarget":"processing","Terminal":false,"TerminalKind":"","TerminalOrder":0},{"Name":"processing","StatusProjection":"","ExecutorAction":"implement","Claimable":false,"ClaimTarget":"","Terminal":false,"TerminalKind":"","TerminalOrder":0},{"Name":"checking","StorageProjection":"reviewing","StatusProjection":"","ExecutorAction":"","Claimable":false,"ClaimTarget":"","Terminal":false,"TerminalKind":"","TerminalOrder":0},{"Name":"parked","StorageProjection":"waiting_for_human","StatusProjection":"","ExecutorAction":"","Claimable":false,"ClaimTarget":"","Terminal":false,"TerminalKind":"","TerminalOrder":0},{"Name":"delivered","StatusProjection":"","ExecutorAction":"","Claimable":false,"ClaimTarget":"","Terminal":true,"TerminalKind":"success","TerminalOrder":9},{"Name":"shipped","StatusProjection":"","ExecutorAction":"","Claimable":false,"ClaimTarget":"","Terminal":true,"TerminalKind":"success","TerminalOrder":1},{"Name":"aborted","StatusProjection":"","ExecutorAction":"","Claimable":false,"ClaimTarget":"","Terminal":true,"TerminalKind":"failure","TerminalOrder":0}],"Transitions":[{"From":"queued","To":["processing","checking","parked","delivered","shipped","aborted"]},{"From":"processing","To":["aborted"]},{"From":"checking","To":["shipped"]}],"UniversalTransitions":null,"Preconditions":null},"ProjectCopy":null},"RequestedProcess":"","InitialStatus":"processing","ReleaseStatus":"","Claimed":true,"DesignHistory":false,"AuditedClear":false,"Operations":[{"Kind":"complete","DependencyID":"","Producer":"","From":{"Present":false,"Value":null},"State":"","Status":"","RecordedState":null,"TargetStatus":null,"Actor":"","FreshTask":false}]},"Observation":{"Steps":[{"Code":"INVALID_PARAMS","ErrorKind":"completion_refused","Reason":"no_legal_success_terminal","Message":"cannot complete task fixture-task in status \"processing\": process \"delivery\": no_legal_success_terminal (target \"\", candidates []): invalid argument","StartState":"","Source":"","ProcessName":"delivery","Echo":"","Status":"processing","RecordedState":"processing","Owner":"owner","Counts":{"Storage":0,"Execution":0,"Release":0,"Design":0},"Completion":{"Candidates":null,"LegalEntryStates":["processing"],"HistoryDelta":0,"WorkDelta":0,"CounterDelta":0,"Completed":false,"Unchanged":true}}]}},
+{"Scenario":{"Dependencies":null,"Definition":{"Canonical":"","Inline":{"Name":"delivery","Initial":"queued","States":[{"Name":"queued","StatusProjection":"","ExecutorAction":"","Claimable":true,"ClaimTarget":"processing","Terminal":false,"TerminalKind":"","TerminalOrder":0},{"Name":"processing","StatusProjection":"","ExecutorAction":"implement","Claimable":false,"ClaimTarget":"","Terminal":false,"TerminalKind":"","TerminalOrder":0},{"Name":"checking","StorageProjection":"reviewing","StatusProjection":"","ExecutorAction":"","Claimable":false,"ClaimTarget":"","Terminal":false,"TerminalKind":"","TerminalOrder":0},{"Name":"parked","StorageProjection":"waiting_for_human","StatusProjection":"","ExecutorAction":"","Claimable":false,"ClaimTarget":"","Terminal":false,"TerminalKind":"","TerminalOrder":0},{"Name":"delivered","StatusProjection":"","ExecutorAction":"","Claimable":false,"ClaimTarget":"","Terminal":true,"TerminalKind":"success","TerminalOrder":9},{"Name":"shipped","StatusProjection":"","ExecutorAction":"","Claimable":false,"ClaimTarget":"","Terminal":true,"TerminalKind":"success","TerminalOrder":1},{"Name":"aborted","StatusProjection":"","ExecutorAction":"","Claimable":false,"ClaimTarget":"","Terminal":true,"TerminalKind":"failure","TerminalOrder":0}],"Transitions":[{"From":"queued","To":["processing","checking","parked","delivered","shipped","aborted"]},{"From":"processing","To":["checking"]},{"From":"checking","To":["shipped"]}],"UniversalTransitions":null,"Preconditions":null},"ProjectCopy":null},"RequestedProcess":"","InitialStatus":"processing","ReleaseStatus":"","Claimed":true,"DesignHistory":false,"AuditedClear":false,"Operations":[{"Kind":"complete","DependencyID":"","Producer":"","From":{"Present":false,"Value":null},"State":"","Status":"","RecordedState":null,"TargetStatus":null,"Actor":"","FreshTask":false}]},"Observation":{"Steps":[{"Code":"INVALID_PARAMS","ErrorKind":"completion_refused","Reason":"no_legal_success_terminal","Message":"cannot complete task fixture-task in status \"processing\": process \"delivery\": no_legal_success_terminal (target \"\", candidates []): invalid argument","StartState":"","Source":"","ProcessName":"delivery","Echo":"","Status":"processing","RecordedState":"processing","Owner":"owner","Counts":{"Storage":0,"Execution":0,"Release":0,"Design":0},"Completion":{"Candidates":null,"LegalEntryStates":["processing"],"HistoryDelta":0,"WorkDelta":0,"CounterDelta":0,"Completed":false,"Unchanged":true}}]}},
+{"Scenario":{"Dependencies":null,"Definition":{"Canonical":"","Inline":{"Name":"delivery","Initial":"queued","States":[{"Name":"queued","StatusProjection":"","ExecutorAction":"","Claimable":true,"ClaimTarget":"processing","Terminal":false,"TerminalKind":"","TerminalOrder":0},{"Name":"processing","StatusProjection":"","ExecutorAction":"implement","Claimable":false,"ClaimTarget":"","Terminal":false,"TerminalKind":"","TerminalOrder":0},{"Name":"checking","StorageProjection":"reviewing","StatusProjection":"","ExecutorAction":"","Claimable":false,"ClaimTarget":"","Terminal":false,"TerminalKind":"","TerminalOrder":0},{"Name":"parked","StorageProjection":"waiting_for_human","StatusProjection":"","ExecutorAction":"","Claimable":false,"ClaimTarget":"","Terminal":false,"TerminalKind":"","TerminalOrder":0},{"Name":"delivered","StatusProjection":"","ExecutorAction":"","Claimable":false,"ClaimTarget":"","Terminal":true,"TerminalKind":"success","TerminalOrder":9},{"Name":"shipped","StatusProjection":"","ExecutorAction":"","Claimable":false,"ClaimTarget":"","Terminal":true,"TerminalKind":"success","TerminalOrder":1},{"Name":"aborted","StatusProjection":"","ExecutorAction":"","Claimable":false,"ClaimTarget":"","Terminal":true,"TerminalKind":"failure","TerminalOrder":0}],"Transitions":[{"From":"queued","To":["processing","checking","parked","delivered","shipped","aborted"]},{"From":"processing","To":["shipped","aborted","delivered"]},{"From":"checking","To":["shipped"]}],"UniversalTransitions":null,"Preconditions":null},"ProjectCopy":null},"RequestedProcess":"","InitialStatus":"processing","ReleaseStatus":"","Claimed":true,"DesignHistory":false,"AuditedClear":false,"Operations":[{"Kind":"complete","DependencyID":"","Producer":"","From":{"Present":false,"Value":null},"State":"","Status":"","RecordedState":null,"TargetStatus":null,"Actor":"","FreshTask":false}]},"Observation":{"Steps":[{"Code":"INVALID_PARAMS","ErrorKind":"completion_refused","Reason":"ambiguous_success_terminal","Message":"cannot complete task fixture-task in status \"processing\": process \"delivery\": ambiguous_success_terminal (target \"\", candidates [delivered shipped]): invalid argument","StartState":"","Source":"","ProcessName":"delivery","Echo":"","Status":"processing","RecordedState":"processing","Owner":"owner","Counts":{"Storage":0,"Execution":0,"Release":0,"Design":0},"Completion":{"Candidates":["delivered","shipped"],"LegalEntryStates":["processing"],"HistoryDelta":0,"WorkDelta":0,"CounterDelta":0,"Completed":false,"Unchanged":true}}]}},
+{"Scenario":{"Dependencies":null,"Definition":{"Canonical":"","Inline":{"Name":"delivery","Initial":"queued","States":[{"Name":"queued","StatusProjection":"","ExecutorAction":"","Claimable":true,"ClaimTarget":"processing","Terminal":false,"TerminalKind":"","TerminalOrder":0},{"Name":"processing","StatusProjection":"","ExecutorAction":"implement","Claimable":false,"ClaimTarget":"","Terminal":false,"TerminalKind":"","TerminalOrder":0},{"Name":"checking","StorageProjection":"reviewing","StatusProjection":"","ExecutorAction":"","Claimable":false,"ClaimTarget":"","Terminal":false,"TerminalKind":"","TerminalOrder":0},{"Name":"parked","StorageProjection":"waiting_for_human","StatusProjection":"","ExecutorAction":"","Claimable":false,"ClaimTarget":"","Terminal":false,"TerminalKind":"","TerminalOrder":0},{"Name":"delivered","StatusProjection":"","ExecutorAction":"","Claimable":false,"ClaimTarget":"","Terminal":true,"TerminalKind":"success","TerminalOrder":9},{"Name":"shipped","StatusProjection":"","ExecutorAction":"","Claimable":false,"ClaimTarget":"","Terminal":true,"TerminalKind":"success","TerminalOrder":1},{"Name":"aborted","StatusProjection":"","ExecutorAction":"","Claimable":false,"ClaimTarget":"","Terminal":true,"TerminalKind":"failure","TerminalOrder":0}],"Transitions":[{"From":"queued","To":["processing","checking","parked","delivered","shipped","aborted"]},{"From":"processing","To":["shipped","delivered"]},{"From":"checking","To":["shipped"]}],"UniversalTransitions":null,"Preconditions":null},"ProjectCopy":null},"RequestedProcess":"","InitialStatus":"processing","ReleaseStatus":"","Claimed":true,"DesignHistory":false,"AuditedClear":false,"Operations":[{"Kind":"complete","DependencyID":"","Producer":"","From":{"Present":false,"Value":null},"State":"","Status":"","RecordedState":null,"TargetStatus":"delivered","Actor":"","FreshTask":false}]},"Observation":{"Steps":[{"Code":"","ErrorKind":"","Reason":"","Message":"","StartState":"","Source":"","ProcessName":"delivery","Echo":"","Status":"delivered","RecordedState":"delivered","Owner":"","Counts":{"Storage":0,"Execution":0,"Release":0,"Design":0},"Completion":{"Candidates":null,"LegalEntryStates":null,"HistoryDelta":1,"WorkDelta":1,"CounterDelta":1,"Completed":true,"Unchanged":false}}]}},
+{"Scenario":{"Dependencies":null,"Definition":{"Canonical":"","Inline":{"Name":"delivery","Initial":"queued","States":[{"Name":"queued","StatusProjection":"","ExecutorAction":"","Claimable":true,"ClaimTarget":"processing","Terminal":false,"TerminalKind":"","TerminalOrder":0},{"Name":"processing","StatusProjection":"","ExecutorAction":"implement","Claimable":false,"ClaimTarget":"","Terminal":false,"TerminalKind":"","TerminalOrder":0},{"Name":"checking","StorageProjection":"reviewing","StatusProjection":"","ExecutorAction":"","Claimable":false,"ClaimTarget":"","Terminal":false,"TerminalKind":"","TerminalOrder":0},{"Name":"parked","StorageProjection":"waiting_for_human","StatusProjection":"","ExecutorAction":"","Claimable":false,"ClaimTarget":"","Terminal":false,"TerminalKind":"","TerminalOrder":0},{"Name":"delivered","StatusProjection":"","ExecutorAction":"","Claimable":false,"ClaimTarget":"","Terminal":true,"TerminalKind":"success","TerminalOrder":9},{"Name":"shipped","StatusProjection":"","ExecutorAction":"","Claimable":false,"ClaimTarget":"","Terminal":true,"TerminalKind":"success","TerminalOrder":1},{"Name":"aborted","StatusProjection":"","ExecutorAction":"","Claimable":false,"ClaimTarget":"","Terminal":true,"TerminalKind":"failure","TerminalOrder":0}],"Transitions":[{"From":"queued","To":["processing","checking","parked","delivered","shipped","aborted"]},{"From":"processing","To":["shipped","delivered"]},{"From":"checking","To":["shipped"]}],"UniversalTransitions":null,"Preconditions":null},"ProjectCopy":null},"RequestedProcess":"","InitialStatus":"processing","ReleaseStatus":"","Claimed":true,"DesignHistory":false,"AuditedClear":false,"Operations":[{"Kind":"complete","DependencyID":"","Producer":"","From":{"Present":false,"Value":null},"State":"","Status":"","RecordedState":null,"TargetStatus":"shipped","Actor":"","FreshTask":false}]},"Observation":{"Steps":[{"Code":"","ErrorKind":"","Reason":"","Message":"","StartState":"","Source":"","ProcessName":"delivery","Echo":"","Status":"shipped","RecordedState":"shipped","Owner":"","Counts":{"Storage":0,"Execution":0,"Release":0,"Design":0},"Completion":{"Candidates":null,"LegalEntryStates":null,"HistoryDelta":1,"WorkDelta":1,"CounterDelta":1,"Completed":true,"Unchanged":false}}]}},
+{"Scenario":{"Dependencies":null,"Definition":{"Canonical":"","Inline":{"Name":"delivery","Initial":"queued","States":[{"Name":"queued","StatusProjection":"","ExecutorAction":"","Claimable":true,"ClaimTarget":"processing","Terminal":false,"TerminalKind":"","TerminalOrder":0},{"Name":"processing","StatusProjection":"","ExecutorAction":"implement","Claimable":false,"ClaimTarget":"","Terminal":false,"TerminalKind":"","TerminalOrder":0},{"Name":"checking","StorageProjection":"reviewing","StatusProjection":"","ExecutorAction":"","Claimable":false,"ClaimTarget":"","Terminal":false,"TerminalKind":"","TerminalOrder":0},{"Name":"parked","StorageProjection":"waiting_for_human","StatusProjection":"","ExecutorAction":"","Claimable":false,"ClaimTarget":"","Terminal":false,"TerminalKind":"","TerminalOrder":0},{"Name":"delivered","StatusProjection":"","ExecutorAction":"","Claimable":false,"ClaimTarget":"","Terminal":true,"TerminalKind":"success","TerminalOrder":9},{"Name":"shipped","StatusProjection":"","ExecutorAction":"","Claimable":false,"ClaimTarget":"","Terminal":true,"TerminalKind":"success","TerminalOrder":1},{"Name":"aborted","StatusProjection":"","ExecutorAction":"","Claimable":false,"ClaimTarget":"","Terminal":true,"TerminalKind":"failure","TerminalOrder":0}],"Transitions":[{"From":"queued","To":["processing","checking","parked","delivered","shipped","aborted"]},{"From":"processing","To":["delivered","aborted"]},{"From":"checking","To":["shipped"]}],"UniversalTransitions":null,"Preconditions":null},"ProjectCopy":null},"RequestedProcess":"","InitialStatus":"processing","ReleaseStatus":"","Claimed":true,"DesignHistory":false,"AuditedClear":false,"Operations":[{"Kind":"complete","DependencyID":"","Producer":"","From":{"Present":false,"Value":null},"State":"","Status":"","RecordedState":null,"TargetStatus":"aborted","Actor":"","FreshTask":false}]},"Observation":{"Steps":[{"Code":"INVALID_PARAMS","ErrorKind":"completion_refused","Reason":"invalid_completion_target","Message":"cannot complete task fixture-task in status \"processing\": process \"delivery\": invalid_completion_target (target \"aborted\", candidates [delivered]): invalid argument","StartState":"","Source":"","ProcessName":"delivery","Echo":"","Status":"processing","RecordedState":"processing","Owner":"owner","Counts":{"Storage":0,"Execution":0,"Release":0,"Design":0},"Completion":{"Candidates":["delivered"],"LegalEntryStates":["processing"],"HistoryDelta":0,"WorkDelta":0,"CounterDelta":0,"Completed":false,"Unchanged":true}}]}},
+{"Scenario":{"Dependencies":null,"Definition":{"Canonical":"","Inline":{"Name":"delivery","Initial":"queued","States":[{"Name":"queued","StatusProjection":"","ExecutorAction":"","Claimable":true,"ClaimTarget":"processing","Terminal":false,"TerminalKind":"","TerminalOrder":0},{"Name":"processing","StatusProjection":"","ExecutorAction":"implement","Claimable":false,"ClaimTarget":"","Terminal":false,"TerminalKind":"","TerminalOrder":0},{"Name":"checking","StorageProjection":"reviewing","StatusProjection":"","ExecutorAction":"","Claimable":false,"ClaimTarget":"","Terminal":false,"TerminalKind":"","TerminalOrder":0},{"Name":"parked","StorageProjection":"waiting_for_human","StatusProjection":"","ExecutorAction":"","Claimable":false,"ClaimTarget":"","Terminal":false,"TerminalKind":"","TerminalOrder":0},{"Name":"delivered","StatusProjection":"","ExecutorAction":"","Claimable":false,"ClaimTarget":"","Terminal":true,"TerminalKind":"success","TerminalOrder":9},{"Name":"shipped","StatusProjection":"","ExecutorAction":"","Claimable":false,"ClaimTarget":"","Terminal":true,"TerminalKind":"success","TerminalOrder":1},{"Name":"aborted","StatusProjection":"","ExecutorAction":"","Claimable":false,"ClaimTarget":"","Terminal":true,"TerminalKind":"failure","TerminalOrder":0}],"Transitions":[{"From":"queued","To":["processing","checking","parked","delivered","shipped","aborted"]},{"From":"processing","To":["delivered","aborted"]},{"From":"checking","To":["shipped"]}],"UniversalTransitions":null,"Preconditions":null},"ProjectCopy":null},"RequestedProcess":"","InitialStatus":"processing","ReleaseStatus":"","Claimed":true,"DesignHistory":false,"AuditedClear":false,"Operations":[{"Kind":"complete","DependencyID":"","Producer":"","From":{"Present":false,"Value":null},"State":"","Status":"","RecordedState":null,"TargetStatus":"checking","Actor":"","FreshTask":false}]},"Observation":{"Steps":[{"Code":"INVALID_PARAMS","ErrorKind":"completion_refused","Reason":"invalid_completion_target","Message":"cannot complete task fixture-task in status \"processing\": process \"delivery\": invalid_completion_target (target \"checking\", candidates [delivered]): invalid argument","StartState":"","Source":"","ProcessName":"delivery","Echo":"","Status":"processing","RecordedState":"processing","Owner":"owner","Counts":{"Storage":0,"Execution":0,"Release":0,"Design":0},"Completion":{"Candidates":["delivered"],"LegalEntryStates":["processing"],"HistoryDelta":0,"WorkDelta":0,"CounterDelta":0,"Completed":false,"Unchanged":true}}]}},
+{"Scenario":{"Dependencies":null,"Definition":{"Canonical":"","Inline":{"Name":"delivery","Initial":"queued","States":[{"Name":"queued","StatusProjection":"","ExecutorAction":"","Claimable":true,"ClaimTarget":"processing","Terminal":false,"TerminalKind":"","TerminalOrder":0},{"Name":"processing","StatusProjection":"","ExecutorAction":"implement","Claimable":false,"ClaimTarget":"","Terminal":false,"TerminalKind":"","TerminalOrder":0},{"Name":"checking","StorageProjection":"reviewing","StatusProjection":"","ExecutorAction":"","Claimable":false,"ClaimTarget":"","Terminal":false,"TerminalKind":"","TerminalOrder":0},{"Name":"parked","StorageProjection":"waiting_for_human","StatusProjection":"","ExecutorAction":"","Claimable":false,"ClaimTarget":"","Terminal":false,"TerminalKind":"","TerminalOrder":0},{"Name":"delivered","StatusProjection":"","ExecutorAction":"","Claimable":false,"ClaimTarget":"","Terminal":true,"TerminalKind":"success","TerminalOrder":9},{"Name":"shipped","StatusProjection":"","ExecutorAction":"","Claimable":false,"ClaimTarget":"","Terminal":true,"TerminalKind":"success","TerminalOrder":1},{"Name":"aborted","StatusProjection":"","ExecutorAction":"","Claimable":false,"ClaimTarget":"","Terminal":true,"TerminalKind":"failure","TerminalOrder":0}],"Transitions":[{"From":"queued","To":["processing","checking","parked","delivered","shipped","aborted"]},{"From":"processing","To":["delivered","aborted"]},{"From":"checking","To":["shipped"]}],"UniversalTransitions":null,"Preconditions":null},"ProjectCopy":null},"RequestedProcess":"","InitialStatus":"processing","ReleaseStatus":"","Claimed":true,"DesignHistory":false,"AuditedClear":false,"Operations":[{"Kind":"complete","DependencyID":"","Producer":"","From":{"Present":false,"Value":null},"State":"","Status":"","RecordedState":null,"TargetStatus":"unknown","Actor":"","FreshTask":false}]},"Observation":{"Steps":[{"Code":"INVALID_PARAMS","ErrorKind":"completion_refused","Reason":"invalid_completion_target","Message":"cannot complete task fixture-task in status \"processing\": process \"delivery\": invalid_completion_target (target \"unknown\", candidates [delivered]): invalid argument","StartState":"","Source":"","ProcessName":"delivery","Echo":"","Status":"processing","RecordedState":"processing","Owner":"owner","Counts":{"Storage":0,"Execution":0,"Release":0,"Design":0},"Completion":{"Candidates":["delivered"],"LegalEntryStates":["processing"],"HistoryDelta":0,"WorkDelta":0,"CounterDelta":0,"Completed":false,"Unchanged":true}}]}},
+{"Scenario":{"Dependencies":null,"Definition":{"Canonical":"","Inline":{"Name":"delivery","Initial":"queued","States":[{"Name":"queued","StatusProjection":"","ExecutorAction":"","Claimable":true,"ClaimTarget":"processing","Terminal":false,"TerminalKind":"","TerminalOrder":0},{"Name":"processing","StatusProjection":"","ExecutorAction":"implement","Claimable":false,"ClaimTarget":"","Terminal":false,"TerminalKind":"","TerminalOrder":0},{"Name":"checking","StorageProjection":"reviewing","StatusProjection":"","ExecutorAction":"","Claimable":false,"ClaimTarget":"","Terminal":false,"TerminalKind":"","TerminalOrder":0},{"Name":"parked","StorageProjection":"waiting_for_human","StatusProjection":"","ExecutorAction":"","Claimable":false,"ClaimTarget":"","Terminal":false,"TerminalKind":"","TerminalOrder":0},{"Name":"delivered","StatusProjection":"","ExecutorAction":"","Claimable":false,"ClaimTarget":"","Terminal":true,"TerminalKind":"success","TerminalOrder":9},{"Name":"shipped","StatusProjection":"","ExecutorAction":"","Claimable":false,"ClaimTarget":"","Terminal":true,"TerminalKind":"success","TerminalOrder":1},{"Name":"aborted","StatusProjection":"","ExecutorAction":"","Claimable":false,"ClaimTarget":"","Terminal":true,"TerminalKind":"failure","TerminalOrder":0}],"Transitions":[{"From":"queued","To":["processing","checking","parked","delivered","shipped","aborted"]},{"From":"processing","To":["delivered","aborted"]},{"From":"checking","To":["shipped"]}],"UniversalTransitions":null,"Preconditions":null},"ProjectCopy":null},"RequestedProcess":"","InitialStatus":"processing","ReleaseStatus":"","Claimed":true,"DesignHistory":false,"AuditedClear":false,"Operations":[{"Kind":"complete","DependencyID":"","Producer":"","From":{"Present":false,"Value":null},"State":"","Status":"","RecordedState":null,"TargetStatus":"shipped","Actor":"","FreshTask":false}]},"Observation":{"Steps":[{"Code":"INVALID_PARAMS","ErrorKind":"completion_refused","Reason":"invalid_completion_target","Message":"cannot complete task fixture-task in status \"processing\": process \"delivery\": invalid_completion_target (target \"shipped\", candidates [delivered]): invalid argument","StartState":"","Source":"","ProcessName":"delivery","Echo":"","Status":"processing","RecordedState":"processing","Owner":"owner","Counts":{"Storage":0,"Execution":0,"Release":0,"Design":0},"Completion":{"Candidates":["delivered"],"LegalEntryStates":["processing"],"HistoryDelta":0,"WorkDelta":0,"CounterDelta":0,"Completed":false,"Unchanged":true}}]}},
+{"Scenario":{"Dependencies":null,"Definition":{"Canonical":"","Inline":{"Name":"delivery","Initial":"queued","States":[{"Name":"queued","StatusProjection":"","ExecutorAction":"","Claimable":true,"ClaimTarget":"processing","Terminal":false,"TerminalKind":"","TerminalOrder":0},{"Name":"processing","StatusProjection":"","ExecutorAction":"implement","Claimable":false,"ClaimTarget":"","Terminal":false,"TerminalKind":"","TerminalOrder":0},{"Name":"checking","StorageProjection":"reviewing","StatusProjection":"","ExecutorAction":"","Claimable":false,"ClaimTarget":"","Terminal":false,"TerminalKind":"","TerminalOrder":0},{"Name":"parked","StorageProjection":"waiting_for_human","StatusProjection":"","ExecutorAction":"","Claimable":false,"ClaimTarget":"","Terminal":false,"TerminalKind":"","TerminalOrder":0},{"Name":"delivered","StatusProjection":"","ExecutorAction":"","Claimable":false,"ClaimTarget":"","Terminal":true,"TerminalKind":"success","TerminalOrder":9},{"Name":"shipped","StatusProjection":"","ExecutorAction":"","Claimable":false,"ClaimTarget":"","Terminal":true,"TerminalKind":"success","TerminalOrder":1},{"Name":"aborted","StatusProjection":"","ExecutorAction":"","Claimable":false,"ClaimTarget":"","Terminal":true,"TerminalKind":"failure","TerminalOrder":0}],"Transitions":[{"From":"queued","To":["processing","checking","parked","delivered","shipped","aborted"]},{"From":"processing","To":["shipped"]},{"From":"checking","To":["shipped"]}],"UniversalTransitions":null,"Preconditions":null},"ProjectCopy":null},"RequestedProcess":"","InitialStatus":"parked","ReleaseStatus":"","Claimed":true,"DesignHistory":false,"AuditedClear":false,"Operations":[{"Kind":"complete","DependencyID":"","Producer":"","From":{"Present":false,"Value":null},"State":"","Status":"","RecordedState":null,"TargetStatus":null,"Actor":"","FreshTask":false}]},"Observation":{"Steps":[{"Code":"INVALID_PARAMS","ErrorKind":"completion_refused","Reason":"invalid_completion_source","Message":"cannot complete task fixture-task in status \"parked\": process \"delivery\": invalid_completion_source (target \"\", candidates []): invalid argument; complete requires one of [\"processing\"]; read back with tasks get before retrying","StartState":"","Source":"","ProcessName":"delivery","Echo":"","Status":"parked","RecordedState":"parked","Owner":"owner","Counts":{"Storage":0,"Execution":0,"Release":0,"Design":0},"Completion":{"Candidates":null,"LegalEntryStates":["processing"],"HistoryDelta":0,"WorkDelta":0,"CounterDelta":0,"Completed":false,"Unchanged":true}}]}},
+{"Scenario":{"Dependencies":null,"Definition":{"Canonical":"","Inline":{"Name":"delivery","Initial":"queued","States":[{"Name":"queued","StatusProjection":"","ExecutorAction":"","Claimable":true,"ClaimTarget":"processing","Terminal":false,"TerminalKind":"","TerminalOrder":0},{"Name":"processing","StatusProjection":"","ExecutorAction":"implement","Claimable":false,"ClaimTarget":"","Terminal":false,"TerminalKind":"","TerminalOrder":0},{"Name":"checking","StorageProjection":"reviewing","StatusProjection":"","ExecutorAction":"","Claimable":false,"ClaimTarget":"","Terminal":false,"TerminalKind":"","TerminalOrder":0},{"Name":"parked","StorageProjection":"waiting_for_human","StatusProjection":"","ExecutorAction":"","Claimable":false,"ClaimTarget":"","Terminal":false,"TerminalKind":"","TerminalOrder":0},{"Name":"delivered","StatusProjection":"","ExecutorAction":"","Claimable":false,"ClaimTarget":"","Terminal":true,"TerminalKind":"success","TerminalOrder":9},{"Name":"shipped","StatusProjection":"","ExecutorAction":"","Claimable":false,"ClaimTarget":"","Terminal":true,"TerminalKind":"success","TerminalOrder":1},{"Name":"aborted","StatusProjection":"","ExecutorAction":"","Claimable":false,"ClaimTarget":"","Terminal":true,"TerminalKind":"failure","TerminalOrder":0}],"Transitions":[{"From":"queued","To":["processing","checking","parked","delivered","shipped","aborted"]},{"From":"processing","To":["shipped"]},{"From":"checking","To":["shipped"]}],"UniversalTransitions":null,"Preconditions":null},"ProjectCopy":null},"RequestedProcess":"","InitialStatus":"unknown","ReleaseStatus":"","Claimed":true,"DesignHistory":false,"AuditedClear":false,"Operations":[{"Kind":"complete","DependencyID":"","Producer":"","From":{"Present":false,"Value":null},"State":"","Status":"","RecordedState":null,"TargetStatus":null,"Actor":"","FreshTask":false}]},"Observation":{"Steps":[{"Code":"INVALID_PARAMS","ErrorKind":"completion_refused","Reason":"unknown_completion_source","Message":"cannot complete task fixture-task in status \"unknown\": process \"delivery\": unknown_completion_source (target \"\", candidates []): invalid argument","StartState":"","Source":"","ProcessName":"delivery","Echo":"","Status":"unknown","RecordedState":"unknown","Owner":"owner","Counts":{"Storage":0,"Execution":0,"Release":0,"Design":0},"Completion":{"Candidates":null,"LegalEntryStates":["processing"],"HistoryDelta":0,"WorkDelta":0,"CounterDelta":0,"Completed":false,"Unchanged":true}}]}},
+{"Scenario":{"Dependencies":null,"Definition":{"Canonical":"","Inline":{"Name":"delivery","Initial":"queued","States":[{"Name":"queued","StatusProjection":"","ExecutorAction":"","Claimable":true,"ClaimTarget":"claimed","Terminal":false,"TerminalKind":"","TerminalOrder":0},{"Name":"claimed","StatusProjection":"","ExecutorAction":"implement","Claimable":false,"ClaimTarget":"","Terminal":false,"TerminalKind":"","TerminalOrder":0},{"Name":"checking","StorageProjection":"reviewing","StatusProjection":"","ExecutorAction":"","Claimable":false,"ClaimTarget":"","Terminal":false,"TerminalKind":"","TerminalOrder":0},{"Name":"parked","StorageProjection":"waiting_for_human","StatusProjection":"","ExecutorAction":"","Claimable":false,"ClaimTarget":"","Terminal":false,"TerminalKind":"","TerminalOrder":0},{"Name":"delivered","StatusProjection":"","ExecutorAction":"","Claimable":false,"ClaimTarget":"","Terminal":true,"TerminalKind":"success","TerminalOrder":9},{"Name":"shipped","StatusProjection":"","ExecutorAction":"","Claimable":false,"ClaimTarget":"","Terminal":true,"TerminalKind":"success","TerminalOrder":1},{"Name":"aborted","StatusProjection":"","ExecutorAction":"","Claimable":false,"ClaimTarget":"","Terminal":true,"TerminalKind":"failure","TerminalOrder":0},{"Name":"completed","StatusProjection":"","ExecutorAction":"","Claimable":false,"ClaimTarget":"","Terminal":true,"TerminalKind":"success","TerminalOrder":0}],"Transitions":[{"From":"queued","To":["claimed","checking","parked","delivered","shipped","aborted","completed"]},{"From":"claimed","To":["checking"]},{"From":"checking","To":["shipped"]}],"UniversalTransitions":null,"Preconditions":null},"ProjectCopy":null},"RequestedProcess":"","InitialStatus":"claimed","ReleaseStatus":"","Claimed":true,"DesignHistory":false,"AuditedClear":false,"Operations":[{"Kind":"complete","DependencyID":"","Producer":"","From":{"Present":false,"Value":null},"State":"","Status":"","RecordedState":null,"TargetStatus":null,"Actor":"","FreshTask":false}]},"Observation":{"Steps":[{"Code":"INVALID_PARAMS","ErrorKind":"completion_refused","Reason":"no_legal_success_terminal","Message":"cannot complete task fixture-task in status \"claimed\": process \"delivery\": no_legal_success_terminal (target \"\", candidates []): invalid argument","StartState":"","Source":"","ProcessName":"delivery","Echo":"","Status":"claimed","RecordedState":"claimed","Owner":"owner","Counts":{"Storage":0,"Execution":0,"Release":0,"Design":0},"Completion":{"Candidates":null,"LegalEntryStates":["claimed"],"HistoryDelta":0,"WorkDelta":0,"CounterDelta":0,"Completed":false,"Unchanged":true}}]}},
+{"Scenario":{"Dependencies":null,"Definition":{"Canonical":"","Inline":{"Name":"delivery","Initial":"queued","States":[{"Name":"queued","StatusProjection":"","ExecutorAction":"","Claimable":true,"ClaimTarget":"claimed","Terminal":false,"TerminalKind":"","TerminalOrder":0},{"Name":"claimed","StatusProjection":"","ExecutorAction":"implement","Claimable":false,"ClaimTarget":"","Terminal":false,"TerminalKind":"","TerminalOrder":0},{"Name":"checking","StorageProjection":"reviewing","StatusProjection":"","ExecutorAction":"","Claimable":false,"ClaimTarget":"","Terminal":false,"TerminalKind":"","TerminalOrder":0},{"Name":"parked","StorageProjection":"waiting_for_human","StatusProjection":"","ExecutorAction":"","Claimable":false,"ClaimTarget":"","Terminal":false,"TerminalKind":"","TerminalOrder":0},{"Name":"delivered","StatusProjection":"","ExecutorAction":"","Claimable":false,"ClaimTarget":"","Terminal":true,"TerminalKind":"success","TerminalOrder":9},{"Name":"shipped","StatusProjection":"","ExecutorAction":"","Claimable":false,"ClaimTarget":"","Terminal":true,"TerminalKind":"success","TerminalOrder":1},{"Name":"aborted","StatusProjection":"","ExecutorAction":"","Claimable":false,"ClaimTarget":"","Terminal":true,"TerminalKind":"failure","TerminalOrder":0},{"Name":"completed","StatusProjection":"","ExecutorAction":"","Claimable":false,"ClaimTarget":"","Terminal":true,"TerminalKind":"success","TerminalOrder":0},{"Name":"implement_route","StatusProjection":"in_progress","ExecutorAction":"","Claimable":false,"ClaimTarget":"","Terminal":false,"TerminalKind":"","TerminalOrder":0}],"Transitions":[{"From":"queued","To":["claimed","checking","parked","delivered","shipped","aborted","completed","implement_route"]},{"From":"claimed","To":["checking"]},{"From":"checking","To":["shipped"]}],"UniversalTransitions":null,"Preconditions":null},"ProjectCopy":null},"RequestedProcess":"","InitialStatus":"claimed","ReleaseStatus":"","Claimed":true,"DesignHistory":false,"AuditedClear":false,"Operations":[{"Kind":"complete","DependencyID":"","Producer":"","From":{"Present":false,"Value":null},"State":"","Status":"","RecordedState":null,"TargetStatus":null,"Actor":"","FreshTask":false}]},"Observation":{"Steps":[{"Code":"INVALID_PARAMS","ErrorKind":"completion_refused","Reason":"no_legal_success_terminal","Message":"cannot complete task fixture-task in status \"claimed\": process \"delivery\": no_legal_success_terminal (target \"\", candidates []): invalid argument","StartState":"","Source":"","ProcessName":"delivery","Echo":"","Status":"claimed","RecordedState":"claimed","Owner":"owner","Counts":{"Storage":0,"Execution":0,"Release":0,"Design":0},"Completion":{"Candidates":null,"LegalEntryStates":["claimed"],"HistoryDelta":0,"WorkDelta":0,"CounterDelta":0,"Completed":false,"Unchanged":true}}]}},
+{"Scenario":{"Dependencies":null,"Definition":{"Canonical":"","Inline":{"Name":"delivery","Initial":"queued","States":[{"Name":"queued","StatusProjection":"","ExecutorAction":"","Claimable":true,"ClaimTarget":"claimed","Terminal":false,"TerminalKind":"","TerminalOrder":0},{"Name":"claimed","StatusProjection":"","ExecutorAction":"implement","Claimable":false,"ClaimTarget":"","Terminal":false,"TerminalKind":"","TerminalOrder":0},{"Name":"checking","StorageProjection":"reviewing","StatusProjection":"","ExecutorAction":"","Claimable":false,"ClaimTarget":"","Terminal":false,"TerminalKind":"","TerminalOrder":0},{"Name":"parked","StorageProjection":"waiting_for_human","StatusProjection":"","ExecutorAction":"","Claimable":false,"ClaimTarget":"","Terminal":false,"TerminalKind":"","TerminalOrder":0},{"Name":"delivered","StatusProjection":"","ExecutorAction":"","Claimable":false,"ClaimTarget":"","Terminal":true,"TerminalKind":"success","TerminalOrder":9},{"Name":"shipped","StatusProjection":"","ExecutorAction":"","Claimable":false,"ClaimTarget":"","Terminal":true,"TerminalKind":"success","TerminalOrder":1},{"Name":"aborted","StatusProjection":"","ExecutorAction":"","Claimable":false,"ClaimTarget":"","Terminal":true,"TerminalKind":"failure","TerminalOrder":0},{"Name":"completed","StatusProjection":"","ExecutorAction":"","Claimable":false,"ClaimTarget":"","Terminal":true,"TerminalKind":"failure","TerminalOrder":0},{"Name":"in_progress","StatusProjection":"","ExecutorAction":"","Claimable":false,"ClaimTarget":"","Terminal":false,"TerminalKind":"","TerminalOrder":0}],"Transitions":[{"From":"queued","To":["claimed","checking","parked","delivered","shipped","aborted","completed","in_progress"]},{"From":"claimed","To":["checking"]},{"From":"checking","To":["shipped"]}],"UniversalTransitions":null,"Preconditions":null},"ProjectCopy":null},"RequestedProcess":"","InitialStatus":"claimed","ReleaseStatus":"","Claimed":true,"DesignHistory":false,"AuditedClear":false,"Operations":[{"Kind":"complete","DependencyID":"","Producer":"","From":{"Present":false,"Value":null},"State":"","Status":"","RecordedState":null,"TargetStatus":null,"Actor":"","FreshTask":false}]},"Observation":{"Steps":[{"Code":"INVALID_PARAMS","ErrorKind":"completion_refused","Reason":"no_legal_success_terminal","Message":"cannot complete task fixture-task in status \"claimed\": process \"delivery\": no_legal_success_terminal (target \"\", candidates []): invalid argument","StartState":"","Source":"","ProcessName":"delivery","Echo":"","Status":"claimed","RecordedState":"claimed","Owner":"owner","Counts":{"Storage":0,"Execution":0,"Release":0,"Design":0},"Completion":{"Candidates":null,"LegalEntryStates":["claimed","in_progress"],"HistoryDelta":0,"WorkDelta":0,"CounterDelta":0,"Completed":false,"Unchanged":true}}]}},
+{"Scenario":{"Dependencies":null,"Definition":{"Canonical":"","Inline":{"Name":"delivery","Initial":"queued","States":[{"Name":"queued","StatusProjection":"","ExecutorAction":"","Claimable":true,"ClaimTarget":"claimed","Terminal":false,"TerminalKind":"","TerminalOrder":0},{"Name":"claimed","StatusProjection":"","ExecutorAction":"implement","Claimable":false,"ClaimTarget":"","Terminal":false,"TerminalKind":"","TerminalOrder":0},{"Name":"checking","StorageProjection":"reviewing","StatusProjection":"","ExecutorAction":"","Claimable":false,"ClaimTarget":"","Terminal":false,"TerminalKind":"","TerminalOrder":0},{"Name":"parked","StorageProjection":"waiting_for_human","StatusProjection":"","ExecutorAction":"","Claimable":false,"ClaimTarget":"","Terminal":false,"TerminalKind":"","TerminalOrder":0},{"Name":"delivered","StatusProjection":"","ExecutorAction":"","Claimable":false,"ClaimTarget":"","Terminal":true,"TerminalKind":"success","TerminalOrder":9},{"Name":"shipped","StatusProjection":"","ExecutorAction":"","Claimable":false,"ClaimTarget":"","Terminal":true,"TerminalKind":"success","TerminalOrder":1},{"Name":"aborted","StatusProjection":"","ExecutorAction":"","Claimable":false,"ClaimTarget":"","Terminal":true,"TerminalKind":"failure","TerminalOrder":0},{"Name":"completed","StatusProjection":"","ExecutorAction":"","Claimable":false,"ClaimTarget":"","Terminal":true,"TerminalKind":"success","TerminalOrder":0},{"Name":"in_progress","StatusProjection":"","ExecutorAction":"","Claimable":false,"ClaimTarget":"","Terminal":false,"TerminalKind":"","TerminalOrder":0}],"Transitions":[{"From":"queued","To":["claimed","checking","parked","delivered","shipped","aborted","completed","in_progress"]},{"From":"claimed","To":["shipped"]},{"From":"checking","To":["shipped"]}],"UniversalTransitions":null,"Preconditions":null},"ProjectCopy":null},"RequestedProcess":"","InitialStatus":"claimed","ReleaseStatus":"","Claimed":true,"DesignHistory":false,"AuditedClear":false,"Operations":[{"Kind":"complete","DependencyID":"","Producer":"","From":{"Present":false,"Value":null},"State":"","Status":"","RecordedState":null,"TargetStatus":null,"Actor":"","FreshTask":false},{"Kind":"complete","DependencyID":"","Producer":"","From":{"Present":false,"Value":null},"State":"","Status":"","RecordedState":null,"TargetStatus":"completed","Actor":"","FreshTask":true},{"Kind":"complete","DependencyID":"","Producer":"","From":{"Present":false,"Value":null},"State":"","Status":"","RecordedState":null,"TargetStatus":"shipped","Actor":"","FreshTask":true}]},"Observation":{"Steps":[{"Code":"INVALID_PARAMS","ErrorKind":"completion_refused","Reason":"ambiguous_success_terminal","Message":"cannot complete task fixture-task in status \"claimed\": process \"delivery\": ambiguous_success_terminal (target \"\", candidates [completed shipped]): invalid argument","StartState":"","Source":"","ProcessName":"delivery","Echo":"","Status":"claimed","RecordedState":"claimed","Owner":"owner","Counts":{"Storage":0,"Execution":0,"Release":0,"Design":0},"Completion":{"Candidates":["completed","shipped"],"LegalEntryStates":["claimed","in_progress"],"HistoryDelta":0,"WorkDelta":0,"CounterDelta":0,"Completed":false,"Unchanged":true}},{"Code":"","ErrorKind":"","Reason":"","Message":"","StartState":"","Source":"","ProcessName":"delivery","Echo":"","Status":"completed","RecordedState":"completed","Owner":"","Counts":{"Storage":0,"Execution":0,"Release":0,"Design":0},"Completion":{"Candidates":null,"LegalEntryStates":null,"HistoryDelta":1,"WorkDelta":1,"CounterDelta":1,"Completed":true,"Unchanged":false}},{"Code":"","ErrorKind":"","Reason":"","Message":"","StartState":"","Source":"","ProcessName":"delivery","Echo":"","Status":"shipped","RecordedState":"shipped","Owner":"","Counts":{"Storage":0,"Execution":0,"Release":0,"Design":0},"Completion":{"Candidates":null,"LegalEntryStates":null,"HistoryDelta":1,"WorkDelta":1,"CounterDelta":1,"Completed":true,"Unchanged":false}}]}},
+{"Scenario":{"Dependencies":null,"Definition":{"Canonical":"software-engineering","Inline":null,"ProjectCopy":null},"RequestedProcess":"","InitialStatus":"claimed","ReleaseStatus":"","Claimed":true,"DesignHistory":false,"AuditedClear":false,"Operations":[{"Kind":"complete","DependencyID":"","Producer":"","From":{"Present":false,"Value":null},"State":"","Status":"","RecordedState":null,"TargetStatus":"completed","Actor":"","FreshTask":false},{"Kind":"complete","DependencyID":"","Producer":"","From":{"Present":false,"Value":null},"State":"","Status":"","RecordedState":null,"TargetStatus":null,"Actor":"","FreshTask":false}]},"Observation":{"Steps":[{"Code":"","ErrorKind":"","Reason":"","Message":"","StartState":"","Source":"","ProcessName":"software-engineering","Echo":"","Status":"completed","RecordedState":"completed","Owner":"","Counts":{"Storage":0,"Execution":0,"Release":0,"Design":0},"Completion":{"Candidates":null,"LegalEntryStates":null,"HistoryDelta":1,"WorkDelta":1,"CounterDelta":1,"Completed":true,"Unchanged":false}},{"Code":"","ErrorKind":"","Reason":"","Message":"","StartState":"","Source":"","ProcessName":"software-engineering","Echo":"","Status":"completed","RecordedState":"completed","Owner":"","Counts":{"Storage":0,"Execution":0,"Release":0,"Design":0},"Completion":{"Candidates":null,"LegalEntryStates":null,"HistoryDelta":0,"WorkDelta":0,"CounterDelta":0,"Completed":true,"Unchanged":true}}]}},
+{"Scenario":{"Dependencies":null,"Definition":{"Canonical":"software-engineering","Inline":null,"ProjectCopy":null},"RequestedProcess":"","InitialStatus":"claimed","ReleaseStatus":"","Claimed":true,"DesignHistory":false,"AuditedClear":false,"Operations":[{"Kind":"complete","DependencyID":"","Producer":"","From":{"Present":false,"Value":null},"State":"","Status":"","RecordedState":null,"TargetStatus":"completed","Actor":"","FreshTask":false},{"Kind":"complete","DependencyID":"","Producer":"","From":{"Present":false,"Value":null},"State":"","Status":"","RecordedState":null,"TargetStatus":"completed","Actor":"","FreshTask":false}]},"Observation":{"Steps":[{"Code":"","ErrorKind":"","Reason":"","Message":"","StartState":"","Source":"","ProcessName":"software-engineering","Echo":"","Status":"completed","RecordedState":"completed","Owner":"","Counts":{"Storage":0,"Execution":0,"Release":0,"Design":0},"Completion":{"Candidates":null,"LegalEntryStates":null,"HistoryDelta":1,"WorkDelta":1,"CounterDelta":1,"Completed":true,"Unchanged":false}},{"Code":"","ErrorKind":"","Reason":"","Message":"","StartState":"","Source":"","ProcessName":"software-engineering","Echo":"","Status":"completed","RecordedState":"completed","Owner":"","Counts":{"Storage":0,"Execution":0,"Release":0,"Design":0},"Completion":{"Candidates":null,"LegalEntryStates":null,"HistoryDelta":0,"WorkDelta":0,"CounterDelta":0,"Completed":true,"Unchanged":true}}]}},
+{"Scenario":{"Dependencies":null,"Definition":{"Canonical":"","Inline":{"Name":"delivery","Initial":"queued","States":[{"Name":"queued","StatusProjection":"","ExecutorAction":"","Claimable":true,"ClaimTarget":"processing","Terminal":false,"TerminalKind":"","TerminalOrder":0},{"Name":"processing","StatusProjection":"","ExecutorAction":"implement","Claimable":false,"ClaimTarget":"","Terminal":false,"TerminalKind":"","TerminalOrder":0},{"Name":"checking","StorageProjection":"reviewing","StatusProjection":"","ExecutorAction":"","Claimable":false,"ClaimTarget":"","Terminal":false,"TerminalKind":"","TerminalOrder":0},{"Name":"parked","StorageProjection":"waiting_for_human","StatusProjection":"","ExecutorAction":"","Claimable":false,"ClaimTarget":"","Terminal":false,"TerminalKind":"","TerminalOrder":0},{"Name":"delivered","StatusProjection":"","ExecutorAction":"","Claimable":false,"ClaimTarget":"","Terminal":true,"TerminalKind":"success","TerminalOrder":9},{"Name":"shipped","StatusProjection":"","ExecutorAction":"","Claimable":false,"ClaimTarget":"","Terminal":true,"TerminalKind":"success","TerminalOrder":1},{"Name":"aborted","StatusProjection":"","ExecutorAction":"","Claimable":false,"ClaimTarget":"","Terminal":true,"TerminalKind":"failure","TerminalOrder":0}],"Transitions":[{"From":"queued","To":["processing","checking","parked","delivered","shipped","aborted"]},{"From":"processing","To":["delivered","shipped"]},{"From":"checking","To":["shipped"]}],"UniversalTransitions":null,"Preconditions":null},"ProjectCopy":null},"RequestedProcess":"","InitialStatus":"processing","ReleaseStatus":"","Claimed":true,"DesignHistory":false,"AuditedClear":false,"Operations":[{"Kind":"complete","DependencyID":"","Producer":"","From":{"Present":false,"Value":null},"State":"","Status":"","RecordedState":null,"TargetStatus":"delivered","Actor":"","FreshTask":false},{"Kind":"complete","DependencyID":"","Producer":"","From":{"Present":false,"Value":null},"State":"","Status":"","RecordedState":null,"TargetStatus":null,"Actor":"","FreshTask":false}]},"Observation":{"Steps":[{"Code":"","ErrorKind":"","Reason":"","Message":"","StartState":"","Source":"","ProcessName":"delivery","Echo":"","Status":"delivered","RecordedState":"delivered","Owner":"","Counts":{"Storage":0,"Execution":0,"Release":0,"Design":0},"Completion":{"Candidates":null,"LegalEntryStates":null,"HistoryDelta":1,"WorkDelta":1,"CounterDelta":1,"Completed":true,"Unchanged":false}},{"Code":"","ErrorKind":"","Reason":"","Message":"","StartState":"","Source":"","ProcessName":"delivery","Echo":"","Status":"delivered","RecordedState":"delivered","Owner":"","Counts":{"Storage":0,"Execution":0,"Release":0,"Design":0},"Completion":{"Candidates":null,"LegalEntryStates":null,"HistoryDelta":0,"WorkDelta":0,"CounterDelta":0,"Completed":true,"Unchanged":true}}]}},
+{"Scenario":{"Dependencies":null,"Definition":{"Canonical":"","Inline":{"Name":"delivery","Initial":"queued","States":[{"Name":"queued","StatusProjection":"","ExecutorAction":"","Claimable":true,"ClaimTarget":"processing","Terminal":false,"TerminalKind":"","TerminalOrder":0},{"Name":"processing","StatusProjection":"","ExecutorAction":"implement","Claimable":false,"ClaimTarget":"","Terminal":false,"TerminalKind":"","TerminalOrder":0},{"Name":"checking","StorageProjection":"reviewing","StatusProjection":"","ExecutorAction":"","Claimable":false,"ClaimTarget":"","Terminal":false,"TerminalKind":"","TerminalOrder":0},{"Name":"parked","StorageProjection":"waiting_for_human","StatusProjection":"","ExecutorAction":"","Claimable":false,"ClaimTarget":"","Terminal":false,"TerminalKind":"","TerminalOrder":0},{"Name":"delivered","StatusProjection":"","ExecutorAction":"","Claimable":false,"ClaimTarget":"","Terminal":true,"TerminalKind":"success","TerminalOrder":9},{"Name":"shipped","StatusProjection":"","ExecutorAction":"","Claimable":false,"ClaimTarget":"","Terminal":true,"TerminalKind":"success","TerminalOrder":1},{"Name":"aborted","StatusProjection":"","ExecutorAction":"","Claimable":false,"ClaimTarget":"","Terminal":true,"TerminalKind":"failure","TerminalOrder":0}],"Transitions":[{"From":"queued","To":["processing","checking","parked","delivered","shipped","aborted"]},{"From":"processing","To":["delivered","shipped"]},{"From":"checking","To":["shipped"]}],"UniversalTransitions":null,"Preconditions":null},"ProjectCopy":null},"RequestedProcess":"","InitialStatus":"processing","ReleaseStatus":"","Claimed":true,"DesignHistory":false,"AuditedClear":false,"Operations":[{"Kind":"complete","DependencyID":"","Producer":"","From":{"Present":false,"Value":null},"State":"","Status":"","RecordedState":null,"TargetStatus":"delivered","Actor":"","FreshTask":false},{"Kind":"complete","DependencyID":"","Producer":"","From":{"Present":false,"Value":null},"State":"","Status":"","RecordedState":null,"TargetStatus":"delivered","Actor":"","FreshTask":false}]},"Observation":{"Steps":[{"Code":"","ErrorKind":"","Reason":"","Message":"","StartState":"","Source":"","ProcessName":"delivery","Echo":"","Status":"delivered","RecordedState":"delivered","Owner":"","Counts":{"Storage":0,"Execution":0,"Release":0,"Design":0},"Completion":{"Candidates":null,"LegalEntryStates":null,"HistoryDelta":1,"WorkDelta":1,"CounterDelta":1,"Completed":true,"Unchanged":false}},{"Code":"","ErrorKind":"","Reason":"","Message":"","StartState":"","Source":"","ProcessName":"delivery","Echo":"","Status":"delivered","RecordedState":"delivered","Owner":"","Counts":{"Storage":0,"Execution":0,"Release":0,"Design":0},"Completion":{"Candidates":null,"LegalEntryStates":null,"HistoryDelta":0,"WorkDelta":0,"CounterDelta":0,"Completed":true,"Unchanged":true}}]}},
+{"Scenario":{"Dependencies":null,"Definition":{"Canonical":"","Inline":{"Name":"delivery","Initial":"queued","States":[{"Name":"queued","StatusProjection":"","ExecutorAction":"","Claimable":true,"ClaimTarget":"processing","Terminal":false,"TerminalKind":"","TerminalOrder":0},{"Name":"processing","StatusProjection":"","ExecutorAction":"implement","Claimable":false,"ClaimTarget":"","Terminal":false,"TerminalKind":"","TerminalOrder":0},{"Name":"checking","StorageProjection":"reviewing","StatusProjection":"","ExecutorAction":"","Claimable":false,"ClaimTarget":"","Terminal":false,"TerminalKind":"","TerminalOrder":0},{"Name":"parked","StorageProjection":"waiting_for_human","StatusProjection":"","ExecutorAction":"","Claimable":false,"ClaimTarget":"","Terminal":false,"TerminalKind":"","TerminalOrder":0},{"Name":"delivered","StatusProjection":"","ExecutorAction":"","Claimable":false,"ClaimTarget":"","Terminal":true,"TerminalKind":"success","TerminalOrder":9},{"Name":"shipped","StatusProjection":"","ExecutorAction":"","Claimable":false,"ClaimTarget":"","Terminal":true,"TerminalKind":"success","TerminalOrder":1},{"Name":"aborted","StatusProjection":"","ExecutorAction":"","Claimable":false,"ClaimTarget":"","Terminal":true,"TerminalKind":"failure","TerminalOrder":0}],"Transitions":[{"From":"queued","To":["processing","checking","parked","delivered","shipped","aborted"]},{"From":"processing","To":["delivered","shipped","aborted"]},{"From":"checking","To":["shipped"]}],"UniversalTransitions":null,"Preconditions":null},"ProjectCopy":null},"RequestedProcess":"","InitialStatus":"processing","ReleaseStatus":"","Claimed":true,"DesignHistory":false,"AuditedClear":false,"Operations":[{"Kind":"complete","DependencyID":"","Producer":"","From":{"Present":false,"Value":null},"State":"","Status":"","RecordedState":null,"TargetStatus":"delivered","Actor":"","FreshTask":false},{"Kind":"complete","DependencyID":"","Producer":"","From":{"Present":false,"Value":null},"State":"","Status":"","RecordedState":null,"TargetStatus":"shipped","Actor":"","FreshTask":false}]},"Observation":{"Steps":[{"Code":"","ErrorKind":"","Reason":"","Message":"","StartState":"","Source":"","ProcessName":"delivery","Echo":"","Status":"delivered","RecordedState":"delivered","Owner":"","Counts":{"Storage":0,"Execution":0,"Release":0,"Design":0},"Completion":{"Candidates":null,"LegalEntryStates":null,"HistoryDelta":1,"WorkDelta":1,"CounterDelta":1,"Completed":true,"Unchanged":false}},{"Code":"INVALID_PARAMS","ErrorKind":"completion_refused","Reason":"terminal_target_conflict","Message":"cannot complete task fixture-task in status \"delivered\": process \"delivery\": terminal_target_conflict (target \"shipped\", candidates []): invalid argument","StartState":"","Source":"","ProcessName":"delivery","Echo":"","Status":"delivered","RecordedState":"delivered","Owner":"","Counts":{"Storage":0,"Execution":0,"Release":0,"Design":0},"Completion":{"Candidates":null,"LegalEntryStates":["processing"],"HistoryDelta":0,"WorkDelta":0,"CounterDelta":0,"Completed":true,"Unchanged":true}}]}},
+{"Scenario":{"Dependencies":null,"Definition":{"Canonical":"","Inline":{"Name":"delivery","Initial":"queued","States":[{"Name":"queued","StatusProjection":"","ExecutorAction":"","Claimable":true,"ClaimTarget":"processing","Terminal":false,"TerminalKind":"","TerminalOrder":0},{"Name":"processing","StatusProjection":"","ExecutorAction":"implement","Claimable":false,"ClaimTarget":"","Terminal":false,"TerminalKind":"","TerminalOrder":0},{"Name":"checking","StorageProjection":"reviewing","StatusProjection":"","ExecutorAction":"","Claimable":false,"ClaimTarget":"","Terminal":false,"TerminalKind":"","TerminalOrder":0},{"Name":"parked","StorageProjection":"waiting_for_human","StatusProjection":"","ExecutorAction":"","Claimable":false,"ClaimTarget":"","Terminal":false,"TerminalKind":"","TerminalOrder":0},{"Name":"delivered","StatusProjection":"","ExecutorAction":"","Claimable":false,"ClaimTarget":"","Terminal":true,"TerminalKind":"success","TerminalOrder":9},{"Name":"shipped","StatusProjection":"","ExecutorAction":"","Claimable":false,"ClaimTarget":"","Terminal":true,"TerminalKind":"success","TerminalOrder":1},{"Name":"aborted","StatusProjection":"","ExecutorAction":"","Claimable":false,"ClaimTarget":"","Terminal":true,"TerminalKind":"failure","TerminalOrder":0}],"Transitions":[{"From":"queued","To":["processing","checking","parked","delivered","shipped","aborted"]},{"From":"processing","To":["delivered","shipped","aborted"]},{"From":"checking","To":["shipped"]}],"UniversalTransitions":null,"Preconditions":null},"ProjectCopy":null},"RequestedProcess":"","InitialStatus":"processing","ReleaseStatus":"","Claimed":true,"DesignHistory":false,"AuditedClear":false,"Operations":[{"Kind":"complete","DependencyID":"","Producer":"","From":{"Present":false,"Value":null},"State":"","Status":"","RecordedState":null,"TargetStatus":"delivered","Actor":"","FreshTask":false},{"Kind":"complete","DependencyID":"","Producer":"","From":{"Present":false,"Value":null},"State":"","Status":"","RecordedState":null,"TargetStatus":"aborted","Actor":"","FreshTask":false}]},"Observation":{"Steps":[{"Code":"","ErrorKind":"","Reason":"","Message":"","StartState":"","Source":"","ProcessName":"delivery","Echo":"","Status":"delivered","RecordedState":"delivered","Owner":"","Counts":{"Storage":0,"Execution":0,"Release":0,"Design":0},"Completion":{"Candidates":null,"LegalEntryStates":null,"HistoryDelta":1,"WorkDelta":1,"CounterDelta":1,"Completed":true,"Unchanged":false}},{"Code":"INVALID_PARAMS","ErrorKind":"completion_refused","Reason":"terminal_target_conflict","Message":"cannot complete task fixture-task in status \"delivered\": process \"delivery\": terminal_target_conflict (target \"aborted\", candidates []): invalid argument","StartState":"","Source":"","ProcessName":"delivery","Echo":"","Status":"delivered","RecordedState":"delivered","Owner":"","Counts":{"Storage":0,"Execution":0,"Release":0,"Design":0},"Completion":{"Candidates":null,"LegalEntryStates":["processing"],"HistoryDelta":0,"WorkDelta":0,"CounterDelta":0,"Completed":true,"Unchanged":true}}]}},
+{"Scenario":{"Dependencies":null,"Definition":{"Canonical":"","Inline":{"Name":"delivery","Initial":"queued","States":[{"Name":"queued","StatusProjection":"","ExecutorAction":"","Claimable":true,"ClaimTarget":"processing","Terminal":false,"TerminalKind":"","TerminalOrder":0},{"Name":"processing","StatusProjection":"","ExecutorAction":"implement","Claimable":false,"ClaimTarget":"","Terminal":false,"TerminalKind":"","TerminalOrder":0},{"Name":"checking","StorageProjection":"reviewing","StatusProjection":"","ExecutorAction":"","Claimable":false,"ClaimTarget":"","Terminal":false,"TerminalKind":"","TerminalOrder":0},{"Name":"parked","StorageProjection":"waiting_for_human","StatusProjection":"","ExecutorAction":"","Claimable":false,"ClaimTarget":"","Terminal":false,"TerminalKind":"","TerminalOrder":0},{"Name":"delivered","StatusProjection":"","ExecutorAction":"","Claimable":false,"ClaimTarget":"","Terminal":true,"TerminalKind":"success","TerminalOrder":9},{"Name":"shipped","StatusProjection":"","ExecutorAction":"","Claimable":false,"ClaimTarget":"","Terminal":true,"TerminalKind":"success","TerminalOrder":1},{"Name":"aborted","StatusProjection":"","ExecutorAction":"","Claimable":false,"ClaimTarget":"","Terminal":true,"TerminalKind":"failure","TerminalOrder":0}],"Transitions":[{"From":"queued","To":["processing","checking","parked","delivered","shipped","aborted"]},{"From":"processing","To":["aborted"]},{"From":"checking","To":["shipped"]}],"UniversalTransitions":null,"Preconditions":null},"ProjectCopy":null},"RequestedProcess":"","InitialStatus":"aborted","ReleaseStatus":"","Claimed":true,"DesignHistory":false,"AuditedClear":false,"Operations":[{"Kind":"complete","DependencyID":"","Producer":"","From":{"Present":false,"Value":null},"State":"","Status":"","RecordedState":null,"TargetStatus":null,"Actor":"","FreshTask":false},{"Kind":"complete","DependencyID":"","Producer":"","From":{"Present":false,"Value":null},"State":"","Status":"","RecordedState":null,"TargetStatus":"aborted","Actor":"","FreshTask":false}]},"Observation":{"Steps":[{"Code":"INVALID_PARAMS","ErrorKind":"completion_refused","Reason":"no_legal_success_terminal","Message":"cannot complete task fixture-task in status \"aborted\": process \"delivery\": no_legal_success_terminal (target \"\", candidates []): invalid argument","StartState":"","Source":"","ProcessName":"delivery","Echo":"","Status":"aborted","RecordedState":"aborted","Owner":"owner","Counts":{"Storage":0,"Execution":0,"Release":0,"Design":0},"Completion":{"Candidates":null,"LegalEntryStates":["processing"],"HistoryDelta":0,"WorkDelta":0,"CounterDelta":0,"Completed":false,"Unchanged":true}},{"Code":"INVALID_PARAMS","ErrorKind":"completion_refused","Reason":"no_legal_success_terminal","Message":"cannot complete task fixture-task in status \"aborted\": process \"delivery\": no_legal_success_terminal (target \"aborted\", candidates []): invalid argument","StartState":"","Source":"","ProcessName":"delivery","Echo":"","Status":"aborted","RecordedState":"aborted","Owner":"owner","Counts":{"Storage":0,"Execution":0,"Release":0,"Design":0},"Completion":{"Candidates":null,"LegalEntryStates":["processing"],"HistoryDelta":0,"WorkDelta":0,"CounterDelta":0,"Completed":false,"Unchanged":true}}]}},
+{"Scenario":{"Dependencies":null,"Definition":{"Canonical":"software-engineering","Inline":null,"ProjectCopy":null},"RequestedProcess":"","InitialStatus":"todo","ReleaseStatus":"planned","Claimed":false,"DesignHistory":false,"AuditedClear":false,"Operations":[{"Kind":"claim","DependencyID":"","Producer":"","From":{"Present":false,"Value":null},"State":"","Status":"","RecordedState":null,"TargetStatus":null,"Actor":"","ReleaseApproval":null,"FreshTask":false},{"Kind":"activate_release","DependencyID":"","Producer":"","From":{"Present":false,"Value":null},"State":"","Status":"","RecordedState":null,"TargetStatus":null,"Actor":"","ReleaseApproval":null,"FreshTask":false},{"Kind":"claim","DependencyID":"","Producer":"","From":{"Present":false,"Value":null},"State":"","Status":"","RecordedState":null,"TargetStatus":null,"Actor":"","ReleaseApproval":null,"FreshTask":false}]},"Observation":{"Steps":[{"Code":"INVALID_PARAMS","ErrorKind":"release_not_in_progress","Reason":"","Message":"release <id> is still in \"planned\"; pass plan_review and flip to in_progress before starting implementation work: invalid","StartState":"","Source":"","ProcessName":"","Echo":"","Status":"todo","Owner":"","RecordedState":"","Counts":{"Storage":0,"Execution":0,"Release":0,"Design":0},"Completion":null,"ReleaseApproval":null},{"Code":"","ErrorKind":"","Reason":"","Message":"","StartState":"","Source":"","ProcessName":"","Echo":"","Status":"todo","Owner":"","RecordedState":"","Counts":{"Storage":0,"Execution":0,"Release":0,"Design":0},"Completion":null,"ReleaseApproval":null},{"Code":"","ErrorKind":"","Reason":"","Message":"","StartState":"","Source":"","ProcessName":"","Echo":"","Status":"claimed","Owner":"owner","RecordedState":"","Counts":{"Storage":0,"Execution":0,"Release":0,"Design":0},"Completion":null,"ReleaseApproval":null}]}},
+{"Scenario":{"Dependencies":null,"Definition":{"Canonical":"software-engineering","Inline":null,"ProjectCopy":null},"RequestedProcess":"","InitialStatus":"todo","ReleaseStatus":"planned","Claimed":false,"DesignHistory":false,"AuditedClear":false,"Operations":[{"Kind":"claim","DependencyID":"","Producer":"","From":{"Present":false,"Value":null},"State":"","Status":"","RecordedState":null,"TargetStatus":null,"Actor":"","ReleaseApproval":{"ApprovedBy":"operator","Reason":""},"FreshTask":false},{"Kind":"claim","DependencyID":"","Producer":"","From":{"Present":false,"Value":null},"State":"","Status":"","RecordedState":null,"TargetStatus":null,"Actor":"","ReleaseApproval":{"ApprovedBy":"","Reason":"reason"},"FreshTask":false},{"Kind":"claim","DependencyID":"","Producer":"","From":{"Present":false,"Value":null},"State":"","Status":"","RecordedState":null,"TargetStatus":null,"Actor":"","ReleaseApproval":{"ApprovedBy":"operator","Reason":"release exception"},"FreshTask":false},{"Kind":"finish_release_checked","DependencyID":"","Producer":"","From":{"Present":false,"Value":null},"State":"","Status":"","RecordedState":null,"TargetStatus":null,"Actor":"","ReleaseApproval":null,"FreshTask":false},{"Kind":"begin_release_checked","DependencyID":"","Producer":"","From":{"Present":false,"Value":null},"State":"","Status":"","RecordedState":null,"TargetStatus":null,"Actor":"","ReleaseApproval":null,"FreshTask":false},{"Kind":"begin_release_checked","DependencyID":"","Producer":"","From":{"Present":false,"Value":null},"State":"","Status":"","RecordedState":null,"TargetStatus":null,"Actor":"","ReleaseApproval":{"ApprovedBy":"operator","Reason":"work exception"},"FreshTask":false},{"Kind":"finish_release_checked","DependencyID":"","Producer":"","From":{"Present":false,"Value":null},"State":"","Status":"","RecordedState":null,"TargetStatus":null,"Actor":"","ReleaseApproval":null,"FreshTask":false}]},"Observation":{"Steps":[{"Code":"INVALID_PARAMS","ErrorKind":"incomplete_claim_waiver","Reason":"","Message":"claim_waiver_approved_by and claim_waiver_reason are both required together for a release claim waiver","StartState":"","Source":"","ProcessName":"","Echo":"","Status":"todo","Owner":"","RecordedState":"","Counts":{"Storage":0,"Execution":0,"Release":0,"Design":0},"Completion":null,"ReleaseApproval":null},{"Code":"INVALID_PARAMS","ErrorKind":"incomplete_claim_waiver","Reason":"","Message":"claim_waiver_approved_by and claim_waiver_reason are both required together for a release claim waiver","StartState":"","Source":"","ProcessName":"","Echo":"","Status":"todo","Owner":"","RecordedState":"","Counts":{"Storage":0,"Execution":0,"Release":0,"Design":0},"Completion":null,"ReleaseApproval":null},{"Code":"","ErrorKind":"","Reason":"","Message":"","StartState":"","Source":"","ProcessName":"","Echo":"","Status":"claimed","Owner":"owner","RecordedState":"","Counts":{"Storage":0,"Execution":0,"Release":0,"Design":0},"Completion":null,"ReleaseApproval":{"ApprovedBy":"operator","Reason":"release exception"}},{"Code":"INVALID_PARAMS","ErrorKind":"release_check_required","Reason":"","Message":"task <id> must move to in_progress (or the workflow's work state) after claiming before completing","StartState":"","Source":"","ProcessName":"","Echo":"","Status":"claimed","Owner":"owner","RecordedState":"","Counts":{"Storage":0,"Execution":0,"Release":0,"Design":0},"Completion":null,"ReleaseApproval":null},{"Code":"INVALID_PARAMS","ErrorKind":"release_not_in_progress","Reason":"","Message":"release <id> is still in \"planned\"; pass plan_review and flip to in_progress before starting implementation work: invalid","StartState":"","Source":"","ProcessName":"","Echo":"","Status":"claimed","Owner":"owner","RecordedState":"","Counts":{"Storage":0,"Execution":0,"Release":0,"Design":0},"Completion":null,"ReleaseApproval":null},{"Code":"","ErrorKind":"","Reason":"","Message":"","StartState":"","Source":"","ProcessName":"","Echo":"","Status":"in_progress","Owner":"owner","RecordedState":"","Counts":{"Storage":0,"Execution":0,"Release":0,"Design":0},"Completion":null,"ReleaseApproval":{"ApprovedBy":"operator","Reason":"work exception"}},{"Code":"","ErrorKind":"","Reason":"","Message":"","StartState":"","Source":"","ProcessName":"","Echo":"","Status":"completed","Owner":"","RecordedState":"","Counts":{"Storage":0,"Execution":0,"Release":0,"Design":0},"Completion":null,"ReleaseApproval":null}]}}
+]

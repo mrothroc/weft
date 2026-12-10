@@ -1,0 +1,372 @@
+#!/usr/bin/env bash
+# publication-cut — rehearse the publication re-cut against a LOCAL bare repo.
+#
+# Before publication the repository is re-cut: a brand-new repository receives
+# exactly one parentless commit R whose tree equals the publication commit P,
+# authored and committed by the maintainer's noreply identity. The real cut is
+# done by a person; this script is the executable, reviewable form of its
+# mechanics and writes only to a LOCAL bare repository, so it can be rehearsed
+# safely. It never talks to a remote host.
+#
+# Usage:
+#   publication-cut --source <git checkout> --commit <commit-ish> \
+#                   --target <existing empty local bare repository> \
+#                   [--message <msg>] \
+#                   [--names-file <file> --names-control <commit-ish>]
+#
+# --source   a git repository (usually the checkout being published)
+# --commit   the publication commit P; R's tree is taken from P
+# --target   an existing, EMPTY, LOCAL bare repository
+# --message  the re-cut commit message (default: weft)
+# --names-file   optional file OUTSIDE the repository, one case-insensitive
+#                fixed string per line; requires --names-control
+# --names-control  a commit-ish where the list is known to hit; the control is
+#                  proven before any name is scanned
+#
+# Identity is fixed below for both author and committer; git config is never
+# read. R is built with `git commit-tree P^{tree}` (no parents) in --source, so
+# tree(R) == tree(P) by construction, and only R:refs/heads/main is pushed.
+#
+# Verification runs on a fresh `git clone --mirror` of the target:
+#   a. exactly one ref (refs/heads/main), no pull refs, no tags
+#   b. exactly one commit R, with no parents
+#   c. author and committer of every commit is the fixed identity
+#   d. tree(R) equals tree(P)
+#   e. no pre-publication root is reachable (roots read from the guard script)
+#   f. the old-history push guard refuses P's old ancestry and allows R
+#   g. gitleaks over the mirror, with the source's .gitleaks.toml
+#   h. optional private-name scan over the mirror's trees and messages
+#
+# One evidence line is printed per check (OK / FINDING / NOT APPLICABLE) and a
+# final summary names R, tree and P.
+#
+# Exit codes: 0 = every check passed; 1 = a finding; 2 = cannot evaluate
+# (argument misuse, a git failure, a guard that would not refuse, a scanner
+# failure). Findings and inability to evaluate are never reported as each other.
+#
+# Testing only: WEFT_PUBLICATION_CUT_GITLEAKS replaces the gitleaks invocation
+# with the given shell command, run as `sh -c "$CMD" _ <mirror-worktree>`.
+set -u
+
+identity_name="Michael Rothrock"
+identity_email="5827718+mrothroc@users.noreply.github.com"
+default_message="weft"
+guard_script_relative="guard-old-history"
+
+usage() {
+    cat >&2 <<'EOF'
+usage: publication-cut --source <git checkout> --commit <commit-ish>
+                       --target <existing empty local bare repository>
+                       [--message <msg>]
+                       [--names-file <file> --names-control <commit-ish>]
+EOF
+}
+
+cannot() { echo "publication-cut: cannot evaluate: $*" >&2; exit 2; }
+
+source_arg=""
+commit_arg=""
+target_arg=""
+message="$default_message"
+names_file=""
+names_control=""
+
+while [ "$#" -gt 0 ]; do
+    case "$1" in
+        --source)
+            [ "$#" -ge 2 ] || { usage; cannot "missing value for --source"; }
+            source_arg="$2"; shift 2 ;;
+        --commit)
+            [ "$#" -ge 2 ] || { usage; cannot "missing value for --commit"; }
+            commit_arg="$2"; shift 2 ;;
+        --target)
+            [ "$#" -ge 2 ] || { usage; cannot "missing value for --target"; }
+            target_arg="$2"; shift 2 ;;
+        --message)
+            [ "$#" -ge 2 ] || { usage; cannot "missing value for --message"; }
+            message="$2"; shift 2 ;;
+        --names-file)
+            [ "$#" -ge 2 ] || { usage; cannot "missing value for --names-file"; }
+            names_file="$2"; shift 2 ;;
+        --names-control)
+            [ "$#" -ge 2 ] || { usage; cannot "missing value for --names-control"; }
+            names_control="$2"; shift 2 ;;
+        -h|--help)
+            usage; exit 2 ;;
+        *)
+            usage; cannot "unknown argument: $1" ;;
+    esac
+done
+
+[ -n "$source_arg" ] || { usage; cannot "missing --source"; }
+[ -n "$commit_arg" ] || { usage; cannot "missing --commit"; }
+[ -n "$target_arg" ] || { usage; cannot "missing --target"; }
+
+# --target must be a local path: no URL scheme, no scp host:path syntax.
+case "$target_arg" in
+    *://*) cannot "--target must be a local path, not a URL: $target_arg" ;;
+esac
+case "$target_arg" in
+    *:*)
+        # scp syntax is [user@]host:path; a local path has a slash before any colon.
+        if [ "${target_arg%%:*}" != */* ]; then
+            cannot "--target looks like scp syntax (host:path), not a local path: $target_arg"
+        fi
+        ;;
+esac
+
+[ -d "$target_arg" ] || cannot "--target is not an existing directory: $target_arg"
+is_bare="$(git -C "$target_arg" rev-parse --is-bare-repository 2>/dev/null)" ||
+    cannot "--target is not a git repository: $target_arg"
+[ "$is_bare" = "true" ] || cannot "--target is not a bare repository: $target_arg"
+target_refs="$(git -C "$target_arg" for-each-ref --format='%(refname)' 2>/dev/null)" ||
+    cannot "could not list refs in --target: $target_arg"
+[ -z "$target_refs" ] || cannot "--target already has refs and must be empty: $target_arg"
+target="$(cd "$target_arg" && pwd -P)" || cannot "could not resolve --target: $target_arg"
+
+git -C "$source_arg" rev-parse --git-dir >/dev/null 2>&1 ||
+    cannot "--source is not a git repository: $source_arg"
+source="$(cd "$source_arg" && pwd -P)" || cannot "could not resolve --source: $source_arg"
+
+commit_oid="$(git -C "$source" rev-parse --verify --quiet "${commit_arg}^{commit}" 2>/dev/null)"
+commit_status=$?
+[ "$commit_status" -eq 0 ] && [ -n "$commit_oid" ] ||
+    cannot "--commit does not resolve to a commit: $commit_arg"
+p_tree="$(git -C "$source" rev-parse --verify "${commit_oid}^{tree}" 2>/dev/null)" ||
+    cannot "could not read the tree of --commit $commit_arg"
+
+script_dir="$(cd "$(dirname "$0")" && pwd -P)" || cannot "could not resolve the script directory"
+guard_script="$script_dir/$guard_script_relative"
+[ -f "$guard_script" ] || cannot "the old-history guard is missing: $guard_script"
+
+# Optional private-name list: prove it works before anything is written; the
+# control must hit in --source or the list is useless and we cannot evaluate.
+names_control_oid=""
+if [ -n "$names_file" ]; then
+    [ -n "$names_control" ] || cannot "--names-file requires --names-control"
+    [ -f "$names_file" ] || cannot "--names-file is not a file: $names_file"
+    names_real="$(cd "$(dirname "$names_file")" && pwd -P)/$(basename "$names_file")" ||
+        cannot "could not resolve --names-file: $names_file"
+    case "$names_real" in
+        "$source"/*) cannot "--names-file must be outside the repository: $names_file" ;;
+    esac
+    names_control_oid="$(git -C "$source" rev-parse --verify --quiet "${names_control}^{commit}" 2>/dev/null)"
+    control_status=$?
+    [ "$control_status" -eq 0 ] && [ -n "$names_control_oid" ] ||
+        cannot "--names-control does not resolve to a commit: $names_control"
+    git -C "$source" grep -i -q -F -f "$names_real" "$names_control_oid" -- . >/dev/null 2>&1
+    grep_status=$?
+    case "$grep_status" in
+        0) ;;
+        1) cannot "--names-control does not hit any name in --names-file; the control must prove the list" ;;
+        *) cannot "git grep failed while checking --names-control" ;;
+    esac
+elif [ -n "$names_control" ]; then
+    cannot "--names-control requires --names-file"
+fi
+
+scratch="$(mktemp -d "${TMPDIR:-/tmp}/weft_publication_cut.XXXXXX")" || cannot "mktemp failed"
+cleanup() { [ -n "${scratch:-}" ] && rm -rf "$scratch"; }
+trap cleanup EXIT INT TERM
+
+# Fixed identity: export it rather than reading git config.
+export GIT_AUTHOR_NAME="$identity_name" GIT_AUTHOR_EMAIL="$identity_email"
+export GIT_COMMITTER_NAME="$identity_name" GIT_COMMITTER_EMAIL="$identity_email"
+
+R="$(git -C "$source" commit-tree "$p_tree" -m "$message" 2>/dev/null)" ||
+    cannot "git commit-tree failed"
+[ -n "$R" ] || cannot "git commit-tree produced no commit"
+
+push_output="$(git -C "$source" push "$target" "$R:refs/heads/main" 2>&1)"
+push_status=$?
+if [ "$push_status" -ne 0 ]; then
+    printf '%s\n' "$push_output" >&2
+    cannot "git push to the target failed"
+fi
+
+mirror="$scratch/mirror.git"
+git clone --mirror "$target" "$mirror" >/dev/null 2>&1 || cannot "git clone --mirror of the target failed"
+
+findings=0
+unevaluable=0
+ok()      { echo "CHECK $1: OK"; }
+finding() { echo "CHECK $1: FINDING ($2)"; findings=$((findings + 1)); }
+uneval()  { echo "CHECK $1: CANNOT EVALUATE ($2)"; unevaluable=$((unevaluable + 1)); }
+na()      { echo "CHECK $1: NOT APPLICABLE ($2)"; }
+
+# a. exactly one ref (refs/heads/main), no pull refs, no tags.
+refs_out="$(git -C "$mirror" for-each-ref --format='%(refname)' 2>/dev/null)"
+refs_status=$?
+tags_out="$(git -C "$mirror" tag -l 2>/dev/null)"
+pull_out="$(git -C "$mirror" for-each-ref --format='%(refname)' refs/pull 2>/dev/null)"
+if [ "$refs_status" -ne 0 ]; then
+    uneval a "git for-each-ref failed in the mirror"
+elif [ "$refs_out" = "refs/heads/main" ] && [ -z "$tags_out" ] && [ -z "$pull_out" ]; then
+    ok a
+else
+    finding a "expected exactly refs/heads/main; refs=[$refs_out] tags=[$tags_out] pull=[$pull_out]"
+fi
+
+# b. exactly one commit R, with no parents.
+rev_count="$(git -C "$mirror" rev-list --all --count 2>/dev/null)"
+rev_sha="$(git -C "$mirror" rev-list --all 2>/dev/null)"
+rev_parents="$(git -C "$mirror" rev-list --parents --all 2>/dev/null)"
+if [ -z "$rev_count" ] || [ -z "$rev_sha" ]; then
+    uneval b "git rev-list failed in the mirror"
+elif [ "$rev_count" = "1" ] && [ "$rev_sha" = "$R" ] && [ "$rev_parents" = "$R" ]; then
+    ok b
+else
+    finding b "rev-list --all is count=$rev_count sha=$rev_sha parents=$rev_parents; want one parentless $R"
+fi
+
+# c. author and committer of every commit is the fixed identity.
+expected_identity="$identity_name <$identity_email>"
+commit_identity="$(git -C "$mirror" log --all --format='%an <%ae>%n%cn <%ce>' 2>/dev/null | sort -u)"
+if [ "$commit_identity" = "$expected_identity" ]; then
+    ok c
+else
+    finding c "author/committer set is not exactly the fixed identity"
+fi
+
+# d. tree(R) equals tree(P).
+mirror_tree="$(git -C "$mirror" rev-parse "${R}^{tree}" 2>/dev/null)"
+if [ -z "$mirror_tree" ]; then
+    uneval d "could not read tree(R) from the mirror"
+elif [ "$mirror_tree" = "$p_tree" ]; then
+    ok d
+else
+    finding d "tree(R)=$mirror_tree != tree(P)=$p_tree"
+fi
+
+# e. no pre-publication root is reachable in the mirror. Roots come from the
+# guard script's default list (or its override, which the selftest sets).
+if [ -n "${WEFT_GUARD_OLD_ROOTS:-}" ]; then
+    old_roots="$WEFT_GUARD_OLD_ROOTS"
+else
+    old_roots="$(sed -n 's/^OLD_ROOTS="\${WEFT_GUARD_OLD_ROOTS:-\(.*\)}"/\1/p' "$guard_script")"
+    [ -n "$old_roots" ] || cannot "could not read the pre-publication roots from $guard_script"
+fi
+e_state="ok"   # ok | finding | uneval
+for root in $old_roots; do
+    git -C "$mirror" cat-file -e "${root}^{commit}" >/dev/null 2>&1
+    root_status=$?
+    case "$root_status" in
+        0) e_state="finding"; echo "  pre-publication root ${root:0:12} is reachable in the mirror" ;;
+        1|128) ;;
+        *) e_state="uneval"; echo "  git cat-file -e ${root:0:12} failed with status $root_status" ;;
+    esac
+done
+case "$e_state" in
+    ok) ok e ;;
+    finding) finding e "a pre-publication root is reachable" ;;
+    *) uneval e "the pre-publication roots could not be checked" ;;
+esac
+
+# f. the old-history guard refuses P's old ancestry and allows R.
+source_has_root=0
+f_state="ok"
+for root in $old_roots; do
+    git -C "$source" cat-file -e "${root}^{commit}" >/dev/null 2>&1
+    root_status=$?
+    case "$root_status" in
+        0) source_has_root=1 ;;
+        1|128) ;;
+        *) f_state="uneval" ;;
+    esac
+done
+if [ "$f_state" = "uneval" ]; then
+    uneval f "the pre-publication roots could not be checked in --source"
+elif [ "$source_has_root" -eq 0 ]; then
+    na f "source has no pre-publication root"
+else
+    source_clone="$scratch/source-clone"
+    if ! git clone --quiet "$source" "$source_clone" >/dev/null 2>&1; then
+        uneval f "git clone of --source failed"
+    elif ! git -C "$source_clone" fetch --quiet "$target" "+refs/heads/main:refs/remotes/cut/main" >/dev/null 2>&1; then
+        uneval f "could not fetch R from the target into the scratch clone"
+    else
+        zero="$(printf '%040d' 0)"
+        old_out="$(cd "$source_clone" && printf '%s\n' "refs/heads/old $commit_oid refs/heads/old $zero" |
+            "$guard_script" origin "$target" 2>&1)"
+        old_status=$?
+        new_out="$(cd "$source_clone" && printf '%s\n' "refs/heads/main $R refs/heads/main $zero" |
+            "$guard_script" origin "$target" 2>&1)"
+        new_status=$?
+        if [ "$old_status" -ne 1 ]; then
+            finding f "the guard returned $old_status for old ancestry, want 1 (refuse)"
+            printf '%s\n' "$old_out" >&2
+        elif [ "$new_status" -ne 0 ]; then
+            finding f "the guard returned $new_status for R, want 0 (allow)"
+            printf '%s\n' "$new_out" >&2
+        else
+            ok f
+        fi
+    fi
+fi
+
+# g. gitleaks over a non-bare clone of the mirror.
+gitleaks_worktree="$scratch/gitleaks-worktree"
+if ! git clone --quiet "$mirror" "$gitleaks_worktree" >/dev/null 2>&1; then
+    uneval g "could not clone the mirror for gitleaks"
+else
+    if [ -n "${WEFT_PUBLICATION_CUT_GITLEAKS:-}" ]; then
+        gitleaks_out="$(sh -c "$WEFT_PUBLICATION_CUT_GITLEAKS" _ "$gitleaks_worktree" 2>&1)"
+    else
+        gitleaks_out="$(cd "$source" && go run github.com/zricethezav/gitleaks/v8@v8.30.1 git \
+            --redact --no-banner --config "$source/.gitleaks.toml" "$gitleaks_worktree" 2>&1)"
+    fi
+    gitleaks_status=$?
+    case "$gitleaks_status" in
+        0) ok g ;;
+        1) finding g "gitleaks reported findings"; printf '%s\n' "$gitleaks_out" >&2 ;;
+        *) uneval g "gitleaks failed with status $gitleaks_status"; printf '%s\n' "$gitleaks_out" >&2 ;;
+    esac
+fi
+
+# h. optional private-name scan over every tree and every commit message.
+if [ -z "$names_file" ]; then
+    na h "no --names-file given"
+else
+    git -C "$mirror" grep -i -F -f "$names_real" "$R" -- . >/dev/null 2>&1
+    tree_status=$?
+    log_text="$(git -C "$mirror" log --all --format=%B 2>/dev/null)"
+    log_status=$?
+    log_hit=0
+    if [ "$log_status" -eq 0 ]; then
+        printf '%s\n' "$log_text" | grep -i -F -q -f "$names_real"
+        [ "$?" -eq 0 ] && log_hit=1
+    fi
+    case "$tree_status" in
+        0) tree_hit=1 ;;
+        1) tree_hit=0 ;;
+        *) tree_hit=-1 ;;
+    esac
+    if [ "$log_status" -ne 0 ] || [ "$tree_hit" -eq -1 ]; then
+        uneval h "the private-name scan could not run"
+    elif [ "$tree_hit" -eq 1 ] || [ "$log_hit" -eq 1 ]; then
+        finding h "a private name from --names-file appears; line numbers only:"
+        line_no=0
+        while IFS= read -r term || [ -n "$term" ]; do
+            line_no=$((line_no + 1))
+            [ -n "$term" ] || continue
+            hit=0
+            git -C "$mirror" grep -i -F -q -- "$term" "$R" -- . >/dev/null 2>&1 && hit=1
+            if [ "$hit" -eq 0 ]; then
+                printf '%s\n' "$log_text" | grep -i -F -q -- "$term" && hit=1
+            fi
+            [ "$hit" -eq 1 ] && echo "  names-file line $line_no"
+        done < "$names_real"
+    else
+        ok h
+    fi
+fi
+
+echo "publication-cut: R=$R tree=$p_tree P=$commit_oid"
+if [ "$unevaluable" -ne 0 ]; then
+    exit 2
+fi
+if [ "$findings" -ne 0 ]; then
+    exit 1
+fi
+echo "publication-cut: OK (single parentless commit, tree(P), fixed identity, local-only)"
+exit 0

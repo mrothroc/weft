@@ -1,0 +1,118 @@
+[
+  {
+    "fixture": "01_trivial",
+    "gate": "plan-completeness",
+    "findings": []
+  },
+  {
+    "fixture": "01_trivial",
+    "gate": "plan-design-coverage",
+    "findings": []
+  },
+  {
+    "fixture": "02_typical",
+    "gate": "plan-completeness",
+    "findings": []
+  },
+  {
+    "fixture": "02_typical",
+    "gate": "plan-design-coverage",
+    "findings": []
+  },
+  {
+    "fixture": "03_high_fan_out",
+    "gate": "plan-completeness",
+    "findings": []
+  },
+  {
+    "fixture": "03_high_fan_out",
+    "gate": "plan-design-coverage",
+    "findings": [
+      {
+        "severity": "LOW",
+        "category": "Design Coverage",
+        "message": "task \"Foundation refactor\" has 3 dependents - consider requiring a design document"
+      }
+    ]
+  },
+  {
+    "fixture": "04_missing_acceptance",
+    "gate": "plan-completeness",
+    "findings": [
+      {
+        "severity": "HIGH",
+        "category": "Task Definition",
+        "message": "task \"Improve error pages\" has no acceptance criteria"
+      },
+      {
+        "severity": "HIGH",
+        "category": "Task Definition",
+        "message": "task \"Speed up the dashboard\" has no acceptance criteria"
+      },
+      {
+        "severity": "INFO",
+        "category": "Work Breakdown",
+        "message": "2 of 3 plannable tasks have no effort estimate"
+      }
+    ]
+  },
+  {
+    "fixture": "04_missing_acceptance",
+    "gate": "plan-design-coverage",
+    "findings": [
+      {
+        "severity": "INFO",
+        "category": "Design Coverage",
+        "message": "task \"Improve error pages\" has no description"
+      }
+    ]
+  },
+  {
+    "fixture": "05_circular_dep",
+    "gate": "plan-completeness",
+    "findings": [
+      {
+        "severity": "CRITICAL",
+        "category": "Dependencies",
+        "message": "circular dependency detected among 3 tasks: Cycle node X (task-x), Cycle node Y (task-y), Cycle node Z (task-z)"
+      }
+    ]
+  },
+  {
+    "fixture": "05_circular_dep",
+    "gate": "plan-design-coverage",
+    "findings": []
+  },
+  {
+    "fixture": "06_no_wiring",
+    "gate": "plan-completeness",
+    "findings": []
+  },
+  {
+    "fixture": "06_no_wiring",
+    "gate": "plan-design-coverage",
+    "findings": []
+  },
+  {
+    "fixture": "07_complex_mixed",
+    "gate": "plan-completeness",
+    "findings": [
+      {
+        "severity": "INFO",
+        "category": "Work Breakdown",
+        "message": "3 of 8 plannable tasks have no effort estimate"
+      }
+    ]
+  },
+  {
+    "fixture": "07_complex_mixed",
+    "gate": "plan-design-coverage",
+    "findings": [
+      {
+        "severity": "INFO",
+        "category": "Design Coverage",
+        "message": "task \"Add tenant export endpoint\" has no description"
+      }
+    ]
+  }
+]

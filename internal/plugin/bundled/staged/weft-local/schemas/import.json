@@ -1,0 +1,15 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "https://wefthq.dev/schemas/weft-local/import.json",
+  "title": "Import Tool",
+  "description": "Import a portable interchange file into the active store",
+  "type": "object",
+  "required": ["file"],
+  "properties": {
+    "file": {
+      "type": "string",
+      "description": "Path to the interchange file to import"
+    }
+  },
+  "x-weft-injected-inputs": {}
+}

@@ -1,0 +1,27 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://wefthq.dev/schemas/plugin/init.json",
+  "title": "InitMessage",
+  "description": "Sent from weft to a plugin after spawning to negotiate capabilities and protocol version.",
+  "type": "object",
+  "properties": {
+    "type": {
+      "type": "string",
+      "const": "init",
+      "description": "Message type discriminator."
+    },
+    "protocol_version": {
+      "type": "string",
+      "description": "Protocol version offered by the host (e.g. \"1.0\")."
+    },
+    "capabilities": {
+      "type": "object",
+      "description": "Map of capability names to enabled/disabled flags.",
+      "additionalProperties": {
+        "type": "boolean"
+      }
+    }
+  },
+  "required": ["type", "protocol_version", "capabilities"],
+  "additionalProperties": false
+}

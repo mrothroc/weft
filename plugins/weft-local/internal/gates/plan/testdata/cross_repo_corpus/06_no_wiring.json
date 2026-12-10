@@ -1,0 +1,51 @@
+{
+  "name": "06_no_wiring",
+  "description": "Four fully specified tasks with no integration role and no task dependency edges. Completeness does not infer a wiring requirement from titles.",
+  "release": {
+    "id": "rel-corpus-06",
+    "name": "v1.5 no wiring release",
+    "status": "planned"
+  },
+  "tasks": [
+    {
+      "id": "svc-1",
+      "title": "Build ingestion service",
+      "acceptance_criteria": "Service consumes from queue and persists to store",
+      "estimated_hours": 4,
+      "depends_on": [],
+      "status": "todo",
+      "description": "Pulls events off the bus.",
+      "priority": "high"
+    },
+    {
+      "id": "svc-2",
+      "title": "Build transformation service",
+      "acceptance_criteria": "Service emits canonicalized events",
+      "estimated_hours": 4,
+      "depends_on": [],
+      "status": "todo",
+      "description": "Maps to internal schema.",
+      "priority": "high"
+    },
+    {
+      "id": "mod-3",
+      "title": "Add scoring module",
+      "acceptance_criteria": "Module assigns score to each event in <10ms",
+      "estimated_hours": 6,
+      "depends_on": [],
+      "status": "todo",
+      "description": "Stateless scoring with feature lookup.",
+      "priority": "high"
+    },
+    {
+      "id": "wkr-4",
+      "title": "Spawn batch worker",
+      "acceptance_criteria": "Worker drains queue with concurrency 8",
+      "estimated_hours": 3,
+      "depends_on": [],
+      "status": "todo",
+      "description": "Run as a Cloud Run job.",
+      "priority": "medium"
+    }
+  ]
+}

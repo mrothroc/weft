@@ -1,0 +1,12 @@
+    stochastic:
+      - endpoint: review-service
+        regime: llm-plan
+    dimensions:
+      task_definition: 0.25
+      work_breakdown: 0.20
+      sequencing: 0.15
+      dependencies: 0.15
+      risk_management: 0.10
+      technical_completeness: 0.10
+      quality_planning: 0.05
+    threshold: 5

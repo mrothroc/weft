@@ -1,0 +1,19 @@
+name: remote-worker
+version: 1.0.0
+transport: stdio
+binary: registration-probe
+consumes_credentials: true
+components:
+  auth:
+    enabled: true
+    config:
+      api_url: https://fixture.invalid
+  daemon:
+    enabled: true
+    capabilities:
+      - name: daemon:worker-operator
+        category: worker
+        trust: cloud
+      - name: daemon:worker-lifecycle
+        category: worker
+        trust: cloud

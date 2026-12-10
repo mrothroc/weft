@@ -1,0 +1,950 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "https://wefthq.dev/schemas/weft-local/tasks.json",
+  "title": "Tasks Tool",
+  "description": "Manage tasks and task dependencies. For the default SDLC process, complete from claimed or in_progress with agent_id matching claimed_by. Custom processes complete owned work onto a legal success terminal; multiple candidates require target_status. Supply a nonblank summary. If work is unclaimed, claim first; read back with get and list_status_history when completion may already have succeeded. Same-terminal retries by the recorded completing actor are read-only; a different terminal is refused.",
+  "type": "object",
+  "required": [
+    "action"
+  ],
+  "properties": {
+    "action": {
+      "type": "string",
+      "description": "Operation to perform",
+      "enum": [
+        "list",
+        "get",
+        "create",
+        "update",
+        "delete",
+        "claim",
+        "release",
+        "log_progress",
+        "complete",
+        "list_work_logs",
+        "list_status_history",
+        "list_gate_evaluations",
+        "add_dep",
+        "remove_dep",
+        "list_deps",
+        "batch",
+        "list_escalations",
+        "resolve_escalation",
+        "list_queue",
+        "unlock_legacy_completion_lock"
+      ]
+    }
+  },
+  "oneOf": [
+    {
+      "properties": {
+        "action": {
+          "const": "list"
+        },
+        "project_id": {
+          "type": "string",
+          "description": "Explicit project scope (overrides workspace membership)"
+        },
+        "epic_id": {
+          "type": "string",
+          "description": "Epic ID (optional filter)"
+        },
+        "journey_id": {
+          "type": "string",
+          "description": "Journey ID (optional filter)"
+        },
+        "release_id": {
+          "type": "string",
+          "description": "Release ID (optional filter)"
+        },
+        "status": {
+          "type": "string",
+          "description": "Task status filter",
+          "enum": [
+            "todo",
+            "claimed",
+            "needs_design",
+            "design_ready",
+            "ready_for_implementation",
+            "in_progress",
+            "verified",
+            "reviewing",
+            "waiting_for_human",
+            "escalated",
+            "blocked",
+            "completed",
+            "cancelled"
+          ]
+        },
+        "priority": {
+          "type": "string",
+          "description": "Priority filter",
+          "enum": [
+            "critical",
+            "high",
+            "medium",
+            "low"
+          ]
+        },
+        "assigned_agent": {
+          "type": "string",
+          "description": "Assigned person filter"
+        },
+        "limit": {
+          "type": "integer",
+          "description": "Maximum number of items to return",
+          "default": 50,
+          "minimum": 1,
+          "maximum": 200
+        },
+        "offset": {
+          "type": "integer",
+          "description": "Number of items to skip for pagination",
+          "default": 0,
+          "minimum": 0
+        },
+        "all_projects": {
+          "type": "boolean",
+          "description": "Explicitly read across all projects instead of workspace scope"
+        },
+        "order_by": {
+          "type": "string",
+          "description": "Sort by created_at (default) or by descending WSJF with unscored tasks last.",
+          "enum": [
+            "created_at",
+            "wsjf"
+          ]
+        }
+      },
+      "required": [
+        "action"
+      ]
+    },
+    {
+      "properties": {
+        "action": {
+          "const": "get"
+        },
+        "task_id": {
+          "type": "string",
+          "description": "Task ID",
+          "x-weft-cli-aliases": [
+            "id"
+          ]
+        }
+      },
+      "required": [
+        "action",
+        "task_id"
+      ]
+    },
+    {
+      "properties": {
+        "action": {
+          "const": "create"
+        },
+        "project_id": {
+          "type": "string",
+          "description": "Project ID. Optional when journey_id is supplied — the project is derived from the journey (journey -> epic -> project). Otherwise required; a task created with only a project_id is attached to the project's default \"Backlog\" journey (created on first use)."
+        },
+        "name": {
+          "type": "string",
+          "description": "Task name"
+        },
+        "description": {
+          "type": "string",
+          "description": "Task description"
+        },
+        "acceptance_criteria": {
+          "type": "string",
+          "description": "Acceptance criteria for the task"
+        },
+        "epic_id": {
+          "type": "string",
+          "description": "Epic ID (optional, links task to an epic)"
+        },
+        "journey_id": {
+          "type": "string",
+          "description": "Journey ID. Optional when project_id is supplied: the project's default \"Backlog\" journey is used (created on first use). When supplied without project_id, the project is derived from the journey. Either way the task always belongs to a journey and migrates cleanly."
+        },
+        "release_addition_approved_by": {
+          "type": "string",
+          "description": "Operator who approved this task joining an in-progress release. Supply with release_addition_reason for the individual addition."
+        },
+        "release_addition_reason": {
+          "type": "string",
+          "description": "Operator's reason for approving this addition to an in-progress release. Supply with release_addition_approved_by."
+        },
+        "release_id": {
+          "type": "string",
+          "description": "Release ID (optional, links task to a release)"
+        },
+        "priority": {
+          "type": "string",
+          "description": "Task priority",
+          "enum": [
+            "critical",
+            "high",
+            "medium",
+            "low"
+          ]
+        },
+        "assigned_agent": {
+          "type": "string",
+          "description": "Person assigned to the task"
+        },
+        "needs_design": {
+          "type": "boolean",
+          "description": "If true, task is created in needs_design status requiring design approval before implementation"
+        },
+        "estimated_hours": {
+          "type": "number",
+          "description": "Effort estimate in hours (>= 0). Zero means unset.",
+          "minimum": 0
+        },
+        "wsjf_user_value": {
+          "type": "integer",
+          "description": "WSJF user value. The first score on create or update needs all four factors plus agent_id. Later updates may change individual factors.",
+          "minimum": 1,
+          "maximum": 10,
+          "x-weft-exact-integer": true
+        },
+        "wsjf_time_criticality": {
+          "type": "integer",
+          "description": "WSJF time criticality. The first score on create or update needs all four factors plus agent_id. Later updates may change individual factors.",
+          "minimum": 1,
+          "maximum": 10,
+          "x-weft-exact-integer": true
+        },
+        "wsjf_risk_reduction": {
+          "type": "integer",
+          "description": "WSJF risk reduction. The first score on create or update needs all four factors plus agent_id. Later updates may change individual factors.",
+          "minimum": 1,
+          "maximum": 10,
+          "x-weft-exact-integer": true
+        },
+        "wsjf_job_size": {
+          "type": "integer",
+          "description": "WSJF job size. The first score on create or update needs all four factors plus agent_id. Later updates may change individual factors.",
+          "minimum": 1,
+          "maximum": 10,
+          "x-weft-exact-integer": true
+        },
+        "agent_id": {
+          "type": "string",
+          "description": "Actor recorded when all four WSJF factors are supplied."
+        }
+      },
+      "required": [
+        "action",
+        "name"
+      ]
+    },
+    {
+      "properties": {
+        "action": {
+          "const": "update"
+        },
+        "clear_fields": {
+          "type": "array",
+          "description": "Explicitly clear description or acceptance_criteria. Omit each listed field from the values in this update.",
+          "uniqueItems": true,
+          "items": {
+            "type": "string",
+            "enum": [
+              "description",
+              "acceptance_criteria"
+            ]
+          }
+        },
+        "task_id": {
+          "type": "string",
+          "description": "Task ID",
+          "x-weft-cli-aliases": [
+            "id"
+          ]
+        },
+        "name": {
+          "type": "string",
+          "description": "Task name"
+        },
+        "description": {
+          "type": "string",
+          "description": "Task description"
+        },
+        "acceptance_criteria": {
+          "type": "string",
+          "description": "Acceptance criteria for the task"
+        },
+        "status": {
+          "type": "string",
+          "description": "Task status",
+          "enum": [
+            "todo",
+            "claimed",
+            "needs_design",
+            "design_ready",
+            "ready_for_implementation",
+            "in_progress",
+            "verified",
+            "reviewing",
+            "waiting_for_human",
+            "escalated",
+            "blocked",
+            "completed",
+            "cancelled"
+          ]
+        },
+        "priority": {
+          "type": "string",
+          "description": "Task priority",
+          "enum": [
+            "critical",
+            "high",
+            "medium",
+            "low"
+          ]
+        },
+        "assigned_agent": {
+          "type": "string",
+          "description": "Person assigned to the task"
+        },
+        "release_addition_approved_by": {
+          "type": "string",
+          "description": "Operator who approved this task joining an in-progress release. Supply with release_addition_reason for the individual addition."
+        },
+        "release_addition_reason": {
+          "type": "string",
+          "description": "Operator's reason for approving this addition to an in-progress release. Supply with release_addition_approved_by."
+        },
+        "release_id": {
+          "type": "string",
+          "description": "Release ID"
+        },
+        "needs_design": {
+          "type": "boolean",
+          "description": "If true, transition task to needs_design; if false, transition needs_design task back to todo"
+        },
+        "update_fields": {
+          "type": "object",
+          "description": "Fields to set on a single-task update. The first WSJF score on create or update needs all four factors plus agent_id. Later updates may change individual factors. needs_design=true maps to status=needs_design; false maps to status=todo. Omit a field to leave it unchanged. Empty strings clear release_id and assigned_agent. Name, description, and acceptance_criteria must be non-blank when supplied. Use the top-level clear_fields array to clear description or acceptance_criteria. priority is a CHECK-constrained enum (critical/high/medium/low) and empty is rejected — to change priority send one of the four values.",
+          "properties": {
+            "name": {
+              "type": "string"
+            },
+            "description": {
+              "type": "string"
+            },
+            "acceptance_criteria": {
+              "type": "string"
+            },
+            "status": {
+              "type": "string"
+            },
+            "priority": {
+              "type": "string"
+            },
+            "assigned_agent": {
+              "type": "string"
+            },
+            "release_id": {
+              "type": "string"
+            },
+            "needs_design": {
+              "type": "boolean"
+            },
+            "estimated_hours": {
+              "type": "number",
+              "minimum": 0
+            },
+            "wsjf_user_value": {
+              "type": "integer",
+              "minimum": 1,
+              "description": "The first WSJF score on create or update needs all four factors plus agent_id. Later updates may change individual factors.",
+              "maximum": 10,
+              "x-weft-exact-integer": true
+            },
+            "wsjf_time_criticality": {
+              "type": "integer",
+              "minimum": 1,
+              "description": "The first WSJF score on create or update needs all four factors plus agent_id. Later updates may change individual factors.",
+              "maximum": 10,
+              "x-weft-exact-integer": true
+            },
+            "wsjf_risk_reduction": {
+              "type": "integer",
+              "minimum": 1,
+              "description": "The first WSJF score on create or update needs all four factors plus agent_id. Later updates may change individual factors.",
+              "maximum": 10,
+              "x-weft-exact-integer": true
+            },
+            "wsjf_job_size": {
+              "type": "integer",
+              "minimum": 1,
+              "description": "The first WSJF score on create or update needs all four factors plus agent_id. Later updates may change individual factors.",
+              "maximum": 10,
+              "x-weft-exact-integer": true
+            }
+          },
+          "additionalProperties": false
+        },
+        "estimated_hours": {
+          "type": "number",
+          "description": "Effort estimate in hours (>= 0). Zero means unset.",
+          "minimum": 0
+        },
+        "force": {
+          "type": "boolean",
+          "description": "Use the forced status transition path. This skips normal transition checks and can bypass reaching design review. Explicit designs review still runs its checks."
+        },
+        "agent_id": {
+          "type": "string",
+          "description": "Actor recorded for WSJF scoring and status changes. An audited design clear sets its own status actor."
+        },
+        "reason": {
+          "type": "string",
+          "description": "Reason recorded with the status change."
+        },
+        "claim_waiver_approved_by": {
+          "type": "string",
+          "description": "Operator approving this one claim or work transition while the release is outside in_progress. Supply claim_waiver_reason as well."
+        },
+        "claim_waiver_reason": {
+          "type": "string",
+          "description": "Reason for the release-state exception on this action. Supply claim_waiver_approved_by as well."
+        },
+        "design_cleared_by": {
+          "type": "string",
+          "description": "Actor of an audited decision that a needs_design task does not require a design, authorising the needs_design → todo status change (ADR 0001 Amendment 5). Must be supplied together with design_cleared_reason; read only when the request changes status. It is not design approval."
+        },
+        "design_cleared_reason": {
+          "type": "string",
+          "description": "Reason for the audited decision that a needs_design task does not require a design, authorising the needs_design → todo status change (ADR 0001 Amendment 5). Must be supplied together with design_cleared_by; read only when the request changes status. It is not design approval."
+        },
+        "wsjf_user_value": {
+          "type": "integer",
+          "description": "WSJF user value. The first score on create or update needs all four factors plus agent_id. Later updates may change individual factors.",
+          "minimum": 1,
+          "maximum": 10,
+          "x-weft-exact-integer": true
+        },
+        "wsjf_time_criticality": {
+          "type": "integer",
+          "description": "WSJF time criticality. The first score on create or update needs all four factors plus agent_id. Later updates may change individual factors.",
+          "minimum": 1,
+          "maximum": 10,
+          "x-weft-exact-integer": true
+        },
+        "wsjf_risk_reduction": {
+          "type": "integer",
+          "description": "WSJF risk reduction. The first score on create or update needs all four factors plus agent_id. Later updates may change individual factors.",
+          "minimum": 1,
+          "maximum": 10,
+          "x-weft-exact-integer": true
+        },
+        "wsjf_job_size": {
+          "type": "integer",
+          "description": "WSJF job size. The first score on create or update needs all four factors plus agent_id. Later updates may change individual factors.",
+          "minimum": 1,
+          "maximum": 10,
+          "x-weft-exact-integer": true
+        },
+        "clear_wsjf": {
+          "type": "boolean",
+          "description": "Clear the whole WSJF scorecard and its attribution. Supply without factors."
+        }
+      },
+      "required": [
+        "action",
+        "task_id"
+      ]
+    },
+    {
+      "properties": {
+        "action": {
+          "const": "delete"
+        },
+        "task_id": {
+          "type": "string",
+          "description": "Task ID",
+          "x-weft-cli-aliases": [
+            "id"
+          ]
+        }
+      },
+      "required": [
+        "action",
+        "task_id"
+      ]
+    },
+    {
+      "properties": {
+        "action": {
+          "const": "claim"
+        },
+        "task_id": {
+          "type": "string",
+          "description": "Task ID to claim",
+          "x-weft-cli-aliases": [
+            "id"
+          ]
+        },
+        "agent_id": {
+          "type": "string",
+          "description": "Agent ID performing the claim"
+        },
+        "claim_waiver_approved_by": {
+          "type": "string",
+          "description": "Operator approving this one claim or work transition while the release is outside in_progress. Supply claim_waiver_reason as well."
+        },
+        "claim_waiver_reason": {
+          "type": "string",
+          "description": "Reason for the release-state exception on this action. Supply claim_waiver_approved_by as well."
+        },
+        "design_cleared_by": {
+          "type": "string",
+          "description": "Actor authorising an audited design-authorship handoff when the claimant is not the approved design's author (ADR 0001). Must be supplied together with design_cleared_reason."
+        },
+        "design_cleared_reason": {
+          "type": "string",
+          "description": "Reason for the audited design-authorship handoff when the claimant is not the approved design's author (ADR 0001). Must be supplied together with design_cleared_by."
+        }
+      },
+      "required": [
+        "action",
+        "task_id",
+        "agent_id"
+      ]
+    },
+    {
+      "properties": {
+        "action": {
+          "const": "release"
+        },
+        "task_id": {
+          "type": "string",
+          "description": "Task ID to release",
+          "x-weft-cli-aliases": [
+            "id"
+          ]
+        },
+        "agent_id": {
+          "type": "string",
+          "description": "Agent ID releasing the task"
+        },
+        "reason": {
+          "type": "string",
+          "description": "Reason for releasing the task"
+        }
+      },
+      "required": [
+        "action",
+        "task_id",
+        "agent_id"
+      ]
+    },
+    {
+      "properties": {
+        "action": {
+          "const": "log_progress"
+        },
+        "task_id": {
+          "type": "string",
+          "description": "Task ID",
+          "x-weft-cli-aliases": [
+            "id"
+          ]
+        },
+        "agent_id": {
+          "type": "string",
+          "description": "Agent ID logging progress"
+        },
+        "percentage": {
+          "type": "number",
+          "description": "Progress percentage 0-100",
+          "minimum": 0,
+          "maximum": 100
+        },
+        "notes": {
+          "type": "string",
+          "description": "Progress notes"
+        }
+      },
+      "required": [
+        "action",
+        "task_id",
+        "agent_id",
+        "percentage"
+      ]
+    },
+    {
+      "properties": {
+        "action": {
+          "const": "complete"
+        },
+        "task_id": {
+          "type": "string",
+          "description": "Task ID",
+          "x-weft-cli-aliases": [
+            "id"
+          ]
+        },
+        "agent_id": {
+          "type": "string",
+          "description": "Agent completing the task; must match its live claimed_by owner, or its recorded completing actor for an idempotent retry."
+        },
+        "summary": {
+          "type": "string",
+          "description": "For the default SDLC process, complete from claimed or in_progress with agent_id matching claimed_by. Custom processes complete owned work onto a legal success terminal; multiple candidates require target_status. Supply a nonblank summary. If work is unclaimed, claim first; read back with get and list_status_history when completion may already have succeeded. Same-terminal retries by the recorded completing actor are read-only; a different terminal is refused."
+        },
+        "target_status": {
+          "type": "string",
+          "description": "Explicit legal success terminal. Required when several success terminals are legal; omit to infer a sole candidate. Same-terminal retries are read-only."
+        }
+      },
+      "required": [
+        "action",
+        "task_id",
+        "agent_id",
+        "summary"
+      ],
+      "description": "For the default SDLC process, complete from claimed or in_progress with agent_id matching claimed_by. Custom processes complete owned work onto a legal success terminal; multiple candidates require target_status. Supply a nonblank summary. If work is unclaimed, claim first; read back with get and list_status_history when completion may already have succeeded. Same-terminal retries by the recorded completing actor are read-only; a different terminal is refused."
+    },
+    {
+      "properties": {
+        "action": {
+          "const": "list_work_logs"
+        },
+        "task_id": {
+          "type": "string",
+          "description": "Task ID",
+          "x-weft-cli-aliases": [
+            "id"
+          ]
+        },
+        "limit": {
+          "type": "integer",
+          "description": "Maximum number of items to return",
+          "default": 50,
+          "minimum": 1,
+          "maximum": 200
+        },
+        "offset": {
+          "type": "integer",
+          "description": "Number of items to skip for pagination",
+          "default": 0,
+          "minimum": 0
+        }
+      },
+      "required": [
+        "action",
+        "task_id"
+      ]
+    },
+    {
+      "properties": {
+        "action": {
+          "const": "list_status_history"
+        },
+        "task_id": {
+          "type": "string",
+          "description": "Task ID",
+          "x-weft-cli-aliases": [
+            "id"
+          ]
+        },
+        "limit": {
+          "type": "integer",
+          "description": "Maximum number of status transitions to return",
+          "default": 50,
+          "minimum": 1,
+          "maximum": 200
+        },
+        "offset": {
+          "type": "integer",
+          "description": "Number of status transitions to skip",
+          "default": 0,
+          "minimum": 0
+        }
+      },
+      "required": [
+        "action",
+        "task_id"
+      ]
+    },
+    {
+      "properties": {
+        "action": {
+          "const": "list_gate_evaluations"
+        },
+        "task_id": {
+          "type": "string",
+          "description": "Task ID",
+          "x-weft-cli-aliases": [
+            "id"
+          ]
+        },
+        "limit": {
+          "type": "integer",
+          "description": "Maximum number of gate evaluations to return",
+          "default": 50,
+          "minimum": 1,
+          "maximum": 200
+        },
+        "offset": {
+          "type": "integer",
+          "description": "Number of gate evaluations to skip",
+          "default": 0,
+          "minimum": 0
+        }
+      },
+      "required": [
+        "action",
+        "task_id"
+      ]
+    },
+    {
+      "description": "Record a task dependency for plan review, frontier scheduling, and implementation entry. The edge is not enforced at claim time. An unfinished dependency does not prevent a claim.",
+      "properties": {
+        "action": {
+          "const": "add_dep"
+        },
+        "task_id": {
+          "type": "string",
+          "description": "Task ID",
+          "x-weft-cli-aliases": [
+            "id"
+          ]
+        },
+        "depends_on_task_id": {
+          "type": "string",
+          "description": "Blocking task for plan review, frontier scheduling, and implementation entry. The edge is not enforced at claim time."
+        }
+      },
+      "required": [
+        "action",
+        "task_id",
+        "depends_on_task_id"
+      ]
+    },
+    {
+      "properties": {
+        "action": {
+          "const": "remove_dep"
+        },
+        "dependency_id": {
+          "type": "string",
+          "description": "Dependency ID to remove",
+          "x-weft-cli-aliases": [
+            "id"
+          ]
+        }
+      },
+      "required": [
+        "action",
+        "dependency_id"
+      ]
+    },
+    {
+      "description": "List recorded task dependencies used by plan review, frontier scheduling, and implementation entry. Edges are not enforced at claim time, so an unfinished dependency does not prevent a claim. Read the blocking tasks' statuses before dispatch.",
+      "properties": {
+        "action": {
+          "const": "list_deps"
+        },
+        "task_id": {
+          "type": "string",
+          "description": "Task ID",
+          "x-weft-cli-aliases": [
+            "id"
+          ]
+        },
+        "direction": {
+          "type": "string",
+          "description": "Direction filter: blocked_by, blocks, or all (default). Edges are not enforced at claim time. Use blocked_by and check task statuses before dispatch.",
+          "enum": [
+            "blocked_by",
+            "blocks",
+            "all"
+          ]
+        }
+      },
+      "required": [
+        "action",
+        "task_id"
+      ]
+    },
+    {
+      "properties": {
+        "action": {
+          "const": "batch"
+        },
+        "filter": {
+          "type": "object",
+          "description": "Filter criteria: at least one of release_id, status, project_id required",
+          "properties": {
+            "release_id": {
+              "type": "string"
+            },
+            "status": {
+              "type": "string"
+            },
+            "project_id": {
+              "type": "string"
+            }
+          },
+          "additionalProperties": false
+        },
+        "update_fields": {
+          "type": "object",
+          "description": "Fields to set on every matched task (batch update). Status changes follow the audited lifecycle path. An explicit status must agree with needs_design when both are supplied. Description, acceptance_criteria, and name are single-task fields. At least one field is required.",
+          "properties": {
+            "status": {
+              "type": "string"
+            },
+            "priority": {
+              "type": "string"
+            },
+            "assigned_agent": {
+              "type": "string"
+            },
+            "release_id": {
+              "type": "string"
+            },
+            "needs_design": {
+              "type": "boolean"
+            },
+            "estimated_hours": {
+              "type": "number",
+              "minimum": 0
+            }
+          },
+          "additionalProperties": false
+        },
+        "force": {
+          "type": "boolean",
+          "description": "Use the forced lifecycle path for the requested status. This can bypass reaching design review. Explicit designs review still runs its checks."
+        }
+      },
+      "required": [
+        "action",
+        "filter"
+      ]
+    },
+    {
+      "properties": {
+        "action": {
+          "const": "list_escalations"
+        },
+        "task_id": {
+          "type": "string",
+          "description": "Optional task ID filter"
+        }
+      },
+      "required": [
+        "action"
+      ]
+    },
+    {
+      "properties": {
+        "action": {
+          "const": "resolve_escalation"
+        },
+        "escalation_id": {
+          "type": "string",
+          "description": "Escalation ID",
+          "x-weft-cli-aliases": [
+            "id"
+          ]
+        },
+        "answer": {
+          "type": "string",
+          "description": "Human answer for the escalation"
+        }
+      },
+      "required": [
+        "action",
+        "escalation_id",
+        "answer"
+      ]
+    },
+    {
+      "properties": {
+        "action": {
+          "const": "list_queue"
+        },
+        "project_id": {
+          "type": "string",
+          "description": "Explicit project scope (overrides workspace membership)"
+        },
+        "all_projects": {
+          "type": "boolean",
+          "description": "Intentional cross-project queue inventory, including rows without a parent task"
+        },
+        "task_id": {
+          "type": "string",
+          "description": "Optional task ID filter; does not establish project scope"
+        },
+        "state": {
+          "type": "string",
+          "enum": [
+            "queued",
+            "leased",
+            "terminal"
+          ],
+          "description": "Queue state filter, independent of task lifecycle status"
+        },
+        "limit": {
+          "type": "integer",
+          "description": "Maximum number of dispatch rows to return",
+          "default": 50,
+          "minimum": 1,
+          "maximum": 200
+        },
+        "offset": {
+          "type": "integer",
+          "description": "Number of dispatch rows to skip",
+          "default": 0,
+          "minimum": 0
+        }
+      },
+      "required": [
+        "action"
+      ]
+    },
+    {
+      "properties": {
+        "action": {
+          "const": "unlock_legacy_completion_lock"
+        },
+        "task_id": {
+          "type": "string",
+          "description": "Task with an unbound legacy completion lock"
+        },
+        "expected_holder": {
+          "type": "string",
+          "description": "Exact current legacy lock holder"
+        },
+        "agent_id": {
+          "type": "string",
+          "description": "Self-asserted coordinator sentinel (*coordinator*); not authentication"
+        },
+        "operator": {
+          "type": "string",
+          "description": "Self-asserted local operator identity, recorded in mandatory audit"
+        },
+        "reason": {
+          "type": "string",
+          "description": "Recovery reason, recorded in mandatory audit"
+        }
+      },
+      "required": [
+        "action",
+        "task_id",
+        "expected_holder",
+        "agent_id",
+        "operator",
+        "reason"
+      ]
+    }
+  ]
+}

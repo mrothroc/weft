@@ -1,0 +1,73 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "https://wefthq.dev/schemas/weft-local/doc-regions.json",
+  "title": "Generated Markdown Regions Tool",
+  "description": "Lists, verifies, and synchronizes registered source-derived Markdown regions.",
+  "type": "object",
+  "required": ["action"],
+  "properties": {
+    "action": {
+      "type": "string",
+      "description": "Operation to perform",
+      "enum": ["list", "verify", "sync"]
+    }
+  },
+  "oneOf": [
+    {
+      "properties": {
+        "action": {"const": "list"},
+        "include_untracked": {
+          "type": "boolean",
+          "description": "Include untracked, non-ignored Markdown files in discovery"
+        },
+        "output": {
+          "type": "string",
+          "description": "Output format; jsonl is reserved for verify and gate integration",
+          "enum": ["json", "jsonl"],
+          "default": "json"
+        }
+      },
+      "required": ["action"]
+    },
+    {
+      "properties": {
+        "action": {"const": "verify"},
+        "include_untracked": {
+          "type": "boolean",
+          "description": "Include untracked, non-ignored Markdown files in discovery"
+        },
+        "output": {
+          "type": "string",
+          "description": "Output format; jsonl is reserved for verify and gate integration",
+          "enum": ["json", "jsonl"],
+          "default": "json"
+        },
+        "paranoid": {
+          "type": "boolean",
+          "description": "For verify and sync, run every generator twice and reject byte-level nondeterminism"
+        }
+      },
+      "required": ["action"]
+    },
+    {
+      "properties": {
+        "action": {"const": "sync"},
+        "include_untracked": {
+          "type": "boolean",
+          "description": "Include untracked, non-ignored Markdown files in discovery"
+        },
+        "output": {
+          "type": "string",
+          "description": "Output format; jsonl is reserved for verify and gate integration",
+          "enum": ["json", "jsonl"],
+          "default": "json"
+        },
+        "paranoid": {
+          "type": "boolean",
+          "description": "For verify and sync, run every generator twice and reject byte-level nondeterminism"
+        }
+      },
+      "required": ["action"]
+    }
+  ]
+}

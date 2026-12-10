@@ -1,0 +1,1 @@
+{"gate_name":"design_review","type":"design_review","review_kind":"change","root":"/workspace/repo","project_data":{"root":"/workspace/repo","task_id":"t-12","title":"Refresh the build summary"},"focus":"correctness","disputes":[{"finding_ref":"eval-17/1","claim":"The return value is checked by the caller.","evidence":[{"path":"example.go","line":12}]}]}

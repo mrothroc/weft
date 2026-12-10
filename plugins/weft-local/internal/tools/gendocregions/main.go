@@ -1,0 +1,173 @@
+// Command gendocregions prints deterministic Markdown from runtime catalogs.
+package main
+
+import (
+	"fmt"
+	"os"
+	"strings"
+
+	"wefthq.dev/weft/core/gitcompat"
+	"wefthq.dev/weft/core/process"
+	"wefthq.dev/weft/internal/cli/recoverbindingflags"
+	"wefthq.dev/weft/internal/plugin"
+	"wefthq.dev/weft/internal/plugin/bundlecatalog"
+	"wefthq.dev/weft/plugins/weft-local/internal/gatecatalog"
+	"wefthq.dev/weft/plugins/weft-local/internal/gates/plan"
+)
+
+// acceptedOnUnavailable is replaceable by re-exec tests without exposing mutable runtime policy.
+var acceptedOnUnavailable = process.AcceptedOnUnavailable
+
+func main() {
+	if len(os.Args) != 2 {
+		fail("usage: gendocregions <git-minimum|gate-table|bundle-section-table|gate-overview|run-evidence|gate-binding-policy|plugin-env-allowlist|release-planning-size|recover-binding-flags|daemon-methods>")
+	}
+	switch os.Args[1] {
+	case "git-minimum":
+		fmt.Printf("Supported minimum: Git %s, for all of weft.\n", gitcompat.MinimumVersion)
+		fmt.Println("Managed workspaces, engine launch and workspace binding depend on Git 2.31–2.36 features and refuse older Git with a typed error. Other paths may happen to work on older Git but are unsupported.")
+	case "release-planning-size":
+		fmt.Printf("Aim for fewer than %d tasks per release. Weft-local plan review reports an advisory for rosters at or above that threshold.\n", plan.ReleaseSizeAdvisoryThreshold)
+	case "gate-binding-policy":
+		printGateBindingPolicy()
+	case "run-evidence":
+		requireGates()
+		printRunEvidence()
+	case "gate-table":
+		requireGates()
+		printGateTable()
+	case "gate-overview":
+		requireGates()
+		printGateOverview()
+	case "bundle-section-table":
+		if len(bundlecatalog.Sections) == 0 {
+			fail("bundle section catalog is empty")
+		}
+		printBundleSectionTable()
+	case "plugin-env-allowlist":
+		printPluginEnvAllowlist(plugin.PluginEnvAllowlist)
+	case "recover-binding-flags":
+		printRecoverBindingFlags(recoverbindingflags.Flags)
+	case "daemon-methods":
+		if err := writeDaemonMethods(os.Stdout, registeredDaemonMethods); err != nil {
+			fail("%s", err)
+		}
+	default:
+		fail("unknown region %q", os.Args[1])
+	}
+}
+
+func requireGates() {
+	if err := gatecatalog.Validate(); err != nil {
+		fail("%s", err)
+	}
+	requireRunEvidence()
+}
+
+func printGateTable() {
+	fmt.Println("| Gate | Type | Purpose |")
+	fmt.Println("|---|---|---|")
+	for _, entry := range gatecatalog.Entries {
+		fmt.Printf("| `%s` | %s | %s |\n", entry.Name, entry.Type, entry.Purpose)
+	}
+	fmt.Println()
+	printWorkerContexts()
+	fmt.Println("`script_runner` output contract: " + gatecatalog.ScriptOutputContract)
+}
+
+func printGateOverview() {
+	fmt.Println("Plugin-owned implementations are selected by name; a custom `.weft/process.yaml` declares an empty gate mapping and binds it to a transition:")
+	fmt.Printf("\n```yaml\ngates:\n  %s: {}\ngate_bindings:\n  - transition: {from: running, to: completed}\n    gate: %s\n    auto: true\n```\n\n", gatecatalog.Verification, gatecatalog.Verification)
+	fmt.Println("The weft-local direct gate protocol advertises:")
+	fmt.Println()
+	fmt.Println("| Gate | Type | Purpose | Evidence contract |")
+	fmt.Println("|---|---|---|---|")
+	for _, entry := range gatecatalog.Entries {
+		fmt.Printf("| `%s` | %s | %s | %s |\n", entry.Name, entry.Type, entry.Purpose, entry.EvidenceHelp)
+	}
+	printWorkerContexts()
+}
+
+func printWorkerContexts() {
+	fmt.Println()
+	fmt.Println("Worker input compatibility (not a guarantee of PASS):")
+	fmt.Println()
+	for _, entry := range gatecatalog.Entries {
+		if entry.WorkerContext.Supported {
+			fmt.Printf("- `%s`: supports standard worker context.\n", entry.Name)
+		} else {
+			fmt.Printf("- `%s`: refused on selected worker-path bindings: %s.\n", entry.Name, entry.WorkerContext.Reason)
+		}
+	}
+}
+
+func printBundleSectionTable() {
+	fmt.Println("| Section | Status | Host behavior |")
+	fmt.Println("|---|---|---|")
+	for _, section := range bundlecatalog.Sections {
+		fmt.Printf("| `bundle.%s` | %s | %s |\n", section.Name, section.Status, section.Behavior)
+	}
+}
+
+func fail(format string, args ...any) {
+	fmt.Fprintf(os.Stderr, "gendocregions: "+format+"\n", args...)
+	os.Exit(2)
+}
+
+func printGateBindingPolicy() {
+	values := acceptedOnUnavailable()
+	if len(values) == 0 {
+		fail("on_unavailable accepted set is empty")
+	}
+	seen := make(map[string]bool, len(values))
+	for _, value := range values {
+		if strings.TrimSpace(value) == "" {
+			fail("on_unavailable accepted set contains a blank value")
+		}
+		if seen[value] {
+			fail("on_unavailable accepted set contains duplicate %q", value)
+		}
+		seen[value] = true
+	}
+	if !seen[process.DefaultOnUnavailable] {
+		fail("on_unavailable default %q is not in the accepted set", process.DefaultOnUnavailable)
+	}
+	fmt.Printf("On `gate_bindings`, `allow_unresolved: \"<reason>\"` requires %s\n", process.AllowUnresolvedRequirement)
+	fmt.Println("and permits a name missing from static inventory without implementing the gate.")
+	fmt.Printf("`on_unavailable` accepts exactly `%s`; absent means `%s`.\n", strings.Join(values, " | "), process.DefaultOnUnavailable)
+	fmt.Println("Any other value (blank, null, non-string, or unknown) is a parse error.")
+}
+
+// printPluginEnvAllowlist renders the ambient keys a plugin child inherits under
+// enforce mode, in the order PluginEnvAllowlist keeps them.
+func printPluginEnvAllowlist(keys []string) {
+	if len(keys) == 0 {
+		fail("plugin env allowlist is empty")
+	}
+	quoted := make([]string, len(keys))
+	for i, k := range keys {
+		if strings.TrimSpace(k) == "" {
+			fail("plugin env allowlist has an empty key")
+		}
+		quoted[i] = "`" + k + "`"
+	}
+	fmt.Println(strings.Join(quoted, ", ") + ".")
+}
+
+func printRecoverBindingFlags(flags []recoverbindingflags.Flag) {
+	if len(flags) == 0 {
+		fail("recover-binding flag list is empty")
+	}
+	fmt.Println("| Flag | Required | Meaning |")
+	fmt.Println("|---|---|---|")
+	for _, flag := range flags {
+		name, required := "`--"+flag.Name+" <value>`", "no"
+		if flag.Bool {
+			name = "`--" + flag.Name + "`"
+		}
+		if flag.Required {
+			required = "yes"
+		}
+		fmt.Printf("| %s | %s | %s |\n", name, required, flag.Usage)
+	}
+}

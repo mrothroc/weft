@@ -1,0 +1,497 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "https://wefthq.dev/schemas/weft-local/designs.json",
+  "title": "Designs Tool",
+  "description": "Manage designs, check structure and references to project decisions, and submit independent reviewer attestations for the exact reviewed revision. In responses, design_revision identifies the current stored design. Where approval evidence is shown, approval_revision identifies the revision named by that evidence or is null when no such evidence is returned.",
+  "type": "object",
+  "required": [
+    "action"
+  ],
+  "properties": {
+    "action": {
+      "type": "string",
+      "description": "Operation to perform",
+      "enum": [
+        "list",
+        "get",
+        "get_by_task",
+        "create",
+        "store",
+        "update",
+        "delete",
+        "review",
+        "status",
+        "attest"
+      ]
+    }
+  },
+  "oneOf": [
+    {
+      "properties": {
+        "action": {
+          "const": "list"
+        },
+        "task_id": {
+          "type": "string",
+          "description": "Task ID (optional filter)"
+        },
+        "status": {
+          "type": "string",
+          "description": "Design status filter",
+          "enum": [
+            "draft",
+            "approved",
+            "rejected"
+          ]
+        },
+        "project_id": {
+          "type": "string",
+          "description": "Explicit project scope (overrides workspace membership)"
+        },
+        "limit": {
+          "type": "integer",
+          "description": "Maximum number of items to return",
+          "default": 50,
+          "minimum": 1,
+          "maximum": 200
+        },
+        "offset": {
+          "type": "integer",
+          "description": "Number of items to skip for pagination",
+          "default": 0,
+          "minimum": 0
+        },
+        "all_projects": {
+          "type": "boolean",
+          "description": "Explicitly read across all projects instead of workspace scope"
+        }
+      },
+      "required": [
+        "action"
+      ]
+    },
+    {
+      "properties": {
+        "action": {
+          "const": "get"
+        },
+        "design_id": {
+          "type": "string",
+          "description": "Design ID",
+          "x-weft-cli-aliases": [
+            "id"
+          ]
+        }
+      },
+      "required": [
+        "action"
+      ]
+    },
+    {
+      "properties": {
+        "action": {
+          "const": "get_by_task"
+        },
+        "task_id": {
+          "type": "string",
+          "description": "Task ID"
+        }
+      },
+      "required": [
+        "action",
+        "task_id"
+      ]
+    },
+    {
+      "properties": {
+        "action": {
+          "const": "create"
+        },
+        "task_id": {
+          "type": "string",
+          "description": "Task ID"
+        },
+        "agent_id": {
+          "type": "string",
+          "description": "Design author identity. Optional when the target task is already claimed; otherwise required."
+        },
+        "problem_analysis": {
+          "type": "string",
+          "description": "Context, requirements, constraints, assumptions"
+        },
+        "proposed_solution": {
+          "type": "string",
+          "description": "Approach, architecture, alternatives considered"
+        },
+        "implementation_plan": {
+          "type": "string",
+          "description": "Phases, steps, deliverables"
+        },
+        "technical_decisions": {
+          "type": "string",
+          "description": "Patterns, libraries, trade-offs"
+        },
+        "testing_strategy": {
+          "type": "string",
+          "description": "Unit test and integration test approach"
+        },
+        "risk_assessment": {
+          "type": "string",
+          "description": "Identified risks and mitigations"
+        }
+      },
+      "required": [
+        "action",
+        "task_id"
+      ]
+    },
+    {
+      "properties": {
+        "action": {
+          "const": "store"
+        },
+        "task_id": {
+          "type": "string",
+          "description": "Task ID"
+        },
+        "agent_id": {
+          "type": "string",
+          "description": "Design author identity. Optional when the target task is already claimed; otherwise required."
+        },
+        "problem_analysis": {
+          "type": "string",
+          "description": "Context, requirements, constraints, assumptions"
+        },
+        "proposed_solution": {
+          "type": "string",
+          "description": "Approach, architecture, alternatives considered"
+        },
+        "implementation_plan": {
+          "type": "string",
+          "description": "Phases, steps, deliverables"
+        },
+        "technical_decisions": {
+          "type": "string",
+          "description": "Patterns, libraries, trade-offs"
+        },
+        "testing_strategy": {
+          "type": "string",
+          "description": "Unit test and integration test approach"
+        },
+        "risk_assessment": {
+          "type": "string",
+          "description": "Identified risks and mitigations"
+        }
+      },
+      "required": [
+        "action",
+        "task_id"
+      ]
+    },
+    {
+      "properties": {
+        "action": {
+          "const": "update"
+        },
+        "design_id": {
+          "type": "string",
+          "description": "Design ID",
+          "x-weft-cli-aliases": [
+            "id"
+          ]
+        },
+        "problem_analysis": {
+          "type": "string",
+          "description": "Context, requirements, constraints, assumptions"
+        },
+        "proposed_solution": {
+          "type": "string",
+          "description": "Approach, architecture, alternatives considered"
+        },
+        "implementation_plan": {
+          "type": "string",
+          "description": "Phases, steps, deliverables"
+        },
+        "technical_decisions": {
+          "type": "string",
+          "description": "Patterns, libraries, trade-offs"
+        },
+        "testing_strategy": {
+          "type": "string",
+          "description": "Unit test and integration test approach"
+        },
+        "risk_assessment": {
+          "type": "string",
+          "description": "Identified risks and mitigations"
+        },
+        "status": {
+          "type": "string",
+          "description": "Design status",
+          "enum": [
+            "draft",
+            "approved",
+            "rejected"
+          ]
+        },
+        "approver": {
+          "type": "string",
+          "description": "Explicit named operator for status=approved. Required with override_reason."
+        },
+        "override_reason": {
+          "type": "string",
+          "description": "Reason the operator is approving without independent review. Required with approver for status=approved."
+        }
+      },
+      "required": [
+        "action"
+      ]
+    },
+    {
+      "properties": {
+        "action": {
+          "const": "delete"
+        },
+        "design_id": {
+          "type": "string",
+          "description": "Design ID",
+          "x-weft-cli-aliases": [
+            "id"
+          ]
+        }
+      },
+      "required": [
+        "action"
+      ]
+    },
+    {
+      "properties": {
+        "action": {
+          "const": "review"
+        },
+        "design_id": {
+          "type": "string",
+          "description": "Design ID to check structurally. Alternative to task_id; when both are supplied task_id selects the design. Review checks structure and references to matching project decisions. The response lists checks_run, omits score, requires independent approval, and reports status_transition null. Returns the current design_revision checked and the structural_review_id to submit with designs attest.",
+          "x-weft-cli-aliases": [
+            "id"
+          ]
+        },
+        "task_id": {
+          "type": "string",
+          "description": "Task ID of the design to check structurally. Review checks structure and references to matching project decisions. The response lists checks_run, omits score, requires independent approval, and reports status_transition null. Returns the current design_revision checked and the structural_review_id to submit with designs attest."
+        },
+        "async": {
+          "type": "boolean",
+          "description": "When true, wrap the synchronous structural result in a completed session envelope. Completion is not review approval."
+        }
+      },
+      "required": [
+        "action"
+      ]
+    },
+    {
+      "properties": {
+        "action": {
+          "const": "status"
+        },
+        "design_id": {
+          "type": "string",
+          "description": "Design ID to inspect. Alternative to task_id; the canonical design_id flag with legacy `id` alias.",
+          "x-weft-cli-aliases": [
+            "id"
+          ]
+        },
+        "task_id": {
+          "type": "string",
+          "description": "Task owning the design to inspect. Alternative to design_id."
+        },
+        "session_id": {
+          "type": "string",
+          "description": "Session ID for checking review progress"
+        },
+        "cursor": {
+          "type": "number",
+          "description": "Integer cursor for pagination (default: 0)"
+        }
+      },
+      "required": [
+        "action"
+      ]
+    },
+    {
+      "properties": {
+        "action": {
+          "const": "attest"
+        },
+        "task_id": {
+          "type": "string",
+          "description": "Task owning the stored draft design."
+        },
+        "structural_review_id": {
+          "type": "string",
+          "description": "Exact latest passing structural receipt ID from designs review. A new approval requires a completed project decision check for that revision."
+        },
+        "reviewer_id": {
+          "type": "string",
+          "description": "Reviewer of record, independent of recorded author and current claimant; no default identity."
+        },
+        "reviewer_kind": {
+          "type": "string",
+          "description": "Reviewer kind: agent or human; both must be independent.",
+          "enum": [
+            "agent",
+            "human"
+          ]
+        },
+        "verdict": {
+          "type": "string",
+          "description": "Independent verdict; APPROVED is immutable for this revision except exact retries.",
+          "enum": [
+            "APPROVED",
+            "NEEDS_REVISION"
+          ]
+        },
+        "findings_file": {
+          "type": "string",
+          "description": "JSON findings array file inside the configured project root (maximum 256 KiB). Mutually exclusive with nonempty inline findings; null or empty inline findings count as absent, so this file applies. Optional for APPROVED; nonempty findings required for NEEDS_REVISION."
+        },
+        "findings": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "message"
+            ],
+            "properties": {
+              "severity": {
+                "type": "string",
+                "description": "INFO, LOW, SUGGESTION, MEDIUM, HIGH or CRITICAL; default INFO for APPROVED, MEDIUM for NEEDS_REVISION."
+              },
+              "category": {
+                "type": "string"
+              },
+              "file": {
+                "type": "string"
+              },
+              "message": {
+                "type": "string"
+              },
+              "recommendation": {
+                "type": "string"
+              },
+              "task_id": {
+                "type": "string"
+              },
+              "source": {
+                "type": "string"
+              },
+              "action_class": {
+                "type": "string"
+              },
+              "line": {
+                "type": "integer",
+                "minimum": 0
+              }
+            }
+          },
+          "description": "Reviewer findings. Null, empty array and omission count as absent; defaults to [] for APPROVED, required nonempty for NEEDS_REVISION. Supply inline with --json or use findings_file; a file applies when inline findings are null or empty, but nonempty inline findings and a file are mutually exclusive."
+        }
+      },
+      "required": [
+        "action",
+        "task_id",
+        "structural_review_id",
+        "reviewer_id",
+        "reviewer_kind",
+        "verdict"
+      ]
+    }
+  ],
+  "x-weft-injected-inputs": {},
+  "x-weft-argument-paths": {
+    "attest": [
+      "action",
+      "findings",
+      "findings_file",
+      "reviewer_id",
+      "reviewer_kind",
+      "structural_review_id",
+      "task_id",
+      "verdict"
+    ],
+    "create": [
+      "action",
+      "agent_id",
+      "implementation_plan",
+      "problem_analysis",
+      "proposed_solution",
+      "risk_assessment",
+      "task_id",
+      "technical_decisions",
+      "testing_strategy"
+    ],
+    "delete": [
+      "action",
+      "design_id",
+      "id"
+    ],
+    "get": [
+      "action",
+      "design_id",
+      "id"
+    ],
+    "get_by_task": [
+      "action",
+      "task_id"
+    ],
+    "list": [
+      "action",
+      "all_projects",
+      "limit",
+      "offset",
+      "project_id",
+      "status",
+      "task_id"
+    ],
+    "review": [
+      "action",
+      "async",
+      "design_id",
+      "id",
+      "task_id"
+    ],
+    "status": [
+      "action",
+      "cursor",
+      "design_id",
+      "id",
+      "session_id",
+      "task_id"
+    ],
+    "store": [
+      "action",
+      "agent_id",
+      "implementation_plan",
+      "problem_analysis",
+      "proposed_solution",
+      "risk_assessment",
+      "task_id",
+      "technical_decisions",
+      "testing_strategy"
+    ],
+    "update": [
+      "action",
+      "approver",
+      "design_id",
+      "id",
+      "implementation_plan",
+      "override_reason",
+      "problem_analysis",
+      "proposed_solution",
+      "risk_assessment",
+      "status",
+      "technical_decisions",
+      "testing_strategy"
+    ]
+  }
+}

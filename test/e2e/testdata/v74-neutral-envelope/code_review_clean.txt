@@ -1,0 +1,14 @@
+Source: local
+Mode: local
+Provider: weft-local
+Trust: deterministic
+Score:  87.5
+Result: APPROVED
+
+Review Status: APPROVED
+
+Findings: 1 warning
+
+  1. [MEDIUM] <TMPDIR>/hello.go:3: TODO comment found
+     Category: Code Quality
+     Recommendation: Resolve or remove the comment before merging

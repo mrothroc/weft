@@ -1,0 +1,29 @@
+#!/bin/sh
+# Install in the coordinator's dedicated bare result repository as hooks/update
+# with mode 0755. Set receive.denyDeletes and receive.denyNonFastForwards to true:
+#   git -C /path/to/results.git config receive.denyDeletes true
+#   git -C /path/to/results.git config receive.denyNonFastForwards true
+# Check core.hooksPath so receive-pack uses this hook. Serve source refs from a
+# separate repository and restrict worker credentials to the Git principal.
+
+[ "$#" -eq 3 ] || exit 1
+
+case "$1" in
+    refs/heads/weft/results/?*) ;;
+    *) echo "fleet result repository only accepts result refs" >&2; exit 1 ;;
+esac
+
+case "${#2}:${#3}" in
+    40:40|64:64) ;;
+    *) exit 1 ;;
+esac
+
+case "$2" in
+    *[!0]*) echo "fleet result refs are create-only" >&2; exit 1 ;;
+esac
+
+case "$3" in
+    *[!0123456789abcdef]*) exit 1 ;;
+    *[!0]*) exit 0 ;;
+    *) echo "fleet result refs cannot be deleted" >&2; exit 1 ;;
+esac

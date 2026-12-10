@@ -1,0 +1,109 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://wefthq.dev/schemas/registry-index/1.0.0",
+  "title": "Weft Plugin Registry Index",
+  "description": "Defines the index.json format served by a weft plugin registry. Lists all available plugins with metadata, version, platform binaries, and download URLs.",
+  "type": "object",
+  "required": ["registry_version", "plugins"],
+  "additionalProperties": false,
+  "properties": {
+    "registry_version": {
+      "type": "string",
+      "pattern": "^\\d+\\.\\d+$",
+      "description": "Format version of this registry index (e.g., \"1.0\"). Clients must check the major version for compatibility."
+    },
+    "plugins": {
+      "type": "array",
+      "description": "Array of plugin entries available in this registry.",
+      "items": {
+        "$ref": "#/$defs/plugin_entry"
+      }
+    }
+  },
+  "$defs": {
+    "plugin_entry": {
+      "type": "object",
+      "required": ["name", "version"],
+      "additionalProperties": false,
+      "properties": {
+        "name": {
+          "type": "string",
+          "pattern": "^[a-z0-9-]+$",
+          "description": "Plugin identifier. Lowercase alphanumeric and hyphens only."
+        },
+        "version": {
+          "type": "string",
+          "pattern": "^\\d+\\.\\d+\\.\\d+(-[a-zA-Z0-9.-]+)?(\\+[a-zA-Z0-9.-]+)?$",
+          "description": "SemVer version string."
+        },
+        "description": {
+          "type": "string",
+          "description": "Human-readable summary of the plugin."
+        },
+        "author": {
+          "type": "string",
+          "description": "Author name or organization."
+        },
+        "license": {
+          "type": "string",
+          "description": "SPDX license identifier (e.g., \"Apache-2.0\", \"MIT\", \"proprietary\")."
+        },
+        "homepage": {
+          "type": "string",
+          "format": "uri",
+          "description": "URL to the plugin's homepage or documentation."
+        },
+        "platforms": {
+          "type": "object",
+          "description": "Platform-specific download metadata. Keys are \"os/arch\" strings matching Go runtime.GOOS/runtime.GOARCH.",
+          "propertyNames": {
+            "pattern": "^[a-z]+/[a-z0-9]+$"
+          },
+          "additionalProperties": {
+            "$ref": "#/$defs/platform_download"
+          }
+        },
+        "source_url": {
+          "type": ["string", "null"],
+          "format": "uri",
+          "description": "URL to a source archive (tar.gz) for source-only or fallback installation. Null if no source distribution is available."
+        }
+      },
+      "anyOf": [
+        {
+          "properties": {
+            "platforms": {
+              "minProperties": 1
+            }
+          },
+          "required": ["platforms"]
+        },
+        {
+          "properties": {
+            "source_url": {
+              "type": "string"
+            }
+          },
+          "required": ["source_url"]
+        }
+      ]
+    },
+    "platform_download": {
+      "type": "object",
+      "required": ["url", "sha256"],
+      "additionalProperties": false,
+      "properties": {
+        "url": {
+          "type": "string",
+          "format": "uri",
+          "description": "HTTPS URL to the plugin archive (tar.gz) for this platform."
+        },
+        "sha256": {
+          "type": "string",
+          "pattern": "^[a-f0-9]{64}$",
+          "description": "Hex-encoded SHA-256 digest of the archive file."
+        }
+      }
+    }
+  }
+}

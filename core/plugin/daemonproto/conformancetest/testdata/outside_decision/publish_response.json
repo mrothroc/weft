@@ -1,0 +1,17 @@
+{
+  "version": 1,
+  "provider_namespace": "ns-fixture",
+  "receipt": {
+    "version": 1,
+    "receipt_id": "publication-receipt",
+    "provider_namespace": "ns-fixture",
+    "outcome_id": "outcome-fixture",
+    "selected_event_id": "selected-fixture",
+    "entity_ref": "item-fixture",
+    "decision_id": "decision-fixture",
+    "decision_revision": "decision-version-fixture",
+    "request_digest": "f4311ac2b3e156cc5f4993b7e79d01b90e4bb2cb46eb4a57ffc8fb7fb69b9c8e",
+    "acknowledged_at": "2026-10-29T00:00:00Z",
+    "source_binding_digest": "8d31ed15a513a16066c2e57ceaf8a2903c5074ab1a17cd7ca2e71e6b8ca77c4e"
+  }
+}

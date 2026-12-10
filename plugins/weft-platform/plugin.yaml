@@ -1,0 +1,55 @@
+name: weft-platform
+version: 0.1.0
+description: "Universal platform-authoring skills (workflows, gates, plugins) for non-SDLC weft users."
+author: wefthq
+license: Apache-2.0
+transport: stdio
+binary: weft
+
+# weft-platform is an asset-only plugin: it ships no MCP tools or runtime
+# components. It contributes skill markdown that AI clients (Claude Code,
+# Cursor, Codex) can match against user intent when a user is authoring
+# weft platform artifacts (custom workflows, gates, plugins) rather than doing SDLC
+# work. Phase 4 (asset aggregation) and Phase 5 (`weft install`) will sync
+# bundle.skills[] into client skill directories.
+
+bundle:
+  # Skill descriptions generated from source frontmatter; run make generate.
+  skills:
+    - id: custom-workflow
+      path: skills/custom-workflow.md
+      title: "Author a custom weft workflow (.weft/process.yaml)"
+      description: >-
+        Use when the user wants to define a non-SDLC weft workflow: a domain-specific
+        pipeline expressed as states, transitions, plugin-owned gates, and execution
+        metadata in `.weft/process.yaml`. Points the user at `weft docs get --topic
+        custom-workflows` for the full schema.
+      tags:
+        - workflow
+        - authoring
+        - process
+    - id: gate-authoring
+      path: skills/gate-authoring.md
+      title: "Author a workflow gate (deterministic / stochastic / script)"
+      description: >-
+        Use when the user wants to attach a quality check, approval, validation, or
+        policy gate to a weft workflow. Explains the executable plugin-owned gate
+        contract, transition bindings, auto semantics, and the confined script_runner
+        protocol. Points the user at `weft docs get --topic gate-authoring` for the full
+        reference.
+      tags:
+        - gate
+        - authoring
+        - workflow
+    - id: plugin-authoring
+      path: skills/plugin-authoring.md
+      title: "Author a weft plugin"
+      description: >-
+        Use when the user wants to create or change a weft plugin manifest, runtime
+        component, bundled workflow, MCP tool, managed skill, slash command, gate, or
+        entity declaration. Separates executable components from inventory-only and
+        asset-only manifest sections, and points to the full plugin protocol guide.
+      tags:
+        - plugin
+        - authoring
+        - manifest

@@ -1,0 +1,111 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "https://wefthq.dev/schemas/core/quest.json",
+  "title": "Quest Tool",
+  "description": "Cognitive focus tracking",
+  "type": "object",
+  "required": ["action"],
+  "properties": {
+    "action": {
+      "type": "string",
+      "description": "Operation to perform",
+      "enum": ["status", "new", "side", "done", "switch", "journal", "lobby"]
+    }
+  },
+  "oneOf": [
+    {
+      "properties": {
+        "action": { "const": "status" },
+        "workstream": {
+          "type": "string",
+          "description": "Workstream name"
+        }
+      },
+      "required": ["action"]
+    },
+    {
+      "properties": {
+        "action": { "const": "new" },
+        "title": {
+          "type": "string",
+          "description": "Quest title"
+        },
+        "workstream": {
+          "type": "string",
+          "description": "Workstream name"
+        }
+      },
+      "required": ["action", "title"]
+    },
+    {
+      "properties": {
+        "action": { "const": "side" },
+        "title": {
+          "type": "string",
+          "description": "Side quest title"
+        },
+        "workstream": {
+          "type": "string",
+          "description": "Workstream name"
+        }
+      },
+      "required": ["action", "title"]
+    },
+    {
+      "properties": {
+        "action": { "const": "done" },
+        "summary": {
+          "type": "string",
+          "description": "Summary of completed work"
+        },
+        "workstream": {
+          "type": "string",
+          "description": "Workstream name"
+        }
+      },
+      "required": ["action"]
+    },
+    {
+      "properties": {
+        "action": { "const": "switch" },
+        "query": {
+          "type": "string",
+          "description": "Quest search query"
+        },
+        "workstream": {
+          "type": "string",
+          "description": "Workstream name"
+        }
+      },
+      "required": ["action", "query"]
+    },
+    {
+      "properties": {
+        "action": { "const": "journal" },
+        "quest_id": {
+          "type": "string",
+          "description": "Quest ID to show journal entries for"
+        },
+        "event_type": {
+          "type": "string",
+          "description": "Journal event type filter"
+        },
+        "limit": {
+          "type": "number",
+          "description": "Maximum number of journal entries to return"
+        }
+      },
+      "required": ["action"]
+    },
+    {
+      "properties": {
+        "action": { "const": "lobby" },
+        "workstream": {
+          "type": "string",
+          "description": "Workstream name"
+        }
+      },
+      "required": ["action"]
+    }
+  ]
+}

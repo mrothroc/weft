@@ -1,0 +1,58 @@
+process:
+  name: example
+  version: "1.0"
+  description: "Simple 3-state processing workflow"
+
+states:
+  - name: queued
+    claimable: true
+    claim_target: processing
+  - name: processing
+  - name: done
+    terminal: true
+    terminal_kind: success
+    terminal_order: 0
+  - name: failed
+  - name: cancelled
+    terminal: true
+    terminal_kind: failure
+    terminal_order: 0
+
+initial: queued
+
+transitions:
+  - from: queued
+    to: [processing, cancelled]
+  - from: processing
+    to: [done, failed]
+  - from: failed
+    to: [queued]
+
+universal_transitions: [cancelled]
+
+gate_bindings:
+  - transition: {from: queued, to: processing}
+    gate: validate_input
+    allow_unresolved: "Demonstration only: validate_input is an invented gate with no implementation supplied by this example; this binding demonstrates allow_unresolved."
+    auto: true
+
+# Illustrative, not runnable: this asset fixture supplies no gate implementation.
+# allow_unresolved above is why the invented gate passes authoring validation.
+gates:
+  validate_input: {}
+
+hints:
+  task.create: >
+    Item queued. Run input validation to proceed.
+  validate_input.approved: >
+    Input validated. Processing will begin.
+  validate_input.needs_revision: >
+    Input invalid. Fix and resubmit.
+  transition.done: >
+    Processing complete.
+  transition.failed: >
+    Processing failed. Fix and retry from queued.
+
+params:
+  claim_timeout: 30m
+  max_attempts: 2

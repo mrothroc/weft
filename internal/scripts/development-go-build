@@ -1,0 +1,26 @@
+#!/bin/sh
+# Development builds own their automatic VCS policy under the pinned Go toolchain.
+set -eu
+if [ "$#" -lt 1 ]; then
+    echo 'usage: development-go-build <absolute-build-root> [go build arguments...]' >&2
+    exit 2
+fi
+weft_build_root=$1
+shift
+case "$weft_build_root" in
+    /*) ;;
+    *) echo 'development-go-build requires an absolute build root' >&2; exit 2 ;;
+esac
+for weft_git_key in $(env | sed -n 's/^\(GIT_[A-Za-z0-9_]*\)=.*/\1/p'); do
+    unset "$weft_git_key"
+done
+# Go 1.24.4 recognizes Git roots only by a .git directory. A .git file in a
+# nested linked worktree otherwise makes Go stamp the enclosing checkout.
+weft_build_vcs=false
+if weft_git_root=$(git --no-optional-locks -C "$weft_build_root" rev-parse --show-toplevel 2>/dev/null); then
+    if [ -d "$weft_git_root/.git" ]; then
+        weft_build_vcs=auto
+    fi
+fi
+cd "$weft_build_root"
+exec go build -buildvcs="$weft_build_vcs" "$@"

@@ -1,0 +1,115 @@
+// This file is compiled only inside a private source snapshot. The appended
+// registrar is extracted from the current native source; no handler is copied.
+package pluginserver
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"os"
+	"os/signal"
+	"path/filepath"
+	"reflect"
+	"sort"
+	"syscall"
+	"testing"
+	"time"
+	"wefthq.dev/weft/core/plugin/daemonproto"
+	coreworker "wefthq.dev/weft/core/worker"
+	hostproto "wefthq.dev/weft/internal/daemon/daemonproto"
+	"wefthq.dev/weft/internal/plugin/hostlifetime"
+	weftlocal "wefthq.dev/weft/plugins/weft-local"
+)
+
+const nativeFixtureTTL = 4 * time.Second
+
+func nativeFixtureBackend(p *weftlocal.Plugin) (*daemonWorkerBackend, error) {
+	b, err := newDaemonWorkerBackend(p)
+	if err != nil {
+		return nil, err
+	}
+	b.buildBinding = func(id, root string, engines []string, old *workerBinding) (*workerBinding, error) {
+		fixed, err := b.buildWorkerBinding(id, root, engines, old)
+		if err != nil {
+			return nil, err
+		}
+		if err = fixed.leaser.ConfigureLeaseClock(nativeFixtureTTL, time.Now); err != nil {
+			return nil, err
+		}
+		return fixed, nil
+	}
+	return b, nil
+}
+func nativeFixtureRegister(b *daemonWorkerBackend) func(context.Context, json.RawMessage) (json.RawMessage, error) {
+	return func(ctx context.Context, params json.RawMessage) (json.RawMessage, error) {
+		raw, err := b.handleRegister(ctx, params)
+		if err != nil {
+			return nil, err
+		}
+		var out coreworker.RegisterResponse
+		if err = json.Unmarshal(raw, &out); err != nil {
+			return nil, err
+		}
+		out.HeartbeatInterval = 250 * time.Millisecond
+		return json.Marshal(out)
+	}
+}
+func TestUnifiedNativeProvider(t *testing.T) {
+	// The parent launches only this named entry. No test footer may enter stdio.
+	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGTERM, syscall.SIGINT)
+	defer stop()
+	err := hostlifetime.Run(ctx, func(ctx context.Context) error {
+		root := os.Getenv("WEFT_PROJECT_ROOT")
+		if root == "" {
+			return fmt.Errorf("native fixture requires project root")
+		}
+		path := os.Getenv("WEFT_DB")
+		if path == "" {
+			path = filepath.Join(root, ".weft", "sdlc.db")
+		}
+		p, err := weftlocal.New(path, weftlocal.WithProjectRoot(root))
+		if err != nil {
+			return err
+		}
+		defer p.Close()
+		registry := NewRegistry()
+		canonical := NewRegistry()
+		RegisterDaemonWorkerHandlers(canonical, p)
+		registerNativeFixtureWorker(registry, p)
+		keys := func(r *Registry) []string {
+			result := []string{}
+			for k := range r.handlers {
+				result = append(result, fmt.Sprint(k))
+			}
+			sort.Strings(result)
+			return result
+		}
+		if !reflect.DeepEqual(keys(registry), keys(canonical)) {
+			return fmt.Errorf("native worker registrar parity drift")
+		}
+		components := []string{}
+		add := func(v []string) { components = MergeComponents(components, v) }
+		add(RegisterPluginHandlers(registry, p))
+		add(RegisterGateHandlers(registry, p))
+		add(RegisterWorkflowHandlers(registry, p))
+		add(RegisterDocsSkillsDaemonHandlers(registry))
+		add([]string{hostproto.ComponentDaemon})
+		for _, register := range []func(*Registry, *weftlocal.Plugin) ([]string, error){RegisterStorageHandlers, RegisterDaemonLockHandlers, RegisterDaemonSchedulerHandlers, RegisterDaemonDispatchHandlers, RegisterDaemonDispatchMCPHandlers, RegisterDaemonLifecycleHandlers} {
+			v, err := register(registry, p)
+			if err != nil {
+				return err
+			}
+			add(v)
+		}
+		add(RegisterDaemonCostHandlers(registry, p))
+		add(RegisterDaemonRetryHandlers(registry, p))
+		add(RegisterDaemonPromptHandlers(registry, p))
+		add(RegisterTaskAdhocHandlers(registry, p))
+		return NewServer("weft-local", "dev", components, registry).Serve(ctx, os.Stdin, os.Stdout)
+	}, hostlifetime.DefaultGrace)
+	if err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		os.Exit(1)
+	}
+	os.Exit(0)
+}

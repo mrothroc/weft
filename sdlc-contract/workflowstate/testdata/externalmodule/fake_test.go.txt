@@ -1,0 +1,71 @@
+package externalmodule
+
+import (
+	_ "embed"
+	"encoding/json"
+	"os"
+	"reflect"
+	"testing"
+
+	"wefthq.dev/weft/sdlc-contract/workflowstate"
+)
+
+// Literal observations transcribed independently of the runner's expectations.
+// This replay fake proves API portability, not correctness of a real provider.
+//
+//go:embed observations.json
+var observations []byte
+
+type fixture struct {
+	Scenario    workflowstate.Scenario
+	Observation workflowstate.Observation
+}
+type replayAdapter struct{ fixtures []fixture }
+
+func (replayAdapter) WorkflowStateCapabilities() workflowstate.Capabilities {
+	return workflowstate.FullCapabilities()
+}
+
+func (a replayAdapter) Observe(t workflowstate.ConformanceT, input workflowstate.Scenario) workflowstate.Observation {
+	for _, f := range a.fixtures {
+		if !reflect.DeepEqual(f.Scenario, input) {
+			continue
+		}
+		got := f.Observation
+		if os.Getenv("WORKFLOWSTATE_FAKE_BROKEN") == "1" && len(input.Operations) == 1 && input.Operations[0].Kind == "start" && input.Operations[0].Status == "verified" && input.Operations[0].RecordedState == nil {
+			got.Steps = []workflowstate.Result{{Status: "verified", StartState: "verified", Source: "status_match", ProcessName: "software-engineering"}}
+		}
+		if os.Getenv("WORKFLOWSTATE_FAKE_BROKEN") == "2" && len(input.Dependencies) > 0 && input.InitialStatus == "todo" && input.Definition.Canonical != "" {
+			got.Steps = append([]workflowstate.Result(nil), got.Steps...)
+			got.Steps[1] = workflowstate.Result{Status: "in_progress", Owner: "owner"}
+		}
+		if os.Getenv("WORKFLOWSTATE_FAKE_BROKEN") == "3" && len(input.Operations) > 0 && input.Operations[0].Kind == "complete" {
+			got.Steps = append([]workflowstate.Result(nil), got.Steps...)
+			got.Steps[0].Status = "wrong-terminal"
+		}
+		if os.Getenv("WORKFLOWSTATE_FAKE_BROKEN") == "4" && len(input.Operations) > 0 && input.Operations[0].Kind == "complete" {
+			got.Steps = append([]workflowstate.Result(nil), got.Steps...)
+			got.Steps[0].RecordedState = "wrong-recorded-state"
+		}
+		return got
+	}
+	t.Fatalf("no literal observation for input %+v", input)
+	return workflowstate.Observation{}
+}
+
+type testT struct{ *testing.T }
+
+func (t testT) Run(name string, f func(workflowstate.ConformanceT)) bool {
+	return t.T.Run(name, func(child *testing.T) { f(testT{child}) })
+}
+
+func TestFakeConformance(t *testing.T) {
+	var fixtures []fixture
+	if err := json.Unmarshal(observations, &fixtures); err != nil {
+		t.Fatal(err)
+	}
+	got := workflowstate.RunConformance(testT{t}, replayAdapter{fixtures})
+	for _, diff := range workflowstate.DiffVerdicts(got, workflowstate.ExpectedVerdictsForCapabilities(workflowstate.FullCapabilities())) {
+		t.Error(diff)
+	}
+}

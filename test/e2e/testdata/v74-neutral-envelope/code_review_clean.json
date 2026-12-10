@@ -1,0 +1,60 @@
+{
+  "check_results": [
+    {
+      "completed": true,
+      "name": "file-integrity"
+    },
+    {
+      "completed": true,
+      "name": "secret-patterns"
+    },
+    {
+      "completed": true,
+      "name": "marker-patterns"
+    },
+    {
+      "completed": true,
+      "name": "go-syntax-and-function-length"
+    },
+    {
+      "completed": true,
+      "name": "go-companion-test-presence"
+    }
+  ],
+  "checks_run": [
+    "file-integrity",
+    "secret-patterns",
+    "marker-patterns",
+    "go-syntax-and-function-length",
+    "go-companion-test-presence"
+  ],
+  "content_evaluated": false,
+  "disposition": "APPROVED",
+  "findings": [
+    {
+      "category": "Code Quality",
+      "message": "<TMPDIR>/hello.go:3: TODO comment found",
+      "recommendation": "Resolve or remove the comment before merging",
+      "severity": "MEDIUM"
+    }
+  ],
+  "limitations": [
+    "Rules inspect declared files. They do not build, run tests, or establish correctness or security."
+  ],
+  "mode": "local",
+  "provider": "weft-local",
+  "review_kind": "",
+  "review_method": "rule_based",
+  "review_scope": "structural",
+  "review_source": {
+    "mode": "local",
+    "provider": "weft-local",
+    "review_kind": "",
+    "source": "local",
+    "trust": "deterministic"
+  },
+  "scoped_would_veto": false,
+  "source": "local",
+  "status": "approved",
+  "trust": "deterministic"
+}

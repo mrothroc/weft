@@ -1,0 +1,76 @@
+package daemonproto
+
+import (
+	"encoding/json"
+	"time"
+
+	"wefthq.dev/weft/core/executor"
+)
+
+// TaskAdhocCommand carries opaque policy input, never lease permission. Event is
+// additive: older message-only escalation commands retain their original shape.
+type TaskAdhocCommand struct {
+	ArtifactFeedbackVersion int                            `json:"artifact_feedback_version,omitempty"`
+	RangePrecondition       *TaskRangePrecondition         `json:"range_precondition,omitempty"`
+	Artifact                *executor.ArtifactRequest      `json:"artifact,omitempty"`
+	Result                  *executor.RunResult            `json:"result,omitempty"`
+	ExpectedUpdatedAt       *time.Time                     `json:"expected_updated_at,omitempty"`
+	Percentage              int                            `json:"percentage,omitempty"`
+	Message                 string                         `json:"message,omitempty"`
+	From                    string                         `json:"from,omitempty"`
+	State                   string                         `json:"state,omitempty"`
+	Gate                    *executor.GateEvaluationRecord `json:"gate,omitempty"`
+	Event                   *executor.EscalationEvent      `json:"event,omitempty"`
+}
+
+func DecodeTaskAdhocCommand(raw json.RawMessage) (TaskAdhocCommand, error) {
+	command, err := DecodeLifecycle[TaskAdhocCommand](raw, func(value any) (bool, bool) { _, ok := value.(TaskAdhocCommand); return ok, ok })
+	if err == nil && (command.ArtifactFeedbackVersion < 0 || command.ArtifactFeedbackVersion > 1 || (command.ArtifactFeedbackVersion != 0 && command.Artifact == nil)) {
+		return command, executor.ArtifactFailure("ARTIFACT_HOOK_VERSION_UNSUPPORTED", nil)
+	}
+	if err == nil && command.RangePrecondition != nil {
+		if command.RangePrecondition.Entry == "" || command.ExpectedUpdatedAt == nil {
+			return command, Error(CodeInvalidParams, "range reserve requires entry and expected_updated_at")
+		}
+		err = command.RangePrecondition.Position.Validate()
+		if err == nil && !command.ExpectedUpdatedAt.Equal(command.RangePrecondition.Position.UpdatedAt) {
+			err = Error(CodeInvalidParams, "range reserve version differs from position")
+		}
+	}
+	if err == nil && command.Artifact != nil {
+		raw, marshalErr := json.Marshal(command.Artifact)
+		if marshalErr != nil {
+			return command, marshalErr
+		}
+		_, err = DecodeArtifactRequest(raw)
+	}
+	return command, err
+}
+func validateTaskAdhocReceiptEvent(r TaskAdhocReceipt, p TaskAdhocParams) error {
+	if p.Operation.Kind != "escalate" || r.Phase == "refused" {
+		if r.Event != nil {
+			return Error(CodeInvalidParams, "unexpected escalation receipt event")
+		}
+		return nil
+	}
+	command, err := DecodeTaskAdhocCommand(p.Intent.Command)
+	if err != nil {
+		return err
+	}
+	if !sameEscalationEvents(r.Event, command.Event) {
+		return Error(CodeInvalidParams, "escalation receipt differs from admitted event")
+	}
+	return nil
+}
+func sameEscalationEvents(a, b *executor.EscalationEvent) bool {
+	left, err := json.Marshal(a)
+	if err != nil {
+		return false
+	}
+	right, err := json.Marshal(b)
+	if err != nil {
+		return false
+	}
+	equal, err := sameJSONValues(left, right)
+	return err == nil && equal
+}

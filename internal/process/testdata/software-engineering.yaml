@@ -1,0 +1,293 @@
+process:
+  name: software-engineering
+  version: "1.0"
+  description: "Full design-gated software engineering workflow"
+
+states:
+  - name: todo
+    claimable: true
+    claim_target: claimed
+  - name: claimed
+  - name: needs_design
+    claimable: true
+    claim_target: claimed
+    executor_action: design
+    prompt_template: |
+      You are in the DESIGN stage. Do NOT write implementation code yet.
+
+      Your job is to produce a design document for this task. The design must include:
+      1. Problem Analysis — context, requirements, constraints
+      2. Proposed Solution — approach, architecture, alternatives considered
+      3. Implementation Plan — phases with concrete steps
+
+      After writing the design, store it by running:
+        weft designs create --task-id {task_id} --content '<problem_analysis>...</problem_analysis><proposed_solution>...</proposed_solution><implementation_plan>...</implementation_plan><technical_decisions>...</technical_decisions><testing_strategy>...</testing_strategy><risk_assessment>...</risk_assessment>'
+
+      Then submit it for review:
+        weft designs review --task {task_id} --project-name {project_name}
+
+      If the review response does not approve the design (for example status_transition
+      is null or it reports that independent approval is required), an independent
+      reviewer - neither the design's author nor the task's current claimant - must
+      record a verdict with designs attest, using the structural_review_id the review
+      returned, before the design counts as approved:
+        weft designs attest --task-id {task_id} --structural-review-id <structural_review_id> --reviewer-id <independent_reviewer_id> --reviewer-kind <agent|human> --verdict <APPROVED|NEEDS_REVISION>
+
+      If the review returns NEEDS_REVISION, read the feedback and revise, then
+      re-run the review. If that review again does not approve the design, obtain a
+      new independent attestation for the revised design; a verdict recorded for an
+      earlier revision does not carry over.
+
+      Here is the task to design:
+  - name: design_ready
+    escalation_state: escalated
+    retry_prompt: |
+      Revise the design to satisfy the gate findings below. Keep the design aligned
+      with the task scope, alternatives considered, and implementation plan.
+      Apply AUTO_FIX findings directly. For HUMAN_DECISION findings, present
+      exactly 3 options with context as a structured escalation question.
+      Treat ESCALATE findings as escalation-only context.
+  - name: ready_for_implementation
+    claimable: true
+    claim_target: claimed
+  - name: in_progress
+    executor_action: implement
+    escalation_state: escalated
+    retry_prompt: |
+      Revise the implementation using the gate findings below. Apply AUTO_FIX
+      findings directly. For HUMAN_DECISION findings, present exactly 3 options
+      with context as a structured escalation question. Treat ESCALATE findings
+      as escalation-only context.
+  - name: verified
+  - name: reviewing
+    retry_prompt: |
+      Address the review findings below and update the implementation. Preserve
+      accepted behavior while resolving the flagged issues before retrying.
+      Apply AUTO_FIX findings directly. For HUMAN_DECISION findings, present
+      exactly 3 options with context as a structured escalation question.
+      Treat ESCALATE findings as escalation-only context.
+  - name: waiting_for_human
+    escalation_handler: waiting_for_human
+  - name: escalated
+    escalation_handler: escalated
+  - name: blocked
+  - name: completed
+    terminal: true
+    terminal_kind: success
+    terminal_order: 0
+  - name: cancelled
+    terminal: true
+    terminal_kind: failure
+    terminal_order: 0
+
+initial: todo
+
+transitions:
+  - from: todo
+    to: [claimed, needs_design, blocked]
+  - from: claimed
+    to: [in_progress, needs_design, todo, blocked]
+  - from: in_progress
+    to: [verified, reviewing, blocked, todo]
+  - from: verified
+    to: [reviewing, escalated, waiting_for_human, in_progress, todo]
+  - from: reviewing
+    to: [completed, escalated, in_progress, todo]
+  - from: waiting_for_human
+    to: [in_progress]
+  - from: escalated
+    to: [in_progress]
+  - from: needs_design
+    to: [design_ready, claimed, todo]
+  - from: design_ready
+    to: [ready_for_implementation, needs_design]
+  - from: ready_for_implementation
+    to: [claimed, todo]
+  - from: blocked
+    to: [todo]
+  - from: completed
+    to: [todo]
+  - from: cancelled
+    to: [todo]
+
+universal_transitions: [cancelled]
+
+gate_bindings:
+  - transition: {from: design_ready, to: ready_for_implementation}
+    gate: design_review
+    auto: true
+  - transition: {from: in_progress, to: verified}
+    gate: verification
+    auto: false
+  - transition: {from: in_progress, to: verified}
+    gate: acceptance_check
+    auto: false
+  - transition: {from: in_progress, to: verified}
+    gate: code_review
+    auto: false
+
+preconditions:
+  - transition: {from: todo, to: claimed}
+    check: release_in_progress
+  - transition: {from: ready_for_implementation, to: claimed}
+    check: release_in_progress
+  - transition: {from: claimed, to: in_progress}
+    check: approved_design_if_required
+  - transition: {from: claimed, to: in_progress}
+    check: release_in_progress
+
+gates:
+  design_review:
+    deterministic: [structural]
+    stochastic: []
+    dimensions:
+      completeness: 0.30
+      trade_off_analysis: 0.20
+      actionability: 0.25
+      task_alignment: 0.15
+      depth: 0.10
+    threshold: 0.70
+  code_review:
+    deterministic: [static, generated-client]
+    stochastic: []
+    dimensions:
+      security: 0.25
+      correctness: 0.25
+      maintainability: 0.20
+      performance: 0.10
+      best_practices: 0.10
+      file_integrity: 0.10
+    threshold: 0.70
+  verification:
+    deterministic: [build-test]
+    stochastic: []
+    dimensions: {}
+    threshold: 1.0
+  acceptance_check:
+    deterministic: []
+    # Opt-in stochastic LLM-based AC verifier. When the list below is
+    # non-empty AND a cloud review provider is active, the gate runner
+    # escalates to the LLM after the deterministic gate approves but
+    # the deterministic signal is weak (behavioral AC, no file-name
+    # match in the diff). Default is empty: v6.0.5 deterministic-only.
+    # Example opt-in:
+    #   stochastic:
+    #     - endpoint: review-service
+    #       regime: llm-ac
+    stochastic: []
+    dimensions: {}
+    threshold: 1.0
+  review_clean:
+    deterministic: []
+    stochastic: []
+    dimensions: {}
+    threshold: 1.0
+  plan_review:
+    deterministic: [completeness]
+    stochastic:
+      - endpoint: review-service
+        regime: llm-plan
+    dimensions:
+      task_definition: 0.25
+      work_breakdown: 0.20
+      sequencing: 0.15
+      dependencies: 0.15
+      risk_management: 0.10
+      technical_completeness: 0.10
+      quality_planning: 0.05
+    threshold: 5
+
+hints:
+  task.create: >
+    New task {task_id} created in todo. Next: claim it with
+    tasks action=claim task_id={task_id}. If design is needed, move to
+    needs_design or set needs_design=true when creating the task.
+  task.claim: >
+    Task {task_id} claimed. Log progress within {claim_timeout} or the claim
+    expires; resume by re-claiming and continuing from the last logged step.
+  transition.needs_design: >
+    Task is in design stage. Await or produce a design doc before implementation.
+    Review must approve before ready_for_implementation; failed review
+    auto-reverts. Next: store a design with designs action=store task_id={task_id}.
+  design.store: >
+    Design stored. Run review: designs action=review task_id={task_id}.
+  design_review.approved: >
+    Design approved. Task is now ready_for_implementation.
+    Claim and begin: tasks action=claim task_id={task_id}.
+  design_review.needs_revision: >
+    Design needs revision. Retrieve the design and review findings:
+    designs action=get_by_task task_id={task_id}. Revise to address
+    each finding, then resubmit: designs action=review task_id={task_id}.
+  code_review.approved: >
+    Code review passed. Verification gate (build + test) runs automatically next.
+  verification.approved: >
+    Build and tests passed. The workflow advances to completion without a
+    second code review on the clean path.
+  verification.needs_revision: >
+    Build or tests failed. Fix the failures, then retry verification.
+  acceptance_check.approved: >
+    Acceptance check passed. Workspace shows changes consistent with the
+    task acceptance criteria.
+  acceptance_check.needs_revision: >
+    Acceptance check rejected the completion: the workspace shows no
+    changes (empty patch) or does not touch files referenced by the task
+    acceptance criteria. Make the actual changes the task requires
+    before retrying.
+  review_clean.approved: >
+    Code review is clean. Complete the task:
+    tasks action=complete task_id={task_id}.
+  review_clean.needs_revision: >
+    Code review has unresolved actionable findings. Fix the issues, then
+    re-run the review clean check.
+  escalation_handler.escalated: >
+    Human input is required for task {task_id}. Surface the exact question,
+    include the current worktree path ({worktree_path}), and pause execution
+    until the escalation is resolved.
+  escalation_handler.waiting_for_human: >
+    Human input is required for task {task_id}. Surface the exact question,
+    include the current worktree path ({worktree_path}), and pause execution
+    until the escalation is resolved.
+  code_review.needs_revision: >
+    Code review for task {task_id} found issues. Address the findings above, then
+    re-run: code action=review code_files="<changed files>" guidance="<what changed>".
+  plan_review.approved: >
+    Plan approved. Assign tasks to agents or begin implementation.
+  plan_review.needs_revision: >
+    Plan needs revision. Address the findings above before
+    creating task assignments or spawning agents.
+  transition.completed: >
+    Task completed. Before marking done, verify: (1) all acceptance criteria
+    pass, (2) tests pass, (3) code review clean, (4) no stub markers,
+    (5) changes committed and pushed, (6) task status updated.
+    Run tasks action=list to find your next task.
+  transition.blocked: >
+    Task blocked. Specify the blocker in the reason field.
+    Unblock with tasks action=update task_id={task_id} status=todo.
+
+escalation:
+  - gate: code_review
+    after_attempts: 3
+    need: debugging
+    strategy: different_engine
+    message: >
+      Multiple code review attempts failed. Dispatching to a different
+      engine with debugging strengths for a fresh perspective.
+  - gate: design_review
+    after_attempts: 2
+    need: broad-context
+    strategy: different_engine
+    message: >
+      Design review revision budget exhausted. Escalating to a different
+      engine for an alternative approach.
+  - gate: review_clean
+    after_attempts: 3
+    need: debugging
+    strategy: different_engine
+    message: >
+      Review clean gate failed after multiple attempts. Dispatching to a
+      different engine to resolve remaining code review findings.
+
+params:
+  claim_timeout: 30m
+  max_attempts: 3
+  poison_task_escalation: true

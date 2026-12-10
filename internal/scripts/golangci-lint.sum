@@ -1,0 +1,5 @@
+# golangci-lint module checksums, one "<pin> <h1 sum>" per line.
+# The pin itself is Makefile GOLANGCI_LINT_VERSION; this file only records the
+# Go checksum-database hash (sum.golang.org) of github.com/golangci/golangci-lint/v2
+# at that pin. internal/scripts/golangci-lint-bin refuses a pin with no line here.
+v2.14.0 h1:ot8QffRa4LzAAEgtvNYrVs9esxQ7xoTwoAv6uhp4ngA=

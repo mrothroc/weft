@@ -1,0 +1,681 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "https://wefthq.dev/schemas/weft-local/releases.json",
+  "title": "Releases Tool",
+  "description": "Manage releases and dependencies. Review and train review report review_scope=structural and checks_run without a content score. Decisions describe the local rule policy.",
+  "x-weft-response-schemas": {
+    "review": {
+      "$schema": "http://json-schema.org/draft-07/schema#",
+      "type": "object",
+      "required": [
+        "review_scope",
+        "review_method",
+        "content_evaluated",
+        "checks_run",
+        "limitations",
+        "check_results",
+        "summary",
+        "disposition",
+        "passed"
+      ],
+      "properties": {
+        "review_scope": {
+          "const": "structural",
+          "description": "The result covers the deterministic rules listed for this run."
+        },
+        "review_method": {
+          "const": "rule_based"
+        },
+        "content_evaluated": {
+          "const": false
+        },
+        "checks_run": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Ordered distinct identifiers of the checks invoked."
+        },
+        "limitations": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "string"
+          }
+        },
+        "check_results": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": [
+              "name",
+              "completed"
+            ],
+            "properties": {
+              "name": {
+                "type": "string"
+              },
+              "completed": {
+                "type": "boolean"
+              },
+              "error": {
+                "type": "string"
+              }
+            }
+          }
+        },
+        "summary": {
+          "type": "string",
+          "description": "Scope-qualified explanation of the local rule outcome."
+        },
+        "disposition": {
+          "type": "string"
+        },
+        "passed": {
+          "type": "boolean"
+        },
+        "session_id": {
+          "type": "string"
+        },
+        "done": {
+          "const": true
+        },
+        "state": {
+          "const": "completed"
+        }
+      },
+      "not": {
+        "required": [
+          "score"
+        ]
+      }
+    },
+    "review_train": {
+      "$schema": "http://json-schema.org/draft-07/schema#",
+      "type": "object",
+      "required": [
+        "review_scope",
+        "review_method",
+        "content_evaluated",
+        "checks_run",
+        "limitations",
+        "results",
+        "summary"
+      ],
+      "properties": {
+        "review_scope": {
+          "const": "structural",
+          "description": "The result covers the deterministic rules listed for this run."
+        },
+        "review_method": {
+          "const": "rule_based"
+        },
+        "content_evaluated": {
+          "const": false
+        },
+        "checks_run": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Ordered distinct identifiers of the checks invoked."
+        },
+        "limitations": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "string"
+          }
+        },
+        "results": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": [
+              "review_scope",
+              "review_method",
+              "content_evaluated",
+              "checks_run",
+              "limitations",
+              "check_results",
+              "summary",
+              "outcome",
+              "can_transition"
+            ],
+            "properties": {
+              "review_scope": {
+                "const": "structural",
+                "description": "The result covers the deterministic rules listed for this run."
+              },
+              "review_method": {
+                "const": "rule_based"
+              },
+              "content_evaluated": {
+                "const": false
+              },
+              "checks_run": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                },
+                "description": "Ordered distinct identifiers of the checks invoked."
+              },
+              "limitations": {
+                "type": "array",
+                "minItems": 1,
+                "items": {
+                  "type": "string"
+                }
+              },
+              "check_results": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "required": [
+                    "name",
+                    "completed"
+                  ],
+                  "properties": {
+                    "name": {
+                      "type": "string"
+                    },
+                    "completed": {
+                      "type": "boolean"
+                    },
+                    "error": {
+                      "type": "string"
+                    }
+                  }
+                }
+              },
+              "summary": {
+                "type": "string",
+                "description": "Scope-qualified explanation of the local rule outcome."
+              },
+              "outcome": {
+                "type": "string"
+              },
+              "can_transition": {
+                "type": "boolean"
+              }
+            },
+            "not": {
+              "required": [
+                "score"
+              ]
+            }
+          }
+        },
+        "summary": {
+          "type": "object"
+        }
+      },
+      "not": {
+        "required": [
+          "score"
+        ]
+      }
+    }
+  },
+  "type": "object",
+  "required": [
+    "action"
+  ],
+  "properties": {
+    "action": {
+      "type": "string",
+      "description": "Operation to perform",
+      "enum": [
+        "list",
+        "get",
+        "create",
+        "update",
+        "delete",
+        "archive",
+        "unarchive",
+        "add_dep",
+        "remove_dep",
+        "list_deps",
+        "review",
+        "review_train",
+        "review_status",
+        "health"
+      ]
+    }
+  },
+  "oneOf": [
+    {
+      "properties": {
+        "action": {
+          "const": "list"
+        },
+        "project_id": {
+          "type": "string",
+          "description": "Explicit project scope (overrides workspace membership)"
+        },
+        "status": {
+          "type": "string",
+          "description": "Release status filter",
+          "enum": [
+            "planned",
+            "in_progress",
+            "deployed",
+            "cancelled",
+            "archived"
+          ]
+        },
+        "all_statuses": {
+          "type": "boolean",
+          "description": "Include archived releases when no explicit status is supplied (default: false)"
+        },
+        "label": {
+          "type": "string",
+          "description": "Single label for exact-match filtering (e.g. 'team:backend')"
+        },
+        "limit": {
+          "type": "integer",
+          "description": "Maximum number of items to return",
+          "default": 50,
+          "minimum": 1,
+          "maximum": 200
+        },
+        "offset": {
+          "type": "integer",
+          "description": "Number of items to skip for pagination",
+          "default": 0,
+          "minimum": 0
+        },
+        "all_projects": {
+          "type": "boolean",
+          "description": "Explicitly read across all projects instead of workspace scope"
+        }
+      },
+      "required": [
+        "action"
+      ]
+    },
+    {
+      "properties": {
+        "action": {
+          "const": "get"
+        },
+        "release_id": {
+          "type": "string",
+          "description": "Release ID",
+          "x-weft-cli-aliases": [
+            "id"
+          ]
+        }
+      },
+      "required": [
+        "action"
+      ]
+    },
+    {
+      "properties": {
+        "action": {
+          "const": "create"
+        },
+        "project_id": {
+          "type": "string",
+          "description": "Project ID"
+        },
+        "name": {
+          "type": "string",
+          "description": "Release name"
+        },
+        "description": {
+          "type": "string",
+          "description": "Release description"
+        },
+        "status": {
+          "type": "string",
+          "description": "Initial status. Defaults to planned for new work. Use archived to create an inactive historical record, as import does when restoring an archived release. The lifecycle permits archiving directly from planned. Creating at archived records the status only, without creating tasks, prior transitions, or deployment evidence.",
+          "enum": [
+            "planned",
+            "in_progress",
+            "deployed",
+            "cancelled",
+            "archived"
+          ]
+        },
+        "labels": {
+          "type": "string",
+          "description": "Comma-separated labels (e.g. 'team:backend,risk:high')"
+        }
+      },
+      "required": [
+        "action",
+        "project_id",
+        "name"
+      ]
+    },
+    {
+      "properties": {
+        "action": {
+          "const": "update"
+        },
+        "clear_fields": {
+          "type": "array",
+          "description": "Explicitly clear description. Omit each listed field from the values in this update.",
+          "uniqueItems": true,
+          "items": {
+            "type": "string",
+            "enum": [
+              "description"
+            ]
+          }
+        },
+        "release_id": {
+          "type": "string",
+          "description": "Release ID",
+          "x-weft-cli-aliases": [
+            "id"
+          ]
+        },
+        "name": {
+          "type": "string",
+          "description": "Release name"
+        },
+        "description": {
+          "type": "string",
+          "description": "Release description"
+        },
+        "status": {
+          "type": "string",
+          "description": "Release status",
+          "enum": [
+            "planned",
+            "in_progress",
+            "deployed",
+            "cancelled",
+            "archived"
+          ]
+        },
+        "project_id": {
+          "type": "string",
+          "description": "Project ID"
+        },
+        "labels": {
+          "type": "string",
+          "description": "Comma-separated labels (e.g. 'team:backend,risk:high')"
+        },
+        "allow_skip_code_review": {
+          "type": "boolean",
+          "description": "Operator bypass for the deploy-time code-review gate. Use when promoting a release to deployed in an environment without a code-review pipeline, or as a documented emergency operator path. Pair with operator + bypass_reason so the audit-logged bypass is attributable."
+        },
+        "code_review_deferrals": {
+          "type": "array",
+          "description": "Audited dispositions for eligible HIGH findings from the latest complete release-scoped review. Supply with operator when deploying.",
+          "minItems": 1,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "finding",
+              "task_id",
+              "named_test",
+              "reason"
+            ],
+            "properties": {
+              "finding": {
+                "type": "string",
+                "minLength": 1
+              },
+              "task_id": {
+                "type": "string",
+                "minLength": 1
+              },
+              "named_test": {
+                "type": "string",
+                "minLength": 1
+              },
+              "reason": {
+                "type": "string",
+                "minLength": 1
+              }
+            }
+          }
+        },
+        "operator": {
+          "type": "string",
+          "description": "Authorizing operator identity for audited deferrals or an explicit code-review bypass."
+        },
+        "bypass_reason": {
+          "type": "string",
+          "description": "Reason recorded with an explicit bypass. Supply alongside allow_skip_code_review so the audit-log entry explains why the gate was skipped."
+        },
+        "force": {
+          "type": "boolean",
+          "description": "Reserved transition override. Bare force is rejected for the in_progress->deployed transition; to bypass the deploy-time code-review gate use allow_skip_code_review with operator + bypass_reason instead."
+        }
+      },
+      "required": [
+        "action"
+      ]
+    },
+    {
+      "properties": {
+        "action": {
+          "const": "delete"
+        },
+        "release_id": {
+          "type": "string",
+          "description": "Release ID",
+          "x-weft-cli-aliases": [
+            "id"
+          ]
+        }
+      },
+      "required": [
+        "action"
+      ]
+    },
+    {
+      "properties": {
+        "action": {
+          "const": "archive"
+        },
+        "release_id": {
+          "type": "string",
+          "description": "Release ID",
+          "x-weft-cli-aliases": [
+            "id"
+          ]
+        }
+      },
+      "required": [
+        "action"
+      ]
+    },
+    {
+      "properties": {
+        "action": {
+          "const": "unarchive"
+        },
+        "release_id": {
+          "type": "string",
+          "description": "Release ID",
+          "x-weft-cli-aliases": [
+            "id"
+          ]
+        }
+      },
+      "required": [
+        "action"
+      ]
+    },
+    {
+      "properties": {
+        "action": {
+          "const": "add_dep"
+        },
+        "release_id": {
+          "type": "string",
+          "description": "Source release ID",
+          "x-weft-cli-aliases": [
+            "id"
+          ]
+        },
+        "depends_on_release_id": {
+          "type": "string",
+          "description": "Target release ID that the source depends on"
+        }
+      },
+      "required": [
+        "action",
+        "release_id",
+        "depends_on_release_id"
+      ]
+    },
+    {
+      "properties": {
+        "action": {
+          "const": "remove_dep"
+        },
+        "dependency_id": {
+          "type": "string",
+          "description": "Dependency ID to remove",
+          "x-weft-cli-aliases": [
+            "id"
+          ]
+        }
+      },
+      "required": [
+        "action",
+        "dependency_id"
+      ]
+    },
+    {
+      "properties": {
+        "action": {
+          "const": "list_deps"
+        },
+        "release_id": {
+          "type": "string",
+          "description": "Release ID",
+          "x-weft-cli-aliases": [
+            "id"
+          ]
+        },
+        "direction": {
+          "type": "string",
+          "description": "Filter direction: blocked_by, blocks, or all (default)",
+          "enum": [
+            "blocked_by",
+            "blocks",
+            "all"
+          ]
+        }
+      },
+      "required": [
+        "action",
+        "release_id"
+      ]
+    },
+    {
+      "properties": {
+        "action": {
+          "const": "review"
+        },
+        "release_id": {
+          "type": "string",
+          "description": "Release ID to review",
+          "x-weft-cli-aliases": [
+            "id"
+          ]
+        },
+        "async": {
+          "type": "boolean",
+          "description": "Wrap the scoreless structural result inline in a completed session envelope."
+        }
+      },
+      "required": [
+        "action"
+      ]
+    },
+    {
+      "properties": {
+        "action": {
+          "const": "review_train"
+        },
+        "train_label": {
+          "type": "string",
+          "description": "Train label for review_train (e.g. \"train:review-ux\" or \"review-ux\")"
+        },
+        "label": {
+          "type": "string",
+          "description": "Train label alias (accepted when train_label is omitted)"
+        },
+        "project_id": {
+          "type": "string",
+          "description": "Project ID filter"
+        },
+        "status": {
+          "type": "string",
+          "description": "Release status selector",
+          "enum": [
+            "planned",
+            "in_progress",
+            "deployed",
+            "cancelled",
+            "archived"
+          ]
+        },
+        "concurrency": {
+          "type": "number",
+          "description": "Bounded review concurrency (1-10; default 3; env override WEFT_REVIEW_TRAIN_CONCURRENCY)"
+        }
+      },
+      "required": [
+        "action"
+      ]
+    },
+    {
+      "properties": {
+        "action": {
+          "const": "review_status"
+        },
+        "session_id": {
+          "type": "string",
+          "description": "Session ID for checking review progress"
+        },
+        "cursor": {
+          "type": "number",
+          "description": "Integer cursor for pagination (default: 0)"
+        }
+      },
+      "required": [
+        "action",
+        "session_id"
+      ]
+    },
+    {
+      "properties": {
+        "action": {
+          "const": "health"
+        },
+        "release_id": {
+          "type": "string",
+          "description": "Release ID (required)",
+          "x-weft-cli-aliases": [
+            "id"
+          ]
+        },
+        "include": {
+          "type": "string",
+          "enum": [
+            "project",
+            "tasks",
+            "full"
+          ],
+          "description": "Narrow response: project, tasks, or full"
+        }
+      },
+      "required": [
+        "action",
+        "release_id"
+      ]
+    }
+  ]
+}

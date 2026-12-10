@@ -1,0 +1,91 @@
+{
+  "name": "weft-sdlc",
+  "version": "0.1.0",
+  "description": "SDLC methodology skills (TDD, walking skeleton, plan structure, brainstorming, verification, anti-patterns, debugging) plus /plan, /spike, /skeleton slash commands.",
+  "author": "wefthq",
+  "license": "Apache-2.0",
+  "transport": "stdio",
+  "entry_point": "weft",
+  "bundle": {
+    "skills": [
+      {
+        "id": "plan-structure",
+        "path": "skills/plan-structure.md",
+        "title": "Author a 7-section PLAN.md before starting work",
+        "description": "Use when the user is starting a multi-step implementation task and there is no PLAN.md yet. Triggers on phrases like \"let's plan this\", \"before we code\", \"draft a plan\", \"PLAN.md\", \"implementation plan\", \"plan first\", or any request to scope a feature, fix, or refactor that takes more than a single trivial change. Walks the user through the canonical 7 sections (Objective, Current State, Success Criteria, Technical Design, Implementation Steps, Monitoring & Alerting, Security Considerations) and enforces objective verification criteria per implementation step.",
+        "tags": ["sdlc", "planning", "methodology"]
+      },
+      {
+        "id": "walking-skeleton-vs-spike",
+        "path": "skills/walking-skeleton-vs-spike.md",
+        "title": "Choose between walking skeleton and spike before planning",
+        "description": "Use when the user is starting a new project, feature, or architectural change and the path forward is uncertain. Triggers on phrases like \"where do I start\", \"spike\", \"prototype\", \"POC\", \"walking skeleton\", \"end-to-end first\", \"is this even possible\", \"can this approach work\", or any question about the right shape of the first iteration. Asks the decision question — what is the biggest risk or uncertainty right now — and routes to walking skeleton (default, integration risk) or spike (specific technical question, time-boxed).",
+        "tags": ["sdlc", "methodology", "planning"]
+      },
+      {
+        "id": "tdd-cycle",
+        "path": "skills/tdd-cycle.md",
+        "title": "Red / Green / Refactor with objective verification",
+        "description": "Use when implementing any feature or bugfix, before writing implementation code. Triggers on phrases like \"write tests\", \"TDD\", \"red green refactor\", \"test first\", \"write the test first\", \"failing test\", \"implement X\", \"fix this bug\", or any request to add behavior or change behavior in code. Drives the Red (failing test) -> Green (minimum implementation) -> Refactor (clean up under green) loop and forbids skipping or deleting tests to make the build pass.",
+        "tags": ["sdlc", "tdd", "methodology"]
+      },
+      {
+        "id": "brainstorming",
+        "path": "skills/brainstorming.md",
+        "title": "Explore intent and requirements before writing code",
+        "description": "Use BEFORE any creative or design work — creating a feature, adding functionality, modifying behavior, building a component, introducing a new abstraction. Triggers on phrases like \"build X\", \"add a feature\", \"let's design\", \"how should this work\", \"I'm thinking about\", \"what if we\", \"create a\", or any request that opens with intent rather than a specific bug or mechanical refactor. Forces three short questions (what is the user trying to accomplish, what does success look like, what is the simplest path) before any implementation starts.",
+        "tags": ["sdlc", "design", "methodology"]
+      },
+      {
+        "id": "objective-verification",
+        "path": "skills/objective-verification.md",
+        "title": "Evidence before assertions; never claim 'it works' unverified",
+        "description": "Use BEFORE claiming work is complete, fixed, passing, or deployed; before committing or opening a PR. Triggers on phrases like \"it works\", \"it's fixed\", \"tests pass\", \"should work\", \"looks good\", \"ready to merge\", \"ship it\", \"done\", \"complete\", or any wrap-up language. Demands objective evidence — test output, log entries, API response bodies, screenshots for UI, gate evaluation results — pasted alongside the claim. For UI work, requires browser verification on the running app.",
+        "tags": ["sdlc", "verification", "methodology"]
+      },
+      {
+        "id": "anti-patterns",
+        "path": "skills/anti-patterns.md",
+        "title": "Reject quick fixes, mocks, TODOs, and skipped tests",
+        "description": "Use during implementation, code review, or when an agent proposes a workaround. Triggers on phrases like \"quick fix\", \"TODO: implement\", \"mock data\", \"stub for now\", \"skip this test\", \"swallow this error\", \"// FIXME\", \"--no-verify\", \"comment out the failing test\", \"force pass\", \"bump the timeout\", or any pattern that masks a real problem instead of fixing it. Lists the prohibited patterns and the root-cause replacement for each. Overrides the base \"minimum scope\" guidance — root cause beats workaround.",
+        "tags": ["sdlc", "quality", "methodology"]
+      },
+      {
+        "id": "systematic-debugging",
+        "path": "skills/systematic-debugging.md",
+        "title": "Reproduce, hypothesize, fix root cause, regress",
+        "description": "Use when encountering a bug, test failure, flaky test, or any unexpected behavior — BEFORE proposing a fix. Triggers on phrases like \"this is broken\", \"test failing\", \"doesn't work\", \"intermittent\", \"flaky\", \"weird behavior\", \"regression\", \"stack trace\", \"crash\", \"hangs\", or any symptom report. Walks through reproduce -> hypothesize -> validate hypothesis -> fix root cause -> add regression test, and forbids \"make the error go away\" shortcuts (--no-verify, swallowing exceptions, deleting failing tests).",
+        "tags": ["sdlc", "debugging", "methodology"]
+      }
+    ],
+    "slash_commands": [
+      {
+        "id": "plan",
+        "path": "commands/plan.md",
+        "command": "plan",
+        "title": "Scaffold a 7-section PLAN.md for the stated objective",
+        "description": "Pre-fills PLAN.md with the canonical 7-section template (Objective, Current State, Success Criteria, Technical Design, Implementation Steps with per-step verification, Monitoring & Alerting, Security Considerations) for the user's stated objective. Companion to the plan-structure skill.",
+        "target_clients": ["claude-code"],
+        "tags": ["sdlc", "planning"]
+      },
+      {
+        "id": "spike",
+        "path": "commands/spike.md",
+        "command": "spike",
+        "title": "Scaffold a time-boxed spike for the stated question",
+        "description": "Creates a spike scaffold (clear question, time box, success criteria, deliverable, decision next-steps) for a specific technical uncertainty. Companion to the walking-skeleton-vs-spike skill.",
+        "target_clients": ["claude-code"],
+        "tags": ["sdlc", "methodology"]
+      },
+      {
+        "id": "skeleton",
+        "path": "commands/skeleton.md",
+        "command": "skeleton",
+        "title": "Scaffold a walking-skeleton plan with no-mocks annotations",
+        "description": "Kicks off a walking-skeleton plan — the minimal end-to-end real implementation across the architectural layers — with explicit 'real implementations only, no mocks' reminders. Companion to the walking-skeleton-vs-spike and plan-structure skills.",
+        "target_clients": ["claude-code"],
+        "tags": ["sdlc", "methodology", "planning"]
+      }
+    ]
+  }
+}

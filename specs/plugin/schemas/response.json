@@ -1,0 +1,27 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://wefthq.dev/schemas/plugin/response.json",
+  "title": "Response",
+  "description": "Sent from a plugin back to weft with the result of a request.",
+  "type": "object",
+  "properties": {
+    "type": {
+      "type": "string",
+      "const": "response",
+      "description": "Message type discriminator."
+    },
+    "result": {
+      "description": "Method result payload. Present on success, absent on error."
+    },
+    "error": {
+      "$ref": "protocol_error.json",
+      "description": "Structured error. Present on failure, absent on success."
+    },
+    "request_id": {
+      "type": "string",
+      "description": "Identifier of the request this response corresponds to."
+    }
+  },
+  "required": ["type", "request_id"],
+  "additionalProperties": false
+}

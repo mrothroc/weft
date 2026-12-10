@@ -1,0 +1,44 @@
+process:
+  name: default
+  version: "1.0"
+  description: "Minimal task tracking"
+
+states:
+  - name: todo
+    claimable: true
+    claim_target: in_progress
+  - name: in_progress
+    executor_action: implement
+  - name: completed
+    terminal: true
+    terminal_kind: success
+    terminal_order: 0
+  - name: cancelled
+    terminal: true
+    terminal_kind: failure
+    terminal_order: 0
+
+initial: todo
+
+transitions:
+  - from: todo
+    to: [in_progress]
+  - from: in_progress
+    to: [completed, todo]
+  - from: completed
+    to: [todo]
+
+universal_transitions: [cancelled]
+
+gate_bindings: []
+preconditions: []
+gates: {}
+
+hints:
+  task.create: "Task created. Start work: tasks action=claim task_id={task_id} agent_id=\"<agent_id>\"."
+  transition.completed: "Task completed."
+
+params:
+  claim_timeout: 30m
+  max_attempts: 3
+  poison_task_escalation: false

@@ -1,0 +1,124 @@
+package worker
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"log/slog"
+
+	"github.com/google/uuid"
+	"wefthq.dev/weft/core/executor"
+	"wefthq.dev/weft/core/process"
+)
+
+// recoveryError prevents cleanup when durable delivery has not completed. It has
+// an explicit pointer-receiver Error method so that wrapping a *recoveryError
+// with fmt.Errorf %w stays vet-clean and errors.As can still classify it.
+type recoveryError struct{ cause error }
+
+func (e *recoveryError) Error() string { return e.cause.Error() }
+func (e *recoveryError) Unwrap() error { return e.cause }
+
+// IsWorkflowRecovery reports whether err carries a workflow-recovery cause.
+// Recovery means durable delivery did not complete, so the run must stay paused
+// for inspection rather than be cleaned up or reported through a caller's
+// generic Fail fallback. It recognizes wrapped causes; nil, a plain error and a
+// handled or terminal report are not recovery.
+func IsWorkflowRecovery(err error) bool {
+	var recovery *recoveryError
+	return errors.As(err, &recovery)
+}
+
+func (w *WorkflowRunner) recordEvaluation(ctx context.Context, record executor.GateEvaluationRecord, cause error) error {
+	w.dispute.audit(&record)
+	evaluatedPass := record.EvaluatedPass != nil && *record.EvaluatedPass
+	if err := executor.PersistGateEvaluation(ctx, w.reporter, record, cause); err != nil {
+		return err
+	}
+	if record.Outcome == executor.GateEvaluationOutcomeRejected {
+		w.lastRejectedGate = record
+	}
+	if w.completion != nil {
+		w.completion.gateEvaluations++
+		w.completion.evaluatedPass = w.completion.evaluatedPass || evaluatedPass
+		if record.Outcome == executor.GateEvaluationOutcomeUnavailable {
+			w.completion.unavailableGates = append(w.completion.unavailableGates, executor.UnavailableGateSummary{
+				GateName: record.GateName, FromState: record.FromState, ToState: record.ToState,
+				Attempt: record.Attempt, UnavailabilityClass: record.UnavailabilityClass,
+				UnavailableReason: record.UnavailableReason, PolicyAction: record.PolicyAction,
+			})
+		}
+	}
+	return nil
+}
+
+func evaluationRecord(lease *executor.TaskLease, from, to, name string, attempt int) executor.GateEvaluationRecord {
+	return executor.GateEvaluationRecord{
+		SchemaVersion: 1, EvaluationID: uuid.NewString(), TaskID: lease.TaskID,
+		Engine: lease.RequiredEngine, Model: lease.Contract.Model,
+		FromState: from, ToState: to, GateName: name, Attempt: attempt + 1, PolicyAction: "none",
+	}
+}
+
+func (w *WorkflowRunner) handleUnavailable(ctx context.Context, lease *executor.TaskLease, workspace *executor.Workspace, def *process.ProcessDefinition, workState, from, to, name string, attempt int, cause error) (gateSequenceResult, error) {
+	binding := process.GateBinding{}
+	for _, b := range def.GateBindings {
+		if b.From == from && b.To == to && b.Gate == name {
+			binding = b
+			break
+		}
+	}
+	d, eligible, err := executor.ResolveUnavailableDisposition(ctx, cause, binding.UnavailablePolicy())
+	if err != nil {
+		return gateSequenceResult{}, err
+	}
+	if !eligible {
+		return gateSequenceResult{}, cause
+	}
+	if w.dispute.targets(from, to, name) || (len(w.dispute.request.Disputes) != 0 && d.PolicyAction != "pass") {
+		d.PolicyAction = "escalate"
+	}
+	class, reason, policy := d.Class, d.Reason, d.PolicyAction
+	record := evaluationRecord(lease, from, to, name, attempt)
+	record.MarkUnavailable(d, cause)
+	if err := w.recordEvaluation(ctx, record, cause); err != nil {
+		return gateSequenceResult{}, err
+	}
+	slog.Warn("unavailable gate policy applied; no gate verdict was obtained",
+		"gate_name", name, "from_state", from, "to_state", to, "attempt", record.Attempt,
+		"unavailability_class", class, "unavailable_reason", reason, "policy_action", policy)
+	switch policy {
+	case "pass":
+		return gateSequenceResult{allPassed: true}, nil
+	case "fail":
+		return gateSequenceResult{}, fmt.Errorf("GATE_UNAVAILABLE gate %q unavailability_class=%s unavailable_reason=%s policy_action=fail: %w", name, class, reason, cause)
+	case "escalate":
+	default:
+		return gateSequenceResult{}, fmt.Errorf("invalid unavailable policy %q", policy)
+	}
+	state, handler := findEscalationState(def, from, workState, to)
+	if state == "" {
+		state = from
+	}
+	metadata := buildStateEscalationMetadata(state, handler, workspace)
+	for k, v := range map[string]string{
+		"reason": "GATE_UNAVAILABLE", "outcome": "unavailable", "policy_action": policy,
+		"unavailable_reason": reason, "evaluation_id": record.EvaluationID, "gate_name": name,
+		"from_state": from, "to_state": to, "unavailability_class": string(class),
+	} {
+		metadata[k] = v
+	}
+	question := fmt.Sprintf("Gate %q could not be evaluated (unavailability_class=%s unavailable_reason=%s policy_action=%s). Workflow paused for human review. Restore the evaluator and resume, or explicitly revise the binding policy.", name, class, reason, policy)
+	event, err := w.buildHumanReviewEvent(ctx, lease, workspace, state, handler, "GATE_UNAVAILABLE", question, nil, metadata)
+	if err != nil {
+		return gateSequenceResult{}, err
+	}
+	classification := "workflow escalated"
+	if workState == "" {
+		classification = "gate unavailable"
+	}
+	if err := w.submitHumanReviewEvent(ctx, event, classification); err != nil {
+		return gateSequenceResult{}, &recoveryError{fmt.Errorf("deliver unavailable escalation: %w", err)}
+	}
+	return gateSequenceResult{terminal: true, preserveWorkspace: true}, nil
+}

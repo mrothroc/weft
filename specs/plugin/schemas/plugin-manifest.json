@@ -1,0 +1,611 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://wefthq.dev/schemas/plugin-manifest/1.1.0",
+  "title": "Weft Plugin Manifest",
+  "description": "Defines the plugin.json manifest format for weft plugin packages. v1.1.0 (v6.0.5) adds the optional `bundle` block for installable client assets (bundle.skills, bundle.slash_commands). A manifest must declare at least one of `components` or `bundle`; asset-only plugins (e.g., skill bundles) may omit `components` entirely.",
+  "type": "object",
+  "required": ["name", "version", "entry_point"],
+  "additionalProperties": false,
+  "properties": {
+    "name": {
+      "type": "string",
+      "pattern": "^[a-z0-9-]+$",
+      "description": "Unique plugin identifier. Lowercase alphanumeric and hyphens only."
+    },
+    "version": {
+      "type": "string",
+      "pattern": "^\\d+\\.\\d+\\.\\d+(-[a-zA-Z0-9.-]+)?(\\+[a-zA-Z0-9.-]+)?$",
+      "description": "SemVer version string."
+    },
+    "description": {
+      "type": "string",
+      "description": "Human-readable summary of the plugin."
+    },
+    "author": {
+      "type": "string",
+      "description": "Author name or organization."
+    },
+    "license": {
+      "type": "string",
+      "description": "SPDX license identifier (e.g., \"Apache-2.0\", \"MIT\", \"proprietary\")."
+    },
+    "transport": {
+      "type": "string",
+      "enum": ["stdio", "http"],
+      "default": "stdio",
+      "description": "Communication transport. Defaults to \"stdio\"."
+    },
+    "entry_point": {
+      "type": "string",
+      "minLength": 1,
+      "description": "Binary name or path (stdio) or service URL (http). See package-format.md for resolution rules."
+    },
+    "platforms": {
+      "type": "object",
+      "description": "Platform-specific binary overrides. Keys are \"os/arch\" strings matching Go runtime.GOOS/runtime.GOARCH.",
+      "propertyNames": {
+        "pattern": "^[a-z]+/[a-z0-9]+$"
+      },
+      "additionalProperties": {
+        "$ref": "#/$defs/platform_entry"
+      }
+    },
+    "dependencies": {
+      "type": "array",
+      "description": "Required plugins with version constraints.",
+      "items": {
+        "$ref": "#/$defs/dependency"
+      }
+    },
+    "tools": {
+      "type": "array",
+      "description": "MCP tool declarations exposed by the plugin.",
+      "items": {
+        "$ref": "#/$defs/tool_decl"
+      }
+    },
+    "credentials": {
+      "type": "array",
+      "description": "Credential requirements (environment variables the plugin reads).",
+      "items": {
+        "$ref": "#/$defs/credential"
+      }
+    },
+    "consumes_credentials": {
+      "type": "boolean",
+      "default": false,
+      "description": "When true, the loader passes operator auth credentials (WEFT_API_TOKEN, WEFT_AUTH_TOKEN, WEFT_REFRESH_TOKEN, WEFT_API_KEY, WEFT_TENANT_ID) to the plugin's process environment. When false or omitted, those keys are explicitly stripped from the inherited parent environment, enforcing least privilege. Plugins that legitimately call the cloud BFF on the operator's behalf must declare this true."
+    },
+    "config_keys": {
+      "type": "array",
+      "description": "Operator-settable config keys this plugin contributes. A declared key is accepted by `weft config set`, merged per-key across the project/user config tiers, and its resolved value is forwarded to the plugin subprocess in WEFT_PLUGIN_CONFIG. Unset keys are not forwarded, so the plugin applies its own default.",
+      "items": {
+        "$ref": "#/$defs/config_key"
+      }
+    },
+    "auth": {
+      "$ref": "#/$defs/auth_config",
+      "description": "Authentication configuration for HTTP transport."
+    },
+    "components": {
+      "type": "object",
+      "description": "Component declarations. Keys are extensible component names matching ^[a-z][a-z0-9_-]*$. May be omitted (or empty) for asset-only plugins that contribute only `bundle` content.",
+      "propertyNames": {
+        "pattern": "^[a-z][a-z0-9_-]*$"
+      },
+      "additionalProperties": {
+        "$ref": "#/$defs/component"
+      }
+    },
+    "hooks": {
+      "type": "object",
+      "description": "Lifecycle hook declarations.",
+      "additionalProperties": false,
+      "properties": {
+        "post_install": { "$ref": "#/$defs/hook" },
+        "pre_uninstall": { "$ref": "#/$defs/hook" },
+        "post_update": { "$ref": "#/$defs/hook" }
+      }
+    },
+    "skills": {
+      "type": "array",
+      "description": "Reserved for future use as capability tags for discovery and routing. Existing usage remains valid. To declare AI-client-facing skill assets that `weft install` syncs into Claude Code / Cursor / Codex, use `bundle.skills` (added in manifest v1.1.0) instead. TODO(v6.0.5+): once Phase 4 aggregation lands, this field will be migrated to a structured tag list. The field is intentionally NOT removed in v1.1.0 to preserve backward compatibility.",
+      "items": {
+        "$ref": "#/$defs/skill"
+      }
+    },
+    "agents": {
+      "type": "array",
+      "description": "Agent definitions provided by the plugin.",
+      "items": {
+        "$ref": "#/$defs/agent"
+      }
+    },
+    "bundle": {
+      "$ref": "#/$defs/bundle",
+      "description": "Optional bundle of plugin assets (workflows, gates, executors, docs, AI-client skills, slash commands, MCP tools, entities). Mirrors the YAML manifest's `bundle:` block. Added in v1.1.0. A manifest must declare at least one of `components` or `bundle`."
+    }
+  },
+  "allOf": [
+    {
+      "if": {
+        "properties": { "transport": { "const": "http" } },
+        "required": ["transport"]
+      },
+      "then": {
+        "properties": {
+          "entry_point": {
+            "description": "Service URL. Supports ${VAR} environment variable substitution."
+          }
+        }
+      }
+    },
+    {
+      "anyOf": [
+        {
+          "required": ["components"],
+          "properties": {
+            "components": { "minProperties": 1 }
+          }
+        },
+        { "required": ["bundle"] }
+      ],
+      "$comment": "A manifest must declare at least one component or a bundle. Asset-only plugins (skills, slash commands) may omit components entirely."
+    }
+  ],
+  "$defs": {
+    "component": {
+      "type": "object",
+      "required": ["enabled"],
+      "additionalProperties": false,
+      "properties": {
+        "enabled": {
+          "type": "boolean",
+          "description": "Whether the component is active."
+        },
+        "protocol_only": {
+          "type": "boolean",
+          "description": "Ownership solely of protocol-only components excludes the plugin's bundle tools, skills and docs from publication. Component activation and routing follow ordinary precedence."
+        },
+        "activate_when": {
+          "type": "object",
+          "description": "Config snapshot predicate that determines when this component activates."
+        },
+        "capabilities": {
+          "type": "array",
+          "description": "Capabilities registered when this component is active.",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "name": { "type": "string" },
+              "category": { "type": "string" },
+              "trust": { "type": "string" },
+              "label": { "type": "string" }
+            }
+          }
+        },
+        "delegated_gate_methods": {
+          "type": "array",
+          "minItems": 1,
+          "description": "Declaring stdio gate methods and their exact authorized gate names. Each method may appear once.",
+          "items": {
+            "type": "object",
+            "properties": {
+              "method": {"type": "string", "pattern": "^[a-z][a-z0-9_]*$"},
+              "gates": {
+                "type": "array",
+                "minItems": 1,
+                "uniqueItems": true,
+                "items": {"type": "string", "pattern": "^[a-zA-Z0-9][a-zA-Z0-9_.-]*$"}
+              }
+            },
+            "required": ["method", "gates"],
+            "additionalProperties": false
+          }
+        },
+        "handles_gate_types": {
+          "type": "array",
+          "description": "Gate type names handled by this component.",
+          "items": { "type": "string" }
+        },
+        "config": {
+          "type": "object",
+          "description": "Component-specific configuration. Schema depends on component type."
+        }
+      }
+    },
+    "platform_entry": {
+      "type": "object",
+      "required": ["binary_path"],
+      "additionalProperties": false,
+      "properties": {
+        "binary_path": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Path to the platform binary, relative to the plugin directory."
+        }
+      }
+    },
+    "dependency": {
+      "type": "object",
+      "required": ["name", "version"],
+      "additionalProperties": false,
+      "properties": {
+        "name": {
+          "type": "string",
+          "pattern": "^[a-z0-9-]+$",
+          "description": "Name of the required plugin."
+        },
+        "version": {
+          "type": "string",
+          "pattern": "^(>=|>|=|<|<=)?\\s*\\d+\\.\\d+\\.\\d+(-[a-zA-Z0-9.-]+)?(\\+[a-zA-Z0-9.-]+)?$",
+          "description": "SemVer version constraint with optional comparison operator."
+        }
+      }
+    },
+    "tool_decl": {
+      "type": "object",
+      "required": ["name", "actions"],
+      "additionalProperties": false,
+      "properties": {
+        "name": {
+          "type": "string",
+          "pattern": "^[a-z0-9-]+$",
+          "description": "Tool name."
+        },
+        "description": {
+          "type": "string",
+          "description": "Human-readable description."
+        },
+        "actions": {
+          "type": "array",
+          "minItems": 1,
+          "items": { "type": "string" },
+          "description": "List of supported action strings."
+        },
+        "schema": {
+          "type": "string",
+          "description": "Path to JSON Schema file for tool input validation, relative to plugin directory."
+        }
+      }
+    },
+    "credential": {
+      "type": "object",
+      "required": ["name", "env_var"],
+      "additionalProperties": false,
+      "properties": {
+        "name": {
+          "type": "string",
+          "description": "Credential identifier."
+        },
+        "description": {
+          "type": "string",
+          "description": "Human-readable purpose."
+        },
+        "env_var": {
+          "type": "string",
+          "pattern": "^[A-Z][A-Z0-9_]*$",
+          "description": "Environment variable name."
+        },
+        "required": {
+          "type": "boolean",
+          "default": false,
+          "description": "If true, plugin fails to start without this variable."
+        }
+      }
+    },
+    "config_key": {
+      "type": "object",
+      "required": ["name", "type"],
+      "additionalProperties": false,
+      "description": "One operator-settable, tier-merged, plugin-forwarded config key. A `default` is intentionally omitted: the plugin owns its own default and the host never fabricates a value for an unset key.",
+      "properties": {
+        "name": {
+          "type": "string",
+          "pattern": "^[a-z][a-z0-9_]*(\\.[a-z][a-z0-9_]*)*$",
+          "description": "Dotted lower-snake key name (e.g. acme.enabled). Must not collide with a reserved host config key."
+        },
+        "type": {
+          "type": "string",
+          "enum": ["bool", "string", "string_list"],
+          "description": "Value shape: bool/string ride in the ConfigSnapshot strings map, string_list in the string-slices map."
+        },
+        "description": {
+          "type": "string",
+          "description": "Human-readable purpose of the key."
+        }
+      }
+    },
+    "auth_config": {
+      "type": "object",
+      "required": ["type"],
+      "additionalProperties": false,
+      "properties": {
+        "type": {
+          "type": "string",
+          "enum": ["bearer", "custom"],
+          "description": "Authentication type."
+        },
+        "token_env": {
+          "type": "string",
+          "pattern": "^[A-Z][A-Z0-9_]*$",
+          "description": "Environment variable name for bearer token."
+        },
+        "headers": {
+          "type": "object",
+          "additionalProperties": { "type": "string" },
+          "description": "Custom headers with ${ENV_VAR} substitution."
+        }
+      },
+      "allOf": [
+        {
+          "if": {
+            "properties": { "type": { "const": "bearer" } }
+          },
+          "then": {
+            "required": ["token_env"]
+          }
+        }
+      ]
+    },
+    "hook": {
+      "type": "object",
+      "required": ["message"],
+      "additionalProperties": false,
+      "description": "A declarative lifecycle NOTICE. The host prints the message after the relevant lifecycle event; nothing declared here is ever executed. This is intentionally NOT a command hook: weft plugins are fetched from a public registry, so an executable post-install hook would be an arbitrary-code-execution (supply-chain) vector.",
+      "properties": {
+        "message": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Human-readable notice printed by the host after the lifecycle event (e.g. \"Run 'weft auth login' to finish setup\"). Information the host cannot itself derive."
+        },
+        "docs_url": {
+          "type": "string",
+          "format": "uri",
+          "description": "Optional documentation URL printed alongside the message."
+        }
+      }
+    },
+    "skill": {
+      "type": "object",
+      "required": ["name"],
+      "additionalProperties": false,
+      "properties": {
+        "name": {
+          "type": "string",
+          "pattern": "^[a-z0-9-]+$",
+          "description": "Skill identifier."
+        },
+        "description": {
+          "type": "string",
+          "description": "Human-readable description of the capability."
+        }
+      }
+    },
+    "agent": {
+      "type": "object",
+      "required": ["name"],
+      "additionalProperties": false,
+      "properties": {
+        "name": {
+          "type": "string",
+          "pattern": "^[a-z0-9-]+$",
+          "description": "Agent identifier."
+        },
+        "description": {
+          "type": "string",
+          "description": "What the agent does."
+        },
+        "engine": {
+          "type": "string",
+          "description": "Preferred execution engine (e.g., \"claude\", \"codex\", \"stdio\")."
+        },
+        "skills": {
+          "type": "array",
+          "items": { "type": "string" },
+          "description": "Skill names this agent requires from the plugin ecosystem."
+        }
+      }
+    },
+    "ident": {
+      "type": "string",
+      "pattern": "^[a-z0-9][a-z0-9-]*$",
+      "description": "Lower-kebab identifier shared by plugin-scoped IDs, slash-command names, install_as filenames, and AI client identifiers."
+    },
+    "target_client": {
+      "$ref": "#/$defs/ident",
+      "description": "AI client identifier. Canonical examples: claude-code, cursor, codex. The schema validates syntax only — Phase 5 may add new clients without a schema bump."
+    },
+    "conflict_policy": {
+      "type": "string",
+      "enum": ["namespace", "error", "override"],
+      "description": "How Phase 4 (aggregation) resolves a collision with another plugin's asset of the same install_as / command. `namespace` prefixes with the owning plugin's name, `error` fails loudly, `override` replaces. Default: `namespace` for skills, `error` for slash commands."
+    },
+    "override_ref": {
+      "type": "string",
+      "pattern": "^[a-z0-9][a-z0-9-]*\\/[a-z0-9][a-z0-9-]*$",
+      "description": "Explicit reference to a plugin/asset pair this declaration replaces. Form: \"<plugin-id>/<asset-id>\"."
+    },
+    "bundle_skill": {
+      "type": "object",
+      "required": ["path"],
+      "additionalProperties": false,
+      "description": "Markdown skill asset installable into AI-client skill directories by `weft install`. Either `id` (canonical) or the legacy `name` is required; if both are set they must be equal.",
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/ident",
+          "description": "Plugin-scoped identity. Canonical field as of v6.0.5."
+        },
+        "name": {
+          "$ref": "#/$defs/ident",
+          "description": "Legacy field name retained for backward compatibility. New plugins SHOULD use `id`. If both are set the values must match."
+        },
+        "path": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Markdown file path relative to the plugin directory."
+        },
+        "title": {
+          "type": "string",
+          "description": "Optional human-readable title."
+        },
+        "description": {
+          "type": "string",
+          "description": "Optional short description; surfaced as the trigger hint when the AI client suggests this skill."
+        },
+        "target_clients": {
+          "type": "array",
+          "minItems": 1,
+          "items": { "$ref": "#/$defs/target_client" },
+          "description": "AI clients to install into. Omit the field for \"all clients\". An explicit empty array is rejected because it is unambiguously \"for nobody\"."
+        },
+        "priority": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 100,
+          "description": "Tiebreaker on conflict (higher wins). Default: 50."
+        },
+        "tags": {
+          "type": "array",
+          "items": { "type": "string", "minLength": 1 },
+          "description": "Free-form tags for routing and filtering."
+        },
+        "install_as": {
+          "$ref": "#/$defs/ident",
+          "description": "Filename (without extension) used inside the client's skills directory. Same value across plugins is detected as a collision and resolved per `conflict_policy`."
+        },
+        "conflict_policy": {
+          "$ref": "#/$defs/conflict_policy"
+        },
+        "overrides": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/override_ref" },
+          "description": "Explicit list of plugin/asset pairs this skill replaces."
+        }
+      }
+    },
+    "bundle_slash_command": {
+      "type": "object",
+      "required": ["id", "path", "command"],
+      "additionalProperties": false,
+      "description": "Slash-command asset installable into AI-client command directories by `weft install`. Slash commands fail loudly on collision by default because two plugins responding to `/<command>` produce nondeterministic UX.",
+      "properties": {
+        "id": { "$ref": "#/$defs/ident" },
+        "path": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Markdown file path relative to the plugin directory."
+        },
+        "command": {
+          "$ref": "#/$defs/ident",
+          "description": "User-visible token surfaced as `/<command>` (e.g., `scaffold-workflow` -> `/scaffold-workflow`)."
+        },
+        "title": { "type": "string" },
+        "description": { "type": "string" },
+        "target_clients": {
+          "type": "array",
+          "minItems": 1,
+          "items": { "$ref": "#/$defs/target_client" }
+        },
+        "priority": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 100
+        },
+        "tags": {
+          "type": "array",
+          "items": { "type": "string", "minLength": 1 }
+        },
+        "conflict_policy": { "$ref": "#/$defs/conflict_policy" },
+        "overrides": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/override_ref" }
+        }
+      }
+    },
+    "worker_context": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "supported"
+      ],
+      "properties": {
+        "supported": {
+          "type": "boolean"
+        },
+        "reason": {
+          "type": "string"
+        }
+      },
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "supported": {
+                "const": false
+              }
+            }
+          },
+          "then": {
+            "required": [
+              "reason"
+            ],
+            "properties": {
+              "reason": {
+                "type": "string",
+                "pattern": "\\S"
+              }
+            }
+          }
+        }
+      ]
+    },
+    "bundle_gate": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "name"
+      ],
+      "properties": {
+        "name": {
+          "type": "string",
+          "minLength": 1
+        },
+        "type": {
+          "type": "string"
+        },
+        "evidence_help": {
+          "type": "string"
+        },
+        "worker_context": {
+          "$ref": "#/$defs/worker_context"
+        }
+      }
+    },
+    "bundle": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "Plugin asset bundle. All paths are relative to the plugin directory. Phase 2 (v6.0.5) defines the schema only; aggregation lives in Phase 4 and install sync in Phase 5.",
+      "properties": {
+        "gates": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/bundle_gate"
+          },
+          "description": "Static gates catalog; worker_context declares standard worker input compatibility."
+        },
+        "skills": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/bundle_skill" },
+          "description": "AI-client-facing markdown skill assets."
+        },
+        "slash_commands": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/bundle_slash_command" },
+          "description": "AI-client-facing slash-command markdown assets."
+        }
+      }
+    }
+  }
+}

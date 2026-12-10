@@ -1,0 +1,29 @@
+{
+  "version": 1,
+  "provider_namespace": "ns-fixture",
+  "receipt": {
+    "version": 1,
+    "receipt_id": "selection-receipt",
+    "authority_namespace": "ns-fixture",
+    "source": {
+      "kind": "worker",
+      "admission": {
+        "provider_namespace": "ns-fixture",
+        "repo_root": "/fixture/project",
+        "provider_admission_key": "opaque-provider-key-fixture",
+        "run_id": "run-fixture"
+      },
+      "entity_ref": "item-fixture",
+      "attempt": 1,
+      "execution_id": "exec-fixture",
+      "lease_generation": "1",
+      "lease_reference_digest": "f0630284915aa3815ae5e27808b61008487d082cdf0f30804425534362960f05"
+    },
+    "outcome_id": "outcome-fixture",
+    "event_id": "selected-fixture",
+    "sequence": 4,
+    "event_digest": "3a18953775f367cc281524494f8ec9f4fa6442b7e641b5d82849921eea3849be",
+    "publication_digest": "f4311ac2b3e156cc5f4993b7e79d01b90e4bb2cb46eb4a57ffc8fb7fb69b9c8e",
+    "authorized_at": "2026-10-29T00:00:00Z"
+  }
+}

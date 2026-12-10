@@ -1,0 +1,258 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "https://wefthq.dev/schemas/weft-local/knowledge.json",
+  "title": "Knowledge Tool",
+  "description": "Knowledge graph for decisions - search prior decisions, record resolved ambiguities, relationships, context, history",
+  "type": "object",
+  "required": [
+    "action"
+  ],
+  "properties": {
+    "action": {
+      "type": "string",
+      "description": "Operation to perform",
+      "enum": [
+        "decide",
+        "get",
+        "search",
+        "relate",
+        "context",
+        "history"
+      ]
+    }
+  },
+  "oneOf": [
+    {
+      "properties": {
+        "action": {
+          "const": "get"
+        },
+        "decision_id": {
+          "type": "string",
+          "description": "Decision ID to retrieve",
+          "x-weft-cli-aliases": [
+            "id"
+          ]
+        }
+      },
+      "required": [
+        "action",
+        "decision_id"
+      ]
+    },
+    {
+      "properties": {
+        "action": {
+          "const": "decide"
+        },
+        "alternatives": {
+          "description": "Alternatives considered; accepts a comma-separated string or an array of strings",
+          "items": {
+            "type": "string"
+          },
+          "type": [
+            "array",
+            "string"
+          ]
+        },
+        "decided_by": {
+          "description": "Who made the decision, a human or an agent",
+          "enum": [
+            "human",
+            "agent"
+          ],
+          "type": "string"
+        },
+        "description": {
+          "description": "Decision description",
+          "type": "string"
+        },
+        "project_id": {
+          "description": "Project ID",
+          "type": "string"
+        },
+        "rationale": {
+          "description": "Rationale for the decision",
+          "type": "string"
+        },
+        "title": {
+          "description": "Decision title",
+          "type": "string"
+        },
+        "type": {
+          "description": "Decision type",
+          "enum": [
+            "architectural",
+            "feature",
+            "technical",
+            "process",
+            "strategic"
+          ],
+          "type": "string"
+        }
+      },
+      "required": [
+        "action",
+        "project_id",
+        "title",
+        "rationale",
+        "decided_by"
+      ]
+    },
+    {
+      "properties": {
+        "action": {
+          "const": "search"
+        },
+        "query": {
+          "type": "string",
+          "description": "Case-insensitive literal substring terms. Results match any distinct term and rank by term coverage, title matches, then recency. Run a known positive control before treating zero results as proof that no prior decision exists."
+        },
+        "project_id": {
+          "type": "string",
+          "description": "Explicit project scope (overrides workspace membership)"
+        },
+        "type": {
+          "type": "string",
+          "description": "Decision type filter (optional; omit to search every type)",
+          "enum": [
+            "architectural",
+            "feature",
+            "technical",
+            "process",
+            "strategic"
+          ]
+        },
+        "status": {
+          "type": "string",
+          "description": "Decision status filter",
+          "enum": [
+            "proposed",
+            "approved",
+            "implemented",
+            "rejected",
+            "superseded"
+          ]
+        },
+        "limit": {
+          "type": "integer",
+          "description": "Maximum number of results to return",
+          "default": 50,
+          "minimum": 1,
+          "maximum": 200
+        },
+        "offset": {
+          "type": "integer",
+          "description": "Number of results to skip",
+          "default": 0,
+          "minimum": 0
+        },
+        "all_projects": {
+          "type": "boolean",
+          "description": "Explicitly read across all projects instead of workspace scope"
+        }
+      },
+      "required": [
+        "action",
+        "query"
+      ]
+    },
+    {
+      "properties": {
+        "action": {
+          "const": "relate"
+        },
+        "source_id": {
+          "type": "string",
+          "description": "Source entity ID"
+        },
+        "source_type": {
+          "type": "string",
+          "description": "Source entity type"
+        },
+        "target_id": {
+          "type": "string",
+          "description": "Target entity ID"
+        },
+        "target_type": {
+          "type": "string",
+          "description": "Target entity type"
+        },
+        "relation_type": {
+          "type": "string",
+          "description": "Relationship type",
+          "enum": [
+            "supersedes",
+            "conflicts_with",
+            "influences",
+            "parent_child",
+            "related"
+          ]
+        },
+        "description": {
+          "type": "string",
+          "description": "Relationship description"
+        }
+      },
+      "required": [
+        "action",
+        "source_id",
+        "source_type",
+        "target_id",
+        "target_type",
+        "relation_type"
+      ]
+    },
+    {
+      "properties": {
+        "action": {
+          "const": "context"
+        },
+        "entity_id": {
+          "type": "string",
+          "description": "Entity ID to look up relationships and context for"
+        },
+        "entity_type": {
+          "type": "string",
+          "description": "Entity type to look up relationships and context for (e.g. decision)"
+        }
+      },
+      "required": [
+        "action",
+        "entity_id",
+        "entity_type"
+      ]
+    },
+    {
+      "properties": {
+        "action": {
+          "const": "history"
+        },
+        "decision_id": {
+          "type": "string",
+          "description": "Decision ID",
+          "x-weft-cli-aliases": [
+            "id"
+          ]
+        },
+        "limit": {
+          "type": "integer",
+          "description": "Maximum number of results to return",
+          "default": 50,
+          "minimum": 1,
+          "maximum": 200
+        },
+        "offset": {
+          "type": "integer",
+          "description": "Number of results to skip",
+          "default": 0,
+          "minimum": 0
+        }
+      },
+      "required": [
+        "action",
+        "decision_id"
+      ]
+    }
+  ]
+}

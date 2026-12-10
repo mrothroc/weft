@@ -1,0 +1,200 @@
+{
+  "entries": [
+    {
+      "path": "staged/weft-local/bin/weft-local.placeholder",
+      "size_bytes": 82,
+      "sha256": "0f93e31aaa9475e3bb75b56f2880b9e289a53c139d3f0e41bd1b60e6158fc71c"
+    },
+    {
+      "path": "staged/weft-local/docs/acceptance-criteria.md",
+      "size_bytes": 6505,
+      "sha256": "b2c60d1c683aee635fd0f62a29548e25c655d969cf796568bfdb6249dbaffc1d"
+    },
+    {
+      "path": "staged/weft-local/docs/agent-onboarding.md",
+      "size_bytes": 20336,
+      "sha256": "1774451e862e3bac26c9324ad00152a77ea666ad8c1149f3edc0346a34ba0064"
+    },
+    {
+      "path": "staged/weft-local/docs/agent-supervision.md",
+      "size_bytes": 57541,
+      "sha256": "eee9ad10f5fd910724d52d81d876d4beb5a766d87f4608fbb58bd01571947bf0"
+    },
+    {
+      "path": "staged/weft-local/docs/dependency-management.md",
+      "size_bytes": 4611,
+      "sha256": "ed9fa4082032715f451859724bac2f5b6950b92932cbe78d33a541ba41ae312d"
+    },
+    {
+      "path": "staged/weft-local/docs/design-attestation.md",
+      "size_bytes": 4008,
+      "sha256": "495e0107ab9f072129fd0644866a373e2e3d4356b60e26aa4b77e29bb0f08d78"
+    },
+    {
+      "path": "staged/weft-local/docs/design-documents.md",
+      "size_bytes": 9302,
+      "sha256": "85d6301356581a804bc45ed348fae59d859d3332b866f7ce7ded01b998e0dcb8"
+    },
+    {
+      "path": "staged/weft-local/docs/doc-currency.md",
+      "size_bytes": 5458,
+      "sha256": "d2d1f5502809a9dd818662a955e8e409c92d359ba5ddb79fc88761ab7dc98732"
+    },
+    {
+      "path": "staged/weft-local/docs/first-use-recipes.md",
+      "size_bytes": 8911,
+      "sha256": "67b99eed1f16c4294401617ab7f7cfa3db11bfd870f096e8349baa980dc625c8"
+    },
+    {
+      "path": "staged/weft-local/docs/first-use.md",
+      "size_bytes": 13777,
+      "sha256": "d848b80086781d339a7c0ba3dfca879abce5ccc575d6c3383b5bb9c7577b0f60"
+    },
+    {
+      "path": "staged/weft-local/docs/first-workflow.md",
+      "size_bytes": 6264,
+      "sha256": "bc5dcbc67d6564d6991af0b22ef67b707c2bde6f672b327ef1c5f4c0b20ecccb"
+    },
+    {
+      "path": "staged/weft-local/docs/managed-completion-evidence.md",
+      "size_bytes": 4701,
+      "sha256": "0f8eb02e5f6bc1f0cfd16a3545ecaa72823d3eb1a3f8e564051798212fd60b9c"
+    },
+    {
+      "path": "staged/weft-local/docs/multi-executor.md",
+      "size_bytes": 27695,
+      "sha256": "3c4785e7a50b422fd03cda0ba626190682bdae388d5ae32c16e1ef51e52015fa"
+    },
+    {
+      "path": "staged/weft-local/docs/planning-workflow.md",
+      "size_bytes": 7534,
+      "sha256": "86e1b77404a5acab8e7df3f7a27b0e7a1c1cf47066bd384e39e6fa96ead6580c"
+    },
+    {
+      "path": "staged/weft-local/docs/release-deploy-ceremony.md",
+      "size_bytes": 27713,
+      "sha256": "4631d1a5df88405795f97da1eaa1b4aa05bf8a1d499043d85589389d909629c1"
+    },
+    {
+      "path": "staged/weft-local/docs/release-planning.md",
+      "size_bytes": 27842,
+      "sha256": "008d509f3c1f828345d6c164f211fc6e9b0b09d95954d8cbb62f0aa9d4d53a32"
+    },
+    {
+      "path": "staged/weft-local/docs/task-lifecycle.md",
+      "size_bytes": 20508,
+      "sha256": "60091dc595568e43720b511c7b459067cbca71fa4860dcca873d6af741be679f"
+    },
+    {
+      "path": "staged/weft-local/plugin.yaml",
+      "size_bytes": 23407,
+      "sha256": "12590304993e66d856453a2093bb9abb9c1c910cc4c96cca09ac742dd5a8bec8"
+    },
+    {
+      "path": "staged/weft-local/schemas/code.json",
+      "size_bytes": 6288,
+      "sha256": "db984f22d61795bff109d47519483216f72d5a07daaddabb678acb373001c3c1"
+    },
+    {
+      "path": "staged/weft-local/schemas/decisions.json",
+      "size_bytes": 4572,
+      "sha256": "117642f07e4affb1b8627d625362b0923a0caa78c69ad2abf972bc619a88aca9"
+    },
+    {
+      "path": "staged/weft-local/schemas/designs.json",
+      "size_bytes": 13946,
+      "sha256": "0a5644c2b159c06f4aac48f75b596e1985157960f27333aa8c9ce61e50885fb6"
+    },
+    {
+      "path": "staged/weft-local/schemas/doc-regions.json",
+      "size_bytes": 2317,
+      "sha256": "caefd4414fa638eaddbec166e22a0f2b28528424fbfaa289576d0a91a922c117"
+    },
+    {
+      "path": "staged/weft-local/schemas/epics.json",
+      "size_bytes": 4646,
+      "sha256": "6cb3fb000649a0f946ba58c63fa3fe26f673d456255ff835217996097c6d5db3"
+    },
+    {
+      "path": "staged/weft-local/schemas/export.json",
+      "size_bytes": 427,
+      "sha256": "99776ae1fabe138bda45b567021be095a14c27dbcd2d7c3a67e8194dcbb158df"
+    },
+    {
+      "path": "staged/weft-local/schemas/import.json",
+      "size_bytes": 429,
+      "sha256": "ed5d0579a89badc52fa29db0e557f22dcea60e1fe4d18194292a3f6d0f10dd3d"
+    },
+    {
+      "path": "staged/weft-local/schemas/journeys.json",
+      "size_bytes": 4547,
+      "sha256": "54cc3c895c00c1f3c15ccc3f802f71fc9b0285a043820a48e0dc81bd42d0ed19"
+    },
+    {
+      "path": "staged/weft-local/schemas/knowledge.json",
+      "size_bytes": 6361,
+      "sha256": "2816b4a69e799be21007b8a542ae97fa4986a9e3640ca786f955d37b492b0e42"
+    },
+    {
+      "path": "staged/weft-local/schemas/ping.json",
+      "size_bytes": 912,
+      "sha256": "039f9787c660044a478a7143fe0ddca3f483b52a4ea9ebf3ef3b8a8144dc9365"
+    },
+    {
+      "path": "staged/weft-local/schemas/projects.json",
+      "size_bytes": 5011,
+      "sha256": "da122b2cb5321e17bba8025f516883aebeb07846ec8e63fcf2c359e28fd02699"
+    },
+    {
+      "path": "staged/weft-local/schemas/releases.json",
+      "size_bytes": 19486,
+      "sha256": "57e1a0c4b7c533c8bbe92814d063bcfc825283a38400ee3349727d9213567cc9"
+    },
+    {
+      "path": "staged/weft-local/schemas/tasks.json",
+      "size_bytes": 35432,
+      "sha256": "3a833a57df91e1e0a74db12f043cd41466875d632a93fbeb05d54eefeb728001"
+    },
+    {
+      "path": "staged/weft-local/skills/doc-currency.md",
+      "size_bytes": 5999,
+      "sha256": "719d1b71a2b73a0ac7a6319fa3f922b5f1e3629581f098f48ee260f53bc7e491"
+    },
+    {
+      "path": "staged/weft-local/skills/sdlc.md",
+      "size_bytes": 12184,
+      "sha256": "f0d536703e95a86240cd421d91a88e942861f1a2eca15be0adb7c4cf8f4d25d1"
+    },
+    {
+      "path": "staged/weft-local/workflows/default.yaml",
+      "size_bytes": 3326,
+      "sha256": "19f2def33ab27bc825b954d0fe17046c1326d06b7e7c5bc13ad719cb8ac5362f"
+    },
+    {
+      "path": "staged/weft-local/workflows/design-lifecycle.yaml",
+      "size_bytes": 1044,
+      "sha256": "4019313829c87e3f8d11e992627aa419ebad5b2c428fddd9a0f22e60e0626933"
+    },
+    {
+      "path": "staged/weft-local/workflows/escalation-lifecycle.yaml",
+      "size_bytes": 1284,
+      "sha256": "c9d6983f578e9f3ea05d9d533fdd83bab6f07ae58474b5051ec4e68913853b01"
+    },
+    {
+      "path": "staged/weft-local/workflows/release-lifecycle.yaml",
+      "size_bytes": 2690,
+      "sha256": "d96e0143a3363e067ae6b562ad967b3b8c960d4ec44462e5207c7916218f23f0"
+    },
+    {
+      "path": "staged/weft-local/workflows/simple-pipeline.yaml",
+      "size_bytes": 870,
+      "sha256": "b68ad1b833a12ba179d792080c2240f7cc69400b6149ec344ea18d8bfd12d2ae"
+    },
+    {
+      "path": "staged/weft-local/workflows/software-engineering.yaml",
+      "size_bytes": 24685,
+      "sha256": "5e8142ef17b8ae4c5e51b52da33fcc2e66065599532b46ab9901221c74c39192"
+    }
+  ],
+  "aggregate_size_bytes": 432651
+}

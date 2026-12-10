@@ -1,0 +1,402 @@
+name: weft-local
+version: 0.1.0
+description: "SDLC tools for local project management"
+author: wefthq
+license: Apache-2.0
+transport: stdio
+binary: bin/weft-local
+
+tools:
+  - name: ping
+    description: "Walking-skeleton pilot for the generic plugin command proxy"
+    actions:
+      - status
+      - echo
+    schema: schemas/ping.json
+
+  - name: code
+    description: "Deterministic local code review. Pass code_files, guidance, and an allowed root."
+    actions:
+      - review
+      - status
+    schema: schemas/code.json
+
+  - name: tasks
+    description: "Manage tasks and task dependencies"
+    actions:
+      - list
+      - get
+      - create
+      - update
+      - delete
+      - claim
+      - release
+      - log_progress
+      - complete
+      - list_work_logs
+      - add_dep
+      - remove_dep
+      - list_deps
+      - batch
+      - list_escalations
+      - resolve_escalation
+    schema: schemas/tasks.json
+
+  - name: projects
+    description: "Manage projects"
+    actions:
+      - list
+      - get
+      - create
+      - update
+      - delete
+    schema: schemas/projects.json
+
+  - name: export
+    description: "Export the active store to a portable interchange file"
+    schema: schemas/export.json
+
+  - name: import
+    description: "Import a portable interchange file into the active store (creates fresh IDs)"
+    schema: schemas/import.json
+
+  - name: releases
+    description: "Manage releases and release dependencies. The review action runs deterministic plan checks and adds cloud AI review when available."
+    actions:
+      - list
+      - get
+      - create
+      - update
+      - delete
+      - archive
+      - unarchive
+      - add_dep
+      - remove_dep
+      - list_deps
+      - review
+      - review_train
+      - review_status
+      - health
+    schema: schemas/releases.json
+
+  - name: epics
+    description: "Manage epics"
+    actions:
+      - list
+      - get
+      - create
+      - update
+      - delete
+    schema: schemas/epics.json
+
+  - name: journeys
+    description: "Manage user journeys"
+    actions:
+      - list
+      - get
+      - create
+      - update
+      - delete
+    schema: schemas/journeys.json
+
+  - name: designs
+    description: "Manage design documents. The review action runs deterministic structural checks and adds cloud AI review when available."
+    actions:
+      - list
+      - get
+      - get_by_task
+      - create
+      - store
+      - update
+      - delete
+      - review
+      - status
+    schema: schemas/designs.json
+
+  - name: decisions
+    description: "Manage decision records"
+    actions:
+      - list
+      - get
+      - create
+      - search
+    schema: schemas/decisions.json
+
+  - name: knowledge
+    description: "Knowledge graph for decisions, prior context, relationships, and history."
+    actions:
+      - decide
+      - search
+      - relate
+      - context
+      - history
+    schema: schemas/knowledge.json
+
+components:
+  storage:
+    enabled: true
+    config:
+      backend: sqlite
+  gates:
+    enabled: true
+    handles_gate_types: [structural, static, generated-client, completeness, design-coverage, build-test]
+  patterns:
+    enabled: true
+    config:
+      processes: [default, software-engineering, simple-pipeline]
+  daemon:
+    enabled: true
+    # Capabilities the local daemon backend advertises. The host CLI gates the
+    # worker/scheduler command clusters on these DECLARED capability names (see
+    # internal/cli/cluster_gate.go), so a cluster registers/appears only when the
+    # active daemon provider advertises the matching capability — never by
+    # runtime method-probing. Local (single-SQLite) serves worker lifecycle +
+    # the dependency-frontier scheduler, but NOT the managed C2 fleet
+    # (daemon:worker-fleet) or operator credential ops (daemon:worker-operator);
+    # those are cloud-only and declared in the cloud daemon plugin's manifest.
+    capabilities:
+      - name: daemon:worker-lifecycle
+        category: worker
+        trust: local
+        label: "Worker start/stop/status/logs and local pool listing"
+      - name: daemon:scheduler-frontier
+        category: worker
+        trust: local
+        label: "Dependency-frontier scheduler automation"
+    config:
+      actions: [enqueue]
+
+bundle:
+  metadata:
+    producer_names:
+      - code_review
+      - code_review_async
+      - plan_review
+      - plan_review_async
+      - design_review
+      - design_review_async
+    review_kinds:
+      code: code
+      design: design
+      plan: plan
+      release: release
+    gate_decoder_id: weft-local
+    degraded_tool_names:
+      - projects
+      - tasks
+      - releases
+      - epics
+      - journeys
+      - designs
+      - code
+      - knowledge
+    status_guidance_kind: sdlc-release
+    # server_instructions is appended to the host's neutral MCP server
+    # instructions. Plugin-contributed tool names (knowledge) and doc topics
+    # (agent-supervision) belong here, never in the host's base text.
+    server_instructions: |
+      Before spawning agents to work on tasks, read the supervision guide:
+        weft docs action=get topic="agent-supervision"
+
+      When blocked or after a review rejection, search for prior decisions:
+        weft knowledge action=search query="<the ambiguity>"
+    # action_capabilities declares the capability required to invoke each tool
+    # action contributed by this plugin. The host merges this map with its
+    # core-owned set (auth/daemon/docs) to derive the full capability
+    # gating manifest at startup. An empty string value means always-available.
+    # The host never hardcodes these names — it reads them exclusively from here.
+    action_capabilities:
+      # code — both actions require the review:code capability because the tool
+      # is only meaningful when a cloud code review provider is present.
+      # Hiding the entire tool when review:code is unavailable (no capability
+      # advertised) prevents a confusing "no reviews running" status when no
+      # reviews can be started.
+      code.review: "review:code"
+      code.status: "review:code"
+      # decisions — always available
+      decisions.list: ""
+      decisions.get: ""
+      decisions.create: ""
+      decisions.search: ""
+      # designs — all always available
+      designs.list: ""
+      designs.get: ""
+      designs.get_by_task: ""
+      designs.create: ""
+      designs.store: ""
+      designs.update: ""
+      designs.delete: ""
+      designs.review: ""
+      designs.status: ""
+      # epics — always available
+      epics.list: ""
+      epics.get: ""
+      epics.create: ""
+      epics.update: ""
+      epics.delete: ""
+      # export / import — always available; no action enum, so no per-action entries
+      # journeys — always available
+      journeys.list: ""
+      journeys.get: ""
+      journeys.create: ""
+      journeys.update: ""
+      journeys.delete: ""
+      # knowledge — always available. The weft-local subprocess backs the
+      # full knowledge graph (decide/search/relate/context/history) against the
+      # local SQLite decision store, so the MCP tool is always exposed for
+      # parity with the CLI (which already proxies straight to the plugin). The
+      # cloud plugin still declares the knowledge:cloud capability for its
+      # richer KGS surface; that is independent of this visibility gate.
+      knowledge.decide: ""
+      knowledge.search: ""
+      knowledge.relate: ""
+      knowledge.context: ""
+      knowledge.history: ""
+      # ping — always available (internal walkthrough tool)
+      ping.status: ""
+      ping.echo: ""
+      # projects — always available
+      projects.list: ""
+      projects.get: ""
+      projects.create: ""
+      projects.update: ""
+      projects.delete: ""
+      # releases — always available
+      releases.list: ""
+      releases.get: ""
+      releases.create: ""
+      releases.update: ""
+      releases.delete: ""
+      releases.archive: ""
+      releases.unarchive: ""
+      releases.add_dep: ""
+      releases.remove_dep: ""
+      releases.list_deps: ""
+      releases.review: ""
+      releases.review_train: ""
+      releases.review_status: ""
+      releases.health: ""
+      # tasks — always available
+      tasks.list: ""
+      tasks.get: ""
+      tasks.create: ""
+      tasks.update: ""
+      tasks.delete: ""
+      tasks.claim: ""
+      tasks.release: ""
+      tasks.log_progress: ""
+      tasks.complete: ""
+      tasks.list_work_logs: ""
+      tasks.add_dep: ""
+      tasks.remove_dep: ""
+      tasks.list_deps: ""
+      tasks.batch: ""
+      tasks.list_escalations: ""
+      tasks.resolve_escalation: ""
+
+  workflows:
+    - name: default
+      path: workflows/software-engineering.yaml
+      description: "Default weft-local workflow"
+    - name: software-engineering
+      path: workflows/software-engineering.yaml
+      description: "Full design-gated software engineering workflow"
+    - name: simple-pipeline
+      path: workflows/simple-pipeline.yaml
+      description: "Minimal 4-state pipeline for non-SDLC workflows"
+
+  docs:
+    - topic: release-planning
+      path: docs/release-planning.md
+      description: "Breaking work into releases, epics, journeys, and tasks with WSJF prioritization"
+    - topic: design-documents
+      path: docs/design-documents.md
+      description: "Design document schema, required sections, and review process"
+    - topic: acceptance-criteria
+      path: docs/acceptance-criteria.md
+      description: "Writing acceptance criteria that LLM agents can verify objectively"
+    - topic: dependency-management
+      path: docs/dependency-management.md
+      description: "Task and release dependency chains - when to link, direction, validation"
+    - topic: task-lifecycle
+      path: docs/task-lifecycle.md
+      description: "Task status transitions, claiming, progress logging, design enforcement"
+    - topic: agent-onboarding
+      path: docs/agent-onboarding.md
+      description: "How a spawned agent orients itself, discovers tools, and logs progress"
+    - topic: agent-supervision
+      path: docs/agent-supervision.md
+      description: "Spawning agents to burn down tasks, monitoring progress, and verifying completion"
+    - topic: planning-workflow
+      path: docs/planning-workflow.md
+      description: "Turn a design conversation into structured releases, tasks, dependencies, and KB decisions"
+    - topic: multi-executor
+      path: docs/multi-executor.md
+      description: "Executor capabilities, setup, escalation policies, and enqueue/run guidance"
+
+  # Tool availability is governed purely by plugin source precedence (the
+  # owning plugin winning the relevant component). Deployment mode is retired;
+  # when both weft-local and the cloud plugin declare the same tool name, the
+  # highest-precedence owner registers it and the loser is dropped — no mode
+  # gate is consulted and there is no duplicate-tool-registration error.
+  #
+  # bundle.tools[].positional_id names the schema property a CLI
+  # subcommand should bind a single positional argument to (so
+  # `weft <tool> <action> <value>` works without `--<id-flag>`).
+  # Omit the field when the schema uses the canonical `id` property —
+  # core falls back to `id` automatically. Plugins whose ID is named
+  # differently (e.g. `experiment_id`, `pipeline_id`) MUST declare it
+  # here; core proxy code intentionally contains no domain vocabulary.
+  # weft-local schemas all surface `id` at the flattened top level for
+  # their get/update/delete actions, so no overrides are declared below.
+  tools:
+    - name: code
+      description: "Deterministic local code review. Pass code_files, guidance, and an allowed root."
+      schema_path: schemas/code.json
+    - name: decisions
+      description: "Manage decision records"
+      schema_path: schemas/decisions.json
+    - name: designs
+      description: "Manage design documents. The review action runs deterministic structural checks and adds cloud AI review when available."
+      schema_path: schemas/designs.json
+    - name: epics
+      description: "Manage epics"
+      schema_path: schemas/epics.json
+    - name: export
+      description: "Export the active store to a portable interchange file"
+      schema_path: schemas/export.json
+    - name: import
+      description: "Import a portable interchange file into the active store (creates fresh IDs)"
+      schema_path: schemas/import.json
+    - name: journeys
+      description: "Manage user journeys"
+      schema_path: schemas/journeys.json
+    - name: knowledge
+      description: "Knowledge graph for decisions, prior context, relationships, and history."
+      schema_path: schemas/knowledge.json
+    - name: ping
+      description: "Walking-skeleton pilot for the generic plugin command proxy"
+      schema_path: schemas/ping.json
+    - name: projects
+      description: "Manage projects"
+      schema_path: schemas/projects.json
+    - name: releases
+      description: "Manage releases and release dependencies. The review action runs deterministic plan checks and adds cloud AI review when available."
+      schema_path: schemas/releases.json
+    - name: tasks
+      description: "Manage tasks and task dependencies"
+      schema_path: schemas/tasks.json
+
+  gates:
+    - name: structural
+      type: deterministic
+    - name: static
+      type: deterministic
+    - name: generated-client
+      type: deterministic
+    - name: completeness
+      type: deterministic
+    - name: design-coverage
+      type: deterministic
+    - name: build-test
+      type: deterministic

@@ -1,0 +1,204 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "https://wefthq.dev/schemas/weft-local/code.json",
+  "title": "Code Tool",
+  "description": "Deterministic local code review, structural only. Results report review_scope=structural, checks_run, and completion without a content score. Pass code_files, guidance, and an allowed root.",
+  "x-weft-response-schemas": {
+    "review": {
+      "$schema": "http://json-schema.org/draft-07/schema#",
+      "type": "object",
+      "required": [
+        "review_scope",
+        "review_method",
+        "content_evaluated",
+        "checks_run",
+        "limitations",
+        "check_results",
+        "summary",
+        "disposition",
+        "status"
+      ],
+      "properties": {
+        "review_scope": {
+          "const": "structural",
+          "description": "The result covers the deterministic rules listed for this run."
+        },
+        "review_method": {
+          "const": "rule_based"
+        },
+        "content_evaluated": {
+          "const": false
+        },
+        "checks_run": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Ordered distinct identifiers of the checks invoked."
+        },
+        "limitations": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "string"
+          }
+        },
+        "check_results": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": [
+              "name",
+              "completed"
+            ],
+            "properties": {
+              "name": {
+                "type": "string"
+              },
+              "completed": {
+                "type": "boolean"
+              },
+              "error": {
+                "type": "string"
+              }
+            }
+          }
+        },
+        "summary": {
+          "type": "string",
+          "description": "Scope-qualified explanation of the local rule outcome."
+        },
+        "disposition": {
+          "type": "string"
+        },
+        "status": {
+          "type": "string"
+        },
+        "evidence": {
+          "type": "object",
+          "required": [
+            "complete",
+            "reviewed_commit_sha"
+          ],
+          "properties": {
+            "complete": {
+              "const": true
+            },
+            "reviewed_commit_sha": {
+              "type": "string"
+            }
+          },
+          "not": {
+            "required": [
+              "score"
+            ]
+          }
+        },
+        "session_id": {
+          "type": "string"
+        },
+        "done": {
+          "const": true
+        },
+        "state": {
+          "const": "completed"
+        }
+      },
+      "not": {
+        "required": [
+          "score"
+        ]
+      }
+    }
+  },
+  "type": "object",
+  "required": [
+    "action"
+  ],
+  "properties": {
+    "action": {
+      "type": "string",
+      "description": "Operation to perform",
+      "enum": [
+        "review",
+        "status"
+      ]
+    }
+  },
+  "oneOf": [
+    {
+      "properties": {
+        "action": {
+          "const": "review"
+        },
+        "async": {
+          "type": "boolean",
+          "description": "Wrap the scoreless structural result inline in a completed session envelope."
+        },
+        "base_ref": {
+          "type": "string",
+          "description": "Git ref to compare HEAD against instead of the branch's upstream. Supply it when the deploy target is not the branch's upstream, or when HEAD is detached (a CI checkout or gate worktree): detached HEAD without base_ref is refused. HEAD behind base_ref is refused, as is a base_ref that does not resolve to a commit. The comparison uses the last fetch, not the remote's current state."
+        },
+        "code_files": {
+          "type": "string",
+          "description": "Comma-separated list of file paths to review. Files are read from disk. One of code_files or the deprecated `files` alias is required for the review action."
+        },
+        "files": {
+          "type": "string",
+          "description": "Deprecated CLI alias for code_files."
+        },
+        "focus": {
+          "type": "string",
+          "description": "Review focus area",
+          "enum": [
+            "security",
+            "performance",
+            "maintainability",
+            "all"
+          ]
+        },
+        "guidance": {
+          "type": "string",
+          "description": "Description of what changed. Required for the review action and recorded with scoped evidence."
+        },
+        "root": {
+          "type": "string",
+          "description": "Absolute root directory to scope the review. Must be in the configured review_roots allowlist or be the project root; relative roots are rejected. It also resolves relative entries in code_files (each relative entry is anchored at root, then confined to it), so set root to your agent's worktree when the MCP daemon was launched from a different checkout. Relative code_files entries sent WITHOUT root are rejected with a daemon-CWD diagnostic. When omitted, defaults to the project root."
+        },
+        "project_id": {
+          "type": "string",
+          "description": "Project owning the release. Supply together with release_id for complete commit-bound release evidence."
+        },
+        "release_id": {
+          "type": "string",
+          "description": "In-progress release for which to record complete, commit-bound structural evidence. Supply together with project_id and an absolute root."
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "action",
+        "guidance"
+      ]
+    },
+    {
+      "properties": {
+        "action": {
+          "const": "status"
+        },
+        "cursor": {
+          "type": "number",
+          "description": "Integer cursor for pagination (default: 0). Returns messages from this index onward"
+        },
+        "session_id": {
+          "type": "string",
+          "description": "Session ID for status checks (required for status with a specific review)"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "action",
+        "session_id"
+      ]
+    }
+  ]
+}

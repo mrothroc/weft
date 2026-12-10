@@ -1,0 +1,1 @@
+usage: verify-generated-drift (--check|--registered) <repo-root> | <repo-root> <pathspec>... | --selftest [<repo-root>]

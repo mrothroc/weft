@@ -1,0 +1,168 @@
+#!/usr/bin/env bash
+# Fail closed before compilation: upstream's newest two stable Go series define
+# support; the project go directive independently defines its minimum compiler.
+# Default: support AND exact active pin. --support-only: support without equality.
+# --refresh-support-window: obtain fresh evidence, even with an unexpired cache.
+#
+# WHY: automatic selection only switches UP. A newer ambient compiler can win
+# over the pin while lint-gofmt independently selects the canonical formatter
+# (ADR 0005). Never globally fix GOTOOLCHAIN or disable automatic child-module
+# upgrades. Observe the compiler; never download one merely to print a remedy.
+# The shared resolver owns pin selection. This guard does not validate the
+# linter release. The operator accepts at most seven days of stale support
+# evidence for offline use. No evidence, or expired evidence, plus no network
+# refuses. There is no skip flag. Evidence and age are printed on every exit.
+# Exits: 0 accepted; 1 known unsupported repository pin; 2 cannot evaluate,
+# unsupported build environment, or exact-pin mismatch.
+set -euo pipefail
+umask 077
+pin=unknown
+pin_source='workspace selection unresolved'
+build_go=unknown
+evidence=unavailable
+age=unavailable
+window=unavailable
+cache_file=unavailable
+scratch=''
+known_finding=false
+source_url='https://go.dev/dl/?mode=json'
+
+refuse() {
+    echo "ERROR: check-build-toolchain: REFUSE (pin $pin, source $pin_source, build Go $build_go): $*" >&2
+    echo "  fix: restore the resolver/tooling or reconnect and run internal/scripts/check-build-toolchain --refresh-support-window; put the active pin's bin first on PATH for exact-pin checks." >&2
+    echo '  recipe: CONTRIBUTING.md, "Local toolchain and linter recipe"' >&2
+    exit 2
+}
+finish() {
+    local rc=$?
+    trap - EXIT
+    if [ "$rc" -ne 0 ] && [ "$rc" -ne 2 ] && [ "$known_finding" = false ]; then
+        echo "ERROR: check-build-toolchain: REFUSE unexpected startup/tool failure (exit $rc); fix: restore tooling and follow CONTRIBUTING.md" >&2
+        rc=2
+    fi
+    echo "check-build-toolchain: evidence=$evidence age=$age supported=[$window] source=$source_url cache=$cache_file recipe=CONTRIBUTING.md"
+    if [ -n "$scratch" ]; then rm -rf "$scratch"; fi
+    exit "$rc"
+}
+trap finish EXIT
+trap 'exit 2' HUP INT TERM
+support_only=false
+refresh=false
+case "${1:-}" in
+    '') [ "$#" -eq 0 ] || refuse 'unexpected arguments' ;;
+    --support-only) support_only=true; [ "$#" -eq 1 ] || refuse 'unexpected arguments' ;;
+    --refresh-support-window) refresh=true; [ "$#" -eq 1 ] || refuse 'unexpected arguments' ;;
+    *) refuse 'usage: check-build-toolchain [--support-only|--refresh-support-window]' ;;
+esac
+if ! repo_root="$(git rev-parse --show-toplevel)"; then
+    refuse 'cannot resolve repository root; see Git diagnostic above'
+fi
+if ! cd "$repo_root"; then refuse "cannot enter repository root: $repo_root"; fi
+helper="$repo_root/internal/scripts/go-toolchain-pin.sh"
+if [ ! -r "$helper" ]; then refuse "cannot load pin resolver: $helper"; fi
+# shellcheck source-path=SCRIPTDIR
+# shellcheck source=./go-toolchain-pin.sh
+if ! . "$helper"; then refuse "cannot source pin resolver: $helper"; fi
+if ! declare -F go_toolchain_pin_resolve >/dev/null; then refuse 'pin resolver function missing'; fi
+if ! go_toolchain_pin_resolve "$repo_root"; then refuse "$pin_reason"; fi
+if ! build_go="$(go env GOVERSION 2>&1)"; then refuse "cannot observe build Go: $build_go"; fi
+for tool in jq curl date; do
+    command -v "$tool" >/dev/null || refuse "missing required tool: $tool"
+done
+stable_re='^go1\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$'
+[[ "$pin" =~ $stable_re ]] || refuse "pin is not a stable Go release: $pin"
+[[ "$build_go" =~ $stable_re ]] || refuse "build Go is not a stable Go release: $build_go"
+if ! now="$(date +%s)" || [[ ! "$now" =~ ^[0-9]{1,12}$ ]]; then refuse 'cannot determine observation time'; fi
+cache_base="${XDG_CACHE_HOME:-$HOME/.cache}"
+[[ "$cache_base" = /* ]] || refuse 'cache root must be absolute'
+cache_dir="$cache_base/weft/go-support-window"
+cache_file="$cache_dir/v1.json"
+for path in "$cache_base" "$cache_base/weft" "$cache_dir" "$cache_file"; do
+    [ ! -L "$path" ] || refuse "unsafe symlink cache path: $path"
+done
+if [ -e "$cache_file" ] && [ ! -f "$cache_file" ]; then refuse 'cache is not a regular file'; fi
+
+# Accept only complete release evidence. Sort numeric series, not version text;
+# the latest two distinct adjacent stable series implement the release policy.
+release_window() {
+    jq -ser '
+      select(length == 1) | .[0] |
+      if type == "array" and all(.[];
+          type == "object" and (.stable | type == "boolean") and
+          (.version | type == "string") and
+          (if .stable then (.version | test("^go1\\.(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)$")) else true end))
+      then [.[] | select(.stable) | .version | split(".")[1] | tonumber]
+        | unique | sort | reverse | .[0:2]
+        | select(length == 2 and .[0] == .[1] + 1)
+        | map("1." + tostring) | join(" ")
+      else empty end' "$1"
+}
+if [ "$refresh" = false ] && [ -f "$cache_file" ] && [ "$(wc -c < "$cache_file")" -le 1049600 ]; then
+    if cached_time="$(jq -ser --arg url "$source_url" '
+        select(length == 1) | .[0] | select(.version == 1 and .source == $url)
+        | .fetched_at | select(type == "number" and floor == . and . >= 0 and . <= 999999999999)' "$cache_file")"; then
+        candidate_age=$((now - cached_time))
+        if [ "$candidate_age" -ge 0 ] && [ "$candidate_age" -lt 604800 ]; then
+            # Validate cached payload again, without ever trusting a cached verdict.
+            if window="$(jq -c '.releases' "$cache_file" | release_window /dev/stdin)"; then
+                evidence=cache
+                age=$candidate_age
+            else window=unavailable; fi
+        fi
+    fi
+fi
+if [ "$evidence" = unavailable ]; then
+    # Curl before 8.4 does not enforce max-filesize on unknown-length streams.
+    if ! curl_version="$(curl --version)"; then refuse 'cannot inspect curl version'; fi
+    curl_version="${curl_version#curl }"
+    curl_version="${curl_version%% *}"
+    IFS=. read -r curl_major curl_minor _ <<< "$curl_version"
+    if [[ ! "$curl_major.$curl_minor" =~ ^[0-9]+\.[0-9]+$ ]] ||
+       (( curl_major < 8 || (curl_major == 8 && curl_minor < 4) )); then
+        refuse 'curl >= 8.4 is required for bounded streaming downloads'
+    fi
+    if ! mkdir -p "$cache_dir"; then refuse "cannot create cache directory: $cache_dir"; fi
+    if ! scratch="$(mktemp -d "$cache_dir/.refresh.XXXXXX")"; then refuse 'cannot create refresh temporary directory'; fi
+    curl_rc=0
+    http_code="$(curl --fail --silent --show-error --proto '=https' --retry 0 \
+        --connect-timeout 2 --max-time 5 --max-filesize 1048576 \
+        --output "$scratch/releases.json" --write-out '%{http_code}' "$source_url" 2> "$scratch/curl.err")" || curl_rc=$?
+    if [ "$curl_rc" -ne 0 ] || [ "$http_code" != 200 ]; then
+        diagnostic="$(head -c 300 "$scratch/curl.err" | tr '\r\n' '  ')"
+        refuse "refresh failed: curl exit $curl_rc, HTTP ${http_code:-unavailable}: $diagnostic"
+    fi
+    if [ ! -f "$scratch/releases.json" ] || [ "$(wc -c < "$scratch/releases.json")" -gt 1048576 ]; then
+        refuse 'refresh response missing or exceeds 1 MiB'
+    fi
+    if ! window="$(release_window "$scratch/releases.json")"; then
+        window=unavailable
+        refuse 'invalid or incomplete stable-release response'
+    fi
+    if ! jq -n --arg source "$source_url" --argjson fetched_at "$now" --slurpfile releases "$scratch/releases.json" \
+        '{version:1,source:$source,fetched_at:$fetched_at,releases:$releases[0]}' > "$scratch/cache.json"; then
+        refuse 'cannot encode cache envelope'
+    fi
+    if ! mv "$scratch/cache.json" "$cache_file"; then refuse 'cannot publish validated cache'; fi
+    evidence=live
+    age=0
+fi
+series_supported() {
+    local version="${1#go}" series
+    series="${version%.*}"
+    [[ " $window " = *" $series "* ]]
+}
+unsupported_compiler() {
+    local kind="$1" version="$2" rc="$3"
+    echo "ERROR: check-build-toolchain: REFUSE (pin $pin, source $pin_source, build Go $build_go): unsupported $kind $version" >&2
+    echo "  fix: select Go ${window/ / or }; follow CONTRIBUTING.md's \"Local toolchain and linter recipe\"." >&2
+    if [ "$rc" -eq 1 ]; then known_finding=true; fi
+    exit "$rc"
+}
+if ! series_supported "$pin"; then
+    unsupported_compiler pin "$pin" 1
+fi
+if ! series_supported "$build_go"; then unsupported_compiler 'build Go' "$build_go" 2; fi
+if [ "$refresh" = false ] && [ "$support_only" = false ] && [ "$build_go" != "$pin" ]; then
+    refuse "build Go $build_go does not match pin $pin; resolve its bin with: GOTOOLCHAIN=$pin go env GOROOT (auto only switches UP)"
+fi
+echo "check-build-toolchain: OK (build Go $build_go, pin $pin from $pin_source, support-only=$support_only)"

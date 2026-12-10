@@ -1,0 +1,113 @@
+{
+  "authority": {
+    "kind": "adhoc",
+    "adhoc": {
+      "source": {
+        "kind": "adhoc",
+        "provider_namespace": "ns-fixture",
+        "entity_ref": "item-fixture",
+        "run_id": "run-fixture",
+        "attempt": 1,
+        "execution_id": "exec-fixture",
+        "lease_generation": "1",
+        "lease_reference_digest": "a906ae79fff0b4f5f0fb32d1481eae4768de9c2ab7b0320dfdb9a14c7eeb633e"
+      },
+      "effect": {
+        "operation": {
+          "version": 2,
+          "scope": {
+            "audience": "provider-fixture",
+            "provider_namespace": "ns-fixture",
+            "store_id": "store-fixture",
+            "provider_partition": "partition-fixture",
+            "task_ref": "item-fixture",
+            "task_lifetime": "lifetime-fixture",
+            "task_generation": "1",
+            "source_root": "/fixture/project"
+          },
+          "run": {
+            "run_id": "run-fixture",
+            "attempt": 1,
+            "dispatched_at": "2026-10-29T00:00:00Z",
+            "placement": "adhoc",
+            "predecessor_run_id": ""
+          },
+          "execution_id": "exec-fixture",
+          "lease_fingerprint": "a906ae79fff0b4f5f0fb32d1481eae4768de9c2ab7b0320dfdb9a14c7eeb633e",
+          "lease_generation": "1",
+          "binding_id": "binding-fixture",
+          "reservation_id": "reservation-fixture",
+          "actor_id": "actor-fixture",
+          "operation_id": "operation-fixture",
+          "kind": "escalate",
+          "binding_phase": "active",
+          "binding_revision": 1,
+          "mode": "settling",
+          "drain_id": "",
+          "command": {
+            "event": {
+              "task_id": "item-fixture",
+              "reason": "HUMAN_REVIEW_REQUESTED",
+              "gate_history": null,
+              "revision_count": 0,
+              "revision_budget": 0,
+              "task_spec": null,
+              "question": "Which path?",
+              "options": [
+                "retry"
+              ],
+              "metadata": {
+                "outside_decision_outcome_id": "outcome-fixture",
+                "outside_decision_selected_event_id": "selected-fixture"
+              }
+            }
+          }
+        },
+        "reference": {
+          "claims": {
+            "version": 1,
+            "issuer_id": "issuer-fixture",
+            "issuer_epoch": "epoch-fixture",
+            "key_id": "key-fixture",
+            "reference_id": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+            "audience": "provider-fixture",
+            "provider_namespace": "ns-fixture",
+            "store_id": "store-fixture",
+            "provider_partition": "partition-fixture",
+            "task_ref": "item-fixture",
+            "task_lifetime": "lifetime-fixture",
+            "task_generation": "1",
+            "source_root": "/fixture/project",
+            "run": {
+              "run_id": "run-fixture",
+              "attempt": 1,
+              "dispatched_at": "2026-10-29T00:00:00Z",
+              "placement": "adhoc",
+              "predecessor_run_id": ""
+            },
+            "execution_id": "exec-fixture",
+            "lease_fingerprint": "a906ae79fff0b4f5f0fb32d1481eae4768de9c2ab7b0320dfdb9a14c7eeb633e",
+            "lease_generation": "1",
+            "binding_id": "binding-fixture",
+            "reservation_id": "reservation-fixture",
+            "actor_id": "actor-fixture",
+            "operation_id": "operation-fixture",
+            "kind": "escalate",
+            "binding_phase": "active",
+            "binding_revision": 1,
+            "mode": "settling",
+            "drain_id": "",
+            "request_digest": "2e2d8d44b68ffde7c5a0195a80ad5c8ed9b08839b1da59a27704d1783d24ff09",
+            "issued_at": "2026-10-29T00:00:00Z",
+            "not_before": "2026-10-28T23:59:59Z",
+            "admit_until": "2026-10-29T00:01:00Z"
+          },
+          "signature": "W7_uYbfWDpaMeAzHI8QBMnnby6tDAmlc3e8VH7LFJwgsGuEwLL8w_t61-y9yN5zwJmXohhQ9NUhxCZTio4oBDg"
+        }
+      }
+    }
+  },
+  "public_key_hex": "79b5562e8fe654f94078b112e8a98ba7901f853ae695bed7e0e3910bad049664",
+  "operation_digest": "2e2d8d44b68ffde7c5a0195a80ad5c8ed9b08839b1da59a27704d1783d24ff09",
+  "publication_digest": "f00eb77df2df6b9f68cc27fd14c39d8a0b670f6dd358a47f37ec9cd9741f1139"
+}

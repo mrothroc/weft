@@ -1,0 +1,42 @@
+{
+  "stdin": {
+    "claude_text": "# Task: Fixture\n\n## Description\n- fixture prompt with spaces\n\n## Status\n- **Current**: queued\n- **Priority**: normal\n\n",
+    "text": "# Task: Fixture\n\n## Description\n- fixture prompt with spaces\n\n## Status\n- **Current**: queued\n- **Priority**: normal\n\n",
+    "quest": "{\"task\":{\"id\":\"fixture\",\"title\":\"Fixture\",\"description\":\"- fixture prompt with spaces\",\"status\":\"queued\",\"priority\":\"normal\"},\"process\":{\"current_state\":\"\",\"available_transitions\":null,\"gate_requirements\":null},\"context\":{\"knowledge\":null},\"verification\":null}",
+    "empty": ""
+  },
+  "cases": [
+    {"surface":"inprocess","adapter":"claude","args":["--print","--verbose","--output-format","stream-json","--include-partial-messages"],"stdin":"claude_text","cwd":"$WORKSPACE"},
+    {"surface":"inprocess","adapter":"claude","model":"","skip":true,"args":["--print","--verbose","--output-format","stream-json","--include-partial-messages"],"stdin":"claude_text","cwd":"$WORKSPACE"},
+    {"surface":"inprocess","adapter":"claude","model":"fixture:high","args":["--print","--verbose","--output-format","stream-json","--include-partial-messages","--model","fixture:high"],"stdin":"claude_text","cwd":"$WORKSPACE"},
+    {"surface":"inprocess","adapter":"claude","model":"fixture:high","skip":true,"args":["--print","--verbose","--output-format","stream-json","--include-partial-messages","--model","fixture:high"],"stdin":"claude_text","cwd":"$WORKSPACE"},
+    {"surface":"inprocess","adapter":"codex","args":["exec","-c","approval_policy=\"never\"","-c","sandbox_mode=\"workspace-write\"","-C","$WORKSPACE","-"],"stdin":"text","cwd":"$WORKSPACE"},
+    {"surface":"inprocess","adapter":"codex","model":"","skip":true,"args":["exec","-c","approval_policy=\"never\"","-c","sandbox_mode=\"workspace-write\"","-C","$WORKSPACE","-"],"stdin":"text","cwd":"$WORKSPACE"},
+    {"surface":"inprocess","adapter":"codex","model":"fixture:high","args":["exec","-c","approval_policy=\"never\"","-c","sandbox_mode=\"workspace-write\"","-m","fixture:high","-C","$WORKSPACE","-"],"stdin":"text","cwd":"$WORKSPACE"},
+    {"surface":"inprocess","adapter":"codex","model":"fixture:high","skip":true,"args":["exec","-c","approval_policy=\"never\"","-c","sandbox_mode=\"workspace-write\"","-m","fixture:high","-C","$WORKSPACE","-"],"stdin":"text","cwd":"$WORKSPACE"},
+    {"surface":"inprocess","adapter":"opencode","args":["run"],"stdin":"text","cwd":"$WORKSPACE"},
+    {"surface":"inprocess","adapter":"opencode","model":"","skip":true,"args":["run"],"stdin":"text","cwd":"$WORKSPACE"},
+    {"surface":"inprocess","adapter":"opencode","model":"fixture:high","args":["run","-m","fixture:high"],"stdin":"text","cwd":"$WORKSPACE"},
+    {"surface":"inprocess","adapter":"opencode","model":"fixture:high","skip":true,"args":["run","-m","fixture:high"],"stdin":"text","cwd":"$WORKSPACE"},
+    {"surface":"inprocess","adapter":"pi","args":["--mode","json"],"stdin":"text","cwd":"$WORKSPACE"},
+    {"surface":"inprocess","adapter":"pi","model":"","skip":true,"args":["--mode","json"],"stdin":"text","cwd":"$WORKSPACE"},
+    {"surface":"inprocess","adapter":"pi","model":"fixture:high","args":["--mode","json","--model","fixture:high"],"stdin":"text","cwd":"$WORKSPACE"},
+    {"surface":"inprocess","adapter":"pi","model":"fixture:high","skip":true,"args":["--mode","json","--model","fixture:high"],"stdin":"text","cwd":"$WORKSPACE"},
+    {"surface":"worker","adapter":"claude","args":["--print","--verbose","--output-format","stream-json","--include-partial-messages"],"stdin":"quest","cwd":"$WORKSPACE"},
+    {"surface":"worker","adapter":"claude","model":"","skip":true,"args":["--print","--verbose","--output-format","stream-json","--include-partial-messages","--mcp-config","$PROJECT/.mcp.json","--permission-mode","bypassPermissions"],"stdin":"quest","cwd":"$WORKSPACE"},
+    {"surface":"worker","adapter":"claude","model":"fixture:high","args":["--print","--verbose","--output-format","stream-json","--include-partial-messages","--model","fixture:high"],"stdin":"quest","cwd":"$WORKSPACE"},
+    {"surface":"worker","adapter":"claude","model":"fixture:high","skip":true,"args":["--print","--verbose","--output-format","stream-json","--include-partial-messages","--model","fixture:high","--mcp-config","$PROJECT/.mcp.json","--permission-mode","bypassPermissions"],"stdin":"quest","cwd":"$WORKSPACE"},
+    {"surface":"worker","adapter":"codex","args":["exec","-c","approval_policy=\"never\"","-c","sandbox_mode=\"workspace-write\"","-"],"stdin":"quest","cwd":"$WORKSPACE"},
+    {"surface":"worker","adapter":"codex","model":"","skip":true,"args":["exec","-c","approval_policy=\"never\"","-c","sandbox_mode=\"workspace-write\"","-"],"stdin":"quest","cwd":"$WORKSPACE"},
+    {"surface":"worker","adapter":"codex","model":"fixture:high","args":["exec","-c","approval_policy=\"never\"","-c","sandbox_mode=\"workspace-write\"","-m","fixture:high","-"],"stdin":"quest","cwd":"$WORKSPACE"},
+    {"surface":"worker","adapter":"codex","model":"fixture:high","skip":true,"args":["exec","-c","approval_policy=\"never\"","-c","sandbox_mode=\"workspace-write\"","-m","fixture:high","-"],"stdin":"quest","cwd":"$WORKSPACE"},
+    {"surface":"worker","adapter":"opencode","args":["run","--dir","$WORKSPACE","--","- fixture prompt with spaces"],"stdin":"empty","cwd":"$WORKSPACE"},
+    {"surface":"worker","adapter":"opencode","model":"","skip":true,"args":["run","--dangerously-skip-permissions","--dir","$WORKSPACE","--","- fixture prompt with spaces"],"stdin":"empty","cwd":"$WORKSPACE"},
+    {"surface":"worker","adapter":"opencode","model":"fixture:high","args":["run","--dir","$WORKSPACE","-m","opencode/fixture:high","--","- fixture prompt with spaces"],"stdin":"empty","cwd":"$WORKSPACE"},
+    {"surface":"worker","adapter":"opencode","model":"fixture:high","skip":true,"args":["run","--dangerously-skip-permissions","--dir","$WORKSPACE","-m","opencode/fixture:high","--","- fixture prompt with spaces"],"stdin":"empty","cwd":"$WORKSPACE"},
+    {"surface":"worker","adapter":"pi","args":["--mode","json","--","- fixture prompt with spaces"],"stdin":"empty","cwd":"$WORKSPACE"},
+    {"surface":"worker","adapter":"pi","model":"","skip":true,"args":["--mode","json","--approve","--","- fixture prompt with spaces"],"stdin":"empty","cwd":"$WORKSPACE"},
+    {"surface":"worker","adapter":"pi","model":"fixture:high","args":["--mode","json","--model","fixture:high","--","- fixture prompt with spaces"],"stdin":"empty","cwd":"$WORKSPACE"},
+    {"surface":"worker","adapter":"pi","model":"fixture:high","skip":true,"args":["--mode","json","--approve","--model","fixture:high","--","- fixture prompt with spaces"],"stdin":"empty","cwd":"$WORKSPACE"}
+  ]
+}

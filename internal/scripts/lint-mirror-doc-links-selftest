@@ -1,0 +1,46 @@
+#!/bin/sh
+# Exercise the real recipe from a private checkout-shaped fixture.
+set -eu
+make_command=$1
+scratch=$(mktemp -d "${TMPDIR:-/tmp}/weft_mirror_doc_links.XXXXXX")
+trap 'rm -rf "$scratch"' EXIT
+trap 'exit 2' HUP INT TERM
+
+go_cache=$(go env GOCACHE)
+go_mod_cache=$(go env GOMODCACHE)
+go_path=$(go env GOPATH)
+fixture="$scratch/repo"
+served=internal/mcp/docs
+staged=internal/plugin/bundled/staged/weft-local/docs
+mkdir -p "$fixture/$served" "$fixture/$staged" "$fixture/tools" "$fixture/internal"
+cp Makefile go.mod go.sum "$fixture/"
+cp -R tools/lint-mirror-doc-links "$fixture/tools/"
+cp -R internal/markdownlinks "$fixture/internal/"
+printf '# Fixture\n' >"$fixture/$served/fixture.md"
+printf '# Fixture\n' >"$fixture/$staged/fixture.md"
+
+run_lint() (
+	mkdir "$scratch/home-$1"
+	cd "$fixture"
+	HOME="$scratch/home-$1" GOWORK=off GOCACHE="$go_cache" GOMODCACHE="$go_mod_cache" GOPATH="$go_path" \
+		"$make_command" --no-print-directory lint-mirror-doc-links
+)
+
+run_lint baseline
+for prefix in "$served" "$staged"; do
+	probe="$prefix/broken-link-control.md"
+	target=absent-mirror-link-control.md
+	test ! -e "$fixture/$prefix/$target"
+	printf '# Control\n\n[Broken link](%s)\n' "$target" >"$fixture/$probe"
+	grep -Fx "[Broken link]($target)" "$fixture/$probe" >/dev/null
+	status=0
+	output=$(run_lint "$(dirname "$prefix" | tr / -)" 2>&1) || status=$?
+	printf '%s\n' "$output"
+	if [ "$status" -eq 0 ] || ! printf '%s\n' "$output" | grep -F "$probe:3: $target" >/dev/null; then
+		printf 'ERROR: expected Make to refuse %s (rc %s)\n' "$probe" "$status" >&2
+		exit 1
+	fi
+	printf 'lint-mirror-doc-links-selftest: Make refused %s (rc %s)\n' "$probe" "$status"
+	rm "$fixture/$probe"
+done
+run_lint restored

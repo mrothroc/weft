@@ -1,0 +1,125 @@
+package pluginserver
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"os"
+	coreplugin "wefthq.dev/weft/core/plugin"
+
+	"wefthq.dev/weft/core/gate"
+	"wefthq.dev/weft/plugins/weft-local/internal/docregions"
+	"wefthq.dev/weft/plugins/weft-local/internal/gatecatalog"
+	"wefthq.dev/weft/plugins/weft-local/internal/gates/runevidence"
+	"wefthq.dev/weft/plugins/weft-local/runtimegates"
+)
+
+type gateRootContext interface {
+	ProjectRoot() string
+	ResolveGateRoot(string) (string, error)
+}
+
+// buildGateRegistry returns a private registry with plugin-owned root handling.
+// Runtime gates keep their project fallback; docs_current also admits supplied
+// workspace roots through the plugin's allowlist.
+func buildGateRegistry(roots gateRootContext) map[string]gate.Gate {
+	projectRoot := roots.ProjectRoot()
+	merged := make(map[string]gate.Gate, len(localGateRegistry)+3)
+	for name, g := range localGateRegistry {
+		merged[name] = g
+	}
+	verifier := coreplugin.LeaseRootBootstrapFromEnvironment(os.Getenv)
+	merged[gatecatalog.DocsCurrent] = &docsCurrentGate{roots: roots, verifier: verifier}
+	merged[gatecatalog.Verification] = &runtimeGateAdapter{
+		name:        gatecatalog.Verification,
+		projectRoot: projectRoot,
+		runner:      runtimegates.NewVerificationGateRunner(projectRoot),
+		roots:       roots,
+		verifier:    verifier,
+	}
+	merged[gatecatalog.AcceptanceCheck] = &runtimeGateAdapter{
+		name:        gatecatalog.AcceptanceCheck,
+		projectRoot: projectRoot,
+		runner:      runtimegates.NewAcceptanceCheckGateRunner(projectRoot),
+	}
+	return merged
+}
+
+// admitGateRoot uses the lease permit when supplied and otherwise applies the root allowlist.
+func admitGateRoot(ctx context.Context, roots gateRootContext, verifier coreplugin.LeaseRootBootstrap, root, taskID string) (context.Context, string, *coreplugin.LeaseRootPermit, error) {
+	if attestation := coreplugin.IncomingLeaseRootContext(ctx); attestation != nil {
+		if root == "" || taskID != attestation.TaskID {
+			return ctx, "", nil, errors.New("lease_root_mismatch")
+		}
+		permit, err := verifier.Verify(ctx, *attestation, root)
+		if err != nil {
+			return ctx, "", nil, err
+		}
+		return permit.Context(), permit.Root(), permit, nil
+	}
+	if root == "" {
+		root = roots.ProjectRoot()
+	}
+	admitted, err := roots.ResolveGateRoot(root)
+	return ctx, admitted, nil, err
+}
+
+type docsCurrentGate struct {
+	roots    gateRootContext
+	verifier coreplugin.LeaseRootBootstrap
+}
+
+func (g *docsCurrentGate) Name() string        { return gatecatalog.DocsCurrent }
+func (g *docsCurrentGate) Type() gate.GateType { return gate.Deterministic }
+
+func (g *docsCurrentGate) Check(ctx context.Context, output gate.StageOutput) (gate.GateResult, error) {
+	raw, err := workflowGateEvidenceBytes(output.Data)
+	if err != nil {
+		return gate.GateResult{}, malformedGateEvidence(err)
+	}
+	input, err := decodeWorkflowGateEvidence(raw, nil)
+	if err != nil {
+		return gate.GateResult{}, malformedGateEvidence(err)
+	}
+	ctx, root, permit, err := admitGateRoot(ctx, g.roots, g.verifier, input.Root, input.TaskID)
+	if err != nil {
+		return gate.GateResult{}, malformedGateEvidence(err)
+	}
+	if permit != nil {
+		defer permit.Close()
+	}
+	decision, err := runevidence.Evaluate(ctx, input)
+	if err != nil {
+		return gate.GateResult{}, malformedGateEvidence(err)
+	}
+	if decision.Missing || decision.Contradicted {
+		return gate.GateResult{GateName: g.Name(), Passed: false, Violations: []gate.Violation{runevidence.MissingViolation(decision)}}, nil
+	}
+	if permit != nil {
+		if err := permit.Recheck(ctx); err != nil {
+			return gate.GateResult{}, malformedGateEvidence(err)
+		}
+	}
+	report := docregions.Verify(ctx, root, docregions.Options{})
+	if permit != nil {
+		if err := permit.Recheck(ctx); err != nil {
+			return gate.GateResult{}, malformedGateEvidence(err)
+		}
+	}
+	violations := make([]gate.Violation, 0, len(report.Findings))
+	for _, finding := range report.Findings {
+		description := finding.Description
+		if finding.File != "" || finding.ID != "" {
+			description = fmt.Sprintf("[file=%s id=%s] %s", finding.File, finding.ID, description)
+		}
+		if finding.Recommendation != "" {
+			description += " Next: " + finding.Recommendation
+		}
+		violations = append(violations, gate.Violation{
+			Type: finding.Code, Description: description, Severity: finding.Severity,
+		})
+	}
+	result := gate.GateResult{Passed: report.ExitCode == docregions.ExitCurrent, GateName: g.Name(), Violations: violations}
+	runevidence.LabelStandalone(&result, decision)
+	return result, nil
+}

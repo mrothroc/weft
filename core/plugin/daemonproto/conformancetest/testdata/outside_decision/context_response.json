@@ -1,0 +1,38 @@
+{
+  "version": 1,
+  "provider_namespace": "ns-fixture",
+  "repo_root": "/fixture/project",
+  "entity_ref": "item-fixture",
+  "entity_found": true,
+  "entity": {
+    "id": "item-fixture",
+    "status": "waiting-fixture",
+    "revision": "entity-version-fixture",
+    "attributes": {}
+  },
+  "context_revision": "context-fixture",
+  "redispatch_eligible": true,
+  "refusal_reason": "",
+  "decisions": [
+    {
+      "id": "decision-fixture",
+      "entity_ref": "item-fixture",
+      "revision": "decision-version-fixture",
+      "origin": "run",
+      "outcome_id": "outcome-fixture",
+      "question": "Which path?",
+      "options": [
+        "retry"
+      ],
+      "metadata": {},
+      "created_at": "2026-10-29T00:00:00Z",
+      "resolved_at": null,
+      "answer": "",
+      "resolved_by": "",
+      "executor_name": "",
+      "context_summary": "",
+      "worktree_path": "",
+      "consumption_state": "unclaimed"
+    }
+  ]
+}

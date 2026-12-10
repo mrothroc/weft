@@ -1,0 +1,445 @@
+openapi: 3.1.0
+info:
+  title: Weft Gate Interface Spec
+  version: 0.19.0
+  description: |
+    Quality gate evaluation protocol for the weft platform.
+    Gates inspect artifacts and produce findings; pipelines aggregate findings
+    into scored results with dispositions.
+
+    ## Scoring Algorithm
+
+    1. For each dimension, accumulate penalty from findings whose
+       category matches dimension.name (case-sensitive).
+       Findings whose category does not match any dimension are
+       ignored for scoring purposes.
+    2. Each finding adds SeverityCost[finding.severity] to that
+       dimension's penalty
+    3. Per-dimension penalty is capped at 1.0
+    4. score = sum(weight * (1 - cappedPenalty)) * 100
+
+    Zero findings → score 100 (assuming weights sum to 1.0).
+    All dimensions at max penalty → score 0.
+
+    ## Authentication
+
+    This spec defines the gate data contract only. Authentication is a
+    transport concern — see specs/plugin/http-transport.md for auth
+    token injection and security configuration.
+
+paths:
+  /gate/evaluate:
+    post:
+      operationId: evaluateGate
+      summary: Evaluate artifact against a gate (short-lived)
+      description: |
+        Synchronous gate evaluation. The gate inspects the artifact,
+        produces findings, scores them against weighted dimensions,
+        and returns a disposition.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/GateRequest'
+      responses:
+        '200':
+          description: Gate evaluation completed
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Result'
+        '400':
+          description: Invalid request
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '500':
+          description: Internal server error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+
+  /gate/evaluate/stream:
+    post:
+      operationId: evaluateGateStream
+      summary: Evaluate artifact against a gate (long-lived, streaming)
+      description: |
+        Streaming gate evaluation for AI-powered reviews.
+        Returns an SSE stream of progress events, culminating in a
+        final verdict event with the complete Result.
+        See specs/gate/sse-events.md for event format.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/GateRequest'
+      responses:
+        '200':
+          description: SSE event stream
+          content:
+            text/event-stream:
+              schema:
+                type: string
+                description: |
+                  SSE event stream. Each event uses standard SSE framing:
+                  "event: <type>\ndata: <json>\n\n". Event types and payloads:
+                  - phase_start: PhaseStartEvent
+                  - finding: FindingEvent
+                  - done: DoneEvent
+                  - error: ErrorEvent
+                  See sse-events.md for full protocol details and examples.
+        '400':
+          description: Invalid request
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '500':
+          description: Internal server error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+
+components:
+  schemas:
+    GateRequest:
+      description: HTTP gate API request. The plugin review.evaluate envelope is documented in docs/architecture/gate-route-envelope.md.
+      type: object
+      required: [artifact, gate_config]
+      properties:
+        artifact:
+          description: The artifact to evaluate (type varies by gate)
+          oneOf:
+            - type: object
+            - type: string
+        gate_config:
+          $ref: '#/components/schemas/GateConfig'
+        process_state:
+          type: object
+          description: Optional workflow state context
+          properties:
+            current_state:
+              type: string
+            available_transitions:
+              type: array
+              items:
+                type: string
+        disputes:
+          type: array
+          minItems: 1
+          maxItems: 4
+          description: |
+            Optional engine submissions about findings from the preceding rejection.
+            Providers that do not understand this member can ignore it. Submitting
+            a dispute does not authorize a pass or withdraw a finding.
+          items:
+            $ref: '#/components/schemas/GateDispute'
+
+    GateDispute:
+      type: object
+      additionalProperties: false
+      required: [finding_ref, claim, evidence]
+      properties:
+        finding_ref:
+          type: string
+          pattern: '^[^/]+/[1-9][0-9]*$'
+          description: Prior evaluation ID and one-based violation index, separated by a slash.
+        claim:
+          type: string
+          minLength: 1
+          maxLength: 1024
+        evidence:
+          type: array
+          minItems: 1
+          maxItems: 4
+          items:
+            $ref: '#/components/schemas/GateDisputeEvidence'
+
+    GateDisputeEvidence:
+      type: object
+      additionalProperties: false
+      required: [path, line]
+      properties:
+        path:
+          type: string
+          minLength: 1
+          maxLength: 512
+          description: Workspace-relative path, or absolute path to a pinned dependency.
+        line:
+          type: integer
+          minimum: 1
+        end_line:
+          type: integer
+          minimum: 1
+          description: Inclusive final line of a reference spanning up to 100 lines.
+        dependency:
+          type: object
+          description: Required for an absolute path to a pinned dependency.
+          additionalProperties: false
+          required: [id, revision, path]
+          properties:
+            id: {type: string, minLength: 1, maxLength: 256}
+            revision: {type: string, minLength: 1, maxLength: 256}
+            path: {type: string, minLength: 1, maxLength: 512}
+
+    GateConfig:
+      type: object
+      properties:
+        gate_name:
+          type: string
+          description: Human-readable gate identifier
+        dimensions:
+          type: array
+          minItems: 1
+          items:
+            $ref: '#/components/schemas/Dimension'
+        threshold:
+          type: number
+          format: double
+          minimum: 0
+          maximum: 100
+          description: Score threshold for APPROVED disposition (0-100)
+        source:
+          type: string
+          description: Pipeline origin tag (e.g., "local", "cloud", "local+cloud")
+
+    Dimension:
+      type: object
+      required: [name, weight]
+      properties:
+        name:
+          type: string
+          description: |
+            Dimension name. Must match the Category field of findings
+            that belong to this dimension. Matching is case-sensitive.
+        weight:
+          type: number
+          format: double
+          minimum: 0
+          maximum: 1
+          description: |
+            Weight for scoring (all weights should sum to 1.0).
+            A weight of 0 is valid for tracking-only dimensions that
+            should not affect the score.
+
+    Finding:
+      type: object
+      required: [severity, category, message]
+      properties:
+        severity:
+          $ref: '#/components/schemas/Severity'
+        category:
+          type: string
+          description: |
+            Finding category. Must match a Dimension.name (case-sensitive)
+            for the finding to affect that dimension's score. Findings with
+            no matching dimension are included in results but do not affect scoring.
+        message:
+          type: string
+          description: Human-readable finding description
+        recommendation:
+          type: string
+          description: Suggested remediation action
+          example: "Break this task into smaller subtasks with clear acceptance criteria"
+        task_id:
+          type: string
+          description: Optional task ID this finding relates to
+          example: "t_123"
+        file:
+          type: string
+          description: Optional source-file path relative to the project root
+        line:
+          type: integer
+          minimum: 1
+          description: Optional source-line number (1-based)
+        source:
+          type: string
+          enum: [artifact, context, deterministic]
+          description: |
+            Optional finding-origin tag. Artifact findings come from the work
+            product, context findings from surrounding evidence, and
+            deterministic findings from structural release-plan checks.
+            An absent or empty value means artifact for older producers.
+        rule_id:
+          type: string
+          description: Stable rule identifier for a deterministic plan finding
+        action_class:
+          $ref: '#/components/schemas/ActionClass'
+          description: |
+            Classification of required response action.
+            Added per KG decision 0b0abe28 (product philosophy).
+
+    Severity:
+      type: string
+      enum: [CRITICAL, HIGH, MEDIUM, LOW, INFO]
+      description: |
+        Ordered from most to least severe.
+        Penalty costs: CRITICAL=1.0, HIGH=0.75, MEDIUM=0.50, LOW=0.25, INFO=0.10.
+        INFO is intentionally non-zero to discourage noise flooding —
+        10 INFO findings in one dimension will cap that dimension's penalty.
+
+    ActionClass:
+      type: string
+      enum: [AUTO_FIX, HUMAN_DECISION, ESCALATE]
+      description: |
+        AUTO_FIX: Can be resolved automatically by the agent.
+        HUMAN_DECISION: Requires human judgment but has clear options.
+        ESCALATE: Genuinely ambiguous; needs human oracle input.
+
+    Result:
+      type: object
+      required: [source, score, disposition, findings, summary]
+      properties:
+        source:
+          type: string
+          description: Pipeline origin tag
+        score:
+          type: number
+          format: double
+          minimum: 0
+          maximum: 100
+          description: Weighted score (0-100)
+        unable_to_evaluate:
+          type: boolean
+          description: |
+            True when evaluation could not be completed. Absent or false
+            means a scored result, including a scored zero.
+        disposition:
+          $ref: '#/components/schemas/Disposition'
+        findings:
+          type: array
+          items:
+            $ref: '#/components/schemas/Finding'
+        unevaluated:
+          type: array
+          description: Dimensions excluded from the score ratio and their reasons
+          items:
+            $ref: '#/components/schemas/UnevaluatedDimension'
+        unknown_severities:
+          type: array
+          description: |
+            Finding severities that remained noncanonical after normalization.
+            These findings receive fail-safe scoring, never zero cost.
+          items:
+            type: string
+        out_of_scope_concerns:
+          type: array
+          description: Nonblocking observations outside the review scope
+          items:
+            $ref: '#/components/schemas/OutOfScopeConcern'
+        in_scope_summary:
+          type: string
+          description: Scoped review summary, preferred over summary when nonblank
+        summary:
+          type: string
+          description: |
+            Human-readable summary. Format:
+            - Zero findings: "No findings. Score: {score}. {disposition}"
+            - With findings: "{count} finding(s): {severity_counts}. Score: {score}. {disposition}"
+            Example severity_counts format: "1 HIGH, 2 MEDIUM" (count + severity, comma-separated, descending order)
+        usage:
+          $ref: '#/components/schemas/Usage'
+          description: Optional best-effort token telemetry
+        source_sha:
+          type: string
+          description: |
+            Hex-encoded SHA256 of the input bytes actually analyzed by the
+            cloud reviewer. Absent for local-only reviews or producers that
+            do not report the fingerprint.
+
+    UnevaluatedDimension:
+      type: object
+      required: [name, reason]
+      properties:
+        name:
+          type: string
+          description: Excluded dimension name, matching Dimension.name
+        reason:
+          type: string
+          description: Why the dimension was not evaluated
+
+    OutOfScopeConcern:
+      type: object
+      required: [area, description, why_not_a_finding]
+      properties:
+        area:
+          type: string
+          description: Area to which the observation relates
+        description:
+          type: string
+          description: The nonblocking observation
+        why_not_a_finding:
+          type: string
+          description: Why the observation is outside the review's findings
+
+    Usage:
+      type: object
+      required: [prompt_tokens, completion_tokens, total_tokens, model]
+      description: |
+        Best-effort telemetry from a token-billed backend. When usage is
+        present, all members are serialized, including zero values that may
+        mean the backend did not report that measurement.
+      properties:
+        prompt_tokens:
+          type: integer
+          description: Reported input token count
+        completion_tokens:
+          type: integer
+          description: Reported output token count
+        total_tokens:
+          type: integer
+          description: Reported total token count
+        model:
+          type: string
+          description: Reported backend model identifier
+
+    Disposition:
+      type: string
+      enum: [APPROVED, NEEDS_REVISION, UNABLE_TO_EVALUATE]
+      description: |
+        APPROVED and NEEDS_REVISION are scored verdicts, derived from the
+        configured scoring policy and any blocking findings. Weighted-quality
+        scoring approves at or above the threshold; severity-cap scoring
+        approves at or below it unless a blocking finding forces rejection.
+        UNABLE_TO_EVALUATE is not a scored verdict: no dimension was judged
+        (zero evaluated weight), or scoring could not produce an evaluated
+        outcome. It carries unable_to_evaluate: true; score 0 is then a
+        placeholder, distinct from an evaluated score of 0 and NEEDS_REVISION.
+
+    PhaseStartEvent:
+      type: object
+      description: SSE event (event type "phase_start") — signals beginning of a gate evaluation phase
+      required: [phase]
+      properties:
+        phase:
+          type: string
+          description: Phase identifier (e.g., "structural_analysis", "ai_review")
+
+    FindingEvent:
+      description: SSE event (event type "finding") — individual finding emitted during evaluation
+      allOf:
+        - $ref: '#/components/schemas/Finding'
+
+    DoneEvent:
+      description: SSE event (event type "done") — final event with complete gate result
+      allOf:
+        - $ref: '#/components/schemas/Result'
+
+    ErrorEvent:
+      description: SSE event (event type "error") — terminal error during evaluation
+      allOf:
+        - $ref: '#/components/schemas/Error'
+
+    Error:
+      type: object
+      required: [code, message]
+      properties:
+        code:
+          type: string
+        message:
+          type: string

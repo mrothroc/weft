@@ -1,0 +1,95 @@
+process:
+  name: release-lifecycle
+  version: "1.0"
+  description: "Release lifecycle with a deterministic deploy gate"
+
+states:
+  - name: planned
+    claimable: true
+    claim_target: in_progress
+  - name: in_progress
+  - name: deployed
+    terminal: true
+    terminal_kind: success
+    terminal_order: 0
+  - name: cancelled
+    terminal: true
+    terminal_kind: failure
+    terminal_order: 0
+  - name: archived
+    terminal: true
+    terminal_kind: success
+    terminal_order: 0
+
+initial: planned
+
+transitions:
+  - from: planned
+    to: [in_progress, archived]
+  - from: in_progress
+    to: [planned, deployed, archived]
+  - from: deployed
+    to: [archived]
+  - from: cancelled
+    to: [planned]
+  - from: archived
+    to: [planned]
+
+universal_transitions: [cancelled]
+
+gate_bindings:
+  - transition: {from: planned, to: in_progress}
+    gate: plan_review
+    auto: false
+  - transition: {from: in_progress, to: deployed}
+    gate: release_shipped
+    auto: false
+
+preconditions: []
+
+gates:
+  # plan_review scoring config (stochastic, dimensions, threshold) is
+  # MACHINE-ENFORCED: generated from
+  # sdlc-contract/workflows/snippets/plan_review_scoring.yaml by
+  # tools/gen-plan-review-scoring via `make generate`, so it mirrors
+  # gates.plan_review in software-engineering.yaml. Threshold is severity-cap
+  # (count of MEDIUM/LOW advisory points; CRITICAL/HIGH always block) per the
+  # architectural decision in PR #157 and knowledge decision
+  # 7a82c6c9-2349-4ff1-a6ff-a15a29306169. release-lifecycle binds
+  # plan_review at the planned→in_progress transition and uses the broader
+  # deterministic set (completeness + design_coverage) the release context
+  # requires.
+  plan_review:
+    deterministic: [completeness, design_coverage]
+    # BEGIN gen-plan-review-scoring (generated from sdlc-contract/workflows/snippets/plan_review_scoring.yaml; edit the snippet and run `make generate`. DO NOT EDIT between markers.)
+    stochastic:
+      - endpoint: review-service
+        regime: llm-plan
+    dimensions:
+      task_definition: 0.25
+      work_breakdown: 0.20
+      sequencing: 0.15
+      dependencies: 0.15
+      risk_management: 0.10
+      technical_completeness: 0.10
+      quality_planning: 0.05
+    threshold: 5
+    # END gen-plan-review-scoring
+  release_shipped:
+    deterministic: [tasks_completed, worktree_clean, branch_pushed]
+    stochastic: []
+    dimensions: {}
+    threshold: 1.0
+
+hints:
+  transition.deployed: >
+    Release deployed successfully.
+  transition.cancelled: >
+    Release cancelled.
+  transition.archived: >
+    Release archived. Unarchive returns it to planned.
+
+params:
+  claim_timeout: 30m
+  max_attempts: 3
+  poison_task_escalation: false

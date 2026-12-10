@@ -1,0 +1,347 @@
+//go:build unix
+
+package pluginserver
+
+import (
+	"context"
+	"database/sql"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"testing"
+	"wefthq.dev/weft/core/executor"
+	"wefthq.dev/weft/core/gate"
+	"wefthq.dev/weft/core/plugin/daemonproto"
+	"wefthq.dev/weft/core/timefmt"
+	"wefthq.dev/weft/core/worker"
+	"wefthq.dev/weft/internal/daemon/adhoclease"
+	"wefthq.dev/weft/internal/daemon/dispatch"
+	"wefthq.dev/weft/internal/daemon/runcomposition"
+	"wefthq.dev/weft/internal/daemon/taskcoord"
+	hostprocess "wefthq.dev/weft/internal/process"
+	weftlocal "wefthq.dev/weft/plugins/weft-local"
+	"wefthq.dev/weft/plugins/weft-local/internal/designapproval"
+	"wefthq.dev/weft/plugins/weft-local/internal/model"
+	"wefthq.dev/weft/plugins/weft-local/internal/service"
+	"wefthq.dev/weft/plugins/weft-local/internal/storage"
+	"wefthq.dev/weft/plugins/weft-local/workflow"
+	sdlccontract "wefthq.dev/weft/sdlc-contract"
+)
+
+type attestationPrompts struct{ worker.PromptContextExtractor }
+
+func (attestationPrompts) ObservePromptCapabilities(context.Context, []string) (map[string][]string, func(context.Context) error, error) {
+	return map[string][]string{"daemon": {"execution:artifact-hooks-v1", "review:design-attestation-v1"}}, func(context.Context) error { return nil }, nil
+}
+
+type attestationGates struct{}
+
+func (attestationGates) RunGates(_ context.Context, names []string, _ gate.StageOutput) (*gate.RunResult, error) {
+	r := &gate.RunResult{Accepted: true}
+	for _, n := range names {
+		r.Merge(gate.GateResult{GateName: n, Passed: true})
+	}
+	return r, nil
+}
+
+func TestIndependentDesignDispatchRunState(t *testing.T) {
+	for _, tc := range []struct {
+		name                                             string
+		revise, unavailable, collision, stale, exhausted bool
+	}{{name: "approved"}, {name: "revision", revise: true}, {name: "unavailable", unavailable: true}, {name: "collision", collision: true}, {name: "stale", stale: true}, {name: "budget", exhausted: true}} {
+		revise := tc.revise
+		t.Run(tc.name, func(t *testing.T) {
+			t.Setenv("HOME", t.TempDir())
+			t.Setenv("WEFT_BUNDLED_PLUGIN_CACHE", t.TempDir())
+			f := newCoordFixture(t)
+			old := f.request(t, "reserve")
+			if err := f.host.RecordIntent(t.Context(), f.adapter.Grant, taskcoord.Operation(old), adhoclease.Acquiring); err != nil {
+				t.Fatal(err)
+			}
+			if err := f.host.Fence(t.Context(), f.adapter.Grant); err != nil {
+				t.Fatal(err)
+			}
+			if err := f.host.AbandonUnadmitted(t.Context(), f.adapter.Grant, f.adapter.Binding, taskcoord.Operation(old)); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Remove(filepath.Join(f.root, ".weft", "process.yaml")); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.MkdirAll(filepath.Join(f.root, ".weft", "workflows"), 0700); err != nil {
+				t.Fatal(err)
+			}
+			for _, name := range []string{"default", "coordination-fixture"} {
+				if err := os.WriteFile(filepath.Join(f.root, ".weft", "workflows", name+".yaml"), sdlccontract.MustRead("software-engineering"), 0600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			svc := newArtifactTaskService(f.store, f.root)
+			if _, err := svc.TransitionTask(t.Context(), f.task, service.TaskTransitionCommand{Status: model.TaskStatusNeedsDesign, Force: true, SkipAudit: true}); err != nil {
+				t.Fatal(err)
+			}
+			git := func(args ...string) {
+				t.Helper()
+				cmd := exec.Command("git", append([]string{"-C", f.root}, args...)...)
+				cmd.Env = f.environ(t)
+				if out, err := cmd.CombinedOutput(); err != nil {
+					t.Fatalf("fixture git: %s %v", out, err)
+				}
+			}
+			git("init", "-q")
+			if err := os.WriteFile(filepath.Join(f.root, ".gitignore"), []byte(".weft/\n"), 0600); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(filepath.Join(f.root, "seed.txt"), []byte("initial"), 0600); err != nil {
+				t.Fatal(err)
+			}
+			git("add", ".gitignore", "seed.txt")
+			git("-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", "commit", "-qm", "initial")
+			plugin, err := weftlocal.New("", weftlocal.WithStore(f.store), weftlocal.WithProjectRoot(f.root), weftlocal.WithRuntimeInputs(f.runtimeInputs(t)))
+			if err != nil {
+				t.Fatal(err)
+			}
+			backend, err := newDaemonDispatchMCPBackend(plugin)
+			if err != nil {
+				t.Fatal(err)
+			}
+			reads := adhocReadPorts{backend}
+			resolver, err := hostprocess.NewProcessResolver(t.Context(), f.root, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			authorCalls, reviewCalls, implementCalls := 0, 0, 0
+			var resumes []string
+			factory := func(string) (executor.RuntimeEngine, error) {
+				return executor.NewExecutorEngine(func(ctx context.Context, lease executor.TaskLease, root string) (<-chan executor.AdapterEvent, error) {
+					if !json.Valid(lease.TaskSpec) {
+						return nil, errors.New("runner broke native JSON task envelope")
+					}
+					session := lease.StageExecution.Session
+					if session == nil {
+						return nil, errors.New("missing native session")
+					}
+					var sid string
+					review := strings.Contains(string(lease.TaskSpec), "Independently review the exact stored design")
+					implementation := strings.Contains(string(lease.TaskSpec), "Commit your changes locally") || strings.Contains(string(lease.TaskSpec), "Complete the task in the assigned workspace")
+					if review {
+						reviewCalls++
+						if tc.unavailable {
+							return nil, &os.PathError{Op: "fork/exec", Path: "reviewer", Err: os.ErrNotExist}
+						}
+						sid = fmt.Sprintf("review-session-%d", reviewCalls)
+						if tc.collision {
+							sid = "author-session"
+						}
+					} else {
+						sid = "author-session"
+						if session.Resume != nil {
+							sid = session.Resume.SessionID
+						}
+						resumes = append(resumes, sid)
+					}
+					if review {
+						d, e := f.store.GetDesignByTaskID(ctx, f.task)
+						if e != nil {
+							return nil, e
+						}
+						rows, e := f.store.ListReviewResults(ctx, storageFilter(f.task))
+						if e != nil {
+							return nil, e
+						}
+						approval, approvalErr := designapproval.ResolveCurrent(ctx, designapproval.PortsFromStore(f.store), f.task)
+						if approvalErr != nil || approval.ApprovalValid {
+							return nil, fmt.Errorf("review visit already approved current revision: %+v %v", approval, approvalErr)
+						}
+						if len(rows) == 0 {
+							return nil, errors.New("missing structural review")
+						}
+						receipt := rows[len(rows)-1].ID
+						// The supplied context pins the receipt, rather than selecting a different
+						// review by engine assertion. Find the exact input metadata in the prompt.
+						var inputID string
+						text := string(lease.TaskSpec)
+						for _, row := range rows {
+							if strings.Contains(text, row.ID) {
+								inputID = row.ID
+							}
+						}
+						if inputID != "" {
+							receipt = inputID
+						}
+						verdict := "APPROVED"
+						findings := []map[string]string{}
+						if (revise && reviewCalls == 1) || tc.exhausted {
+							verdict = "NEEDS_REVISION"
+							findings = append(findings, map[string]string{"message": "Strengthen objective verification", "severity": "MEDIUM"})
+						}
+						payload := map[string]any{"version": 1, "stored_ref": d.ID, "revision": serviceRevision(d), "structural_review_id": receipt, "verdict": verdict, "findings": findings}
+						if tc.stale {
+							payload["revision"] = "earlier-revision"
+						}
+						data, _ := json.Marshal(payload)
+						if e = os.WriteFile(filepath.Join(root, ".weft", "artifacts", "design-verdict.json"), data, 0600); e != nil {
+							return nil, e
+						}
+					} else if implementation {
+						implementCalls++
+						assertProjectedPublicTaskReads(t, plugin, f.task, model.TaskStatusInProgress)
+						d, e := f.store.GetDesignByTaskID(ctx, f.task)
+						if e != nil {
+							return nil, e
+						}
+						a, e := f.store.GetLatestDesignAttestation(ctx, d.ID)
+						if e != nil {
+							return nil, e
+						}
+						task, e := f.store.GetTask(ctx, f.task)
+						if e != nil {
+							return nil, e
+						}
+						if a.Verdict != "APPROVED" || a.ReviewerID == d.Author || a.ReviewerID == task.ClaimedBy {
+							return nil, errors.New("implementation before independent approval")
+						}
+						if e = os.WriteFile(filepath.Join(root, "seed.txt"), []byte("implemented"), 0600); e != nil {
+							return nil, e
+						}
+						cmd := exec.CommandContext(ctx, "git", "-C", root, "-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", "commit", "-qam", "implemented")
+						cmd.Env = f.environ(t)
+						if out, e := cmd.CombinedOutput(); e != nil {
+							return nil, fmt.Errorf("fixture commit: %s %w", out, e)
+						}
+					} else {
+						authorCalls++
+						for _, name := range []string{"problem_analysis", "proposed_solution", "implementation_plan", "technical_decisions", "testing_strategy", "risk_assessment"} {
+							if e := os.WriteFile(filepath.Join(root, ".weft", "artifacts", name+".md"), []byte("<alternatives_considered>Existing service versus a new service; reuse preserves transactional policy.</alternatives_considered>\n<phases>Phase 1: tests; Phase 2: implementation; Phase 3: verification.</phases>\n"+strings.Repeat(fmt.Sprintf("Reasoning, security constraints and objective mutation verification revision %d. ", authorCalls), 35)), 0600); e != nil {
+								return nil, e
+							}
+						}
+					}
+					ch := make(chan executor.AdapterEvent, 2)
+					ch <- executor.AdapterEvent{Type: "native_session", Session: &executor.AffinitySession{Engine: lease.RequiredEngine, SessionID: sid, Principal: session.Principal, PortabilityScope: session.PortabilityScope}}
+					ch <- executor.AdapterEvent{Type: "complete"}
+					close(ch)
+					return ch, nil
+				}), nil
+			}
+			// A codex stage runs in a native session, so dispatch requires a resolved
+			// model (ADR 0022 section 4); the configured default supplies it.
+			caps := runcomposition.Capabilities{Gates: attestationGates{}, Prompts: attestationPrompts{workflow.NewPromptContextExtractor()}, ArtifactContract: func(context.Context) error { return nil }}
+			deps := dispatch.Deps{ProjectRoot: f.root, ProcessResolver: resolver, WorkflowStartStateResolver: reads, Hydration: &dispatch.DispatchDeps{Lifecycle: reads, Hydrator: reads}, PrerequisitePolicy: func(context.Context, dispatch.DispatchTask, bool) (dispatch.PrerequisiteResult, error) {
+				return dispatch.PrerequisiteResult{MayBegin: true}, nil
+			}, BootConfig: dispatch.ConfigSnapshot{ExecutorDefaults: executor.ExecutionSettingsSnapshot{"fixture": {Adapter: "codex", Model: "fixture-model"}}}, Adhoc: &dispatch.AdhocDeps{RuntimeInputs: f.runtimeInputs(t), ExecutionSettingsVersion: 1, Capabilities: caps, EngineFactory: factory, TaskOwner: "weft-local", TaskCall: f.adapter.Call, ReferenceBootstrap: func(context.Context, *adhoclease.Store) (daemonproto.AdhocIssuerBootstrap, error) {
+				return f.adapter.Bootstrap, nil
+			}}}
+			outcome, err := dispatch.NewService(deps).Dispatch(t.Context(), dispatch.DispatchInput{Placement: "adhoc", EnqueueInput: dispatch.EnqueueInput{TaskID: f.task, Executor: "fixture"}})
+			if tc.unavailable || tc.collision || tc.exhausted {
+				if err == nil || outcome.Observation == nil || outcome.Observation.Terminal.Kind != executor.TerminalReportEscalate || implementCalls != 0 {
+					t.Fatalf("unavailable reviewer did not escalate: err=%v implementation=%d terminal=%+v", err, implementCalls, outcome.Observation)
+				}
+				reason := "STAGE_ENGINE_UNAVAILABLE"
+				if tc.collision {
+					reason = "STAGE_IDENTITY_COLLISION"
+				}
+				if tc.exhausted {
+					reason = "BUDGET_EXHAUSTED"
+					if authorCalls != 11 || reviewCalls != 11 {
+						t.Fatalf("budget reset or charged twice: author=%d review=%d", authorCalls, reviewCalls)
+					}
+				}
+				terminals := 0
+				found := false
+				for _, receipt := range outcome.Observation.Events {
+					if receipt.Event != nil && receipt.Event.Kind == "terminal_outcome" {
+						terminals++
+						found = strings.Contains(string(receipt.Event.Payload), reason)
+					}
+				}
+				if terminals != 1 || !found {
+					t.Fatalf("missing typed %s terminal: %+v", reason, outcome.Observation.Events)
+				}
+				return
+			}
+			if tc.stale {
+				if err == nil || implementCalls != 0 || !strings.Contains(err.Error(), "ARTIFACT_VERDICT_INVALID") {
+					t.Fatalf("stale verdict authorized implementation: %v calls=%d", err, implementCalls)
+				}
+				return
+			}
+			if err != nil {
+				for _, r := range outcome.Observation.Events {
+					if r.Event != nil && r.Event.Kind == "terminal_outcome" {
+						t.Logf("terminal: %s", r.Event.Payload)
+					}
+				}
+				t.Fatalf("dispatch: %v author=%d review=%d implement=%d", err, authorCalls, reviewCalls, implementCalls)
+			}
+			assertProjectedPublicTaskReads(t, plugin, f.task, model.TaskStatusCompleted)
+			db, err := sql.Open("sqlite", filepath.Join(f.root, ".weft", "daemon.db"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer func() { _ = db.Close() }()
+			var data []byte
+			if err = db.QueryRow("SELECT state_json FROM run_states WHERE run_id=?", outcome.RunID).Scan(&data); err != nil {
+				t.Fatal(err)
+			}
+			var state executor.RunState
+			if err = json.Unmarshal(data, &state); err != nil {
+				t.Fatal(err)
+			}
+			expected := 1
+			if revise {
+				expected = 2
+			}
+			if authorCalls != expected || reviewCalls != expected || implementCalls != 1 {
+				t.Fatalf("visits author=%d reviewer=%d implement=%d", authorCalls, reviewCalls, implementCalls)
+			}
+			progress, readErr := f.store.ListTaskProgress(t.Context(), storage.TaskProgressFilter{TaskID: f.task})
+			if readErr != nil {
+				t.Fatal(readErr)
+			}
+			visited := map[string]bool{}
+			for _, row := range progress {
+				var entry struct{ Kind, State, After string }
+				if json.Unmarshal([]byte(row.Notes), &entry) == nil && entry.Kind == "workflow_state_entry" {
+					visited[entry.State] = true
+					if entry.After == "design_resume" || entry.After == "design_claimed" || entry.After == "implement_design" {
+						t.Fatalf("route leaked to persisted status: %s", row.Notes)
+					}
+				}
+			}
+			for _, route := range []string{"design_resume", "design_claimed", "implement_design"} {
+				if !visited[route] {
+					t.Fatalf("route %s was not traversed", route)
+				}
+			}
+			if state.AffinitySessions["needs_design"].SessionID != "author-session" {
+				t.Fatal("reviewer replaced author affinity")
+			}
+			for _, v := range state.StageVisits {
+				if v.Stage == "needs_design" || v.Stage == "implement_design" {
+					if v.Session.SessionID != "author-session" || v.Anchor != "needs_design" {
+						t.Fatalf("wrong durable author session: %+v", v)
+					}
+				}
+				if v.Stage == "design_ready" && (v.Session.SessionID == "author-session" || v.Session.Principal == state.Context.AuthorRef) {
+					t.Fatal("self review")
+				}
+			}
+			for _, sid := range resumes {
+				if sid != "author-session" {
+					t.Fatalf("resumed previous-stage reviewer: %q", sid)
+				}
+			}
+		})
+	}
+}
+
+func storageFilter(id string) storage.ReviewResultFilter {
+	return storage.ReviewResultFilter{TaskID: id}
+}
+func serviceRevision(d *model.Design) string {
+	return executor.ArtifactDigest([]string{d.ID, timefmt.Format(d.UpdatedAt), d.Content, d.Author, d.Status})
+}

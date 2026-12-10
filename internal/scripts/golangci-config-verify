@@ -1,0 +1,9 @@
+#!/bin/sh
+# Both make lint and pre-commit use the pinned binary's embedded JSON schema.
+# Keep this path shared so the offline negative control covers both consumers.
+set -eu
+if [ "$#" -ne 1 ]; then
+    echo 'usage: golangci-config-verify ABSOLUTE_PINNED_BINARY' >&2
+    exit 2
+fi
+exec "$1" config verify

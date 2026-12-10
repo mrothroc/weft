@@ -1,0 +1,40 @@
+#!/bin/sh
+set -eu
+
+if [ "$#" -ne 1 ] || [ -z "$1" ]; then
+	printf 'release-checksums: usage: %s DIST_DIR\n' "$0" >&2
+	exit 2
+fi
+
+case $1 in
+	/*) dist=$1 ;;
+	*) dist=./$1 ;;
+esac
+if ! cd "$dist" || [ ! -r . ]; then
+	printf 'release-checksums: cannot read directory %s\n' "$1" >&2
+	exit 2
+fi
+
+export LC_ALL=C
+set --
+for asset in weft-*; do
+	if [ -f "$asset" ] && [ ! -L "$asset" ]; then
+		set -- "$@" "$asset"
+	fi
+done
+if [ "$#" -eq 0 ]; then
+	printf 'release-checksums: no matching regular files\n' >&2
+	exit 1
+fi
+
+if command -v sha256sum >/dev/null 2>&1; then
+	set -- sha256sum "$@"
+else
+	set -- shasum -a 256 "$@"
+fi
+
+tmp=$(mktemp -d .release-checksums.XXXXXXXX) || exit 2
+trap 'rm -f "$tmp/checksums.txt"; rmdir "$tmp"' EXIT
+if ! "$@" > "$tmp/checksums.txt" || ! mv -f "$tmp/checksums.txt" .; then
+	exit 2
+fi

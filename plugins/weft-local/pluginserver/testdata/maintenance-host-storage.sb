@@ -1,0 +1,14 @@
+(version 1)
+(allow default)
+; Test-only lifetime denial, parameter values are passed through sandbox-exec -D.
+(deny file-read* file-write*
+  (subpath (param "NATIVE_DB"))
+  (subpath (param "NATIVE_WAL"))
+  (subpath (param "NATIVE_SHM"))
+  (subpath (param "NATIVE_JOURNAL"))
+  (subpath (param "AUTHORITY_ROOT"))
+  (subpath (param "NATIVE_IMAGES"))
+  (subpath (param "NATIVE_STAGE"))
+  (subpath (param "NATIVE_COPIES"))
+  (subpath (param "ALIASES"))
+)

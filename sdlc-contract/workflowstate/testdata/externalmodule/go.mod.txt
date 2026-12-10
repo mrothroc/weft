@@ -1,0 +1,9 @@
+module example.org/workflowstate-conformance
+
+go 1.27.0
+
+toolchain go1.27.3
+
+require wefthq.dev/weft/sdlc-contract v0.0.0
+
+replace wefthq.dev/weft/sdlc-contract => {{SDLC_CONTRACT_ROOT}}

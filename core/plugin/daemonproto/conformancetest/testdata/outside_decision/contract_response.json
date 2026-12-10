@@ -1,0 +1,20 @@
+{
+  "version": 1,
+  "contract": "outside-decision-context-v1",
+  "provider_namespace": "ns-fixture",
+  "lifecycle_contract": "dispatch-lifecycle-receipts-v1",
+  "settlement_contract": "dispatch-escalation-settlement-v1",
+  "coherence": "coherent-entity-decision-v1",
+  "reservation": "context-fenced-reservation-v1",
+  "publication": "publication-receipts-v1",
+  "outcome_authorization": "owner-serialized-outcome-v1",
+  "methods": [
+    "outside_decision_contract",
+    "outside_decision_context",
+    "outside_decision_inventory",
+    "outside_decision_publish",
+    "outside_decision_publication_read",
+    "outside_decision_selection_authorize",
+    "outside_decision_selection_read"
+  ]
+}

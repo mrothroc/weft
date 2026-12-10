@@ -1,0 +1,17 @@
+Commit your changes locally on the current branch; do not push.
+Complete the task in the assigned workspace and deliver the result through the
+run's supported result-delivery process.
+If you changed the task's files, summarize the committed result and checks performed, and do not print a no-change block.
+If the task legitimately needs no changes, explain why and name the checks
+you ran and their observed results using the final stdout block shown below:
+<weft-no-change>
+{"version":1,"reason":"Why no changes are needed","checks":[{"name":"Check performed","result":"Observed result"}]}
+</weft-no-change>
+Use exactly one block at the end of completed stdout. Each opening and closing
+marker must be on a line by itself with nothing else on that line, including
+no leading or trailing spaces or tabs. Only whitespace may follow the block.
+Supply nonblank reason, name and result strings, and 1..32 checks with
+distinct names. Version 1 has no other fields; nulls, duplicate keys and malformed
+JSON are refused. Maximum UTF-8 sizes: reason 4096 bytes, name 256 bytes,
+result 2048 bytes; encoded payload 16384 bytes. Put the block in the final 65536
+bytes of completed stdout. A dirty workspace cannot be waived by this declaration.

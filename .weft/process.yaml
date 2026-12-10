@@ -1,0 +1,477 @@
+# Generated from sdlc-contract/workflows/software-engineering.yaml by tools/gen-weft-process; DO NOT EDIT.
+process:
+  name: weft-development
+  version: "1.0"
+  description: "Weft development workflow with generated-document currency enforcement"
+states:
+  - name: todo
+    claimable: true
+    claim_target: claimed
+  - name: claimed
+  - name: needs_design
+    claimable: true
+    claim_target: claimed
+    executor_action: design
+    execution: {session_affinity: needs_design}
+    outputs:
+      - {name: problem_analysis, path: .weft/artifacts/problem_analysis.md, media_type: text/markdown}
+      - {name: proposed_solution, path: .weft/artifacts/proposed_solution.md, media_type: text/markdown}
+      - {name: implementation_plan, path: .weft/artifacts/implementation_plan.md, media_type: text/markdown}
+      - {name: technical_decisions, path: .weft/artifacts/technical_decisions.md, media_type: text/markdown}
+      - {name: testing_strategy, path: .weft/artifacts/testing_strategy.md, media_type: text/markdown}
+      - {name: risk_assessment, path: .weft/artifacts/risk_assessment.md, media_type: text/markdown}
+    artifact_hook: {version: 1, handler: design.store_review}
+    prompt_template: |
+      You are in the DESIGN stage. Do NOT write implementation code yet.
+
+      Write six Markdown files at the declared output paths:
+      - .weft/artifacts/problem_analysis.md — context, requirements, constraints
+      - .weft/artifacts/proposed_solution.md — approach, architecture, alternatives
+      - .weft/artifacts/implementation_plan.md — phases with concrete steps
+      - .weft/artifacts/technical_decisions.md — contracts and technical choices
+      - .weft/artifacts/testing_strategy.md — objective verification and negative controls
+      - .weft/artifacts/risk_assessment.md — risks and mitigations
+
+      Each file must contain substantive, non-whitespace section content. Write the
+      bodies shown by these format examples, omitting the example fences. The runner
+      supplies top-level section wrappers. Keep the literal nested tags shown below;
+      Markdown headings alone do not satisfy those required nested elements. Replace
+      the example prose with reasoning specific to this task.
+
+      ```artifact:problem_analysis
+      Explain the problem, requirements and constraints.
+      ```
+      ```artifact:proposed_solution
+      Explain the chosen approach.
+      <alternatives_considered>Describe at least one alternative and its trade-off.</alternatives_considered>
+      ```
+      ```artifact:implementation_plan
+      <phases>Describe at least one phase with concrete steps and verification.</phases>
+      ```
+      ```artifact:technical_decisions
+      Explain the contracts and technical choices.
+      ```
+      ```artifact:testing_strategy
+      Describe objective verification and negative controls.
+      ```
+      ```artifact:risk_assessment
+      Explain risks and mitigations.
+      ```
+
+      Finish the files before exiting. The runner reads the completed files after you
+      exit and stores and reviews them under your executing identity. Runner feedback
+      may require a fresh author visit; revise the declared files in that visit.
+
+      The runner owns storage and review. Implementation requires approval of the
+      current stored revision through the provider's review process. Approval of an
+      earlier revision does not approve a revised design.
+
+      Here is the task to design:
+    prompt_sections:
+      version: 1
+      sections:
+        - id: design-opening
+          text: |+
+            You are in the DESIGN stage. Do NOT write implementation code yet.
+
+            Write six Markdown files at the declared output paths:
+            - .weft/artifacts/problem_analysis.md — context, requirements, constraints
+            - .weft/artifacts/proposed_solution.md — approach, architecture, alternatives
+            - .weft/artifacts/implementation_plan.md — phases with concrete steps
+            - .weft/artifacts/technical_decisions.md — contracts and technical choices
+            - .weft/artifacts/testing_strategy.md — objective verification and negative controls
+            - .weft/artifacts/risk_assessment.md — risks and mitigations
+
+            Each file must contain substantive, non-whitespace section content. Write the
+            bodies shown by these format examples, omitting the example fences. The runner
+            supplies top-level section wrappers. Keep the literal nested tags shown below;
+            Markdown headings alone do not satisfy those required nested elements. Replace
+            the example prose with reasoning specific to this task.
+
+            ```artifact:problem_analysis
+            Explain the problem, requirements and constraints.
+            ```
+            ```artifact:proposed_solution
+            Explain the chosen approach.
+            <alternatives_considered>Describe at least one alternative and its trade-off.</alternatives_considered>
+            ```
+            ```artifact:implementation_plan
+            <phases>Describe at least one phase with concrete steps and verification.</phases>
+            ```
+            ```artifact:technical_decisions
+            Explain the contracts and technical choices.
+            ```
+            ```artifact:testing_strategy
+            Describe objective verification and negative controls.
+            ```
+            ```artifact:risk_assessment
+            Explain risks and mitigations.
+            ```
+
+            Finish the files before exiting. The runner reads the completed files after you
+            exit and stores and reviews them under your executing identity. Runner feedback
+            may require a fresh author visit; revise the declared files in that visit.
+
+        - id: design-attestation
+          requires:
+            - {scope: provider, component: daemon, name: 'review:design-attestation-v1'}
+          text: |+
+            An independent reviewer, neither the author nor the task claimant, must record
+            an independent attestation for the current stored revision. A revised design
+            requires a new independent attestation. The runner owns this review sequence.
+
+          otherwise: |+
+            The runner owns storage and review. Implementation requires approval of the
+            current stored revision through the provider's review process. Approval of an
+            earlier revision does not approve a revised design.
+
+        - id: design-task
+          text: |
+            Here is the task to design:
+  - name: design_ready
+    executor_action: design_review
+    execution: {independent_of: needs_design}
+    outputs:
+      - {name: design_verdict, path: .weft/artifacts/design-verdict.json, media_type: application/json}
+    artifact_hook:
+      version: 1
+      handler: design.attest
+      params:
+        execution.requires_capability: review:design-attestation-v1
+        execution.source_stage: needs_design
+        execution.approved_passthrough: "true"
+        revision_target: needs_design
+    prompt_template: |
+      Independently review the exact stored design supplied by the runner.
+      Write .weft/artifacts/design-verdict.json as a JSON object with exactly:
+      version (1), stored_ref, revision, structural_review_id, verdict (APPROVED or
+      NEEDS_REVISION), and findings (an array of objects with message and severity).
+      Copy the exact reference, revision and structural receipt supplied as input.
+      NEEDS_REVISION requires actionable findings. Do not modify the design or
+      implementation. Do not supply an actor: the runner binds your identity.
+      The runner publishes your verdict after you exit. A revised design requires
+      a fresh independent verdict. Neither author nor claimant may self-attest.
+    escalation_state: escalated
+    retry_prompt: |
+      Revise the design to satisfy the gate findings below. Keep the design aligned
+      with the task scope, alternatives considered, and implementation plan.
+      Apply AUTO_FIX findings directly. For HUMAN_DECISION findings, present
+      exactly 3 options with context as a structured escalation question.
+      Treat ESCALATE findings as escalation-only context.
+  - name: design_resume
+    status_projection: ready_for_implementation
+    claimable: true
+    claim_target: design_claimed
+  - name: design_claimed
+    status_projection: claimed
+  - name: ready_for_implementation
+    claimable: true
+    claim_target: claimed
+  - name: in_progress
+    executor_action: implement
+    prompt_template: |
+      Complete the task in the assigned workspace and deliver the result through the
+      run's supported result-delivery process.
+      If the task legitimately needs no changes, explain why and report the checks you
+      ran and their observed results through the run's supported completion process.
+    prompt_sections:
+      version: 1
+      sections:
+        - id: delivery
+          text: |
+            Complete the task in the assigned workspace and deliver the result through the
+            run's supported result-delivery process.
+        - id: no-change
+          requires:
+            - {scope: run, name: 'workspace:managed-evidence-v1'}
+            - scope: gate
+              name: run-evidence:no-change-v1
+              names: [verification, acceptance_check, docs_current]
+          text: |
+            If you changed the task's files, summarize the committed result and checks performed, and do not print a no-change block.
+            If the task legitimately needs no changes, explain why and name the checks
+            you ran and their observed results using the final stdout block shown below:
+            <weft-no-change>
+            {"version":1,"reason":"Why no changes are needed","checks":[{"name":"Check performed","result":"Observed result"}]}
+            </weft-no-change>
+            Use exactly one block at the end of completed stdout. Each opening and closing
+            marker must be on a line by itself with nothing else on that line, including
+            no leading or trailing spaces or tabs. Only whitespace may follow the block.
+            Supply nonblank reason, name and result strings, and 1..32 checks with
+            distinct names. Version 1 has no other fields; nulls, duplicate keys and malformed
+            JSON are refused. Maximum UTF-8 sizes: reason 4096 bytes, name 256 bytes,
+            result 2048 bytes; encoded payload 16384 bytes. Put the block in the final 65536
+            bytes of completed stdout. A dirty workspace cannot be waived by this declaration.
+          otherwise: |
+            If the task legitimately needs no changes, explain why and report the checks you
+            ran and their observed results through the run's supported completion process.
+    escalation_state: escalated
+    retry_prompt: |
+      Revise the implementation using the gate findings below. Apply AUTO_FIX
+      findings directly. For HUMAN_DECISION findings, present exactly 3 options
+      with context as a structured escalation question. Treat ESCALATE findings
+      as escalation-only context.
+  - name: implement_design
+    status_projection: in_progress
+    execution: {session_affinity: needs_design}
+    executor_action: implement
+    prompt_template: |
+      Complete the task in the assigned workspace and deliver the result through the
+      run's supported result-delivery process.
+      If the task legitimately needs no changes, explain why and report the checks you
+      ran and their observed results through the run's supported completion process.
+    prompt_sections:
+      version: 1
+      sections:
+        - id: delivery
+          text: |
+            Complete the task in the assigned workspace and deliver the result through the
+            run's supported result-delivery process.
+        - id: no-change
+          requires:
+            - {scope: run, name: 'workspace:managed-evidence-v1'}
+            - scope: gate
+              name: run-evidence:no-change-v1
+              names: [verification, acceptance_check, docs_current]
+          text: |
+            If you changed the task's files, summarize the committed result and checks performed, and do not print a no-change block.
+            If the task legitimately needs no changes, explain why and name the checks
+            you ran and their observed results using the final stdout block shown below:
+            <weft-no-change>
+            {"version":1,"reason":"Why no changes are needed","checks":[{"name":"Check performed","result":"Observed result"}]}
+            </weft-no-change>
+            Use exactly one block at the end of completed stdout. Each opening and closing
+            marker must be on a line by itself with nothing else on that line, including
+            no leading or trailing spaces or tabs. Only whitespace may follow the block.
+            Supply nonblank reason, name and result strings, and 1..32 checks with
+            distinct names. Version 1 has no other fields; nulls, duplicate keys and malformed
+            JSON are refused. Maximum UTF-8 sizes: reason 4096 bytes, name 256 bytes,
+            result 2048 bytes; encoded payload 16384 bytes. Put the block in the final 65536
+            bytes of completed stdout. A dirty workspace cannot be waived by this declaration.
+          otherwise: |
+            If the task legitimately needs no changes, explain why and report the checks you
+            ran and their observed results through the run's supported completion process.
+    escalation_state: escalated
+    retry_prompt: |
+      Revise the implementation using the gate findings below. Apply AUTO_FIX
+      findings directly. For HUMAN_DECISION findings, present exactly 3 options
+      with context as a structured escalation question. Treat ESCALATE findings
+      as escalation-only context.
+  - name: verified
+  - name: reviewing
+    retry_prompt: |
+      Address the review findings below and update the implementation. Preserve
+      accepted behavior while resolving the flagged issues before retrying.
+      Apply AUTO_FIX findings directly. For HUMAN_DECISION findings, present
+      exactly 3 options with context as a structured escalation question.
+      Treat ESCALATE findings as escalation-only context.
+  - name: waiting_for_human
+    escalation_handler: waiting_for_human
+  - name: escalated
+    escalation_handler: escalated
+  - name: blocked
+  - name: completed
+    terminal: true
+    terminal_kind: success
+    terminal_order: 0
+  - name: cancelled
+    terminal: true
+    terminal_kind: failure
+    terminal_order: 0
+initial: todo
+transitions:
+  - from: todo
+    to: [claimed, needs_design, blocked]
+  - from: claimed
+    to: [in_progress, needs_design, todo, blocked]
+  - from: in_progress
+    to: [verified, reviewing, blocked, todo]
+  - from: verified
+    to: [reviewing, escalated, waiting_for_human, in_progress, todo]
+  - from: reviewing
+    to: [completed, escalated, in_progress, todo]
+  - from: waiting_for_human
+    to: [in_progress]
+  - from: escalated
+    to: [in_progress]
+  - from: needs_design
+    to: [design_ready, claimed, todo]
+  - from: design_ready
+    to: [design_resume, ready_for_implementation, needs_design]
+  - from: ready_for_implementation
+    to: [claimed, todo]
+  - from: design_resume
+    to: [design_claimed]
+  - from: design_claimed
+    to: [implement_design]
+  - from: implement_design
+    to: [verified, reviewing, blocked, todo]
+  - from: blocked
+    to: [todo]
+  - from: completed
+    to: [todo]
+  - from: cancelled
+    to: [todo]
+universal_transitions: [cancelled]
+gate_bindings:
+  - transition: {from: design_ready, to: design_resume}
+    gate: design_review
+    allow_unresolved: "The storage owner's attestation and canonical approval guard enforce approval when no review provider declares this gate."
+    on_unavailable: allow_if_unresolved
+    auto: true
+  - transition: {from: design_ready, to: ready_for_implementation}
+    gate: design_review
+    allow_unresolved: "Served by an installed review provider that declares design_review on its review component; bundled weft-local alone does not."
+    # Pass only when absent from active inventory; a declared evaluator failure escalates.
+    on_unavailable: allow_if_unresolved
+    auto: true
+  - transition: {from: in_progress, to: verified}
+    gate: verification
+    auto: false
+  - transition: {from: in_progress, to: verified}
+    gate: acceptance_check
+    auto: false
+  - transition: {from: in_progress, to: verified}
+    gate: code_review
+    allow_unresolved: "Served by an installed review provider that declares code_review on its review component; bundled weft-local alone does not."
+    # Pass only when absent from active inventory; a declared evaluator failure escalates.
+    on_unavailable: allow_if_unresolved
+    auto: false
+  - transition: {from: implement_design, to: verified}
+    gate: verification
+    auto: false
+  - transition: {from: implement_design, to: verified}
+    gate: acceptance_check
+    auto: false
+  - transition: {from: implement_design, to: verified}
+    gate: code_review
+    allow_unresolved: "Served by an active review provider; a declared but unavailable evaluator escalates."
+    # Pass only when absent from active inventory; a declared evaluator failure escalates.
+    on_unavailable: allow_if_unresolved
+    auto: false
+  - transition:
+      from: in_progress
+      to: verified
+    gate: docs_current
+    auto: true
+preconditions:
+  - transition: {from: design_claimed, to: implement_design}
+    check: approved_design_if_required
+  - transition: {from: design_claimed, to: implement_design}
+    check: release_in_progress
+  - transition: {from: design_resume, to: design_claimed}
+    check: release_in_progress
+  - transition: {from: todo, to: claimed}
+    check: release_in_progress
+  - transition: {from: needs_design, to: claimed}
+    check: release_in_progress
+  - transition: {from: ready_for_implementation, to: claimed}
+    check: release_in_progress
+  - transition: {from: claimed, to: in_progress}
+    check: approved_design_if_required
+  - transition: {from: claimed, to: in_progress}
+    check: release_in_progress
+  - transition: {from: verified, to: in_progress}
+    check: release_in_progress
+  - transition: {from: reviewing, to: in_progress}
+    check: release_in_progress
+  - transition: {from: waiting_for_human, to: in_progress}
+    check: release_in_progress
+  - transition: {from: escalated, to: in_progress}
+    check: release_in_progress
+gates:
+  design_review: {}
+  code_review: {}
+  verification: {}
+  acceptance_check: {}
+  review_clean: {}
+  plan_review: {}
+  docs_current: {}
+hints:
+  task.create: >
+    New task {task_id} created in todo. Next: claim it with tasks action=claim task_id={task_id} agent_id="<agent_id>". If design is needed, move to needs_design or set needs_design=true when creating the task.
+
+  task.claim: >
+    Task {task_id} claimed. Log progress within {claim_timeout} or the claim expires; resume by re-claiming and continuing from the last logged step.
+
+  transition.needs_design: >
+    Task is in design stage. Await or produce a design doc before implementation. Review must approve before ready_for_implementation; failed review auto-reverts. Next: store a design with designs action=store task_id={task_id}.
+
+  design.store: >
+    Design stored. Run review: designs action=review task_id={task_id}.
+
+  design_review.approved: >
+    Design approved. Task is now ready_for_implementation. Claim and begin: tasks action=claim task_id={task_id} agent_id="<agent_id>".
+
+  design_review.needs_revision: >
+    Design needs revision. Retrieve the design and review findings: designs action=get_by_task task_id={task_id}. Revise to address each finding, then resubmit: designs action=review task_id={task_id}.
+
+  code_review.approved: >
+    Code review passed. Verification gate (build + test) runs automatically next.
+
+  verification.approved: >
+    Build and tests passed. The workflow advances to completion without a second code review on the clean path.
+
+  verification.needs_revision: >
+    Build or tests failed. Fix the failures, then retry verification.
+
+  acceptance_check.approved: >
+    Read the acceptance check's reason for its scope. A path match confirms that the diff touches at least one named file. When no file paths are named, the path check supplies no completion evidence.
+
+  acceptance_check.needs_revision: >
+    Acceptance check rejected the completion: the workspace shows no changes (empty patch) or does not touch files referenced by the task acceptance criteria. Make the actual changes the task requires before retrying.
+
+  review_clean.approved: >
+    Code review is clean. Complete the task: tasks action=complete task_id={task_id} agent_id="<agent_id>" summary="<what was done>".
+
+  review_clean.needs_revision: >
+    Code review has unresolved actionable findings. Fix the issues, then re-run the review clean check.
+
+  escalation_handler.escalated: >
+    Human input is required for task {task_id}. Surface the exact question, include the current worktree path ({worktree_path}), and pause execution until the escalation is resolved.
+
+  escalation_handler.waiting_for_human: >
+    Human input is required for task {task_id}. Surface the exact question, include the current worktree path ({worktree_path}), and pause execution until the escalation is resolved.
+
+  code_review.needs_revision: >
+    Code review for task {task_id} found issues. Address the findings above, then re-run: code action=review code_files="<changed files>" guidance="<what changed>".
+
+  plan_review.approved: >
+    Plan approved. Assign tasks to agents or begin implementation.
+
+  plan_review.needs_revision: >
+    Plan needs revision. Address the findings above before creating task assignments or spawning agents.
+
+  transition.completed: >
+    Task completed. Before marking done, verify: (1) all acceptance criteria pass, (2) tests pass, (3) code review clean, (4) no stub markers, (5) changes committed locally on the retained branch, (6) task status updated. Do not push or publish externally; the coordinator or operator handles integration. Run tasks action=list project_id="<project_id>" with the task’s project to find your next task.
+
+  transition.blocked: >
+    Task blocked. Specify the blocker in the reason field. Unblock with tasks action=update task_id={task_id} status=todo.
+
+escalation:
+  - gate: code_review
+    after_attempts: 3
+    need: debugging
+    strategy: different_engine
+    message: >
+      Multiple code review attempts failed. Dispatching to a different engine with debugging strengths for a fresh perspective.
+
+  - gate: design_review
+    after_attempts: 2
+    need: broad-context
+    strategy: different_engine
+    message: >
+      Design review revision budget exhausted. Escalating to a different engine for an alternative approach.
+
+  - gate: review_clean
+    after_attempts: 3
+    need: debugging
+    strategy: different_engine
+    message: >
+      Review clean gate failed after multiple attempts. Dispatching to a different engine to resolve remaining code review findings.
+
+params:
+  claim_timeout: 30m
+  max_attempts: 3
+  poison_task_escalation: true
+verification: {go_test: [go, run, ./tools/verification-go-test, --, test], test_timeout: 15m}

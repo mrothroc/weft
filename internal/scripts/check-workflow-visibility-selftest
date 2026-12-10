@@ -1,0 +1,44 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+repo="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd -P)"
+guard="$repo/internal/scripts/check-workflow-visibility"
+scratch="$(mktemp -d "${TMPDIR:-/tmp}/weft-workflow-visibility-selftest.XXXXXXXX")" || exit 2
+trap 'rm -rf -- "$scratch"' EXIT
+scratch="$(cd "$scratch" && pwd -P)" || exit 2
+workflows="$scratch/.github/workflows"
+mkdir -p "$workflows"
+cp "$repo/.github/workflows/"{ci,gitleaks,release}.yml "$workflows/"
+
+run_case() {
+    local label=$1 expected=$2 diagnostic=$3 rc=0
+    "$guard" "$scratch" >"$scratch/output" 2>&1 || rc=$?
+    printf 'check-workflow-visibility-selftest: %s rc=%s\n' "$label" "$rc"
+    cat "$scratch/output"
+    if [[ "$rc" != "$expected" ]] || ! grep -Fq -- "$diagnostic" "$scratch/output"; then
+        printf 'ERROR: check-workflow-visibility-selftest: expected rc=%s and %s\n' "$expected" "$diagnostic" >&2
+        exit 1
+    fi
+}
+
+run_case clean 0 'check-workflow-visibility: OK'
+guard_expression='${{ !github.event.repository.private }}'
+for pair in ci:check gitleaks:scan release:release; do
+    file="${pair%:*}.yml"
+    job="${pair#*:}"
+    path="$workflows/$file"
+    cp "$path" "$scratch/original.yml"
+    awk -v guard="$guard_expression" '
+        $1 == "if:" && index($0, guard) { removed++; next }
+        { print }
+        END { if (removed != 1) exit 2 }
+    ' "$scratch/original.yml" >"$path"
+    run_case "$file without its job guard" 1 "$file jobs.$job.if must be"
+    cp "$scratch/original.yml" "$path"
+    run_case "$file restored" 0 'check-workflow-visibility: OK'
+done
+
+mv "$workflows/release.yml" "$scratch/unavailable.yml"
+run_case 'unreadable release workflow' 2 "cannot read $workflows/release.yml"
+mv "$scratch/unavailable.yml" "$workflows/release.yml"
+run_case restored 0 'check-workflow-visibility: OK'
