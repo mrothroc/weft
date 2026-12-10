@@ -20,6 +20,9 @@ const gitTimeout = 45 * time.Second
 
 var remoteName = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_.-]*$`)
 
+// landRemotePrefix names the command-line-only remote used for a landing push.
+const landRemotePrefix = "weft-land-"
+
 func git(ctx context.Context, directory string, args ...string) (string, error) {
 	return runGit(ctx, directory, "", args...)
 }
@@ -114,9 +117,11 @@ func (op operation) importTree(ctx context.Context, from endpoint, ref, oid stri
 	if tree, err := objectTree(ctx, op.project, oid); err == nil {
 		return tree, nil
 	}
-	// Fetch the named ref without updating local or remote-tracking refs.
-	// A ref move cannot change the object whose tree we subsequently read.
-	if _, err := git(ctx, op.project, "fetch", "--no-tags", "--no-write-fetch-head", "--no-recurse-submodules", "--", from.locator, ref); err != nil {
+	// Fetch only the objects of the named ref. The explicit refspec has no
+	// destination and --refmap= disables the configured-refspec mapping, so
+	// neither local nor remote-tracking refs move; --no-write-fetch-head keeps
+	// FETCH_HEAD unchanged. The tree read afterwards is pinned by oid.
+	if _, err := git(ctx, op.project, "fetch", "--no-tags", "--no-write-fetch-head", "--no-recurse-submodules", "--refmap=", "--", from.locator, ref); err != nil {
 		return "", err
 	}
 	return objectTree(ctx, op.project, oid)
@@ -258,9 +263,20 @@ func (a allocation) updateTarget(ctx context.Context, req wire.GitLandApplyReque
 	if target.local {
 		return a.updateLocal(ctx, req, target, source)
 	}
+	// Push through a remote that exists only on the command line: it has a URL
+	// but no fetch refspec, so the repository has no remote-tracking mapping for
+	// it and no tracking ref can move. This matters on git 2.56 (commit 93775e35b
+	// "remote: find tracking branches for URL push destinations"), which otherwise
+	// updates the one configured remote whose push URL matches an unconfigured URL
+	// destination. A land must never move the operator's refs/remotes/* refs.
+	name := landRemotePrefix + a.handle
+	if err := a.checkRemoteNameFree(ctx, name); err != nil {
+		return err
+	}
 	lease := "--force-with-lease=" + req.Scope.TargetRef + ":" + req.ExpectedTargetOID
-	out, err := git(ctx, a.project, "push", "--porcelain", "--no-follow-tags", "--recurse-submodules=no", lease,
-		"--", target.locator, req.CandidateOID+":"+req.Scope.TargetRef)
+	out, err := git(ctx, a.project, "-c", "remote."+name+".url="+target.locator,
+		"push", "--porcelain", "--no-follow-tags", "--recurse-submodules=no", lease,
+		"--", name, req.CandidateOID+":"+req.Scope.TargetRef)
 	var gitErr *gitutil.Error
 	if errors.As(err, &gitErr) {
 		out = gitErr.Stdout
@@ -290,8 +306,27 @@ func (a allocation) updateTarget(ctx context.Context, req wire.GitLandApplyReque
 	return refuse(wire.GitLandWriteUnconfirmed, "no definite acknowledgment of the target update")
 }
 
+// checkRemoteNameFree refuses before any write if repository config already
+// holds a key under remote.<name>, so a pre-existing fetch refspec or pushurl
+// cannot leak into the command-line remote and reintroduce tracking updates.
+func (a allocation) checkRemoteNameFree(ctx context.Context, name string) *transport.ProtocolError {
+	if !remoteName.MatchString(name) {
+		return refuse(wire.GitLandFailed, "derived landing remote name is invalid")
+	}
+	pattern := "^remote\\." + regexp.QuoteMeta(name) + "\\."
+	out, err := git(ctx, a.project, "config", "--get-regexp", pattern)
+	if err == nil {
+		return refuse(wire.GitLandFailed, "repository config already defines the landing remote "+name)
+	}
+	var exit *exec.ExitError
+	if errors.As(err, &exit) && exit.ExitCode() == 1 && out == "" {
+		return nil
+	}
+	return refuse(wire.GitLandFailed, "cannot verify the landing remote name is unused")
+}
+
 func (a allocation) updateLocal(ctx context.Context, req wire.GitLandApplyRequest, target, source endpoint) *transport.ProtocolError {
-	if _, err := git(ctx, target.locator, "fetch", "--no-tags", "--no-write-fetch-head", "--no-recurse-submodules",
+	if _, err := git(ctx, target.locator, "fetch", "--no-tags", "--no-write-fetch-head", "--no-recurse-submodules", "--refmap=",
 		"--", a.project, a.refPrefix+"candidate"); err != nil {
 		return refuse(wire.GitLandFailed, "cannot import the candidate into the bare target")
 	}
