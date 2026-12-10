@@ -105,10 +105,13 @@ With an installed, authenticated engine CLI and a committed Git baseline, start
 with `weft tasks dispatch --help`, then run:
 
 ```sh
-weft tasks dispatch --placement adhoc --prompt "Write a short repository layout summary in layout-notes.md" --executor codex --root "$PWD"
+weft tasks dispatch --placement adhoc --prompt "Write a short repository layout summary in layout-notes.md" --executor codex --model <model> --root "$PWD"
 ```
 
-Use `--model` if you want an available model other than the configured default.
+Replace `<model>` with a model your engine CLI can run. A fresh install has no
+default model: the default workflow's first stage opens a native engine session,
+and without `--model`, a `model` for the executor in `daemon.yaml`, or
+`execution.model` on the stage, dispatch is refused with `STAGE_MODEL_REQUIRED`.
 Weft runs the engine in a separate provisioned checkout and retains a local
 branch without pushing it. Save the run ID, branch, base and head when
 reported. Read the final `outcome=` using the exit table in dispatch help.
