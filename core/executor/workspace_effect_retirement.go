@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"time"
@@ -147,13 +148,29 @@ func findManagedEffectRecoverySlot(ctx context.Context, cleanSource, common, bas
 		if !validManagedWorkspaceID(id) {
 			continue
 		}
+		// This unlocked scan races sibling acquisitions: another slot can be
+		// created or finalized between ReadDir and here. An absent slot or record
+		// cannot be the key's slot at that instant, so skip it. If the key's own
+		// record is absent the scan still ends in record_missing, which holds the
+		// effect like any other gap. Every other unreadable slot keeps the lookup
+		// fail-closed.
 		dir := filepath.Join(group, id)
-		if !privateRecoveryDirectory(dir) {
+		info, err := os.Lstat(dir)
+		if err != nil {
+			if errors.Is(err, fs.ErrNotExist) {
+				continue
+			}
+			return nil, "record_unreadable"
+		}
+		if !info.IsDir() || info.Mode().Perm() != 0700 {
 			return nil, "record_unreadable"
 		}
 		path := filepath.Join(dir, worktreeRecordFileName)
 		raw, err := readEffectFile(path, 1<<20, true)
 		if err != nil {
+			if errors.Is(err, fs.ErrNotExist) {
+				continue
+			}
 			return nil, "record_unreadable"
 		}
 		var header struct {

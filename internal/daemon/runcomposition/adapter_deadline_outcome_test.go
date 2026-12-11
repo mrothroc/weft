@@ -10,7 +10,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"runtime"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -354,6 +353,14 @@ func (a adhocDeadlineAdapter) Execute(ctx context.Context, workspace string, que
 // errors cannot authorize absence. B injects an unavailable census after reap.
 // C supplies a synthetic quiescent uncertain-cleanup table, which cannot grant a
 // drain. None uses the native snapshot, sampler or engine identity lookup.
+//
+// Only the diagnostic census (CensusWithDiagnostics) is the initial sample or
+// the post-join drain. That is where an absent leader is counted as the
+// post-reap sample and where afterExitErr is injected. A plain Census is the
+// 5ms periodic observation; finding the leader absent there is ordinary
+// observation, so it returns an empty complete table without counting or
+// injecting. Counting the periodic sample would add a second post-reap sample
+// under load and defeat the exact-one assertion.
 type adhocDeadlineCensus struct {
 	afterExitErr error
 	control      *adhocDeadlineControl
@@ -374,7 +381,21 @@ func (p adhocDeadlineCensus) Capture(ctx context.Context, pid int) (execproc.Pro
 	return execproc.ProcessIdentity{PID: pid, ParentPID: os.Getpid(), Group: pid, Birth: "adhoc-deadline-fixture"}, nil
 }
 
+// Census is the periodic observation path. A leader that is already gone here
+// is not the post-join drain census, so report an empty complete table without
+// counting or injecting the configured failure.
 func (p adhocDeadlineCensus) Census(ctx context.Context) ([]execproc.ProcessIdentity, error) {
+	return p.census(ctx, false)
+}
+
+// CensusWithDiagnostics is the initial sample and the post-join drain. Only a
+// diagnostic census that finds the leader absent is the post-reap sample: count
+// it and inject afterExitErr.
+func (p adhocDeadlineCensus) CensusWithDiagnostics(ctx context.Context, _ *execproc.CensusDiagnosticRecorder) ([]execproc.ProcessIdentity, error) {
+	return p.census(ctx, true)
+}
+
+func (p adhocDeadlineCensus) census(ctx context.Context, diagnostic bool) ([]execproc.ProcessIdentity, error) {
 	scope, ok := execproc.CensusScopeFromContext(ctx)
 	if !ok || scope.Leader.PID <= 1 {
 		return nil, errors.New("deadline fixture requires an owned census scope")
@@ -387,19 +408,11 @@ func (p adhocDeadlineCensus) Census(ctx context.Context) ([]execproc.ProcessIden
 		return nil, nil
 	}
 	if err := syscall.Kill(scope.Leader.PID, 0); err == syscall.ESRCH {
+		if !diagnostic {
+			fmt.Fprintf(os.Stderr, "PROBE-DIAG periodic-absent-ignored\n")
+			return nil, nil
+		}
 		if p.control != nil {
-			pcs := make([]uintptr, 12)
-			n := runtime.Callers(2, pcs)
-			frames := runtime.CallersFrames(pcs[:n])
-			trail := ""
-			for {
-				f, more := frames.Next()
-				trail += " <- " + f.Function
-				if !more {
-					break
-				}
-			}
-			fmt.Fprintf(os.Stderr, "PROBE-DIAG absent-sample n=%d%s\n", p.control.absentSamples.Load()+1, trail)
 			p.control.absentSamples.Add(1)
 			if p.afterExitErr != nil {
 				p.control.failures.Add(1)

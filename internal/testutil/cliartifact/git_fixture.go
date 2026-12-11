@@ -20,6 +20,15 @@ func initGitRepoForCLI(t *testing.T, path string) {
 	if out, err := cmd.CombinedOutput(); err != nil {
 		t.Fatalf("git init failed: %v\n%s", err, out)
 	}
+	// A later command can spawn a detached `git maintenance run --auto` (and
+	// `git gc`) that writes and deletes .git/objects/maintenance.lock after it
+	// returns, changing snapshots of the whole checkout. Disable both now.
+	for key, value := range map[string]string{"maintenance.auto": "false", "gc.auto": "0"} {
+		cmd := exec.Command("git", "-C", path, "config", "--local", key, value)
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("git config --local %s failed: %v\n%s", key, err, out)
+		}
+	}
 }
 
 // InitGitRepoForCLI delegates to the one preserved git fixture.

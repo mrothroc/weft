@@ -42,6 +42,12 @@ jobs:
           - name: adhoc-timeout
             pkg: ./internal/daemon/runcomposition
             run: '^TestAdhocAdapterExecutionTimeoutOutcome$'
+          - name: composed-cancellation
+            pkg: ./plugins/weft-local/pluginserver
+            run: '^TestWorkerPathConcurrencyComposed$/^PermanentCancellationQueueEvidence$'
+          - name: bootstrap-containment
+            pkg: ./internal/cli/processtest
+            run: '^TestRuntimeContainmentBeforeBootstrapWritesNothing$'
           - name: unified-pool
             pkg: ./test/e2e/capstones/unifieddispatch
             run: '^TestUnifiedDispatchCapstone$/^same_workflow$/^pool$'
@@ -73,7 +79,6 @@ jobs:
           nproc; git --version
           scratch="$(mktemp -d "$RUNNER_TEMP/weft-ci.XXXXXXXX")"
           export TMPDIR="$scratch/tmp"; mkdir -p "$TMPDIR"
-          git apply .github/probe/core-diag.patch || exit 2
           make build || exit 2
           if [ "${{ matrix.load }}" = cpu ]; then
             for i in $(seq "$(nproc)"); do (while :; do :; done) & done
@@ -88,7 +93,7 @@ jobs:
             *) runner=(go run ./tools/cli-test-build-context -- test -timeout=30m -count=1 -p=1 -parallel=1) ;;
           esac
           pass=0; fail=0
-          iters=20; [ "${{ matrix.target.name }}" = unified-pool ] && iters=80
+          iters=20
           for i in $(seq $iters); do
             tools/check-runtime-isolation/run-isolated "$scratch/homes.noindex/probe-$i" \
               "${runner[@]}" -v -run '${{ matrix.target.run }}' ${{ matrix.target.pkg }} > "$RUNNER_TEMP/out-$i.txt" 2>&1
