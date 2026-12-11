@@ -1,0 +1,53 @@
+{
+  "comment": [
+    "Wall-time budgets for the heavy non-e2e Go test packages. Each entry records",
+    "measured_alone_wall_seconds (the audit baseline) and measured_gate_wall_seconds",
+    "(the make check measurement, null until a full gate run records it).",
+    "max_alone_wall_seconds (50% of the default GO_TEST_TIMEOUT, GO_TEST_TIMEOUT_DEFAULT)",
+    "is the audit baseline checked when a task that changes a budgeted package",
+    "closes; measure it alone, on host class m4 at load1 <= 15, with the entry's",
+    "measurement_command.",
+    "max_gate_wall_seconds (70% of the default GO_TEST_TIMEOUT) is enforced by make",
+    "check under its parallel load against the package's go test -json Elapsed",
+    "record. The default basis is deliberate: a runner's raised safety timeout",
+    "(CI sets GO_TEST_TIMEOUT=30m) must not widen a recorded budget.",
+    "The checker derives 300/420 from the default timeout and refuses a ledger",
+    "whose max_* values do not match, so a hand-copied constant cannot drift",
+    "silently.",
+    "This tree's measured_alone values were taken on host class m5 under heavy",
+    "external load (load1 ~20-25 on 18 logical CPUs); treat them as upper bounds",
+    "and re-measure on a quiet host before relying on the audit baseline."
+  ],
+  "entries": [
+    {
+      "package": "plugins/weft-local/pluginserver",
+      "measured_alone_wall_seconds": 320.3,
+      "measured_gate_wall_seconds": null,
+      "max_alone_wall_seconds": 300,
+      "max_gate_wall_seconds": 420,
+      "GOMAXPROCS": 18,
+      "host_class": "m5",
+      "measurement_command": "go test -count=1 -json ./plugins/weft-local/pluginserver"
+    },
+    {
+      "package": "tools/check-runtime-isolation",
+      "measured_alone_wall_seconds": 117.5,
+      "measured_gate_wall_seconds": null,
+      "max_alone_wall_seconds": 300,
+      "max_gate_wall_seconds": 420,
+      "GOMAXPROCS": 18,
+      "host_class": "m5",
+      "measurement_command": "go test -count=1 -json ./tools/check-runtime-isolation"
+    },
+    {
+      "package": "internal/daemon/dispatch",
+      "measured_alone_wall_seconds": 388.9,
+      "measured_gate_wall_seconds": null,
+      "max_alone_wall_seconds": 300,
+      "max_gate_wall_seconds": 420,
+      "GOMAXPROCS": 18,
+      "host_class": "m5",
+      "measurement_command": "go test -count=1 -json ./internal/daemon/dispatch"
+    }
+  ]
+}

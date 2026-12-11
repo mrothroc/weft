@@ -352,7 +352,15 @@ def build_workload(root, env):
     if not nested:
         raise Refusal("empty nested workspace inventory")
 
-    work = {"target " + name: {"target": name} for name in graph if name not in SETUP}
+    # A gate that consumes the test run (its Make prerequisites include `test`)
+    # cannot be projected onto the split: the timing it reads is produced by a
+    # whole-tree test leg, and the split replaces that leg with the per-shard
+    # root test. The split therefore omits such a gate; the plain and full
+    # checks still run it. This is the same reason the `test` work itself is
+    # projected through ROOT_TEST rather than assigned as an ordinary target.
+    test_consumers = {name for name, rule in graph.items() if "test" in rule.normal}
+    work = {"target " + name: {"target": name} for name in graph
+            if name not in SETUP and name not in test_consumers}
 
     def record_packages(target, context, module, packages):
         ids = []

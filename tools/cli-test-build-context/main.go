@@ -1,4 +1,8 @@
 // Command cli-test-build-context preserves the actual invoking Go build configuration.
+//
+// When WEFT_PACKAGE_TIMING_OUT is set (make check's `test` target), it also runs
+// `go test` with -json, streams the human-readable output, and records the
+// package-level Elapsed events for check-package-budgets.
 package main
 
 import (
@@ -6,4 +10,11 @@ import (
 	"wefthq.dev/weft/internal/testutil/cliartifact"
 )
 
-func main() { os.Exit(cliartifact.RunGoCommand(os.Args[1:])) }
+func main() {
+	if out := os.Getenv(timingEnv); out != "" {
+		// Unset so the child Go command (and any nested shim) cannot capture twice.
+		_ = os.Unsetenv(timingEnv)
+		os.Exit(runCaptured(out, os.Args[1:]))
+	}
+	os.Exit(cliartifact.RunGoCommand(os.Args[1:]))
+}

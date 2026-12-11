@@ -699,13 +699,37 @@ test_parallel_command = go run ./tools/cli-test-build-context -- test -timeout=$
 ROOT_TEST_FLAGS := -count=1
 
 # Keep package limits explicit for each test runner.
-GO_TEST_TIMEOUT ?= 10m
+# GO_TEST_TIMEOUT_DEFAULT is the per-package timeout the budgets in
+# test/package-budgets.json are derived from. It is separate from the effective
+# GO_TEST_TIMEOUT because a runner may raise that to buy headroom (CI sets it to
+# 30m); widening the safety timeout must not silently widen a recorded budget.
+GO_TEST_TIMEOUT_DEFAULT ?= 10m
+GO_TEST_TIMEOUT ?= $(GO_TEST_TIMEOUT_DEFAULT)
 SERIAL_TEST_TIMEOUT ?= 15m
 CANARY_GO_TEST_TIMEOUT ?= 60s
+
+# CHECK_PACKAGE_BUDGET_FILE is where make check's `test` leg records the
+# per-package `go test -json` Elapsed events that check-package-budgets reads.
+# It lives under the gitignored build output (dist/), never the operator's HOME
+# and never a committed path.
+CHECK_PACKAGE_BUDGET_FILE ?= $(CURDIR)/dist/test-package-budgets.jsonl
 
 .PHONY: print-test-timeouts
 print-test-timeouts:
 	@printf '{"default":"%s","serial":"%s","canary":"%s"}\n' "$(GO_TEST_TIMEOUT)" "$(SERIAL_TEST_TIMEOUT)" "$(CANARY_GO_TEST_TIMEOUT)"
+
+# check-package-budgets enforces the heavy-package budgets in
+# test/package-budgets.json. `test` is an EXPLICIT prerequisite so the timing
+# file cannot be read before it exists; the target-specific export makes the
+# `test` shim capture the package Elapsed records into the build-output file.
+# A recorded package omitted by a path-filtered check is reported as skipped.
+.PHONY: check-package-budgets check-package-budgets-selftest
+check-package-budgets: export WEFT_PACKAGE_TIMING_OUT := $(CHECK_PACKAGE_BUDGET_FILE)
+check-package-budgets: test
+	@go run ./tools/check-package-budgets --ledger test/package-budgets.json --timings $(CHECK_PACKAGE_BUDGET_FILE) --go-test-timeout $(GO_TEST_TIMEOUT_DEFAULT)
+
+check-package-budgets-selftest:
+	go test -timeout=$(GO_TEST_TIMEOUT) -count=1 ./tools/check-package-budgets
 
 test_serial_command = go run ./tools/e2e-test run -timeout="$(SERIAL_TEST_TIMEOUT)" -count=1 -p=1 -parallel=1 $(1) $(2)
 
@@ -1719,6 +1743,8 @@ CHECK_IMPL_GATES := \
 	publication-cut-selftest \
 	lint-absolute-symlinks \
 	lint-absolute-symlinks-selftest \
+	check-package-budgets \
+	check-package-budgets-selftest \
 	test \
 	test-integration \
 	check-modules \

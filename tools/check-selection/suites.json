@@ -719,5 +719,25 @@
       "sdlc-contract/go.mod",
       "sdlc-contract/go.sum"
     ]
+  },
+  {
+    "name": "check-package-budgets",
+    "kind": "gate",
+    "paths": [
+      "internal/cli",
+      "internal/daemon/dispatch",
+      "plugins/weft-local/pluginserver",
+      "test/package-budgets.json",
+      "tools/check-package-budgets",
+      "tools/check-runtime-isolation",
+      "tools/cli-test-build-context"
+    ]
+  },
+  {
+    "name": "check-package-budgets-selftest",
+    "kind": "gate",
+    "paths": [
+      "tools/check-package-budgets"
+    ]
   }
 ]
