@@ -150,7 +150,7 @@ func TestAdhocEnrollHostOnlyProcess(t *testing.T) {
 		t.Fatal(e)
 	}
 	binary := filepath.Join(dir, "enroll.test")
-	build := cliartifact.OwnedGoCommand(t, t.Context(), "test", "-c", "-p", "1", "-overlay", overlay, "-o", binary, "./internal/cli")
+	build := cliartifact.OwnedGoCommand(t, t.Context(), "test", "-c", "-overlay", overlay, "-o", binary, "./internal/cli")
 	build.Dir = repo
 	build.Env = os.Environ()
 	if out, e := cliartifact.RunCLICompileContext(t.Context(), build, cliartifact.EnrollmentOverlay); e != nil {

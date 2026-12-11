@@ -27,7 +27,7 @@ func testEnrollmentSharedSources(t *testing.T) {
 	// Host-only recorder overrides use the same attested child route as other
 	// explicit fixtures: pin its real producer, not a parallel descriptor.
 	pins := map[string]string{
-		"internal/cli/adhoc_enroll_recorder_test.go":                   "a30f24fe833dc59ecd6287981cb7b407e2c05016348f40191160a142b1c0568c",
+		"internal/cli/adhoc_enroll_recorder_test.go":                   "3eecde5f3fa7265514deb3722522eefcb0d9105d4e7f77dafd9c507825475eb4",
 		"internal/cli/processtest/adhoc_enroll_bootstrap_race_test.go": "12e87863e96afbeebd2107cf217780e41a56257ac8ad68874002482e0fb7bc56",
 		"internal/cli/enrollment_shared_test.go":                       "f2437fb38fff280c865be8745a442d7d32c9ec1a869e966cb424af2a8a0fa990",
 		"internal/cli/processtest/enrollment_shared_test.go":           "6e129b1a1232904627c49e99eeb91a4f87c8714dbeece580075d68d13cd16389",
