@@ -251,19 +251,19 @@ $Asset = "weft-$Version-windows-amd64.exe"   # on Windows on ARM: "weft-$Version
 $Dir = Join-Path $env:LOCALAPPDATA 'Programs\weft'
 New-Item -ItemType Directory -Force -Path $Dir | Out-Null
 $Base = "https://github.com/mrothroc/weft/releases/download/$Version"
-Invoke-WebRequest -Uri "$Base/$Asset" -OutFile "$Dir\$Asset"
-Invoke-WebRequest -Uri "$Base/checksums.txt" -OutFile "$Dir\checksums.txt"
+Invoke-WebRequest -UseBasicParsing -Uri "$Base/$Asset" -OutFile "$Dir\$Asset"
+Invoke-WebRequest -UseBasicParsing -Uri "$Base/checksums.txt" -OutFile "$Dir\checksums.txt"
 $Expected = ((Get-Content "$Dir\checksums.txt" | Where-Object { $_ -match " $([regex]::Escape($Asset))$" }) -split '\s+')[0]
 $Actual = (Get-FileHash -Algorithm SHA256 -Path "$Dir\$Asset").Hash
 if (-not $Expected -or $Actual -ne $Expected) { Remove-Item "$Dir\$Asset"; throw "SHA-256 mismatch for $Asset" }
 Move-Item -Force "$Dir\$Asset" "$Dir\weft.exe"
-$UserPath = [Environment]::GetEnvironmentVariable('Path', 'User')
-if (($UserPath -split ';') -notcontains $Dir) { [Environment]::SetEnvironmentVariable('Path', "$Dir;$UserPath", 'User') }
+$UserPath = (Get-Item 'HKCU:\Environment').GetValue('Path', '', 'DoNotExpandEnvironmentNames')
+if (($UserPath -split ';') -notcontains $Dir) { New-ItemProperty -Path 'HKCU:\Environment' -Name Path -PropertyType ExpandString -Value "$Dir;$UserPath" -Force | Out-Null }
 $env:Path = "$Dir;$env:Path"
 weft --version
 ```
 
-The hash comparison is case-insensitive (`-ne` in PowerShell); the `SetEnvironmentVariable` line makes PATH stick for new terminals, and the `$env:Path` line covers the current one.
+The hash comparison is case-insensitive (`-ne` in PowerShell). The `HKCU:\Environment` lines add the folder to your user PATH, keeping entries such as `%USERPROFILE%\bin` unexpanded; terminals opened after you sign out and back in see it, and the `$env:Path` line covers the current one.
 
 Release binaries lag `main` until the next `v*` tag; see [§ Limits and rollout, item 1](docs/architecture/host-binary-staleness.md#limits-and-rollout).
 Windows binaries currently do not support running the worker or engines; managed workspaces and engine launch are Linux and macOS only ([ADR 0024](docs/adr/0024-stage-artifacts-unix-only.md)).
