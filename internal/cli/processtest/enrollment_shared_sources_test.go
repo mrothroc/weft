@@ -38,7 +38,7 @@ func testEnrollmentSharedSources(t *testing.T) {
 		"internal/testutil/enrollmenttest/fixture_unix.go":             "8f8028cea9e25327f69d27d09d3e0efd5221e6cf2c3e359b776aae14d1f00239",
 		"internal/testutil/enrollmenttest/inputs.go":                   "96e5215780c379cf7b2d0a1cc44cf903859795225032bb1ff22fdc2d4c2d2053",
 		"internal/testutil/enrollmenttest/outcome_unix.go":             "7c97aaf6b61fd948fae7e78777b413f8a397acea90a1e808e6ea26c18f285276",
-		"internal/testutil/enrollmenttest/overlay_unix.go":             "f8c651e0e6fc4b0675b6caa58f71ada2ce15f0bd77c885102f5f9884deff0f4f",
+		"internal/testutil/enrollmenttest/overlay_unix.go":             "315b522b1786beb287b8e554f8304cadb2ce04f3f3905575372415bdc5c00145",
 		"internal/testutil/enrollmenttest/read.go":                     "6a92d00513b4b2952801bb703ae93a459383a1eceb50d9b74a13d34d894640e2",
 		"internal/testutil/enrollmenttest/result_unix.go":              "230eddb586db5b8372053b482b3cdf7bb48812149e20babe1fa1ccf3a2228125",
 		"internal/testutil/enrollmenttest/snapshot_unix.go":            "140e4813919f5a49ac8453bec9112468dce155bd5d3a34016532f48ffecb5da7",

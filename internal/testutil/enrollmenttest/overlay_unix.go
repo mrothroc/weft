@@ -52,7 +52,7 @@ func compileOverlay(t *testing.T, ctx context.Context, repo, dir string, changes
 		return "", e
 	}
 	binary := filepath.Join(dir, "fixture.test")
-	cmd := cliartifact.OwnedGoCommand(t, nil, "test", "-c", "-p", "1", "-overlay", overlay, "-o", binary, "./internal/cli")
+	cmd := cliartifact.OwnedGoCommand(t, nil, "test", "-c", "-overlay", overlay, "-o", binary, "./internal/cli")
 	cmd.Dir = repo
 	cmd.Env = inputs.Environ()
 	if out, e := cliartifact.RunCLICompileContext(ctx, cmd, cliartifact.EnrollmentOverlay); e != nil {
