@@ -199,7 +199,72 @@ changes or breaks what the assistant runs. After pulling and rebuilding, run
 
 ### From release binaries
 
-Download a prebuilt binary from the [Releases](https://github.com/mrothroc/weft/releases) page. Binaries are available for Linux, macOS, and Windows on both amd64 and arm64 architectures.
+Install the `weft-<TAG>-<os>-<arch>` asset for your platform; it already includes the bundled weft-local provider. Download from the [Releases](https://github.com/mrothroc/weft/releases) page.
+
+| Platform | Asset |
+|---|---|
+| macOS, Apple silicon | `weft-v0.11.0-darwin-arm64` |
+| macOS, Intel | `weft-v0.11.0-darwin-amd64` |
+| Linux x86-64 | `weft-v0.11.0-linux-amd64` |
+| Linux ARM64 | `weft-v0.11.0-linux-arm64` |
+| Windows x64 | `weft-v0.11.0-windows-amd64.exe` |
+| Windows ARM64 | `weft-v0.11.0-windows-arm64.exe` |
+
+The `weft-local-<TAG>-*` assets are the same bundled plugin binary published on its own; you do not need them to install or use weft. They exist so the bundled provider can be inspected or checksummed separately.
+
+#### macOS and Linux
+
+```sh
+VERSION=v0.11.0
+ASSET="weft-${VERSION}-$(uname -s | tr '[:upper:]' '[:lower:]')-$(uname -m | sed -e 's/x86_64/amd64/' -e 's/aarch64/arm64/')"
+cd "$(mktemp -d)"
+curl -fsSLO "https://github.com/mrothroc/weft/releases/download/${VERSION}/${ASSET}"
+curl -fsSLO "https://github.com/mrothroc/weft/releases/download/${VERSION}/checksums.txt"
+sha256() { if command -v sha256sum >/dev/null; then sha256sum "$@"; else shasum -a 256 "$@"; fi; }
+grep " ${ASSET}\$" checksums.txt | sha256 -c - &&
+  mkdir -p "$HOME/.local/bin" &&
+  install -m 755 "$ASSET" "$HOME/.local/bin/weft"
+export PATH="$HOME/.local/bin:$PATH"
+weft --version
+```
+
+The checksum check prints `<asset>: OK`, and `weft --version` prints `weft version v0.11.0`. The install step runs only when the checksum check passes, so a `FAILED` line (or no matching line) leaves nothing installed. `ASSET` resolves to one of the names in the table above, so you can confirm it with `echo "$ASSET"`; set `VERSION` to any release tag.
+
+Keep weft on PATH:
+
+```sh
+# bash
+echo 'export PATH="$HOME/.local/bin:$PATH"' >> ~/.bashrc
+# zsh
+echo 'export PATH="$HOME/.local/bin:$PATH"' >> ~/.zshrc
+# fish
+fish_add_path ~/.local/bin
+```
+
+A macOS binary downloaded with a web browser is quarantined and Gatekeeper refuses it; clear the attribute with `xattr -d com.apple.quarantine <file>` before installing. Downloading with `curl` as above sets no quarantine attribute.
+
+#### Windows (PowerShell)
+
+```powershell
+$Version = 'v0.11.0'
+$Asset = "weft-$Version-windows-amd64.exe"   # on Windows on ARM: "weft-$Version-windows-arm64.exe"
+$Dir = Join-Path $env:LOCALAPPDATA 'Programs\weft'
+New-Item -ItemType Directory -Force -Path $Dir | Out-Null
+$Base = "https://github.com/mrothroc/weft/releases/download/$Version"
+Invoke-WebRequest -Uri "$Base/$Asset" -OutFile "$Dir\$Asset"
+Invoke-WebRequest -Uri "$Base/checksums.txt" -OutFile "$Dir\checksums.txt"
+$Expected = ((Get-Content "$Dir\checksums.txt" | Where-Object { $_ -match " $([regex]::Escape($Asset))$" }) -split '\s+')[0]
+$Actual = (Get-FileHash -Algorithm SHA256 -Path "$Dir\$Asset").Hash
+if (-not $Expected -or $Actual -ne $Expected) { Remove-Item "$Dir\$Asset"; throw "SHA-256 mismatch for $Asset" }
+Move-Item -Force "$Dir\$Asset" "$Dir\weft.exe"
+$UserPath = [Environment]::GetEnvironmentVariable('Path', 'User')
+if (($UserPath -split ';') -notcontains $Dir) { [Environment]::SetEnvironmentVariable('Path', "$Dir;$UserPath", 'User') }
+$env:Path = "$Dir;$env:Path"
+weft --version
+```
+
+The hash comparison is case-insensitive (`-ne` in PowerShell); the `SetEnvironmentVariable` line makes PATH stick for new terminals, and the `$env:Path` line covers the current one.
+
 Release binaries lag `main` until the next `v*` tag; see [§ Limits and rollout, item 1](docs/architecture/host-binary-staleness.md#limits-and-rollout).
 Windows binaries currently do not support running the worker or engines; managed workspaces and engine launch are Linux and macOS only ([ADR 0024](docs/adr/0024-stage-artifacts-unix-only.md)).
 
