@@ -37,7 +37,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        load: [none, cpu]
+        load: [none, cpu, suite]
         target:
           - name: adhoc-timeout
             pkg: ./internal/daemon/runcomposition
@@ -68,31 +68,43 @@ jobs:
             go.sum
             core/go.*
             sdlc-contract/go.*
-      - name: Run -count=20
+      - name: Run 20 times
+        shell: bash {0}
         env:
           WEFT_CHECK_PUBLISHED_MODULES: "1"
           GOTOOLCHAIN: auto
           CI: "true"
         run: |
-          set -uo pipefail
+          set -u
           nproc; git --version
           scratch="$(mktemp -d "$RUNNER_TEMP/weft-ci.XXXXXXXX")"
           export TMPDIR="$scratch/tmp"; mkdir -p "$TMPDIR"
-          make build
+          git apply .github/probe/core-diag.patch || exit 2
+          make build || exit 2
           if [ "${{ matrix.load }}" = cpu ]; then
             for i in $(seq "$(nproc)"); do (while :; do :; done) & done
           fi
-          tools/check-runtime-isolation/run-isolated "$scratch/homes.noindex/probe" \
-            go test -count=20 -p 1 -parallel 1 -timeout 100m -v -run '${{ matrix.target.run }}' ${{ matrix.target.pkg }} > "$RUNNER_TEMP/out.txt" 2>&1
-          status=$?
-          jobs -p | xargs -r kill || true
-          grep -E -- '--- (FAIL|PASS)' "$RUNNER_TEMP/out.txt" | sed 's/ (.*//' | sort | uniq -c
-          echo "=== failures"
-          grep -n -E -A12 -- '--- FAIL' "$RUNNER_TEMP/out.txt" | cut -c1-600 | head -400
-          echo "PROBE-RESULT ${{ matrix.target.name }} load=${{ matrix.load }} exit=$status"
-          exit $status
+          if [ "${{ matrix.load }}" = suite ]; then
+            # Suite-like load: the parallel leg of make check runs many packages at once.
+            (while :; do go run ./tools/cli-test-build-context -- test -count=1 -timeout=30m ./internal/daemon/... ./internal/cli/... ./plugins/weft-local/... > /dev/null 2>&1; done) &
+            sleep 60
+          fi
+          case "${{ matrix.target.pkg }}" in
+            ./test/e2e/*) runner=(go run ./tools/e2e-test run -timeout=30m -count=1 -p=1 -parallel=1) ;;
+            *) runner=(go run ./tools/cli-test-build-context -- test -timeout=30m -count=1 -p=1 -parallel=1) ;;
+          esac
+          pass=0; fail=0
+          for i in $(seq 20); do
+            tools/check-runtime-isolation/run-isolated "$scratch/homes.noindex/probe-$i" \
+              "${runner[@]}" -v -run '${{ matrix.target.run }}' ${{ matrix.target.pkg }} > "$RUNNER_TEMP/out-$i.txt" 2>&1
+            rc=$?
+            if [ $rc -eq 0 ]; then pass=$((pass+1)); else fail=$((fail+1)); echo "=== iteration $i rc=$rc"; grep -n -E -A15 -- '--- FAIL|panic:' "$RUNNER_TEMP/out-$i.txt" | cut -c1-700 | head -120; fi
+          done
+          kill $(jobs -p) 2>/dev/null
+          echo "PROBE-RESULT ${{ matrix.target.name }} load=${{ matrix.load }} pass=$pass fail=$fail"
+          [ $fail -eq 0 ]
       - if: always()
         uses: actions/upload-artifact@v4
         with:
           name: out-${{ matrix.target.name }}-${{ matrix.load }}
-          path: ${{ runner.temp }}/out.txt
+          path: ${{ runner.temp }}/out-*.txt

@@ -113,7 +113,7 @@ func StartWorkerConcurrencyEpoch(t *testing.T, binary string, env *LocalWorkerEn
 	if err := os.MkdirAll(logdir, 0700); err != nil {
 		t.Fatal(err)
 	}
-	childEnv := BuildTestEnv(env.Home, env.DBPath, append([]string{"PATH=" + env.PathEnv, "WEFT_LOG_LEVEL=INFO", "WEFT_BUNDLED_PLUGIN_CACHE=", "E2E_ENGINE_EXEC_LOG=" + env.ExecLog}, extra...)...)
+	childEnv := BuildTestEnv(env.Home, env.DBPath, append([]string{"PATH=" + env.PathEnv, "WEFT_LOG_LEVEL=DEBUG", "WEFT_BUNDLED_PLUGIN_CACHE=", "E2E_ENGINE_EXEC_LOG=" + env.ExecLog}, extra...)...)
 	args := []string{"worker", "start", "--silent", "--quiet"}
 	if headless {
 		args = append(args, "--headless-worker-id", "concurrency-"+epoch, "--headless-log-path", filepath.Join(WorkerRuntime(t, env.Home, childEnv).Workers(), "concurrency-"+epoch+".log"))
