@@ -36,6 +36,7 @@ type Finding struct {
 	Source         string  `json:"source,omitempty"`       // artifact or context (empty means artifact), or deterministic for plan seams
 	ActionClass    string  `json:"action_class,omitempty"` // AUTO_FIX, HUMAN_DECISION, ESCALATE
 	RuleID         string  `json:"rule_id,omitempty"`
+	TargetAnchor   string  `json:"target_anchor,omitempty"`
 }
 
 // RecommendationText returns the advice, or an empty string when it is absent.

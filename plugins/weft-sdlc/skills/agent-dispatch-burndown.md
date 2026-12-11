@@ -261,6 +261,11 @@ Every spawned agent prompt MUST include:
   the active review provider, see
   `weft docs get --topic weft-local:design-attestation` for the local procedure.
 
+  Managed design runs park at the workflow's round limit or when consecutive
+  reviews return the same identified findings. Read the reviewed reference,
+  round count and open findings with `weft worker escalations`. Record the
+  operator's decision using the escalation procedure in `agent-supervision`.
+
   Do NOT spawn
   one agent for design and a different agent for implementation. Do
   NOT let the design agent sub-delegate code writing to a spawned

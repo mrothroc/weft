@@ -215,7 +215,7 @@ When spawning an agent to work on a task, include these in the prompt:
    internal/cli, internal/mcp) is a domain-neutral runner that does not
    ship task/release/design semantics on its own.
 2. **Task assignment** -- the specific task ID, its acceptance criteria, and scope boundaries
-3. **Design requirement** -- if the task is `needs_design`, the agent MUST complete the full design workflow (store → review → approve within the review budget, or take a scope decision) before writing any implementation code. Use the active review provider's procedure and verify independent approval of the current design. The design is a context primer: writing it builds the understanding needed for correct implementation. For weft-local, a forced task status update can skip the ordinary transition checks. Follow the design workflow and obtain approval before implementation. Do not split design and implementation across separate agents, including by having the assigned agent hand the code-writing step to a spawned subagent or executor. If the original author is genuinely unavailable because they crashed, timed out, or were reassigned, an audited handoff is the sanctioned exception; follow `{{invoke "docs" "get" "topic" "agent-workflow-gates"}}` for the claim-time procedure.
+3. **Design requirement** -- if the task is `needs_design`, the agent MUST complete the full design workflow (store → review → approve the current revision) before writing any implementation code. Use the active review provider's procedure and verify independent approval of the current design. The design is a context primer: writing it builds the understanding needed for correct implementation. For weft-local, a forced task status update can skip the ordinary transition checks. Follow the design workflow and obtain approval before implementation. Do not split design and implementation across separate agents, including by having the assigned agent hand the code-writing step to a spawned subagent or executor. If the original author is genuinely unavailable because they crashed, timed out, or were reassigned, an audited handoff is the sanctioned exception; follow `{{invoke "docs" "get" "topic" "agent-workflow-gates"}}` for the claim-time procedure.
 4. **Progress expectations** -- log progress via `{{invoke "tasks" "log_progress"}}` every 30-60 minutes
 5. **Completion checklist** -- run AC commands and report readiness with the result reference and changed files. Follow the delivery process for the assignment. The coordinator verifies manual work and owns the release-scoped `{{invoke "code" "review"}}` (see **Code Review Ownership** below).
 6. **Scope constraint** -- implement only what the task specifies, nothing more
@@ -257,7 +257,7 @@ WORKFLOW (follow this order strictly):
       and that the lifecycle permits implementation.
    f. If revision is required: {{invoke "designs" "get_by_task" "task_id" "<id>"}} to read feedback,
       revise the design, and submit the new revision through the provider's review procedure.
-      At most the budgeted design rounds (see Gold-plating and the review budget below).
+      Managed runs park for an operator decision at the design stage limit (see Managed design escalations below).
       If the reviewer still withholds approval, take a scope decision (cut, fail closed,
       defer or split). Approval applies to the revision the reviewer approved.
    g. ONLY after independent approval: proceed to implementation.
@@ -539,7 +539,7 @@ If the agent claims tests pass, run them yourself to confirm. Agent claims of co
 | No progress logged for 2+ hours | Check if agent is stalled, reassign if needed |
 | Agent claims done but status is not `completed` | For a native subagent handoff, verify the work and complete as coordinator; for managed work, inspect the worker and gate history before intervening |
 | Code review shows CRITICAL findings | Agent must fix before completion -- do not accept |
-| Agent stuck in NEEDS_REVISION loop (3+ cycles) | Intervene with design guidance or reassign |
+| Managed design escalation | Inspect the current findings and answer the decision in the escalation inbox |
 
 ## Gold-plating and the review budget
 
@@ -548,7 +548,6 @@ past the task's user value -- by these signals:
 
 - Blocking-finding counts are not falling across rounds.
 - The diff grows each round instead of shrinking.
-- More than 2 design rounds on one task.
 - Hardening a path the user does not exercise yet.
 - Test-infrastructure work ahead of user value.
 
@@ -556,7 +555,7 @@ The response is a scope cut or a deferral, not another round. Cut the
 out-of-scope work, fail closed, defer the remainder to a tracked task with a
 named test, or split the task -- and bring the choice to the operator.
 
-The review budget is one automated weft review plus at most one independent
+The code review budget is one automated weft review plus at most one independent
 read per change. Block only on CRITICAL findings, or HIGH security, isolation,
 or data-loss findings on the increment's real user path; record a disposition
 for everything else -- fixed, refuted with evidence, or deferred to a backlog
@@ -565,6 +564,22 @@ remains after the budgeted rounds, stop and put a scope decision (cut, fail
 closed, defer or split) to the operator. For a complete release-scoped
 `NEEDS_REVISION` review, the deploy gate accepts audited deferrals for eligible
 HIGH findings. Non-deferrable findings still block deployment and must be fixed.
+
+## Managed design escalations
+
+In the stock workflow, the runner parks the task on the fifth rejected design
+review or after two consecutive reviews with the same set of identifiable
+findings. The question identifies the reviewed design, the round count and the
+open findings. An approval at the limit can proceed.
+
+Run `{{invoke "worker" "escalations"}}` in the owning project. Inspect the
+referenced revision and answer with the prerequisite you can supply, the
+findings that remain in scope, or the decision to re-scope or close the work.
+With weft-local, record an answer with
+`{{invoke "tasks" "resolve_escalation" "escalation_id" "\"<escalation_id>\"" "answer" "\"<operator decision>\""}}`
+to keep the task parked. A redispatch needs a legal entry and current approval
+for implementation. To restart design in the stock workflow, open a fresh
+design-required task and carry over the decision and artifact reference.
 
 ## Processing Escalations
 

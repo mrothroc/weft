@@ -85,6 +85,13 @@ Inline `findings` is a JSON array of objects:
 
 **You are the reviewer of record.** Never submit a verdict that was not obtained. If you attest under your own identity you must yourself be independent of the design's author and the task's current claimant; attesting under another alias or switching `reviewer_kind` does not create independence. This local mechanism cannot authenticate reviewer aliases — it records the identity you declare, not proof that an independent reviewer performed the review. If independent review is unavailable, only a local operator may use the audited override documented in `weft docs get --topic design-attestation`. Approval never waives dependency checks, authorship continuity, or release prerequisites. Approvals saved before the attestation upgrade are reported as `legacy_grandfathered`; that migration accommodation covers the pinned revisions only — new designs, revised content and tasks still in the design phase need an attestation. The recorded migration rule and its limits are described under "Migration-time grandfathering" in docs/architecture/local-design-attestation.md.
 
+For a managed design run parked by the workflow, read the question with
+`weft worker escalations` in the owning project. Use
+`tasks action=resolve_escalation escalation_id=<id> answer="<operator decision>"`
+to record an answer and keep the task parked. Use a fresh design-required task
+to restart design under the stock workflow. Carry over the reviewed artifact
+reference and the operator's decision.
+
 With another review provider installed, follow that provider's review instead.
 
 `findings` is a JSON array; each item requires a `message` string and accepts optional

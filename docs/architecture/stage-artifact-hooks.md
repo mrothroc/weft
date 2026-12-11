@@ -292,9 +292,11 @@ prompt does not suppress acknowledged findings. Structural success still leaves
 independent approval pending.
 
 The optional `artifact-findings-v1` contract extension negotiates typed findings.
-The host selects `artifact_feedback_version` on the task-coordination command;
-this option is part of the journaled intent but does not alter the sealed inner
-artifact request or stage declaration hash. The plugin persists a typed receipt
+The `artifact-finding-identity-v1` extension offered by weft-local negotiates
+feedback version 2, which carries optional `rule_id` and `target_anchor` on the
+typed finding. The host selects `artifact_feedback_version` on the coordination
+command in both placements. This option is part of the journaled intent and
+preserves the sealed inner artifact request and stage declaration hash. The plugin persists a typed receipt
 only for a negotiated command. Legacy peers retain message-only feedback without
 invented severity. Invalid, inconsistent or oversized negotiated findings fail
 closed. Bounds are defined beside `executor.ArtifactFinding` and validated by

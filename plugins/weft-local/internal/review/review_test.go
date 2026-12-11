@@ -510,7 +510,7 @@ func TestReviewResult_FieldSet(t *testing.T) {
 func TestFinding_FieldSet(t *testing.T) {
 	expected := []string{
 		"ActionClass", "Category", "File", "Line", "Message",
-		"Recommendation", "RuleID", "Severity", "Source", "TaskID",
+		"Recommendation", "RuleID", "Severity", "Source", "TargetAnchor", "TaskID",
 	}
 	got := fieldNames(reflect.TypeOf(review.Finding{}))
 	sort.Strings(got)

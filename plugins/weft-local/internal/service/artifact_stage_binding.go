@@ -47,14 +47,20 @@ func (a RunArtifact) Invoke(ctx context.Context, tx storage.Store, tasks *TaskSe
 	if err != nil {
 		return nil, err
 	}
-	if feedbackVersion == 0 {
+	switch {
+	case feedbackVersion == 0:
 		ack.Findings = nil
+	case feedbackVersion < daemonproto.ArtifactFeedbackIdentityVersion:
+		for i := range ack.Findings {
+			ack.Findings[i].RuleID = ""
+			ack.Findings[i].TargetAnchor = ""
+		}
 	}
 	if err = executor.ValidateArtifactAck(r, ack); err != nil {
 		return nil, err
 	}
-	if feedbackVersion == 1 && ack.Review == "revision_required" && len(ack.Findings) == 0 {
-		return nil, executor.ArtifactFailure("ARTIFACT_ACK_MISMATCH", nil)
+	if err = daemonproto.ValidateArtifactFeedback(feedbackVersion, ack); err != nil {
+		return nil, err
 	}
 	return &ack, nil
 }

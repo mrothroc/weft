@@ -9,6 +9,37 @@ import (
 
 const MethodArtifactHookContract = "artifact_hook_contract"
 const ArtifactFindingsExtension = "artifact-findings-v1"
+const ArtifactFindingIdentityExtension = "artifact-finding-identity-v1"
+const ArtifactFindingIdentityCapability = "execution:" + ArtifactFindingIdentityExtension
+const ArtifactFeedbackIdentityVersion = 2
+
+// ArtifactFeedbackVersion selects the newest feedback form accepted by the serving peer.
+func (c ArtifactHookContract) ArtifactFeedbackVersion() int {
+	if slices.Contains(c.Extensions, ArtifactFindingIdentityExtension) {
+		return ArtifactFeedbackIdentityVersion
+	}
+	if slices.Contains(c.Extensions, ArtifactFindingsExtension) {
+		return 1
+	}
+	return 0
+}
+
+// ValidateArtifactFeedback checks the wire shape negotiated for this request.
+func ValidateArtifactFeedback(version int, ack executor.ArtifactAck) error {
+	if (version == 0 && ack.Findings != nil) ||
+		(version > 0 && ack.Review == "revision_required" && len(ack.Findings) == 0) {
+		return executor.ArtifactFailure("ARTIFACT_ACK_MISMATCH", nil)
+	}
+	if version < ArtifactFeedbackIdentityVersion {
+		for _, finding := range ack.Findings {
+			if finding.RuleID != "" || finding.TargetAnchor != "" {
+				return executor.ArtifactFailure("ARTIFACT_ACK_MISMATCH", nil)
+			}
+		}
+	}
+	return nil
+}
+
 const ArtifactStageActorsExtension = "stage-actors-v1"
 const ArtifactInputsExtension = "artifact-inputs-v1"
 const ArtifactRevisionRoutingExtension = "revision-routing-v1"

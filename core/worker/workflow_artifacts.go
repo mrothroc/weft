@@ -188,22 +188,30 @@ func (w *WorkflowRunner) executeArtifactWorkAttempt(ctx context.Context, engine 
 		if len(findings) == 0 {
 			findings = append(findings, gate.Violation{Description: "Revise the declared artifacts"})
 		}
-		if data.Receipt.NextState != "" {
-			if !process.NewStateMachine(def).IsLegalTransition(name, data.Receipt.NextState) {
+		target := name
+		routed := data.Receipt.NextState != ""
+		if routed {
+			target = data.Receipt.NextState
+			if !process.NewStateMachine(def).IsLegalTransition(name, target) {
 				return out, executor.ArtifactFailure("ARTIFACT_ACK_MISMATCH", nil)
 			}
-			if err := w.checkRangeEntry(ctx, lease, ws, def, name, data.Receipt.NextState); err != nil {
+			if err := w.checkRangeEntry(ctx, lease, ws, def, name, target); err != nil {
 				return out, err
 			}
-			copy := out
-			w.pendingRevision = &workStageAttemptState{lastFindings: findings, lastGateName: "artifact_hook", lastOutput: &copy, gateFrom: name, gateTo: data.Receipt.NextState, evaluationAttempt: attempt + 1}
-			return out, nil
 		}
-		if !w.revisionBudget.CanRerun() {
+		if settings := def.States[name].Execution; settings != nil && settings.MaxRevisionRounds > 0 {
+			if err := w.checkArtifactRevisionRounds(ctx, lease, ws, def, name, settings.MaxRevisionRounds, data); err != nil {
+				return out, err
+			}
+		}
+		if !routed && !w.revisionBudget.CanRerun() {
 			return gate.StageOutput{}, w.handleBudgetExhaustion(ctx, lease, ws, def, name, name, name, "artifact_hook", attempt+1)
 		}
 		copy := out
-		w.pendingRevision = &workStageAttemptState{lastFindings: findings, lastGateName: "artifact_hook", lastOutput: &copy, gateFrom: name, gateTo: name, evaluationAttempt: attempt + 1}
+		w.pendingRevision = &workStageAttemptState{lastFindings: findings, lastGateName: "artifact_hook", lastOutput: &copy, gateFrom: name, gateTo: target, evaluationAttempt: attempt + 1}
+		if routed {
+			return out, nil
+		}
 		attempt++
 	}
 }

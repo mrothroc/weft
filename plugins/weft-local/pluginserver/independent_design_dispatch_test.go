@@ -35,7 +35,7 @@ import (
 type attestationPrompts struct{ worker.PromptContextExtractor }
 
 func (attestationPrompts) ObservePromptCapabilities(context.Context, []string) (map[string][]string, func(context.Context) error, error) {
-	return map[string][]string{"daemon": {"execution:artifact-hooks-v1", "review:design-attestation-v1"}}, func(context.Context) error { return nil }, nil
+	return map[string][]string{"daemon": {"execution:artifact-hooks-v1", "review:design-attestation-v1", daemonproto.ArtifactFindingIdentityCapability}}, func(context.Context) error { return nil }, nil
 }
 
 type attestationGates struct{}
@@ -50,9 +50,9 @@ func (attestationGates) RunGates(_ context.Context, names []string, _ gate.Stage
 
 func TestIndependentDesignDispatchRunState(t *testing.T) {
 	for _, tc := range []struct {
-		name                                             string
-		revise, unavailable, collision, stale, exhausted bool
-	}{{name: "approved"}, {name: "revision", revise: true}, {name: "unavailable", unavailable: true}, {name: "collision", collision: true}, {name: "stale", stale: true}, {name: "budget", exhausted: true}} {
+		name                                                       string
+		revise, unavailable, collision, stale, exhausted, repeated bool
+	}{{name: "approved"}, {name: "revision", revise: true}, {name: "unavailable", unavailable: true}, {name: "collision", collision: true}, {name: "stale", stale: true}, {name: "budget", exhausted: true}, {name: "repeated", repeated: true}} {
 		revise := tc.revise
 		t.Run(tc.name, func(t *testing.T) {
 			t.Setenv("HOME", t.TempDir())
@@ -74,8 +74,12 @@ func TestIndependentDesignDispatchRunState(t *testing.T) {
 			if err := os.MkdirAll(filepath.Join(f.root, ".weft", "workflows"), 0700); err != nil {
 				t.Fatal(err)
 			}
+			workflowYAML := string(sdlccontract.MustRead("software-engineering"))
+			if tc.exhausted {
+				workflowYAML = strings.Replace(workflowYAML, ", max_revision_rounds: 5", "", 1)
+			}
 			for _, name := range []string{"default", "coordination-fixture"} {
-				if err := os.WriteFile(filepath.Join(f.root, ".weft", "workflows", name+".yaml"), sdlccontract.MustRead("software-engineering"), 0600); err != nil {
+				if err := os.WriteFile(filepath.Join(f.root, ".weft", "workflows", name+".yaml"), []byte(workflowYAML), 0600); err != nil {
 					t.Fatal(err)
 				}
 			}
@@ -174,9 +178,19 @@ func TestIndependentDesignDispatchRunState(t *testing.T) {
 						}
 						verdict := "APPROVED"
 						findings := []map[string]string{}
-						if (revise && reviewCalls == 1) || tc.exhausted {
+						if (revise && reviewCalls == 1) || tc.exhausted || tc.repeated {
 							verdict = "NEEDS_REVISION"
 							findings = append(findings, map[string]string{"message": "Strengthen objective verification", "severity": "MEDIUM"})
+						}
+						if tc.repeated {
+							if !strings.Contains(string(lease.TaskSpec), "stable rule_id or category and a target_anchor") {
+								return nil, errors.New("negotiated provider did not receive identity prompt")
+							}
+							if reviewCalls > 2 {
+								return nil, errors.New("review launched after repeated findings")
+							}
+							findings[0]["rule_id"], findings[0]["target_anchor"] = "objective-proof", "Testing strategy"
+							findings[0]["message"] = fmt.Sprintf("Strengthen proof, review %d", reviewCalls)
 						}
 						payload := map[string]any{"version": 1, "stored_ref": d.ID, "revision": serviceRevision(d), "structural_review_id": receipt, "verdict": verdict, "findings": findings}
 						if tc.stale {
@@ -236,7 +250,7 @@ func TestIndependentDesignDispatchRunState(t *testing.T) {
 				return f.adapter.Bootstrap, nil
 			}}}
 			outcome, err := dispatch.NewService(deps).Dispatch(t.Context(), dispatch.DispatchInput{Placement: "adhoc", EnqueueInput: dispatch.EnqueueInput{TaskID: f.task, Executor: "fixture"}})
-			if tc.unavailable || tc.collision || tc.exhausted {
+			if tc.unavailable || tc.collision || tc.exhausted || tc.repeated {
 				if err == nil || outcome.Observation == nil || outcome.Observation.Terminal.Kind != executor.TerminalReportEscalate || implementCalls != 0 {
 					t.Fatalf("unavailable reviewer did not escalate: err=%v implementation=%d terminal=%+v", err, implementCalls, outcome.Observation)
 				}
@@ -248,6 +262,21 @@ func TestIndependentDesignDispatchRunState(t *testing.T) {
 					reason = "BUDGET_EXHAUSTED"
 					if authorCalls != 11 || reviewCalls != 11 {
 						t.Fatalf("budget reset or charged twice: author=%d review=%d", authorCalls, reviewCalls)
+					}
+				}
+				if tc.repeated {
+					reason = "STAGE_REVISION_FINDINGS_REPEATED"
+					if authorCalls != 2 || reviewCalls != 2 {
+						t.Fatalf("unexpected visits: author=%d review=%d", authorCalls, reviewCalls)
+					}
+					assertProjectedPublicTaskReads(t, plugin, f.task, model.TaskStatusEscalated)
+					rows, e := plugin.PendingEscalations(t.Context(), f.task)
+					if e != nil || len(rows) != 1 || !strings.Contains(rows[0].Question, "Strengthen proof, review 2") ||
+						rows[0].Metadata["artifact_revision"] == "" || rows[0].Metadata["round_count"] != "2" {
+						t.Fatalf("missing inbox evidence: %+v %v", rows, e)
+					}
+					if _, e := os.Stat(rows[0].WorktreePath); e != nil {
+						t.Fatalf("escalated workspace not retained: %v", e)
 					}
 				}
 				terminals := 0
