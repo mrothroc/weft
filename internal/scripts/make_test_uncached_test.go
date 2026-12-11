@@ -212,3 +212,57 @@ func makeDryRunLines(t *testing.T, goal, invocation string, overrides ...string)
 	}
 	return lines
 }
+
+// A `test` run must always export WEFT_PACKAGE_TIMING_OUT and remove any
+// earlier timing file before its legs run. Otherwise a `test` built through a
+// path that never set the target-specific export (a bare `make test`, a
+// different prerequisite order, or -j) would leave a stale file behind, and
+// check-package-budgets would read it as the current run's timings: a false
+// pass. The checker already fails on a missing file, so removing it is the
+// fail-closed behaviour.
+func TestMakeTestClearsStalePackageTimings(t *testing.T) {
+	data, err := os.ReadFile("../../Makefile")
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	writeMakeTestFixture(t, dir, data)
+
+	timing := filepath.Join(dir, "dist", "test-package-budgets.jsonl")
+	if err := os.MkdirAll(filepath.Dir(timing), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	stale := `{"Action":"pass","Package":"example.test/fixture/parallel","Elapsed":1}` + "\n"
+	if err := os.WriteFile(timing, []byte(stale), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	// The leg proves the shim saw the exported path, then writes nothing: a
+	// run that fails before the parallel leg records timings.
+	toolchainWrite(t, filepath.Join(dir, "fixture-timing-leg"), `#!/bin/sh
+set -eu
+echo "WEFT_PACKAGE_TIMING_OUT=$WEFT_PACKAGE_TIMING_OUT"
+test "$WEFT_PACKAGE_TIMING_OUT" = "$EXPECT_TIMING"
+`)
+
+	cmd := exec.Command("make", "test", "VERSION=0.0.0-dev",
+		"TIMING_SENSITIVE_PKGS=./serialized", "TIMING_SENSITIVE_PKG_RE=/serialized",
+		"CHECK_PACKAGE_BUDGET_FILE="+timing,
+		"test_parallel_command=sh fixture-timing-leg $(1) $(2)",
+		"test_serial_command=sh fixture-timing-leg -count=1 -p=1 -parallel=1 $(1) $(2)")
+	cmd.Dir = dir
+	cmd.Env = append(os.Environ(), "MAKEFLAGS=", "MFLAGS=", "MAKEFILES=", "GOWORK=off",
+		"GOENV=off", "GOFLAGS=", "EXPECT_TIMING="+timing)
+	out, err := cmd.CombinedOutput()
+	if cmd.ProcessState == nil {
+		t.Fatalf("start make: %v", err)
+	}
+	if code := cmd.ProcessState.ExitCode(); code != 0 {
+		t.Fatalf("make test exit %d:\n%s", code, out)
+	}
+	if !strings.Contains(string(out), "WEFT_PACKAGE_TIMING_OUT="+timing) {
+		t.Errorf("test did not export WEFT_PACKAGE_TIMING_OUT to its leg:\n%s", out)
+	}
+	if _, err := os.Stat(timing); !os.IsNotExist(err) {
+		t.Errorf("stale timing file survived a test run (stat err = %v):\n%s", err, out)
+	}
+}

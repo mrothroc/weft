@@ -16,10 +16,13 @@ import (
 // command runs so a nested invocation cannot capture a second time.
 const timingEnv = "WEFT_PACKAGE_TIMING_OUT"
 
-// runCaptured runs the Go command with `-json` appended to `go test`, streams
-// the human-readable output to stdout, and appends the package-level
-// pass/fail/skip events (with their Elapsed) to outPath for
-// check-package-budgets to read. It returns the child's exit status.
+// runCaptured runs the Go command with `-json` inserted into `go test`, streams
+// the human-readable output to stdout, and truncates outPath before writing the
+// package-level pass/fail/skip events (with their Elapsed) for
+// check-package-budgets to read. Truncation is intended: there is one
+// parallel-leg invocation per test run, so each run starts from a fresh file and
+// a stale file from an earlier run can never be read as current. It returns the
+// child's exit status.
 func runCaptured(outPath string, args []string) int {
 	if dir := filepath.Dir(outPath); dir != "" && dir != "." {
 		if err := os.MkdirAll(dir, 0o755); err != nil {
