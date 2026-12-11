@@ -138,6 +138,15 @@ func (r *proxyRegistry) lookupActionTool(name, action string) app.ActiveBundleTo
 	return r.toolByName[name]
 }
 
+// liveActionTool resolves only registered, executable proxy actions. Guidance
+// uses the exact route because the bare tool may own different actions.
+func (r *proxyRegistry) liveActionTool(name, action string) (app.ActiveBundleTool, bool) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	tool := r.toolByAction[name][action].tool
+	return tool, tool.Transport != nil && r.blockedByName[name] == nil
+}
+
 // registerToolLocked records the live bare-tool route. Caller must hold r.mu.
 func (r *proxyRegistry) registerToolLocked(bt app.ActiveBundleTool) {
 	r.toolByName[bt.Name] = bt

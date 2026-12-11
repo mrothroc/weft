@@ -145,11 +145,20 @@ The host reserves the top-level `_meta` key in object passthrough. A plugin obje
 already containing that key, even null or empty, is refused with
 `PLUGIN_RESULT_META_COLLISION` and a nonzero exit status. Nested `_meta` keys are
 allowed. Refusal is an output failure after execution; it does not undo plugin
-side effects and the host does not retry the call automatically. The host preserves
-all plugin payload bytes and key order, including whitespace, number spellings,
-and string escapes, and appends `_meta` as the last top-level key. Stream whitespace
-and newline framing are preserved. Consumers must parse JSON and read fields by
-name rather than rely on key position.
+side effects and the host does not retry the call automatically. The host appends
+`_meta` as the last top-level key and preserves the surrounding payload bytes,
+including whitespace, number spellings, string escapes, and newline framing.
+The only payload substitutions are CLI guidance command strings described below.
+Consumers must parse JSON and read fields by name.
+
+For object stdout, the proxy renders `pattern_guidance.required_actions[].command`
+in CLI syntax when it can bind the complete action to the live CLI schema. An
+action without a verified mapping keeps its original string. Replace quoted
+placeholders such as `'<progress>'` with actual values before running a template.
+When an action or free-text example in `pattern_guidance` still uses MCP
+syntax, stderr labels the remaining examples. The CLI leaves guidance prose
+and the separate `workflow_guidance` field as supplied by the plugin. MCP
+clients receive the original guidance.
 
 Proxied list actions accept `--output-format json|table` and default to
 `table`. The renderer uses the `items` array

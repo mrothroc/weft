@@ -330,8 +330,10 @@ registerHandler(p, "tasks", "list", "task",
   `NOT_FOUND`, etc.) per
   [`docs/specs/v8.6-plugin-command-migration.md`](specs/v8.6-plugin-command-migration.md)
   §6.
-- Result is `json.RawMessage`; the proxy writes it verbatim to stdout for CLI
-  and forwards it to the MCP client.
+- Result is `json.RawMessage`. The MCP proxy forwards the content as supplied
+  by the plugin. CLI object output adds serving identity and renders mapped
+  guidance commands for the CLI.
+  [CLI JSON output](architecture/cli-json-output.md)
 - Cross-action shared helpers live in the `weftlocal` package alongside the
   handlers — `mapError` in `plugins/weft-local/plugin.go`, result encoding
   (`result`, `marshalResult`) in `plugins/weft-local/handlers_encoding.go`.
