@@ -1,6 +1,7 @@
 package sqlite
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"os"
@@ -22,10 +23,10 @@ func WithProjectStoreAdmission(held *storepaths.ProjectStoreGuard, check func(*s
 }
 
 func lockSQLiteProject(path string, create bool) (*storepaths.ProjectStoreGuard, error) {
-	return admitSQLiteProjectOpen(path, create, projectOpenAdmission{})
+	return admitSQLiteProjectOpen(context.Background(), path, create, projectOpenAdmission{})
 }
 
-func admitSQLiteProjectOpen(path string, create bool, admission projectOpenAdmission) (*storepaths.ProjectStoreGuard, error) {
+func admitSQLiteProjectOpen(ctx context.Context, path string, create bool, admission projectOpenAdmission) (*storepaths.ProjectStoreGuard, error) {
 	dir, err := storepaths.ProjectFamilyDir(path)
 	if err != nil {
 		return nil, err
@@ -35,7 +36,7 @@ func admitSQLiteProjectOpen(path string, create bool, admission projectOpenAdmis
 		if create {
 			guard, err = storepaths.LockProjectStore(dir, true, false)
 		} else {
-			guard, err = storepaths.ProbeProjectStore(dir, false)
+			guard, err = storepaths.ProbeProjectStoreContext(ctx, dir, false)
 		}
 		if err != nil {
 			return nil, err
@@ -43,7 +44,7 @@ func admitSQLiteProjectOpen(path string, create bool, admission projectOpenAdmis
 	} else if guard.Root.Name() != dir {
 		return nil, errors.New("project store selection changed before opening")
 	}
-	if err := checkSQLiteProjectOpen(path, dir, guard, admission.check); err != nil {
+	if err := checkSQLiteProjectOpen(ctx, path, dir, guard, admission.check); err != nil {
 		if admission.held == nil {
 			_ = guard.Close()
 		}
@@ -52,14 +53,14 @@ func admitSQLiteProjectOpen(path string, create bool, admission projectOpenAdmis
 	return guard, nil
 }
 
-func checkSQLiteProjectOpen(path, dir string, guard *storepaths.ProjectStoreGuard, check func(*storepaths.ProjectStoreGuard) error) error {
+func checkSQLiteProjectOpen(ctx context.Context, path, dir string, guard *storepaths.ProjectStoreGuard, check func(*storepaths.ProjectStoreGuard) error) error {
 	if dir != "" && guard == nil {
 		// A racing first writer can create the directory after this observation.
 		// This read decision will not open it.
 		return fmt.Errorf("opening database %q: file does not exist: %w", path, os.ErrNotExist)
 	}
 	if guard != nil {
-		if err := guard.Verify(); err != nil {
+		if err := guard.VerifyContext(ctx); err != nil {
 			return err
 		}
 		if err := guard.CheckPending(); err != nil {

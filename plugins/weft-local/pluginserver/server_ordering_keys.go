@@ -58,7 +58,7 @@ var requestOrders = func() map[handlerKey]orderExtractor {
 	add("daemon", byKey("session", "session_id"), "work_session_end")
 	// Pool coordination commands arrive in a witnessed envelope and mutate task
 	// rows across operations, so they serialize globally; the contract is static.
-	add("daemon", keylessOrder, "pool_task_contract")
+	add("daemon", keylessOrder, "pool_task_contract", daemonproto.MethodLocalPendingEscalations)
 	add("daemon", globalOrder, "pool_task_apply", "pool_task_inspect", "pool_task_cancel", "pool_worktree_clearance_begin", "pool_worktree_clearance_end")
 	add("daemon", adhocOrder, "task_adhoc_reserve", "task_adhoc_apply", "task_adhoc_inspect", "task_adhoc_release", "task_adhoc_cancel")
 	add("daemon", byKey("outcome", "expected_provider_namespace", "outcome_id"), "outside_decision_publish", "outside_decision_publication_read", "outside_decision_selection_authorize", "outside_decision_selection_read")

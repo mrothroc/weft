@@ -22,7 +22,7 @@ func TestFreshSchemaAdhocIdentityFailureHasContext(t *testing.T) {
 		t.Fatal(err)
 	}
 	s := &SQLiteStore{db: db}
-	err = s.createFreshSchema()
+	err = s.createFreshSchema(t.Context())
 	if err == nil || !strings.Contains(err.Error(), "recording ad hoc store identity") || !strings.Contains(err.Error(), "fixture identity failure") {
 		t.Fatalf("identity failure lacks init context: %v", err)
 	}

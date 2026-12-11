@@ -3,9 +3,11 @@ package app
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 
+	"wefthq.dev/weft/core/plugin/daemonproto"
 	"wefthq.dev/weft/internal/daemon/dispatch"
 	"wefthq.dev/weft/internal/daemon/escalation"
 	"wefthq.dev/weft/internal/mcp"
@@ -16,13 +18,43 @@ import (
 type guardedEscalations struct {
 	provider escalation.EscalationProvider
 	check    func(string) error
+	pending  mcp.DaemonInvoke
 }
 
 func (p *guardedEscalations) ListPendingEscalations(ctx context.Context) ([]*escalation.Escalation, error) {
+	return p.PendingLocalEscalations(ctx, "")
+}
+
+func (p *guardedEscalations) PendingLocalEscalations(ctx context.Context, task string) ([]*escalation.Escalation, error) {
 	if err := p.check("escalation access"); err != nil {
 		return nil, err
 	}
-	return p.provider.ListPendingEscalations(ctx)
+	if p.pending == nil {
+		return p.provider.ListPendingEscalations(ctx)
+	}
+	request, err := json.Marshal(daemonproto.LocalPendingEscalationsParams{TaskID: task})
+	if err != nil {
+		return nil, err
+	}
+	raw, err := p.pending(ctx, daemonproto.MethodLocalPendingEscalations, request)
+	if err != nil {
+		var protocol *plugin.ProtocolError
+		if errors.As(err, &protocol) && protocol.ErrorKind() == daemonproto.ErrorKindMethodNotFound {
+			// Older local owners used the same inbox without an outbox recovery RPC.
+			return p.provider.ListPendingEscalations(ctx)
+		}
+		return nil, err
+	}
+	var rows []*escalation.Escalation
+	if err := daemonproto.DecodeClosed(raw, &rows); err != nil {
+		return nil, err
+	}
+	for _, row := range rows {
+		if row == nil || (task != "" && row.TaskID != task) || row.ResolvedAt != nil {
+			return nil, fmt.Errorf("invalid pending escalation from local provider")
+		}
+	}
+	return rows, nil
 }
 func (p *guardedEscalations) ResolveEscalation(ctx context.Context, id, answer, by string) (*escalation.Escalation, error) {
 	if err := p.check("escalation access"); err != nil {

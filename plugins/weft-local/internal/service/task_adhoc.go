@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"maps"
 	"reflect"
 	"slices"
 	"time"
@@ -309,17 +310,30 @@ func (c *AdhocTaskCoordinator) step(ctx context.Context, tx storage.Store, p dae
 	case "fail":
 		_, err = svc.FailTask(ctx, taskID, TaskClaimClearIntent{ChangedBy: i.ActorID, Reason: cmd.Message, ExpectedUpdatedAt: &task.UpdatedAt, Force: true})
 	case "escalate":
-		reason := cmd.Message
+		event := executor.EscalationEvent{Reason: cmd.Message}
 		if cmd.Event != nil {
-			if cmd.Event.TaskID != "" && cmd.Event.TaskID != taskID {
+			if (cmd.Event.TaskID != "" && cmd.Event.TaskID != taskID) || (cmd.Message != "" && cmd.Message != cmd.Event.Reason) {
 				return "", model.ErrInvalid
 			}
-			if cmd.Message != "" && cmd.Message != cmd.Event.Reason {
-				return "", model.ErrInvalid
-			}
-			reason = cmd.Event.Reason
+			event = *cmd.Event
 		}
-		_, err = svc.EscalateTask(ctx, taskID, TaskClaimClearIntent{ChangedBy: i.ActorID, Reason: reason, ExpectedUpdatedAt: &task.UpdatedAt, Force: true})
+		event.Metadata = maps.Clone(event.Metadata)
+		if event.Metadata == nil {
+			event.Metadata = make(map[string]string)
+		}
+		event.Metadata["run_id"] = i.Run.RunID
+		_, pending, freezeErr := storage.FreezeEscalationIntent(taskID, c.Root, i.OperationID, event, c.now())
+		if freezeErr != nil {
+			return "", freezeErr
+		}
+		pauseCtx, scopeErr := sqlite.AuthorizeAdhocEscalationPause(ctx, tx, p)
+		if scopeErr != nil {
+			return "", scopeErr
+		}
+		svc.escalationPause, _ = tx.(storage.EscalationPauseStore)
+		_, err = svc.PauseTaskWithEscalation(pauseCtx, taskID, TaskPauseEscalationCommand{
+			ChangedBy: i.ActorID, Reason: event.Reason, ExpectedUpdatedAt: &task.UpdatedAt, Force: true, Pending: pending,
+		})
 	default:
 		return "", fmt.Errorf("unsupported task command: %w", model.ErrInvalid)
 	}

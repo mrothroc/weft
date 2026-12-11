@@ -1,6 +1,7 @@
 package storepaths
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"os"
@@ -55,16 +56,21 @@ func projectFamilyPathDir(path string) string {
 // wait. Exclusive maintenance admission fails immediately on contention.
 // A nil guard denotes an absent directory, or a path outside the project family.
 func LockProjectStore(dir string, create, exclusive bool) (*ProjectStoreGuard, error) {
-	return openProjectStoreGuard(dir, create, true, exclusive)
+	return openProjectStoreGuard(context.Background(), dir, create, true, exclusive)
 }
 
 // ProbeProjectStore keeps the same exclusion as a store opener without
 // creating project state or materializing the permanent lock.
 func ProbeProjectStore(dir string, exclusive bool) (*ProjectStoreGuard, error) {
-	return openProjectStoreGuard(dir, false, false, exclusive)
+	return ProbeProjectStoreContext(context.Background(), dir, exclusive)
 }
 
-func openProjectStoreGuard(dir string, createDir, createLock, exclusive bool) (*ProjectStoreGuard, error) {
+// ProbeProjectStoreContext bounds the probe's shared lock wait by ctx.
+func ProbeProjectStoreContext(ctx context.Context, dir string, exclusive bool) (*ProjectStoreGuard, error) {
+	return openProjectStoreGuard(ctx, dir, false, false, exclusive)
+}
+
+func openProjectStoreGuard(ctx context.Context, dir string, createDir, createLock, exclusive bool) (*ProjectStoreGuard, error) {
 	if dir == "" {
 		return nil, nil
 	}
@@ -101,7 +107,7 @@ func openProjectStoreGuard(dir string, createDir, createLock, exclusive bool) (*
 	if !exclusive {
 		g.deadline = time.Now().Add(projectStoreLockWait)
 	}
-	if err := g.acquire(createLock); err != nil {
+	if err := g.acquire(ctx, createLock); err != nil {
 		_ = g.Close()
 		return nil, g.admissionError(err)
 	}
@@ -129,23 +135,23 @@ func (g *ProjectStoreGuard) admissionError(err error) error {
 	return err
 }
 
-func (g *ProjectStoreGuard) acquire(create bool) error {
+func (g *ProjectStoreGuard) acquire(ctx context.Context, create bool) error {
 	// Maintenance must also exclude readers that guarded the directory before
 	// the permanent inode appeared.
 	if g.exclusive {
-		return g.acquireFirst(create)
+		return g.acquireFirst(ctx, create)
 	}
 	prior, err := g.Root.Lstat(projectStoreLock)
 	if errors.Is(err, os.ErrNotExist) {
-		return g.acquireFirst(create)
+		return g.acquireFirst(ctx, create)
 	}
 	if err != nil {
 		return err
 	}
-	return g.acquireExisting(prior)
+	return g.acquireExisting(ctx, prior)
 }
 
-func (g *ProjectStoreGuard) acquireExisting(info os.FileInfo) error {
+func (g *ProjectStoreGuard) acquireExisting(ctx context.Context, info os.FileInfo) error {
 	if err := validateProjectLock(info); err != nil {
 		return err
 	}
@@ -153,36 +159,36 @@ func (g *ProjectStoreGuard) acquireExisting(info os.FileInfo) error {
 	if err != nil {
 		return err
 	}
-	return g.lockAndVerify(file, info)
+	return g.lockAndVerify(ctx, file, info)
 }
 
-func (g *ProjectStoreGuard) acquireFirst(create bool) error {
+func (g *ProjectStoreGuard) acquireFirst(ctx context.Context, create bool) error {
 	var err error
 	g.directory, err = g.Root.Open(".")
 	if err != nil {
 		return err
 	}
-	if err := lockProjectDescriptor(g.directory, g.exclusive, g.deadline); err != nil {
+	if err := lockProjectDescriptor(ctx, g.directory, g.exclusive, g.deadline); err != nil {
 		return err
 	}
 	prior, err := g.Root.Lstat(projectStoreLock)
 	if err == nil {
-		return g.acquireExisting(prior)
+		return g.acquireExisting(ctx, prior)
 	}
 	if !errors.Is(err, os.ErrNotExist) {
 		return err
 	}
 	if !create {
-		return g.verify()
+		return g.verify(ctx)
 	}
 	file, err := pathutil.OpenOrCreateRootFile(g.Root, projectStoreLock, os.O_RDWR, 0600)
 	if err != nil {
 		return err
 	}
-	return g.lockAndVerify(file, nil)
+	return g.lockAndVerify(ctx, file, nil)
 }
 
-func (g *ProjectStoreGuard) lockAndVerify(file *os.File, prior os.FileInfo) (err error) {
+func (g *ProjectStoreGuard) lockAndVerify(ctx context.Context, file *os.File, prior os.FileInfo) (err error) {
 	defer func() {
 		if err != nil {
 			_ = file.Close()
@@ -198,7 +204,7 @@ func (g *ProjectStoreGuard) lockAndVerify(file *os.File, prior os.FileInfo) (err
 	if prior != nil && !os.SameFile(prior, opened) {
 		return errors.New("project store lock identity changed")
 	}
-	if err := lockProjectDescriptor(file, g.exclusive, g.deadline); err != nil {
+	if err := lockProjectDescriptor(ctx, file, g.exclusive, g.deadline); err != nil {
 		return err
 	}
 	if err := g.verifyDirectory(); err != nil {
@@ -226,10 +232,15 @@ func validateProjectLock(info os.FileInfo) error {
 }
 
 func (g *ProjectStoreGuard) Verify() error {
+	return g.VerifyContext(context.Background())
+}
+
+// VerifyContext checks the guard and bounds any wait to adopt a new lock inode.
+func (g *ProjectStoreGuard) VerifyContext(ctx context.Context) error {
 	if g.file == nil {
-		return g.admissionError(g.verify())
+		return g.admissionError(g.verify(ctx))
 	}
-	return g.verify()
+	return g.verify(ctx)
 }
 
 func (g *ProjectStoreGuard) verifyDirectory() error {
@@ -244,7 +255,7 @@ func (g *ProjectStoreGuard) verifyDirectory() error {
 	return nil
 }
 
-func (g *ProjectStoreGuard) verify() error {
+func (g *ProjectStoreGuard) verify(ctx context.Context) error {
 	if err := g.verifyDirectory(); err != nil {
 		return err
 	}
@@ -260,7 +271,7 @@ func (g *ProjectStoreGuard) verify() error {
 			return err
 		}
 		// Keep the directory guard while adopting the first permanent inode.
-		return g.acquireExisting(leaf)
+		return g.acquireExisting(ctx, leaf)
 	}
 	if err != nil {
 		return err

@@ -1,6 +1,7 @@
 package storeinit
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"sync"
@@ -365,5 +366,49 @@ func TestLazyHandle_ConcurrentClose(t *testing.T) {
 	}
 	if _, err := h.Resolve(); !errors.Is(err, ErrClosed) {
 		t.Fatalf("concurrent closure not terminal: %v", err)
+	}
+}
+
+func TestExistingReadDeadlineWhileFirstOpenIsInProgress(t *testing.T) {
+	entered, resume := make(chan struct{}), make(chan struct{})
+	store := &countedStore{}
+	var published atomic.Int32
+	h := NewLazyHandleContext(func(context.Context) (storage.Store, error) {
+		close(entered)
+		<-resume
+		return store, nil
+	}, func(storage.Store) { published.Add(1) })
+	done := make(chan error, 1)
+	go func() { _, err := h.Resolve(); done <- err }()
+	defer func() {
+		close(resume)
+		if err := <-done; err != nil {
+			t.Error(err)
+		}
+		if got := published.Load(); got != 1 {
+			t.Errorf("publications=%d", got)
+		}
+		if err := h.Close(); err != nil {
+			t.Error(err)
+		}
+	}()
+	waitSignal(t, entered)
+	ctx, cancel := context.WithTimeout(t.Context(), 50*time.Millisecond)
+	defer cancel()
+	reader := make(chan error, 1)
+	go func() {
+		_, err := h.ResolveRead(ctx, "unused", AbsentReadPolicy{})
+		reader <- err
+	}()
+	select {
+	case err := <-reader:
+		if !errors.Is(err, context.DeadlineExceeded) {
+			t.Fatalf("cold wait returned %v, want deadline exceeded", err)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("existing-store reader still blocked one second into a 50 ms request")
+	}
+	if published.Load() != 0 {
+		t.Fatal("store published before opener returned")
 	}
 }

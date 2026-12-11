@@ -11,6 +11,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -23,6 +24,7 @@ import (
 	"wefthq.dev/weft/internal/daemon"
 	"wefthq.dev/weft/internal/daemon/adhoclease"
 	"wefthq.dev/weft/internal/daemon/dispatch"
+	daemonesc "wefthq.dev/weft/internal/daemon/escalation"
 	"wefthq.dev/weft/internal/daemon/runcomposition"
 	"wefthq.dev/weft/internal/daemon/taskcoord"
 	iexecutor "wefthq.dev/weft/internal/executor"
@@ -84,6 +86,7 @@ func (p adhocReadPorts) EscalatedState() string { return "escalated" }
 
 type adhocPolicyEngine struct {
 	fail        bool
+	escalate    bool
 	inspection  bool
 	afterDrain  func(context.Context, executor.TaskLease) error
 	root        string
@@ -100,6 +103,9 @@ func (e *adhocPolicyEngine) Execute(ctx context.Context, lease executor.TaskLeas
 	}
 	e.root = ws.RootDir
 	e.calls++
+	if e.escalate {
+		return gate.StageOutput{}, fixtureEscalation()
+	}
 	err := runAdhocPolicyEngine(ctx, ws.RootDir, e.environment)
 	if err == nil && e.afterDrain != nil {
 		err = e.afterDrain(ctx, lease)
@@ -151,6 +157,22 @@ func TestAdhocTaskBackedDispatch(t *testing.T) {
 }
 func TestAdhocTaskBackedDispatchRefusesPlannedReleaseBeforeEngine(t *testing.T) {
 	testAdhocTaskBackedDispatchWithRelease(t, false, true)
+}
+
+func fixtureEscalation() *executor.EscalationError {
+	return &executor.EscalationError{Question: "Proceed with fixture?", Options: []string{"continue", "stop"}}
+}
+
+func TestPlacementEscalationInbox(t *testing.T) {
+	for _, placement := range []string{"adhoc", "pool"} {
+		t.Run(placement, func(t *testing.T) {
+			if placement == "adhoc" {
+				testAdhocTaskBackedDispatch(t, true, "engine_escalation")
+				return
+			}
+			testPoolEscalationInbox(t)
+		})
+	}
 }
 
 func TestAdhocTaskBackedWorkflowDispatch(t *testing.T) {
@@ -291,7 +313,8 @@ func testAdhocTaskBackedDispatchWithRelease(t *testing.T, withWorkflow, planned 
 	inspection := len(faults) > 0 && faults[0] == "inspection_unknown_drain"
 	unknownDrain := failed && faults[0] == "terminal_fail_unknown_drain"
 	refusedTerminal := failed && faults[0] == "terminal_fail_unconfirmed"
-	engine := &adhocPolicyEngine{fail: failed, inspection: inspection, environment: f.environ(t)}
+	escalates := len(faults) > 0 && faults[0] == "engine_escalation"
+	engine := &adhocPolicyEngine{fail: failed, inspection: inspection, escalate: escalates, environment: f.environ(t)}
 	drainWithheld := false
 	if unknownDrain {
 		// Withhold the durable receipt needed to release the guard after an
@@ -349,7 +372,7 @@ func testAdhocTaskBackedDispatchWithRelease(t *testing.T, withWorkflow, planned 
 		}
 	}
 	var lost *daemonproto.AdhocEffectParams
-	if len(faults) > 0 && !failed && !inspection {
+	if len(faults) > 0 && !failed && !inspection && !escalates {
 		original := deps.Adhoc.TaskCall
 		deps.Adhoc.TaskCall = func(ctx context.Context, method string, raw json.RawMessage) (json.RawMessage, error) {
 			var request daemonproto.AdhocEffectParams
@@ -388,8 +411,32 @@ func testAdhocTaskBackedDispatchWithRelease(t *testing.T, withWorkflow, planned 
 		}
 		return
 	}
-	if len(faults) > 0 && !failed && !inspection {
+	if len(faults) > 0 && !failed && !inspection && !escalates {
 		verifyAdhocDispatchCrashRecovery(t, f, engine, lost, outcome, err)
+		return
+	}
+
+	if escalates {
+		if outcome.Observation == nil || !outcome.Observation.Terminal.Confirmed || outcome.Observation.Terminal.Kind != executor.TerminalReportEscalate {
+			t.Fatalf("expected accepted escalation: %+v %v", outcome, err)
+		}
+		record, readErr := f.store.GetTask(ctx, f.task)
+		if readErr != nil || record.Status != "escalated" {
+			t.Fatalf("task = %+v, %v", record, readErr)
+		}
+		rows, readErr := p.PendingEscalations(ctx, f.task)
+		if readErr != nil || len(rows) != 1 {
+			t.Fatalf("pending = %+v, %v", rows, readErr)
+		}
+		row := rows[0]
+		branch := row.Metadata["lease_branch"]
+		cmd := exec.CommandContext(t.Context(), "git", "-C", f.root, "rev-parse", branch)
+		cmd.Env = f.environ(t)
+		head, lookupErr := cmd.Output()
+		if !strings.HasPrefix(branch, "refs/heads/weft/lease/") || lookupErr != nil {
+			t.Fatalf("unexpected pending escalation: %+v, lease head=%q lookup=%v", row, head, lookupErr)
+		}
+		assertFixtureInbox(t, row, branch, strings.TrimSpace(string(head)), outcome.Observation.RunID)
 		return
 	}
 
@@ -513,4 +560,59 @@ func TestAdhocUnconfirmedTerminalRetainsTaskGuard(t *testing.T) {
 func TestAdhocWorkflowMissingDrainProofRetainsTaskGuard(t *testing.T) {
 	t.Parallel()
 	testAdhocTaskBackedDispatch(t, true, "inspection_unknown_drain")
+}
+
+func assertFixtureInbox(t *testing.T, row *daemonesc.Escalation, branch, head, run string) {
+	t.Helper()
+	decision := fixtureEscalation()
+	if row.Question != decision.Question || !slices.Equal(row.Options, append(decision.Options, "investigate manually")) ||
+		row.ResolvedAt != nil || run == "" || row.Metadata["run_id"] != run ||
+		row.Metadata["origin_stage"] != "work_one" || row.Metadata["lease_branch"] != branch ||
+		row.Metadata["lease_head"] != head {
+		t.Fatalf("unexpected pending escalation: %+v", row)
+	}
+}
+
+func testPoolEscalationInbox(t *testing.T) {
+	t.Helper()
+	source := newCoordFixture(t)
+	f := newCorePoolFixtureWithAdhoc(t, source, taskBackedWorkflowFixture)
+	git := func(args ...string) string {
+		t.Helper()
+		cmd := exec.CommandContext(t.Context(), "git", append([]string{"-C", f.root}, args...)...)
+		cmd.Env = source.environ(t)
+		out, err := cmd.CombinedOutput()
+		poolFixtureOK(t, string(out), err)
+		return strings.TrimSpace(string(out))
+	}
+	git("init", "-q")
+	git("-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", "commit", "--allow-empty", "-qm", "initial")
+	commit := git("rev-parse", "HEAD")
+	d := f.Dispatch()
+	w, lease, ctx := f.acquire("pool-worker")
+	provisioner, err := executor.NewManagedWorktreeProvisioner(executor.ManagedWorktreeConfig{
+		BaseDir: filepath.Join(source.runtime, "worktrees"), SourceRoot: f.root, StartCommit: commit,
+	})
+	poolFixtureOK(t, "create pool workspace provisioner", err)
+	engine := &adhocPolicyEngine{escalate: true, environment: source.environ(t)}
+	runner := worker.NewRunOnceExecutor(worker.RunOnceConfig{
+		Reporter: w.TaskSource, Provisioner: provisioner, Gates: &deliveryGate{},
+		EngineFactory: func(string) (executor.RuntimeEngine, error) { return engine, nil },
+		Locker:        w.TaskLocker, LockerID: w.Identity.WorkerID,
+	})
+	observed, runErr := runner.RunOnce(ctx, worker.RunInput{
+		Lease: *lease, Authority: w.TaskLeaser, NextSequence: 1, RenewalCadence: time.Second,
+	})
+	var task model.Task
+	f.read("get", map[string]any{"task_id": d.TaskID}, &task)
+	var inbox struct{ Data []*daemonesc.Escalation }
+	f.read("list_escalations", map[string]any{"task_id": d.TaskID}, &inbox)
+	if task.Status != "escalated" || len(inbox.Data) != 1 || engine.calls != 1 || !observed.Terminal.Confirmed {
+		t.Fatalf("task=%s inbox=%+v engine calls=%d run error=%v", task.Status, inbox, engine.calls, runErr)
+	}
+	branch := inbox.Data[0].Metadata["lease_branch"]
+	if !strings.HasPrefix(branch, "refs/heads/weft/lease/") {
+		t.Fatalf("unexpected lease branch %q", branch)
+	}
+	assertFixtureInbox(t, inbox.Data[0], branch, git("rev-parse", branch), lease.Run.RunID)
 }

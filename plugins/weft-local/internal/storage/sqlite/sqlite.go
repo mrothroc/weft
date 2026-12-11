@@ -113,7 +113,16 @@ func NewWithContext(request context.Context, dbPath, projectRoot string, exportE
 	for _, option := range options {
 		option(&opts)
 	}
-	guard, err := admitSQLiteProjectOpen(dbPath, !opts.maintenance && !opts.existingOnly, opts.project)
+	const normalBusyTimeout = "5000"
+	operationCtx := context.Background()
+	busy := normalBusyTimeout
+	bounded := opts.existingOnly && !opts.maintenance && request.Done() != nil
+	if bounded {
+		// SQLite's busy handler can outwait a canceled context.
+		operationCtx = openDeadlineContext{request}
+		busy = "0"
+	}
+	guard, err := admitSQLiteProjectOpen(operationCtx, dbPath, !opts.maintenance && !opts.existingOnly, opts.project)
 	if err != nil {
 		return nil, err
 	}
@@ -144,25 +153,36 @@ func NewWithContext(request context.Context, dbPath, projectRoot string, exportE
 	// enforcement for the rest of the process. busy_timeout comes first so
 	// every later statement, including the WAL switch, waits for a held lock.
 	// Decision-migration maintenance only needs the busy handler.
-	connectionPragmas := []string{"PRAGMA busy_timeout=5000", "PRAGMA foreign_keys=ON"}
+	connectionPragmas := []string{"PRAGMA busy_timeout=" + normalBusyTimeout, "PRAGMA foreign_keys=ON"}
 	if opts.maintenance {
-		connectionPragmas = []string{"PRAGMA busy_timeout=5000"}
+		connectionPragmas = []string{"PRAGMA busy_timeout=" + normalBusyTimeout}
 	}
 	db, boundary, err := sqliteguard.Open(locator, "decision_migration_control", connectionPragmas)
 	if err != nil {
 		return nil, fmt.Errorf("opening database: %w", err)
 	}
 
+	defer func() {
+		if store == nil {
+			_ = db.Close() // Initialization failed before publication.
+			if operationCtx.Err() != nil {
+				err = operationCtx.Err()
+			}
+		}
+	}()
 	db.SetMaxOpenConns(1)
-	if err := checkDecisionMigrationOpen(db); err != nil && !opts.maintenance {
-		_ = db.Close()
+	if bounded {
+		if _, err := db.ExecContext(operationCtx, "PRAGMA busy_timeout=0"); err != nil {
+			return nil, err
+		}
+	}
+	if err := checkDecisionMigrationOpenOn(operationCtx, db); err != nil && !opts.maintenance {
 		return nil, err
 	}
 
 	if opts.maintenance {
 		s := &SQLiteStore{db: db, dbPath: dbPath, projectRoot: projectRoot, maintenance: true}
 		if err := s.verifyDecisionMaintenanceOpen(); err != nil {
-			_ = db.Close()
 			return nil, err
 		}
 		boundary.Enable()
@@ -177,27 +197,20 @@ func NewWithContext(request context.Context, dbPath, projectRoot string, exportE
 	}
 
 	boundary.BeginInitialization()
-	upgraded, err := s.upgradeBeforeWAL(request)
+	migration := schemaMigrationOpen{context: request, operationContext: operationCtx}
+	upgraded, err := s.upgradeBeforeWAL(migration)
 	if err != nil {
-		_ = db.Close()
 		return nil, fmt.Errorf("initializing schema: %w", err)
 	}
 	// Set pragmas for performance and correctness, and verify each took effect.
-	// ORDER MATTERS: busy_timeout must be in place before the journal_mode
-	// switch; the connector sets it on every connection before any statement.
-	// Switching to WAL takes an exclusive lock on the file, and New runs while
-	// other connections may already hold this database (a second plugin process,
-	// a reader, a migration tool), so a shared read lock can be held across the
-	// switch. With a busy timeout already installed the switch waits for that
-	// lock; without one the switch fails immediately with SQLITE_BUSY, New
-	// returns an error, and the caller cannot open its own store. Every pragma
-	// that must precede the WAL switch belongs above it.
+	// The WAL switch retries contention under its own budget, capped by
+	// the request's deadline on existing-file opens.
 	pragmas := []struct {
 		set    string
 		verify string
 		expect string
 	}{
-		{"", "PRAGMA busy_timeout", "5000"}, // Set on every connection by the connector.
+		{"", "PRAGMA busy_timeout", busy},
 		{"PRAGMA journal_mode=WAL", "PRAGMA journal_mode", "wal"},
 		{"", "PRAGMA foreign_keys", "1"}, // Set on every connection by the connector.
 	}
@@ -207,42 +220,62 @@ func NewWithContext(request context.Context, dbPath, projectRoot string, exportE
 			var setErr error
 			if p.set == "PRAGMA journal_mode=WAL" {
 				var mode string
-				setErr = db.QueryRow("PRAGMA journal_mode").Scan(&mode)
+				setErr = db.QueryRowContext(operationCtx, "PRAGMA journal_mode").Scan(&mode)
 				if setErr == nil && mode != "wal" {
-					walCtx, cancelWAL := walOpenContext(request, walTimeout)
+					walCtx, cancelWAL := walOpenContext(operationCtx, request, walTimeout)
 					setErr = sqliteguard.WithSourceWAL(walCtx, db, func(ctx context.Context, c *sql.Conn) error {
 						return sqliteguard.CheckSourceLegacyOn(ctx, c, "decision_migration_control", true)
 					})
 					cancelWAL()
+					if setErr == nil && bounded {
+						// WAL switching releases its native connection. Reset the
+						// busy handler before the replacement runs initialization.
+						_, setErr = db.ExecContext(operationCtx, "PRAGMA busy_timeout=0")
+					}
 				}
 			} else {
-				_, setErr = db.Exec(p.set)
+				_, setErr = db.ExecContext(operationCtx, p.set)
 			}
 			if err := setErr; err != nil {
-				_ = db.Close()
 				return nil, fmt.Errorf("setting pragma %q: %w", p.set, err)
 			}
 		}
 
 		var got string
-		if err := db.QueryRow(p.verify).Scan(&got); err != nil {
-			_ = db.Close()
+		if err := db.QueryRowContext(operationCtx, p.verify).Scan(&got); err != nil {
 			return nil, fmt.Errorf("verifying pragma %q: %w", p.verify, err)
 		}
 		if got != p.expect {
-			_ = db.Close()
 			return nil, fmt.Errorf("pragma %q: expected %q, got %q", p.verify, p.expect, got)
 		}
 	}
 
-	if err := s.initSchema(request, upgraded); err != nil {
-		_ = db.Close()
+	if err := s.initSchema(migration, upgraded); err != nil {
 		return nil, fmt.Errorf("initializing schema: %w", err)
 	}
 
 	boundary.Enable()
+	if opts.initialize != nil {
+		if err := opts.initialize(operationCtx, db); err != nil {
+			return nil, err
+		}
+	}
+	if bounded {
+		if _, err := db.ExecContext(operationCtx, "PRAGMA busy_timeout="+normalBusyTimeout); err != nil {
+			return nil, err
+		}
+	}
+	if err := operationCtx.Err(); err != nil {
+		return nil, err
+	}
 	return s, nil
 }
+
+// openDeadlineContext carries cancellation into initialization without
+// inheriting the caller's SQLite or lease authority.
+type openDeadlineContext struct{ context.Context }
+
+func (openDeadlineContext) Value(any) any { return nil }
 
 type walDeadline struct {
 	context.Context
@@ -251,14 +284,17 @@ type walDeadline struct {
 
 func (c walDeadline) Deadline() (time.Time, bool) { return c.cutoff, true }
 
-func walOpenContext(request context.Context, factory func(context.Context, time.Duration) (context.Context, context.CancelFunc)) (context.Context, context.CancelFunc) {
+func walOpenContext(operation, request context.Context, factory func(context.Context, time.Duration) (context.Context, context.CancelFunc)) (context.Context, context.CancelFunc) {
 	const budget = 5 * time.Second
-	base := execproc.OwnedTimeoutSourceContext(context.Background(), request, "sqlite-wal-open", "sqlite-wal-retry")
+	base := execproc.OwnedTimeoutSourceContext(openDeadlineContext{operation}, request, "sqlite-wal-open", "sqlite-wal-retry")
 	source := execproc.TimeoutSourceFromContext(base, "sqlite-wal-open")
 	if source == nil {
 		return factory(base, budget)
 	}
 	cutoff := time.Now().Add(budget)
+	if deadline, ok := base.Deadline(); ok && deadline.Before(cutoff) {
+		cutoff = deadline
+	}
 	ctx, cancel := execproc.TimeoutContext(base, budget, source)
 	return walDeadline{Context: ctx, cutoff: cutoff}, cancel
 }

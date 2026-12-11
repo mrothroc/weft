@@ -11,7 +11,9 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"path/filepath"
 	"time"
+	"wefthq.dev/weft/internal/daemon/sqliteuri"
 
 	_ "modernc.org/sqlite"
 
@@ -95,16 +97,47 @@ type escExecer interface {
 // NewStore opens (or creates) the SQLite database at dbPath and initializes
 // the escalation schema. Use ":memory:" for in-memory testing.
 func NewStore(dbPath string) (*Store, error) {
+	return openStore(context.Background(), dbPath, "5000")
+}
+
+// OpenInbox opens under the caller's budget with SQLite lock waits disabled.
+func OpenInbox(ctx context.Context, dbPath string, create bool) (*Store, error) {
+	if !create {
+		absolute, err := filepath.Abs(dbPath)
+		if err != nil {
+			return nil, err
+		}
+		dbPath = sqliteuri.File(absolute, "mode=rw")
+	}
+	// Failed opens close their pool and roll back unfinished initialization.
+	// Completed initialization steps are idempotent, so concurrent openers
+	// can retry without sleeping inside SQLite past the request deadline.
+	for {
+		store, err := openStore(ctx, dbPath, "0")
+		if !sqliteguard.IsContention(err) {
+			return store, err
+		}
+		timer := time.NewTimer(10 * time.Millisecond)
+		select {
+		case <-ctx.Done():
+			timer.Stop()
+			return nil, ctx.Err()
+		case <-timer.C:
+		}
+	}
+}
+
+func openStore(ctx context.Context, dbPath, busy string) (*Store, error) {
 	// Every connection, including one the pool replaces (the WAL switch itself
 	// discards its native connection), gets the busy handler before preflight
 	// reads and lock-taking initialization, and enforces foreign keys.
-	db, boundary, err := sqliteguard.Open(dbPath, "escalation_owner_control", []string{"PRAGMA busy_timeout=5000", "PRAGMA foreign_keys=ON"})
+	db, boundary, err := sqliteguard.Open(dbPath, "escalation_owner_control", []string{"PRAGMA busy_timeout=" + busy, "PRAGMA foreign_keys=ON"})
 	if err != nil {
 		return nil, fmt.Errorf("opening escalation database: %w", err)
 	}
 
 	db.SetMaxOpenConns(1)
-	if err := checkOwnerOpen(context.Background(), db); err != nil {
+	if err := checkOwnerOpen(ctx, db); err != nil {
 		_ = db.Close()
 		return nil, err
 	}
@@ -112,7 +145,7 @@ func NewStore(dbPath string) (*Store, error) {
 	boundary.BeginInitialization()
 	// Reserve the native source before a journal-mode change. Warm pools keep
 	// their mode without a repeated assignment.
-	walCtx, cancelWAL := context.WithTimeout(context.Background(), 5*time.Second)
+	walCtx, cancelWAL := context.WithTimeout(ctx, 5*time.Second)
 	var mode string
 	err = db.QueryRowContext(walCtx, "PRAGMA journal_mode").Scan(&mode)
 	if err == nil && mode != "wal" && mode != "memory" {
@@ -126,14 +159,14 @@ func NewStore(dbPath string) (*Store, error) {
 		return nil, fmt.Errorf("switching escalation store to WAL: %w", err)
 	}
 
-	if err := initializeOwnerSchema(db); err != nil {
+	if err := initializeOwnerSchema(ctx, db); err != nil {
 		_ = db.Close()
 		return nil, fmt.Errorf("initializing escalation schema: %w", err)
 	}
 
 	boundary.Enable()
 
-	if err := normalizeTimestamps(db); err != nil {
+	if err := normalizeTimestampsContext(ctx, db); err != nil {
 		_ = db.Close()
 		return nil, fmt.Errorf("normalizing escalation timestamps: %w", err)
 	}
@@ -147,8 +180,7 @@ func NewStore(dbPath string) (*Store, error) {
 // transaction makes both column updates and the flag stamp atomic. This mirrors
 // weft-local's v40->v41 normalization: parsed instants do not change, but their
 // byte ordering becomes identical to chronological ordering.
-func normalizeTimestamps(db *sql.DB) error {
-	ctx := context.Background()
+func normalizeTimestampsContext(ctx context.Context, db *sql.DB) error {
 	conn, err := db.Conn(ctx)
 	if err != nil {
 		return fmt.Errorf("pinning normalization connection: %w", err)
@@ -160,7 +192,7 @@ func normalizeTimestamps(db *sql.DB) error {
 	if _, err = conn.ExecContext(ctx, "BEGIN IMMEDIATE"); err != nil {
 		return fmt.Errorf("beginning normalization transaction: %w", err)
 	}
-	defer func() { _, _ = conn.ExecContext(ctx, "ROLLBACK") }()
+	defer func() { _, _ = conn.ExecContext(context.WithoutCancel(ctx), "ROLLBACK") }()
 
 	var normalized string
 	err = conn.QueryRowContext(ctx,
@@ -182,7 +214,7 @@ func normalizeTimestamps(db *sql.DB) error {
 
 	var totalSkipped int
 	for _, column := range []string{"created_at", "resolved_at"} {
-		skipped, err := normalizeTimestampColumn(conn, column)
+		skipped, err := normalizeTimestampColumn(ctx, conn, column)
 		if err != nil {
 			return fmt.Errorf("normalizing %s.%s: %w", HistoryTableName, column, err)
 		}
@@ -207,10 +239,9 @@ func normalizeTimestamps(db *sql.DB) error {
 
 // normalizeTimestampColumn rewrites one compile-time-selected escalation
 // timestamp column and returns the number of unparseable values left unchanged.
-func normalizeTimestampColumn(conn *sql.Conn, column string) (skipped int, err error) {
+func normalizeTimestampColumn(ctx context.Context, conn *sql.Conn, column string) (skipped int, err error) {
 	// The column identifier comes only from normalizeTimestamps' compile-time
 	// literal set, never user input.
-	ctx := context.Background()
 	rows, err := conn.QueryContext(ctx, fmt.Sprintf(
 		`SELECT rowid, %s FROM decision_inbox WHERE %s IS NOT NULL AND %s != ''`,
 		column, column, column,

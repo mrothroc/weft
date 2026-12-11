@@ -114,12 +114,20 @@ func schemaRequiresBackup(from int) (bool, error) {
 }
 
 type schemaMigrationOpen struct {
-	context   context.Context
-	beforeWAL bool
+	context          context.Context // backup deadline and progress
+	operationContext context.Context // initialization SQL
+	beforeWAL        bool
 }
 
-func (s *SQLiteStore) upgradeBeforeWAL(request context.Context) (bool, error) {
-	ctx := context.Background()
+func (open schemaMigrationOpen) sqlContext() context.Context {
+	if open.operationContext != nil {
+		return open.operationContext
+	}
+	return context.Background()
+}
+
+func (s *SQLiteStore) upgradeBeforeWAL(open schemaMigrationOpen) (bool, error) {
+	ctx := open.sqlContext()
 	exists, err := schemaMetadataExists(ctx, s.db)
 	if err != nil || !exists {
 		return false, err
@@ -135,7 +143,8 @@ func (s *SQLiteStore) upgradeBeforeWAL(request context.Context) (bool, error) {
 	if err != nil || !required {
 		return false, err
 	}
-	return true, s.migrateSchema(from, schemaMigrationOpen{context: request, beforeWAL: true})
+	open.beforeWAL = true
+	return true, s.migrateSchema(from, open)
 }
 
 func schemaMetadataExists(ctx context.Context, q querier) (bool, error) {
@@ -145,7 +154,7 @@ func schemaMetadataExists(ctx context.Context, q querier) (bool, error) {
 }
 
 func (s *SQLiteStore) admitSchemaMigration(open schemaMigrationOpen, tx *sql.Tx) (int, error) {
-	ctx := context.Background()
+	ctx := open.sqlContext()
 	if err := checkDecisionMigrationOpenOn(ctx, tx); err != nil {
 		return 0, err
 	}

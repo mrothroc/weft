@@ -8,6 +8,7 @@ import (
 	"sort"
 	"wefthq.dev/weft/core/jsonstrict"
 
+	public "wefthq.dev/weft/core/plugin/daemonproto"
 	"wefthq.dev/weft/core/plugin/transport"
 	"wefthq.dev/weft/internal/daemon/daemonproto"
 	weftlocal "wefthq.dev/weft/plugins/weft-local"
@@ -62,6 +63,17 @@ func RegisterPluginHandlers(r *Registry, p *weftlocal.Plugin) []string {
 		return p.HandleComponentRequest(ctx, daemonproto.ComponentDaemon, daemonproto.MethodRunContract, params)
 	}))
 	registerDispatchLifecycleHandlers(r, p.DaemonCapabilities().NewDispatchLifecycleBackend)
+	r.Register(daemonproto.ComponentDaemon, public.MethodLocalPendingEscalations, bridgeHandlerErrors(func(ctx context.Context, raw json.RawMessage) (json.RawMessage, error) {
+		request, err := public.DecodeLocalPendingEscalationsParams(raw)
+		if err != nil {
+			return nil, err
+		}
+		rows, err := p.PendingEscalations(ctx, request.TaskID)
+		if err != nil {
+			return nil, err
+		}
+		return json.Marshal(rows)
+	}))
 
 	// Register the legacy (component=tools, method=handle) dispatcher so that
 	// hosts using PluginProxyTool with the default "tools" component (the path
