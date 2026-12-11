@@ -39,7 +39,7 @@ tools:
     schema: schemas/ping.json
 
   - name: code
-    description: "Deterministic local code review, structural only. Results report review_scope=structural, checks_run, and completion without a content score. Pass code_files, guidance, and an allowed root."
+    description: "Deterministic local code review reports review_scope=structural, checks_run, and completion without a content score. For a diagnostic pass code_files, guidance, and an allowed root. Task-scoped reviews use task_id and base_ref, record a full commit-bound result with the static evaluator."
     actions:
       - review
       - status
@@ -497,7 +497,7 @@ bundle:
 
   tools:
     - name: code
-      description: "Deterministic local code review, structural only. Results report review_scope=structural, checks_run, and completion without a content score. Pass code_files, guidance, and an allowed root."
+      description: "Deterministic local code review reports review_scope=structural, checks_run, and completion without a content score. For a diagnostic pass code_files, guidance, and an allowed root. Task-scoped reviews use task_id and base_ref, record a full commit-bound result with the static evaluator."
       schema_path: schemas/code.json
     - name: decisions
       description: "Manage decision records"

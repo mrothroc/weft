@@ -20,6 +20,7 @@ import (
 )
 
 type codeReviewParams struct {
+	TaskID    string `json:"task_id,omitempty"`
 	ProjectID string `json:"project_id"`
 	ReleaseID string `json:"release_id"`
 	Action    string `json:"action"`
@@ -46,6 +47,9 @@ const scopedWouldVetoNotice = "A release-scoped review would be refused because 
 func (p *Plugin) registerCodeHandlers() {
 	// code.review: run deterministic local static checks on the provided files.
 	registerHandler(p, "code", "review", "code_review", func(ctx context.Context, req codeReviewParams) (HandlerResult, error) {
+		if req.TaskID != "" {
+			return p.reviewTaskCode(ctx, req)
+		}
 		if req.ProjectID != "" || req.ReleaseID != "" {
 			return p.reviewReleaseCode(ctx, req)
 		}
@@ -297,6 +301,9 @@ func (p *Plugin) registerCodeHandlers() {
 		}
 		return result(resp), nil
 	}, func(req codeReviewParams) error {
+		if req.TaskID != "" {
+			return nil
+		}
 		// code_files with the deprecated `files` alias folded in (base
 		// handlers_code.go:40-43 did the same coalesce inline). The dispatch
 		// check cannot express this: the schema declares code_files as its own

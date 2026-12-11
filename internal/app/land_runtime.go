@@ -55,14 +55,23 @@ func OpenLandRuntime(m landqueue.Manifest) (landqueue.Coordinator, func() error,
 		return coordinator, nil, err
 	}
 
-	bindings := []plugin.ComponentBinding{gitBinding, verifyBinding}
+	storageBinding := router.Binding("storage")
+	if err = storageBinding.Validate(); err != nil {
+		return coordinator, nil, err
+	}
+	if !router.HasComponentProvider("storage") {
+		return coordinator, nil, errors.New("landing admission requires an active storage provider")
+	}
+
+	bindings := []plugin.ComponentBinding{gitBinding, verifyBinding, storageBinding}
 	latch := &daemonBindingLatch{manager: pm, bindings: bindings}
 	unwatch := pm.OnOwnershipChange(func(_ []plugin.OwnershipChange) { _ = latch.check("land") })
 	pinned := plugin.NewPinnedComponentRouter(router, bindings, latch.check)
 	gitLatch := &daemonBindingLatch{manager: pm, bindings: bindings[:1]}
 	cleanup := plugin.NewPinnedComponentRouter(router, bindings[:1], gitLatch.check)
-	verifyLatch := &daemonBindingLatch{manager: pm, bindings: bindings[1:]}
-	status := plugin.NewPinnedComponentRouter(router, bindings[1:], verifyLatch.check)
+	verifyBindings := []plugin.ComponentBinding{verifyBinding}
+	verifyLatch := &daemonBindingLatch{manager: pm, bindings: verifyBindings}
+	status := plugin.NewPinnedComponentRouter(router, verifyBindings, verifyLatch.check)
 	discovered, owners := pm.PublicationSnapshot()
 	disabled := plugin.DisabledSetFromConfig(cfg.PluginsDisabled)
 	var patternSources []plugin.DiscoveredPlugin
@@ -84,13 +93,16 @@ func OpenLandRuntime(m landqueue.Manifest) (landqueue.Coordinator, func() error,
 	for _, inventory := range plugin.StaticGateInventory(discovered, disabled) {
 		names = append(names, inventory.Names...)
 	}
+	admission := NewLandAdmissionPolicy(landqueue.AdmissionClient{Router: pinned, Scope: m.Scope})
 	coordinator = landqueue.Coordinator{
 		Git:      landqueue.GitClient{Router: pinned, CleanupRouter: cleanup},
 		Verifier: landqueue.VerificationClient{Router: pinned, StatusRouter: status, Workflow: cfg.Process, Fallback: string(fallback), Gates: names},
 		Identity: landqueue.Identity{Git: gitIdentity, Verification: verifyIdentity},
 		Validate: func() error { return latch.check("land") },
 		Ports: landqueue.Ports{
-			Settle: landqueue.SettlementClient{Router: pinned}.Settle,
+			Admit:         admission.Admit,
+			AdmitAtTarget: admission.AdmitAtTarget,
+			Settle:        landqueue.SettlementClient{Router: pinned}.Settle,
 		},
 	}
 	ok = true

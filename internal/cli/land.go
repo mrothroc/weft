@@ -12,6 +12,7 @@ import (
 	"syscall"
 
 	"github.com/spf13/cobra"
+	wire "wefthq.dev/weft/core/plugin/daemonproto"
 	"wefthq.dev/weft/internal/app"
 	"wefthq.dev/weft/internal/daemon/maintenance"
 	"wefthq.dev/weft/internal/landqueue"
@@ -22,11 +23,24 @@ var landCmd = &cobra.Command{Use: "land", Short: "Verify and land an ordered res
 
 var landResumeCmd = &cobra.Command{Use: "resume", Short: "Resume a recorded land queue", Args: cobra.NoArgs, RunE: unboundInvocation}
 
+var landHoldCmd = &cobra.Command{Use: "hold", Short: "Manage the durable deploy hold for a target", Args: cobra.NoArgs, RunE: unboundInvocation}
+var landHoldSetCmd = &cobra.Command{Use: "set", Short: "Set or replace the deploy hold", Args: cobra.NoArgs, RunE: unboundInvocation}
+var landHoldStatusCmd = &cobra.Command{Use: "status", Short: "Show the deploy hold", Args: cobra.NoArgs, RunE: unboundInvocation}
+var landHoldReleaseCmd = &cobra.Command{Use: "release", Short: "Release the deploy hold at an expected revision", Args: cobra.NoArgs, RunE: unboundInvocation}
+
 func init() {
 	landCmd.PersistentFlags().String("root", "", "canonical initialized project directory")
 	landCmd.Flags().String("queue", "", "ordered queue manifest")
 	landResumeCmd.Flags().String("queue-id", "", "recorded queue identifier")
-	landCmd.AddCommand(landResumeCmd)
+	for _, hold := range []*cobra.Command{landHoldSetCmd, landHoldStatusCmd, landHoldReleaseCmd} {
+		hold.Flags().String("repository", "", "canonical repository")
+		hold.Flags().String("target-ref", "", "full target ref")
+		hold.Flags().String("actor", "operator", "hold actor")
+	}
+	landHoldSetCmd.Flags().String("reason", "", "hold reason")
+	landHoldReleaseCmd.Flags().Int("expected-revision", 0, "recorded hold revision to release")
+	landHoldCmd.AddCommand(landHoldSetCmd, landHoldStatusCmd, landHoldReleaseCmd)
+	landCmd.AddCommand(landResumeCmd, landHoldCmd)
 	rootCmd.AddCommand(landCmd)
 }
 
@@ -109,10 +123,67 @@ func runLand(cmd *cobra.Command, inputs runtimepath.Inputs) (resultErr error) {
 	}
 	coordinator, closeProviders, err := app.OpenLandRuntime(j.Manifest)
 	if err != nil {
-		return landError(cmd, id, landqueue.Refused, landqueue.ProviderUnavailable, err, "configure the recorded Git and verification providers")
+		return landError(cmd, id, landqueue.Refused, landqueue.ProviderUnavailable, err, "configure the active storage owner and the recorded Git and verification providers")
 	}
 	defer func() { resultErr = joinLandError(resultErr, closeProviders()) }()
+	coordinator.Ports.CheckHold = landqueue.NewHoldStore(dir).Check
 	return emitLandReport(cmd.OutOrStdout(), coordinator.Run(ctx, dir, j))
+}
+
+func runLandHold(cmd *cobra.Command, inputs runtimepath.Inputs) error {
+	root, _ := cmd.Flags().GetString("root")
+	if canonical, err := filepath.EvalSymlinks(root); err != nil || !filepath.IsAbs(root) || canonical != root {
+		return errors.New("--root must be a canonical absolute project directory")
+	}
+	if info, err := os.Stat(filepath.Join(root, ".weft")); err != nil || !info.IsDir() {
+		return errors.New("--root must identify an initialized project")
+	}
+	repository, _ := cmd.Flags().GetString("repository")
+	targetRef, _ := cmd.Flags().GetString("target-ref")
+	scope := wire.GitLandScope{Project: root, Repository: repository, TargetRef: targetRef}
+	raw, err := json.Marshal(wire.GitLandReadTargetRequest{Scope: scope})
+	if err != nil {
+		return err
+	}
+	if _, err = wire.DecodeGitLandReadTargetRequest(raw); err != nil {
+		return errors.New("--repository and --target-ref must name a valid canonical target")
+	}
+	ctx, stop := signal.NotifyContext(cmd.Context(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	ctx, finish, err := maintenance.StartHost(ctx, root, "land-queue", inputs)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = finish() }()
+	layout, err := inputs.ResolveForProject(ctx, root)
+	if err != nil {
+		return err
+	}
+	if err = runtimepath.EnsurePrivateDirectory(layout.Landing()); err != nil {
+		return err
+	}
+	dir, err := os.OpenRoot(layout.Landing())
+	if err != nil {
+		return err
+	}
+	defer func() { _ = dir.Close() }()
+	holds := landqueue.NewHoldStore(dir)
+	var hold landqueue.HoldStatus
+	switch cmd {
+	case landHoldSetCmd:
+		reason, _ := cmd.Flags().GetString("reason")
+		actor, _ := cmd.Flags().GetString("actor")
+		hold, err = holds.Set(ctx, scope, reason, actor)
+	case landHoldReleaseCmd:
+		expected, _ := cmd.Flags().GetInt("expected-revision")
+		hold, err = holds.Release(ctx, scope, expected)
+	default:
+		hold, err = holds.Status(scope)
+	}
+	if err != nil {
+		return err
+	}
+	return json.NewEncoder(cmd.OutOrStdout()).Encode(hold)
 }
 
 func joinLandError(first, teardown error) error {

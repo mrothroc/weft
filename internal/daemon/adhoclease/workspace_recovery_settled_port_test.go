@@ -10,7 +10,7 @@ import (
 // gate without creating a discard intent or removing the test worktree.
 func InspectWorkspaceDiscardForTest(ctx context.Context, a *EffectAttachment, record executor.WorktreeRecord) error {
 	s := a.store
-	g, err := s.historicalGrant(ctx, record.LeaseToken)
+	g, err := historicalGrant(ctx, s.db, record.LeaseToken)
 	if err != nil {
 		return err
 	}

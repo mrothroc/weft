@@ -100,7 +100,7 @@ func TestGitLandRejectsChangedCandidate(t *testing.T) {
 	f.assertCheckout()
 }
 
-func newGitLandFixture(t *testing.T, conflict bool) *gitLandFixture {
+func newGitLandRepository(t *testing.T) *gitLandFixture {
 	t.Helper()
 	dir, err := filepath.EvalSymlinks(t.TempDir())
 	if err != nil {
@@ -112,6 +112,12 @@ func newGitLandFixture(t *testing.T, conflict bool) *gitLandFixture {
 	f.git(f.root, "config", "user.name", "Fixture")
 	f.git(f.root, "config", "user.email", "fixture@example.invalid")
 	f.git(f.root, "config", "commit.gpgSign", "false")
+	return f
+}
+
+func newGitLandFixture(t *testing.T, conflict bool) *gitLandFixture {
+	t.Helper()
+	f := newGitLandRepository(t)
 	write := func(name, data string) {
 		t.Helper()
 		if err := os.WriteFile(filepath.Join(f.root, name), []byte(data), 0600); err != nil {

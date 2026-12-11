@@ -398,7 +398,7 @@ func (s *Store) issueTaskEffect(ctx context.Context, g Grant, b TaskBinding, req
 			}
 			op := daemonproto.AdhocEffectOperation{Version: 2, Scope: req.Scope, AdhocEffectBinding: daemonproto.AdhocEffectBinding{AdhocReceiptBinding: daemonproto.AdhocReceiptBinding{AdhocCorrelation: daemonproto.AdhocCorrelation{Run: daemonproto.AdhocRunBinding{RunID: g.Run.RunID, Attempt: g.Run.Attempt, DispatchedAt: g.Run.DispatchedAt, Placement: g.Run.Placement, PredecessorRunID: g.Run.PredecessorRunID}, ExecutionID: g.OwnerID, LeaseFingerprint: fingerprint, LeaseGeneration: g.Run.Lease.Generation, BindingID: b.ID, ReservationID: b.ReservationID, ActorID: b.ActorID, OperationID: req.OperationID, Kind: req.Kind}, BindingPhase: phase, BindingRevision: revision}, Mode: string(mode)}, Command: req.Command}
 			if mode == Recovery {
-				if e := s.recoveryReadyExcept(ctx, g, Operation{ID: req.OperationID}, auditID); e != nil {
+				if e := recoveryReadyExcept(ctx, s.db, g, Operation{ID: req.OperationID}, auditID); e != nil {
 					return e
 				}
 				op.DrainID, e = boundedContinuityDigest(struct{ Domain, Binding, Execution, Fingerprint string }{"weft/adhoc-drain/v1", b.ID, g.OwnerID, fingerprint})

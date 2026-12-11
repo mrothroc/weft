@@ -124,7 +124,7 @@ func (a *EffectAttachment) BeginBindingRecovery(ctx context.Context, req Binding
 		if err != nil {
 			return err
 		}
-		g, err := s.historicalGrant(ctx, row.Token)
+		g, err := historicalGrant(ctx, s.db, row.Token)
 		if err != nil {
 			return err
 		}

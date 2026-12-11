@@ -39,6 +39,23 @@ func encodeReceipt(source string, ref executor.WorkspaceResultRef, commands []Re
 // DecodeReceipt validates the provider's payload. A caller must still verify
 // the terminal delivery, result ref and the effective command plan.
 func DecodeReceipt(raw []byte) (Receipt, error) {
+	receipt, err := decodeReceipt(raw)
+	if err != nil {
+		return Receipt{}, err
+	}
+	if len(receipt.Commands) == 0 {
+		return Receipt{}, errors.New("invalid declared verification receipt")
+	}
+	for _, command := range receipt.Commands {
+		if *command.RC != 0 {
+			return Receipt{}, errors.New("verification receipt requires an explicit zero exit for each command")
+		}
+	}
+	return receipt, nil
+}
+
+// decodeReceipt also reads nonzero exits so admission can name a failed command.
+func decodeReceipt(raw []byte) (Receipt, error) {
 	var receipt Receipt
 	if err := jsonstrict.Decode(raw, &receipt, jsonstrict.WithMaxBytes(maxReceiptBytes)); err != nil {
 		return Receipt{}, err
@@ -46,12 +63,12 @@ func DecodeReceipt(raw []byte) (Receipt, error) {
 	ref := receipt.ResultRef
 	if receipt.Version != 1 || (receipt.Source != standalonePolicyPath && receipt.Source != workflowPolicyPath) ||
 		ref.RepositoryCommonDir == "" || ref.Branch == "" || !verificationOID(ref.BaseCommit) || !verificationOID(ref.HeadCommit) ||
-		len(receipt.Commands) == 0 {
+		receipt.Commands == nil {
 		return Receipt{}, errors.New("invalid declared verification receipt")
 	}
 	for _, command := range receipt.Commands {
-		if command.RC == nil || *command.RC != 0 || len(command.Argv) == 0 || strings.TrimSpace(command.Argv[0]) == "" {
-			return Receipt{}, errors.New("verification receipt requires argv and an explicit zero exit for each command")
+		if command.RC == nil || len(command.Argv) == 0 || strings.TrimSpace(command.Argv[0]) == "" {
+			return Receipt{}, errors.New("verification receipt requires argv and an explicit exit for each command")
 		}
 	}
 	return receipt, nil

@@ -68,6 +68,9 @@ func createReviewResultHandler(store storage.Store) HandlerFunc {
 		if req.Body.ReleaseID != "" && req.Body.ReviewType == model.ReviewTypeCode {
 			return nil, &ProtocolError{Code: "INVALID_PARAMS", Message: "release code reviews require begin_release_code_review and complete_release_code_review"}
 		}
+		if req.Body.HasTaskCodeEvidence() {
+			return nil, &ProtocolError{Code: "INVALID_PARAMS", Message: "task code review evidence must be recorded by code review"}
+		}
 		result, err := store.CreateReviewResult(ctx, req.Body)
 		if err != nil {
 			return nil, mapStoreError(err, "review result")

@@ -3,6 +3,7 @@ package pluginadapter
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"strings"
 	"time"
@@ -14,6 +15,9 @@ import (
 // --- ReviewResultStore ---
 
 func (s *StorageAdapter) CreateReviewResult(ctx context.Context, p model.CreateReviewResult) (*model.ReviewResult, error) {
+	if p.HasTaskCodeEvidence() {
+		return nil, errors.New("task code review evidence must be recorded by code review")
+	}
 	raw, err := s.send(ctx, "create", entityRequest{Entity: "review_results", Body: p})
 	if err != nil {
 		return nil, err

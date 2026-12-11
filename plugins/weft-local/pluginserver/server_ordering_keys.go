@@ -64,7 +64,7 @@ var requestOrders = func() map[handlerKey]orderExtractor {
 	add("daemon", byKey("outcome", "expected_provider_namespace", "outcome_id"), "outside_decision_publish", "outside_decision_publication_read", "outside_decision_selection_authorize", "outside_decision_selection_read")
 	// Gate scripts return a verdict through the script protocol. Evaluation
 	// and workflow transition do not persist worker or acquisition effects.
-	add("gates", keylessOrder, "evaluate", "workspace_root_contract", daemonproto.MethodLandVerificationPlan, daemonproto.MethodLandVerificationStatus)
+	add("gates", keylessOrder, "evaluate", "workspace_root_contract", daemonproto.MethodLandVerificationPlan, daemonproto.MethodLandVerificationStatus, daemonproto.MethodLandVerificationReceipt)
 	// Post-landing settlement mutates the named task through the ordinary
 	// completion path, so it serializes per canonical project.
 	add("gates", byNested("scope", "landing", "project"), daemonproto.MethodLandSettle)
@@ -91,6 +91,7 @@ var requestOrders = func() map[handlerKey]orderExtractor {
 	add("code", globalOrder, "review", "status")
 	add("doc-regions", globalOrder, "list", "verify", "sync")
 	add("tools", globalOrder, "handle")
+	add("storage", keylessOrder, daemonproto.MethodLandAdmit)
 	add("storage", storageOrder, "get", "update", "delete", "claim", "update_lifecycle", "begin", "end", "create")
 	add("storage", globalOrder, "list", "check_cycle", "batch_update", "begin_release_code_review", "complete_release_code_review", "increment_tasks_completed", "ping")
 	// The legacy project-store cutover backs up, publishes and archives whole

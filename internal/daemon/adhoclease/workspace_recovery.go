@@ -18,9 +18,9 @@ var ErrNoWorkspaceTerminal = errors.New("no confirmed terminal report is recorde
 
 // missingWorkspaceTerminal distinguishes absence from an unconfirmed terminal
 // operation or a terminal pointer whose operation cannot be loaded.
-func (s *Store) missingWorkspaceTerminal(ctx context.Context, g Grant) error {
+func missingWorkspaceTerminal(ctx context.Context, q rowReader, g Grant) error {
 	var absent bool
-	err := s.db.QueryRowContext(ctx, `SELECT g.terminal_operation_id IS NULL AND NOT EXISTS (
+	err := q.QueryRowContext(ctx, `SELECT g.terminal_operation_id IS NULL AND NOT EXISTS (
  SELECT 1 FROM adhoc_operations o WHERE o.lease_token=g.lease_token AND o.kind IN ('complete','fail','escalate')
 )
 FROM adhoc_grants g WHERE g.lease_token=?`, g.Run.Lease.Token).Scan(&absent)
@@ -37,7 +37,7 @@ FROM adhoc_grants g WHERE g.lease_token=?`, g.Run.Lease.Token).Scan(&absent)
 // by the confirmed binding recovery audit for workspace removal. The caller
 // holds the run gate. The census observation can commit before that audit.
 func (s *Store) settledBindingDisposition(ctx context.Context, g Grant, removal Operation) (string, error) {
-	if err := s.missingWorkspaceTerminal(ctx, g); err != ErrNoWorkspaceTerminal {
+	if err := missingWorkspaceTerminal(ctx, s.db, g); err != ErrNoWorkspaceTerminal {
 		return "", err
 	}
 	if g.TaskRef == "" {
@@ -86,7 +86,7 @@ WHERE b.lease_token=? AND b.task_ref=? AND b.phase='closed' AND x.guard_absent=1
 // presence grants nothing: check(Recovery), recoveryReady and the native gate
 // still decide whether a physical recovery effect can occur.
 func (s *Store) recoveryWorkspaceGrant(ctx context.Context, r executor.WorktreeRecord) (Grant, *executor.ArtifactRecovery, error) {
-	g, err := s.historicalGrant(ctx, r.LeaseToken)
+	g, err := historicalGrant(ctx, s.db, r.LeaseToken)
 	if err != nil {
 		return g, nil, err
 	}
@@ -95,7 +95,7 @@ func (s *Store) recoveryWorkspaceGrant(ctx context.Context, r executor.WorktreeR
 	}
 	var operation Operation
 	if err := s.db.QueryRowContext(ctx, `SELECT operation_id,kind,request_digest,payload FROM adhoc_operations WHERE lease_token=? AND kind IN ('fail','escalate') AND state='confirmed'`, r.LeaseToken).Scan(&operation.ID, &operation.Kind, &operation.Digest, &operation.Payload); errors.Is(err, sql.ErrNoRows) {
-		return g, nil, s.missingWorkspaceTerminal(ctx, g)
+		return g, nil, missingWorkspaceTerminal(ctx, s.db, g)
 	} else if err != nil {
 		return g, nil, err
 	}
@@ -160,16 +160,16 @@ func (s *Store) inspectWorkspaceRecovery(ctx context.Context, r executor.Worktre
 		if err := s.recoveryReady(ctx, g, Operation{}); err != nil {
 			return err
 		}
-		return s.workspaceAttachmentsClosed(ctx, g)
+		return workspaceAttachmentsClosed(ctx, s.db, g)
 	})
 	return g, disposition, err
 }
 
 // Discarding files cannot clear an outstanding plugin reservation. These are
 // native attachment facts; no plugin table or lifecycle is read or changed.
-func (s *Store) workspaceAttachmentsClosed(ctx context.Context, g Grant) error {
+func workspaceAttachmentsClosed(ctx context.Context, q rowReader, g Grant) error {
 	var pending int
-	if err := s.db.QueryRowContext(ctx, `SELECT count(*) FROM adhoc_task_bindings WHERE lease_token=? AND phase<>'closed'`, g.Run.Lease.Token).Scan(&pending); err != nil {
+	if err := q.QueryRowContext(ctx, `SELECT count(*) FROM adhoc_task_bindings WHERE lease_token=? AND phase<>'closed'`, g.Run.Lease.Token).Scan(&pending); err != nil {
 		return err
 	}
 	if pending != 0 {
@@ -229,7 +229,7 @@ func (a *EffectAttachment) ReclaimWorkspace(ctx context.Context, base string, r 
 				return err
 			}
 			refs = append(refs, ref)
-		} else if err := a.store.workspaceAttachmentsClosed(ctx, g); err != nil {
+		} else if err := workspaceAttachmentsClosed(ctx, a.store.db, g); err != nil {
 			return err
 		}
 		remove := func() error {
@@ -249,11 +249,11 @@ func (a *EffectAttachment) ReclaimWorkspace(ctx context.Context, base string, r 
 	return a.store.Confirm(ctx, g, op, a.store.Receipt(g, op))
 }
 
-func (s *Store) historicalGrant(ctx context.Context, token string) (Grant, error) {
+func historicalGrant(ctx context.Context, q rowReader, token string) (Grant, error) {
 	var g Grant
 	var dispatched string
 	var ttl, cadence int64
-	err := s.db.QueryRowContext(ctx, `SELECT g.authority_id,g.owner_id,g.run_id,g.attempt,g.generation,g.source_root,COALESCE(g.task_ref,''),g.ttl_ns,g.cadence_ns,a.dispatched_at,COALESCE(a.predecessor_run_id,'') FROM adhoc_grants g JOIN dispatch_admissions a USING(run_id) WHERE g.lease_token=? AND a.placement='adhoc'`, token).Scan(&g.AuthorityID, &g.OwnerID, &g.Run.RunID, &g.Run.Attempt, &g.Run.Lease.Generation, &g.SourceRoot, &g.TaskRef, &ttl, &cadence, &dispatched, &g.Run.PredecessorRunID)
+	err := q.QueryRowContext(ctx, `SELECT g.authority_id,g.owner_id,g.run_id,g.attempt,g.generation,g.source_root,COALESCE(g.task_ref,''),g.ttl_ns,g.cadence_ns,a.dispatched_at,COALESCE(a.predecessor_run_id,'') FROM adhoc_grants g JOIN dispatch_admissions a USING(run_id) WHERE g.lease_token=? AND a.placement='adhoc'`, token).Scan(&g.AuthorityID, &g.OwnerID, &g.Run.RunID, &g.Run.Attempt, &g.Run.Lease.Generation, &g.SourceRoot, &g.TaskRef, &ttl, &cadence, &dispatched, &g.Run.PredecessorRunID)
 	if err != nil {
 		return g, errors.Join(ErrConflict, err)
 	}

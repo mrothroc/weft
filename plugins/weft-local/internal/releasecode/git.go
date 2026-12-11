@@ -32,6 +32,7 @@ func Git(ctx context.Context, root string, limit int64, args ...string) ([]byte,
 	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, "git", append([]string{"-C", root}, args...)...)
+	cmd.Env = append(cmd.Environ(), "GIT_NO_REPLACE_OBJECTS=1", "GIT_NO_LAZY_FETCH=1")
 	cmd.WaitDelay = 100 * time.Millisecond
 	out := &boundedOutput{limit: limit}
 	stderr := &boundedOutput{limit: 4096}
@@ -70,7 +71,7 @@ func Blob(ctx context.Context, root, commit, path string) ([]byte, error) {
 	if strings.TrimSpace(path) == "" || !validHex(commit, 40, 64) || filepath.IsAbs(path) || path == ".." || strings.HasPrefix(path, "../") {
 		return nil, errors.New("invalid commit blob path")
 	}
-	entry, err := Git(ctx, root, 4096, "ls-tree", "-z", commit, "--", path)
+	entry, err := Git(ctx, root, 4096, "--literal-pathspecs", "ls-tree", "-z", commit, "--", path)
 	if err != nil {
 		return nil, err
 	}

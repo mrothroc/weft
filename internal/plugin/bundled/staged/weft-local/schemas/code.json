@@ -2,7 +2,7 @@
   "$schema": "http://json-schema.org/draft-07/schema#",
   "$id": "https://wefthq.dev/schemas/weft-local/code.json",
   "title": "Code Tool",
-  "description": "Deterministic local code review, structural only. Results report review_scope=structural, checks_run, and completion without a content score. Pass code_files, guidance, and an allowed root.",
+  "description": "Deterministic local code review reports review_scope=structural, checks_run, and completion without a content score. For a diagnostic pass code_files, guidance, and an allowed root. Task-scoped reviews use task_id and base_ref, record a full commit-bound result with the static evaluator.",
   "x-weft-response-schemas": {
     "review": {
       "$schema": "http://json-schema.org/draft-07/schema#",
@@ -102,6 +102,9 @@
         },
         "state": {
           "const": "completed"
+        },
+        "review_result_id": {
+          "type": "string"
         }
       },
       "not": {
@@ -141,7 +144,7 @@
         },
         "code_files": {
           "type": "string",
-          "description": "Comma-separated list of file paths to review. Files are read from disk. One of code_files or the deprecated `files` alias is required for the review action."
+          "description": "Comma-separated list of file paths to review. Files are read from disk. One of code_files or the deprecated `files` alias is required for the review action. Task-scoped reviews derive the file roster from Git."
         },
         "files": {
           "type": "string",
@@ -172,6 +175,10 @@
         "release_id": {
           "type": "string",
           "description": "In-progress release for which to record complete, commit-bound structural evidence. Supply together with project_id and an absolute root."
+        },
+        "task_id": {
+          "type": "string",
+          "description": "Task for a persisted, whole-result review. Supply base_ref for the retained result's original base. File coverage is derived from committed changes; omit code_files. The local static evaluator cannot approve landing."
         }
       },
       "additionalProperties": false,

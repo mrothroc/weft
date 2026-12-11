@@ -274,6 +274,17 @@ The read-only evidence method is for a provider-owned placement. The host
 reads host-owned terminal evidence through its existing store owners.
 `landing.admit` and `landing.verification_plan` cover admission and
 verification planning.
+Before preparing a rebase, the host sends evaluated gate evidence from the
+same confirmed completion to the pinned gates owner via
+`land_verification_receipt`. Weft-local reads the policy from the commit at the
+target ref. The receipt must match the retained result and its own complete
+policy, including all commands required by the target in target order. Results
+may add commands and must preserve a required standalone policy. A missing or
+failing command refuses with `missing-engine-evidence` and names the command
+and target OID in the detail.
+An absent target declaration or a tier-one workflow verification block on the
+target has no source-receipt requirement. The queue rechecks admission if the
+target head changes before preparation, including after a preceding item lands.
 `landing.settle` is the same owner binding's post-landing call. It
 delegates to existing provider operations described in Decision 6. The
 host never decodes a task ID, status or review verdict. The raw

@@ -159,6 +159,23 @@ memory; read the value at its symbol rather than trusting a figure in prose.
 The scoped path also bounds Git blob reads, scanner work and serialized evidence.
 A budget failure is an incomplete attempt, never truncation into approval.
 
+### Record a static review of a retained task result
+
+Check out the retained result at its exact head in an allowed checkout. Pass
+the run's original base commit as `--base-ref`. The plugin resolves the base
+to a commit, requires it to be an ancestor of the checked-out HEAD, and reads
+the complete changed-file roster from those two commits. The response includes
+the stored `review_result_id`.
+
+```bash
+weft code review --task-id <task> --root <result-checkout> \
+  --base-ref <original-base-oid> --guidance 'Review the whole result'
+```
+
+Weft-local records this task review with its static evaluator. Landing refuses
+static reviews, even when they report an approved verdict. The review result
+ID identifies the stored review for inspection.
+
 ## Reviewing code that has already merged: pass `--base-ref`
 
 A release-scoped review at deploy time usually runs on `main` after every PR has
