@@ -1,8 +1,14 @@
 # weft
 
-Implementation planning and agent orchestration for AI-assisted development.
+**Customizable workflows, workers, and checks for your coding agents.**
 
-Weft is an MCP server, CLI, and agent-orchestration platform. At its heart it is a **generic process runner**: the core owns no domain. Storage, verification gates, tools, and workflows all come from **plugins** that the core resolves and routes to. The bundled `weft-local` plugin is a complete, offline SDLC toolchain backed by a local SQLite database — no account or login, and no network once weft is built. Any capability can be superseded by an installed plugin. Weft works both as an MCP server (for Claude Code and other MCP clients) and as a standalone CLI for direct terminal use.
+[Website](https://wefthq.dev) · [Examples](https://wefthq.dev/examples.html) · [Getting started](#first-useful-result)
+
+- You talk to your coding agent; it uses Weft to organize work, launch workers, and inspect results.
+- Reusable workflows define stages and checks, so the agent can follow an established process.
+- Start with the included software-development workflow, then ask your agent to customize its YAML.
+- The engine is generic and supports custom workflows and plugins.
+- Weft OSS runs locally, with local SQLite storage and no Weft account or Cloud dependency.
 
 ## Where weft fits
 
@@ -615,7 +621,7 @@ registration. The host-side contract it relies on is
 
 ## Architecture at a glance
 
-Weft's core **owns no domain**. It provides domain-neutral primitives — a YAML process engine, a gate-enforcing transition runner, a worker engine, an executor framework, and the host↔plugin protocol — and routes every domain capability to whichever plugin is active. All SDLC vocabulary (projects, tasks, releases, designs, epics, journeys, decisions, reviews) lives in a plugin, never in the core.
+Weft runs both as an MCP server (for Claude Code and other MCP clients) and as a standalone CLI. At its heart it is a **generic process runner**: the core **owns no domain**. It provides domain-neutral primitives — a YAML process engine, a gate-enforcing transition runner, a worker engine, an executor framework, and the host↔plugin protocol — and routes every domain capability to whichever plugin is active. All SDLC vocabulary (projects, tasks, releases, designs, epics, journeys, decisions, reviews) lives in a plugin, never in the core.
 
 Capabilities (storage, gates, tools, workflows) are resolved by **source precedence** — the highest-ranked source that provides a component wins:
 
