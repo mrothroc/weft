@@ -33,7 +33,7 @@ jobs:
 
   probe:
     runs-on: ubuntu-24.04
-    timeout-minutes: 120
+    timeout-minutes: 240
     strategy:
       fail-fast: false
       matrix:
@@ -45,12 +45,6 @@ jobs:
           - name: unified-pool
             pkg: ./test/e2e/capstones/unifieddispatch
             run: '^TestUnifiedDispatchCapstone$/^same_workflow$/^pool$'
-          - name: composed-cancellation
-            pkg: ./plugins/weft-local/pluginserver
-            run: '^TestWorkerPathConcurrencyComposed$/^PermanentCancellationQueueEvidence$'
-          - name: bootstrap-containment
-            pkg: ./internal/cli/processtest
-            run: '^TestRuntimeContainmentBeforeBootstrapWritesNothing$'
     name: ${{ matrix.target.name }} (${{ matrix.load }})
     steps:
       - uses: actions/checkout@v5
@@ -94,7 +88,8 @@ jobs:
             *) runner=(go run ./tools/cli-test-build-context -- test -timeout=30m -count=1 -p=1 -parallel=1) ;;
           esac
           pass=0; fail=0
-          for i in $(seq 20); do
+          iters=20; [ "${{ matrix.target.name }}" = unified-pool ] && iters=80
+          for i in $(seq $iters); do
             tools/check-runtime-isolation/run-isolated "$scratch/homes.noindex/probe-$i" \
               "${runner[@]}" -v -run '${{ matrix.target.run }}' ${{ matrix.target.pkg }} > "$RUNNER_TEMP/out-$i.txt" 2>&1
             rc=$?

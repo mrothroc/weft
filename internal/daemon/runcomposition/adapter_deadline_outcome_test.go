@@ -10,6 +10,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -387,6 +388,18 @@ func (p adhocDeadlineCensus) Census(ctx context.Context) ([]execproc.ProcessIden
 	}
 	if err := syscall.Kill(scope.Leader.PID, 0); err == syscall.ESRCH {
 		if p.control != nil {
+			pcs := make([]uintptr, 12)
+			n := runtime.Callers(2, pcs)
+			frames := runtime.CallersFrames(pcs[:n])
+			trail := ""
+			for {
+				f, more := frames.Next()
+				trail += " <- " + f.Function
+				if !more {
+					break
+				}
+			}
+			fmt.Fprintf(os.Stderr, "PROBE-DIAG absent-sample n=%d%s\n", p.control.absentSamples.Load()+1, trail)
 			p.control.absentSamples.Add(1)
 			if p.afterExitErr != nil {
 				p.control.failures.Add(1)
