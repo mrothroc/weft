@@ -1,0 +1,98 @@
+name: probe-ci-flakes
+
+# Throwaway probe: runs the runner-only intermittent tests -count=20 on the
+# same image and environment as ci.yml. Never merged.
+
+on:
+  pull_request:
+    branches: [probe-ci-flakes-base]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: probe-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  git-maintenance:
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Does a fixture commit start background auto-maintenance?
+        run: |
+          set -x
+          git --version
+          for arm in default disabled; do
+            repo="$RUNNER_TEMP/m-$arm"; rm -rf "$repo"; git init -q "$repo"
+            if [ "$arm" = disabled ]; then git -C "$repo" config maintenance.auto false; git -C "$repo" config gc.auto 0; fi
+            GIT_TRACE2="$RUNNER_TEMP/trace-$arm.txt" git -C "$repo" -c user.name=T -c user.email=t@example.invalid -c commit.gpgsign=false commit -q --allow-empty -m initial
+            ls -la "$repo/.git/objects"
+            grep -E '"maintenance"|maintenance run|gc --auto' "$RUNNER_TEMP/trace-$arm.txt" | cut -c1-300 || echo "$arm: no maintenance child in trace"
+            sleep 2; ls -la "$repo/.git/objects"
+          done
+
+  probe:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix:
+        load: [none, cpu]
+        target:
+          - name: adhoc-timeout
+            pkg: ./internal/daemon/runcomposition
+            run: '^TestAdhocAdapterExecutionTimeoutOutcome$'
+          - name: unified-pool
+            pkg: ./test/e2e/capstones/unifieddispatch
+            run: '^TestUnifiedDispatchCapstone$/^same_workflow$/^pool$'
+          - name: composed-cancellation
+            pkg: ./plugins/weft-local/pluginserver
+            run: '^TestWorkerPathConcurrencyComposed$/^PermanentCancellationQueueEvidence$'
+          - name: bootstrap-containment
+            pkg: ./internal/cli/processtest
+            run: '^TestRuntimeContainmentBeforeBootstrapWritesNothing$'
+    name: ${{ matrix.target.name }} (${{ matrix.load }})
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+          cache: true
+          cache-dependency-path: |
+            go.work
+            go.work.sum
+            go.mod
+            go.sum
+            core/go.*
+            sdlc-contract/go.*
+      - name: Run -count=20
+        env:
+          WEFT_CHECK_PUBLISHED_MODULES: "1"
+          GOTOOLCHAIN: auto
+          CI: "true"
+        run: |
+          set -uo pipefail
+          nproc; git --version
+          scratch="$(mktemp -d "$RUNNER_TEMP/weft-ci.XXXXXXXX")"
+          export TMPDIR="$scratch/tmp"; mkdir -p "$TMPDIR"
+          make build
+          if [ "${{ matrix.load }}" = cpu ]; then
+            for i in $(seq "$(nproc)"); do (while :; do :; done) & done
+          fi
+          tools/check-runtime-isolation/run-isolated "$scratch/homes.noindex/probe" \
+            go test -count=20 -p 1 -parallel 1 -timeout 100m -v -run '${{ matrix.target.run }}' ${{ matrix.target.pkg }} > "$RUNNER_TEMP/out.txt" 2>&1
+          status=$?
+          jobs -p | xargs -r kill || true
+          grep -E -- '--- (FAIL|PASS)' "$RUNNER_TEMP/out.txt" | sed 's/ (.*//' | sort | uniq -c
+          echo "=== failures"
+          grep -n -E -A12 -- '--- FAIL' "$RUNNER_TEMP/out.txt" | cut -c1-600 | head -400
+          echo "PROBE-RESULT ${{ matrix.target.name }} load=${{ matrix.load }} exit=$status"
+          exit $status
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: out-${{ matrix.target.name }}-${{ matrix.load }}
+          path: ${{ runner.temp }}/out.txt
