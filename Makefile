@@ -726,7 +726,7 @@ print-test-timeouts:
 # A recorded package omitted by a path-filtered check is reported as skipped.
 .PHONY: check-package-budgets check-package-budgets-selftest
 check-package-budgets: test
-	@go run ./tools/check-package-budgets --ledger test/package-budgets.json --timings $(CHECK_PACKAGE_BUDGET_FILE) --go-test-timeout $(GO_TEST_TIMEOUT_DEFAULT)
+	@go run ./tools/check-package-budgets --ledger test/package-budgets.json --timings $(CHECK_PACKAGE_BUDGET_FILE)
 
 check-package-budgets-selftest:
 	go test -timeout=$(GO_TEST_TIMEOUT) -count=1 ./tools/check-package-budgets

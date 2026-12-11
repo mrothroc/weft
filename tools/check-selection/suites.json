@@ -737,6 +737,7 @@
     "name": "check-package-budgets-selftest",
     "kind": "gate",
     "paths": [
+      ".github/scripts/ci-check",
       "tools/check-package-budgets"
     ]
   }

@@ -1,53 +1,98 @@
 {
   "comment": [
-    "Wall-time budgets for the heavy non-e2e Go test packages. Each entry records",
-    "measured_alone_wall_seconds (the audit baseline) and measured_gate_wall_seconds",
-    "(the make check measurement, null until a full gate run records it).",
-    "max_alone_wall_seconds (50% of the default GO_TEST_TIMEOUT, GO_TEST_TIMEOUT_DEFAULT)",
-    "is the audit baseline checked when a task that changes a budgeted package",
-    "closes; measure it alone, on host class m4 at load1 <= 15, with the entry's",
-    "measurement_command.",
-    "max_gate_wall_seconds (70% of the default GO_TEST_TIMEOUT) is enforced by make",
-    "check under its parallel load against the package's go test -json Elapsed",
-    "record. The default basis is deliberate: a runner's raised safety timeout",
-    "(CI sets GO_TEST_TIMEOUT=30m) must not widen a recorded budget.",
-    "The checker derives 300/420 from the default timeout and refuses a ledger",
-    "whose max_* values do not match, so a hand-copied constant cannot drift",
-    "silently.",
-    "This tree's measured_alone values were taken on host class m5 under heavy",
-    "external load (load1 ~20-25 on 18 logical CPUs); treat them as upper bounds",
-    "and re-measure on a quiet host before relying on the audit baseline."
+    "Wall-time budgets for the heavy non-e2e Go test packages, enforced PER HOST",
+    "CLASS: an entry applies only on the host_class it was measured on, and a",
+    "package recorded for another class is reported unbudgeted on this one.",
+    "max_alone_wall_seconds is 50% and max_gate_wall_seconds is 70% of the entry's",
+    "recorded timeout_seconds; the checker derives both and refuses a mismatch.",
+    "The pinned maintainer class is m5 (this workstation's resolved class). Its",
+    "entries carry an alone baseline measured on m5 at load1 <= 15 with the",
+    "entry's measurement_command, and leave measured_gate_wall_seconds null for the",
+    "supervisor to fill from a full make check. Alone baselines are audited ONLY on",
+    "the pinned maintainer class; CI-class entries have measured_alone null.",
+    "The CI class github-ubuntu-24.04 is measured gate-only inside make check on the",
+    "public runner. Its basis is ci-check's GO_TEST_TIMEOUT=30m (1800 s), so its",
+    "max_gate is 1260 s. CI entries omit GOMAXPROCS (the runner's CPU count is not a",
+    "stable hardware string); the checker prints runtime.NumCPU() instead. Each CI",
+    "measured_gate_wall_seconds is the maximum observed across the cited runs and",
+    "attempts, recorded in evidence.",
+    "internal/cli's entries (all classes) wait for the supervisor's post-change",
+    "numbers and are deliberately absent."
   ],
   "entries": [
     {
       "package": "plugins/weft-local/pluginserver",
+      "host_class": "m5",
+      "timeout_seconds": 600,
       "measured_alone_wall_seconds": 320.3,
       "measured_gate_wall_seconds": null,
       "max_alone_wall_seconds": 300,
       "max_gate_wall_seconds": 420,
       "GOMAXPROCS": 18,
-      "host_class": "m5",
       "measurement_command": "go test -count=1 -json ./plugins/weft-local/pluginserver"
     },
     {
       "package": "tools/check-runtime-isolation",
+      "host_class": "m5",
+      "timeout_seconds": 600,
       "measured_alone_wall_seconds": 117.5,
       "measured_gate_wall_seconds": null,
       "max_alone_wall_seconds": 300,
       "max_gate_wall_seconds": 420,
       "GOMAXPROCS": 18,
-      "host_class": "m5",
       "measurement_command": "go test -count=1 -json ./tools/check-runtime-isolation"
     },
     {
       "package": "internal/daemon/dispatch",
+      "host_class": "m5",
+      "timeout_seconds": 600,
       "measured_alone_wall_seconds": 388.9,
       "measured_gate_wall_seconds": null,
       "max_alone_wall_seconds": 300,
       "max_gate_wall_seconds": 420,
       "GOMAXPROCS": 18,
-      "host_class": "m5",
       "measurement_command": "go test -count=1 -json ./internal/daemon/dispatch"
+    },
+    {
+      "package": "plugins/weft-local/pluginserver",
+      "host_class": "github-ubuntu-24.04",
+      "timeout_seconds": 1800,
+      "measured_alone_wall_seconds": null,
+      "measured_gate_wall_seconds": 489.689,
+      "max_alone_wall_seconds": 900,
+      "max_gate_wall_seconds": 1260,
+      "evidence": [
+        "run 48821342316 attempt 1 (head eae1378): 419.296",
+        "run 48821342316 attempt 2 (head eae1378): 489.689",
+        "run 48809898871 attempt 1 (head c3ed9a1): 232.861"
+      ]
+    },
+    {
+      "package": "tools/check-runtime-isolation",
+      "host_class": "github-ubuntu-24.04",
+      "timeout_seconds": 1800,
+      "measured_alone_wall_seconds": null,
+      "measured_gate_wall_seconds": 104.416,
+      "max_alone_wall_seconds": 900,
+      "max_gate_wall_seconds": 1260,
+      "evidence": [
+        "run 48821342316 attempt 1 (head eae1378): 104.416",
+        "run 48821342316 attempt 2 (head eae1378): 88.650"
+      ]
+    },
+    {
+      "package": "internal/daemon/dispatch",
+      "host_class": "github-ubuntu-24.04",
+      "timeout_seconds": 1800,
+      "measured_alone_wall_seconds": null,
+      "measured_gate_wall_seconds": 261.498,
+      "max_alone_wall_seconds": 900,
+      "max_gate_wall_seconds": 1260,
+      "evidence": [
+        "run 48821342316 attempt 1 (head eae1378): 193.150",
+        "run 48821342316 attempt 2 (head eae1378): 261.498",
+        "run 48809898871 attempt 1 (head c3ed9a1): 166.441"
+      ]
     }
   ]
 }

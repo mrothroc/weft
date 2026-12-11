@@ -3,28 +3,36 @@
 //
 // # Why this gate exists
 //
-// GO_TEST_TIMEOUT (10m) is a per-package `go test` timeout. A package that
-// drifts toward it is invisible until the timeout itself flips the run red,
-// and a package that merely grows is invisible entirely. New tests land one at
-// a time; each is cheap, and the aggregate creep is nobody's signal. This gate
+// GO_TEST_TIMEOUT is a per-package `go test` timeout. A package that drifts
+// toward it is invisible until the timeout itself flips the run red, and a
+// package that merely grows is invisible entirely. New tests land one at a
+// time; each is cheap, and the aggregate creep is nobody's signal. This gate
 // turns that creep into a recorded number with a budget and a failing check:
 // internal/cli drifted from 431 s to 601 s (a FAIL) against the 600 s timeout
 // before anything recorded or flagged it.
 //
-// # Two budgets per recorded package
+// # Budgets are per host class
 //
-//   - max_alone_wall_seconds is the audit baseline (50% of the default
-//     GO_TEST_TIMEOUT), checked when a task that changes a budgeted package
-//     closes. It is measured alone, on host class m4 at load1 <= 15, and is not
-//     enforced by make check.
-//   - max_gate_wall_seconds is enforced by make check (70% of the default
-//     GO_TEST_TIMEOUT, under make check's parallel load). make check compares
-//     the package's `go test -json` Elapsed record against it.
+// A recorded package's budget is only meaningful on the host class it was
+// measured on: a 4-CPU hosted runner and a maintainer workstation do not share
+// a wall-time distribution. Each entry therefore carries its own host_class and
+// its own timeout_seconds basis, and the checker enforces the entry for the
+// class it resolves on this run. A package recorded for some class but not for
+// the resolved one is reported "unbudgeted on <class>" by name and is neither a
+// pass nor a fail. A duplicate (package, host_class) pair is refused.
 //
-// The max_* values are DERIVED from the default timeout the Makefile passes
-// (--go-test-timeout; GO_TEST_TIMEOUT_DEFAULT, not a runner's raised
-// GO_TEST_TIMEOUT) and validated against the ledger, so a hand-copied 300 or 420
-// cannot drift silently.
+// The class comes from WEFT_PACKAGE_BUDGET_HOST_CLASS when set (CI exports a
+// stable label there; GitHub's hosted runner CPU model varies, so the CI class
+// must not depend on the exact hardware string). Otherwise it is derived from
+// e2ehost's runtime host class: on Darwin the "Apple M<n>" brand yields "m<n>",
+// and any other host falls back to a compact os-arch-<cpus>cpu label. The
+// checker prints the class it resolved and runtime.NumCPU().
+//
+// # Derivation
+//
+// max_alone_wall_seconds is 50% and max_gate_wall_seconds is 70% of the entry's
+// recorded timeout_seconds. The checker derives both and refuses an entry whose
+// max_* do not match, so a hand-copied budget cannot drift from its basis.
 //
 // # Inputs and exit codes
 //
@@ -32,10 +40,9 @@
 // `go test -json` package-event subset under the build output). Following the
 // internal/scripts convention: exit 0 is a pass, exit 1 is a genuine finding (a
 // recorded package over its gate budget), and exit 2 is could-not-evaluate (a
-// missing/empty/malformed ledger or timing file, derivation drift, or an
-// unparsable timeout). A recorded package absent from the timing file was
-// skipped by a path-filtered check; it is reported by name and is neither a
-// pass nor a fail.
+// missing/empty/malformed ledger or timing file, derivation drift, or a
+// duplicate or incomplete entry). A recorded package absent from the timing file
+// was skipped by a path-filtered check; it is reported by name.
 package main
 
 import (
@@ -45,11 +52,19 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"regexp"
+	"runtime"
 	"strings"
-	"time"
+
+	"wefthq.dev/weft/internal/testutil/e2ehost"
 )
 
 const program = "check-package-budgets"
+
+// budgetHostClassEnv pins the host class. CI exports a stable label because the
+// hosted runner's CPU model varies; absent it the checker derives the class
+// from the runtime host.
+const budgetHostClassEnv = "WEFT_PACKAGE_BUDGET_HOST_CLASS"
 
 // ledger is the on-disk test/package-budgets.json schema.
 type ledger struct {
@@ -57,18 +72,22 @@ type ledger struct {
 	Entries []entry  `json:"entries"`
 }
 
-// entry is one budgeted package. measured_* are recorded evidence; max_* are the
-// enforced/audited budgets. measured_gate_wall_seconds is null until a full
-// make check has measured it.
+// entry is one budgeted (package, host_class) pair. measured_* are recorded
+// evidence; max_* are derived from timeout_seconds. The maintainer class records
+// an alone measurement and its command; a CI entry records a gate measurement
+// and the run ids in evidence, omits GOMAXPROCS, and leaves measured_alone null
+// (alone baselines are audited only on the pinned maintainer class).
 type entry struct {
 	Package                  string   `json:"package"`
+	HostClass                string   `json:"host_class"`
+	TimeoutSeconds           *int64   `json:"timeout_seconds"`
 	MeasuredAloneWallSeconds *float64 `json:"measured_alone_wall_seconds"`
 	MeasuredGateWallSeconds  *float64 `json:"measured_gate_wall_seconds"`
 	MaxAloneWallSeconds      *int64   `json:"max_alone_wall_seconds"`
 	MaxGateWallSeconds       *int64   `json:"max_gate_wall_seconds"`
 	GOMAXPROCS               *int     `json:"GOMAXPROCS"`
-	HostClass                string   `json:"host_class"`
 	MeasurementCommand       string   `json:"measurement_command"`
+	Evidence                 []string `json:"evidence"`
 }
 
 // event is the package-level subset of a `go test -json` record.
@@ -90,22 +109,18 @@ func run(args []string, stdout, stderr io.Writer) int {
 	flags.SetOutput(stderr)
 	ledgerPath := flags.String("ledger", "", "path to test/package-budgets.json")
 	timingsPath := flags.String("timings", "", "path to the go test -json timing file make check wrote")
-	timeoutText := flags.String("go-test-timeout", "", "the default GO_TEST_TIMEOUT the budgets derive from (e.g. 10m)")
 	if err := flags.Parse(args); err != nil {
 		return 2
 	}
-	if *ledgerPath == "" || *timingsPath == "" || *timeoutText == "" {
-		fmt.Fprintf(stderr, "%s: --ledger, --timings and --go-test-timeout are required\n", program)
+	if *ledgerPath == "" || *timingsPath == "" {
+		fmt.Fprintf(stderr, "%s: --ledger and --timings are required\n", program)
 		return 2
 	}
-	timeout, err := time.ParseDuration(*timeoutText)
-	if err != nil || timeout <= 0 {
-		fmt.Fprintf(stderr, "%s: invalid --go-test-timeout %q: %v\n", program, *timeoutText, err)
-		return 2
-	}
-	maxAlone, maxGate := deriveBudgets(timeout)
 
-	l, err := readLedger(*ledgerPath, maxAlone, maxGate)
+	class := resolveHostClass(os.Getenv)
+	fmt.Fprintf(stdout, "host class: %s (runtime.NumCPU=%d)\n", class, runtime.NumCPU())
+
+	l, err := readLedger(*ledgerPath)
 	if err != nil {
 		fmt.Fprintf(stderr, "%s: %v\n", program, err)
 		return 2
@@ -116,21 +131,39 @@ func run(args []string, stdout, stderr io.Writer) int {
 		return 2
 	}
 
-	findings := 0
+	// Preserve ledger order while visiting each package once, and index the
+	// entries by (package, class) for the resolved-class lookup.
+	packages := make([]string, 0, len(l.Entries))
+	byKey := make(map[[2]string]entry, len(l.Entries))
+	seenPackage := map[string]bool{}
 	for _, e := range l.Entries {
-		result, ok := findTiming(timings, e.Package)
+		if !seenPackage[e.Package] {
+			seenPackage[e.Package] = true
+			packages = append(packages, e.Package)
+		}
+		byKey[[2]string{e.Package, e.HostClass}] = e
+	}
+
+	findings := 0
+	for _, pkg := range packages {
+		e, ok := byKey[[2]string{pkg, class}]
+		if !ok {
+			fmt.Fprintf(stdout, "UNBUDGETED %s on %s\n", pkg, class)
+			continue
+		}
+		result, ok := findTiming(timings, pkg)
 		if !ok || result.Action == "skip" {
-			fmt.Fprintf(stdout, "SKIP %s: did not run in this check (path-filtered out)\n", e.Package)
+			fmt.Fprintf(stdout, "SKIP %s: did not run in this check (path-filtered out)\n", pkg)
 			continue
 		}
 		if result.Elapsed > float64(*e.MaxGateWallSeconds) {
 			fmt.Fprintf(stdout, "FAIL %s: gate wall %gs exceeds max_gate_wall_seconds=%ds\n",
-				e.Package, result.Elapsed, *e.MaxGateWallSeconds)
+				pkg, result.Elapsed, *e.MaxGateWallSeconds)
 			findings++
 			continue
 		}
 		fmt.Fprintf(stdout, "OK %s: gate wall %gs <= max_gate_wall_seconds=%ds\n",
-			e.Package, result.Elapsed, *e.MaxGateWallSeconds)
+			pkg, result.Elapsed, *e.MaxGateWallSeconds)
 	}
 	if findings > 0 {
 		fmt.Fprintf(stderr, "%s: %d recorded package(s) exceeded their gate budget\n", program, findings)
@@ -139,17 +172,43 @@ func run(args []string, stdout, stderr io.Writer) int {
 	return 0
 }
 
-// deriveBudgets computes the two budgets from the one timeout. 50% is the audit
-// baseline, 70% is the gate budget under make check's parallel load. Both are
-// integer seconds.
-func deriveBudgets(timeout time.Duration) (alone, gate int64) {
-	seconds := int64(timeout / time.Second)
-	return seconds / 2, seconds * 7 / 10
+// resolveHostClass returns the ledger key for this run. An explicit environment
+// label wins; otherwise reuse e2ehost's runtime host class and reduce it to a
+// stable label. The runtime class fields are populated even when hardware
+// classification is unavailable, so the fallback always has OS/arch/CPUs.
+func resolveHostClass(getenv func(string) string) string {
+	if label := strings.TrimSpace(getenv(budgetHostClassEnv)); label != "" {
+		return label
+	}
+	host, _ := e2ehost.RuntimeCPUHostClass()
+	if label := appleClassLabel(host.Hardware); label != "" {
+		return label
+	}
+	return fmt.Sprintf("%s-%s-%dcpu", host.OS, host.Arch, host.LogicalCPUs)
 }
 
-// readLedger parses and validates the ledger. Every enforced field is checked
-// against the timeout-derived budget so a hand-copied constant cannot drift.
-func readLedger(path string, maxAlone, maxGate int64) (ledger, error) {
+var appleModelRe = regexp.MustCompile(`Apple M([0-9]+)`)
+
+// appleClassLabel reduces e2ehost's Darwin hardware string
+// (`hw.model=Mac17,14 machdep.cpu.brand_string=Apple M5 Max`) to the stable
+// "m5" class. The exact hw.model varies within a class, so it is not the key.
+func appleClassLabel(hardware string) string {
+	if m := appleModelRe.FindStringSubmatch(hardware); m != nil {
+		return "m" + m[1]
+	}
+	return ""
+}
+
+// deriveBudgets computes the two budgets from one timeout basis. 50% is the
+// audit baseline, 70% is the gate budget under make check's parallel load.
+func deriveBudgets(timeoutSeconds int64) (alone, gate int64) {
+	return timeoutSeconds / 2, timeoutSeconds * 7 / 10
+}
+
+// readLedger parses and validates the ledger. Every entry's max_* is checked
+// against its recorded timeout basis, and a duplicate (package, host_class) is
+// refused while the same package on a different class is allowed.
+func readLedger(path string) (ledger, error) {
 	raw, err := os.ReadFile(path)
 	if err != nil {
 		return ledger{}, fmt.Errorf("read ledger %s: %w", path, err)
@@ -167,39 +226,37 @@ func readLedger(path string, maxAlone, maxGate int64) (ledger, error) {
 	if len(l.Entries) == 0 {
 		return ledger{}, fmt.Errorf("ledger %s has no entries", path)
 	}
-	seen := map[string]bool{}
+	seen := map[[2]string]bool{}
 	for i, e := range l.Entries {
 		where := fmt.Sprintf("ledger %s entry %d", path, i)
 		if strings.TrimSpace(e.Package) == "" {
 			return ledger{}, fmt.Errorf("%s: missing package", where)
 		}
-		if seen[e.Package] {
-			return ledger{}, fmt.Errorf("%s: duplicate package %q", where, e.Package)
-		}
-		seen[e.Package] = true
-		if e.MeasuredAloneWallSeconds == nil {
-			return ledger{}, fmt.Errorf("%s (%s): missing measured_alone_wall_seconds", where, e.Package)
-		}
-		if e.MaxAloneWallSeconds == nil || e.MaxGateWallSeconds == nil {
-			return ledger{}, fmt.Errorf("%s (%s): missing max_alone_wall_seconds or max_gate_wall_seconds", where, e.Package)
-		}
-		if *e.MaxAloneWallSeconds != maxAlone {
-			return ledger{}, fmt.Errorf("%s (%s): max_alone_wall_seconds=%d, want %d derived from the timeout",
-				where, e.Package, *e.MaxAloneWallSeconds, maxAlone)
-		}
-		if *e.MaxGateWallSeconds != maxGate {
-			return ledger{}, fmt.Errorf("%s (%s): max_gate_wall_seconds=%d, want %d derived from the timeout",
-				where, e.Package, *e.MaxGateWallSeconds, maxGate)
-		}
-		if e.GOMAXPROCS == nil || *e.GOMAXPROCS < 1 {
-			return ledger{}, fmt.Errorf("%s (%s): missing or non-positive GOMAXPROCS", where, e.Package)
-		}
 		if strings.TrimSpace(e.HostClass) == "" {
 			return ledger{}, fmt.Errorf("%s (%s): missing host_class", where, e.Package)
 		}
-		if strings.TrimSpace(e.MeasurementCommand) == "" {
-			return ledger{}, fmt.Errorf("%s (%s): missing measurement_command", where, e.Package)
+		if e.TimeoutSeconds == nil || *e.TimeoutSeconds <= 0 {
+			return ledger{}, fmt.Errorf("%s (%s on %s): missing or non-positive timeout_seconds", where, e.Package, e.HostClass)
 		}
+		if e.MaxAloneWallSeconds == nil || e.MaxGateWallSeconds == nil {
+			return ledger{}, fmt.Errorf("%s (%s on %s): missing max_alone_wall_seconds or max_gate_wall_seconds", where, e.Package, e.HostClass)
+		}
+		alone, gate := deriveBudgets(*e.TimeoutSeconds)
+		if *e.MaxAloneWallSeconds != alone || *e.MaxGateWallSeconds != gate {
+			return ledger{}, fmt.Errorf("%s (%s on %s): max_* = %d/%d, want %d/%d derived from timeout_seconds=%d",
+				where, e.Package, e.HostClass, *e.MaxAloneWallSeconds, *e.MaxGateWallSeconds, alone, gate, *e.TimeoutSeconds)
+		}
+		if e.GOMAXPROCS != nil && *e.GOMAXPROCS < 1 {
+			return ledger{}, fmt.Errorf("%s (%s on %s): non-positive GOMAXPROCS", where, e.Package, e.HostClass)
+		}
+		if strings.TrimSpace(e.MeasurementCommand) == "" && len(e.Evidence) == 0 {
+			return ledger{}, fmt.Errorf("%s (%s on %s): missing measurement_command or evidence", where, e.Package, e.HostClass)
+		}
+		key := [2]string{e.Package, e.HostClass}
+		if seen[key] {
+			return ledger{}, fmt.Errorf("%s: duplicate package %q on host class %q", where, e.Package, e.HostClass)
+		}
+		seen[key] = true
 	}
 	return l, nil
 }
