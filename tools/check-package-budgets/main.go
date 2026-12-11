@@ -23,16 +23,23 @@
 //
 // The class comes from WEFT_PACKAGE_BUDGET_HOST_CLASS when set (CI exports a
 // stable label there; GitHub's hosted runner CPU model varies, so the CI class
-// must not depend on the exact hardware string). Otherwise it is derived from
+// must not depend on the exact hardware string). An explicit label is the ONLY
+// way to select a class that is not the runtime's. Otherwise it is derived from
 // e2ehost's runtime host class: on Darwin the "Apple M<n>" brand yields "m<n>",
 // and any other host falls back to a compact os-arch-<cpus>cpu label. The
-// checker prints the class it resolved and runtime.NumCPU().
+// derived identity matches entries exactly, never by similarity, so a Linux
+// runner does not masquerade as the GitHub class. The checker prints the class
+// it resolved and runtime.NumCPU().
 //
 // # Derivation
 //
-// max_alone_wall_seconds is 50% and max_gate_wall_seconds is 70% of the entry's
-// recorded timeout_seconds. The checker derives both and refuses an entry whose
-// max_* do not match, so a hand-copied budget cannot drift from its basis.
+// max_alone_wall_seconds is 50% of the entry's recorded timeout_seconds. An
+// entry WITHOUT measurements derives max_gate_wall_seconds as 70% of that basis.
+// An entry WITH per-run measurements carries a measured CI budget:
+// max_gate_wall_seconds is 1.25x the highest measured gate wall, rounded up to
+// the next 10 s, and may not exceed the class ceiling of 70% of the basis. The
+// checker recomputes it from the measurements and refuses a mismatch or an
+// over-ceiling entry, so a hand-copied budget cannot drift from the numbers.
 //
 // # Inputs and exit codes
 //
@@ -51,6 +58,7 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"math"
 	"os"
 	"regexp"
 	"runtime"
@@ -73,21 +81,33 @@ type ledger struct {
 }
 
 // entry is one budgeted (package, host_class) pair. measured_* are recorded
-// evidence; max_* are derived from timeout_seconds. The maintainer class records
-// an alone measurement and its command; a CI entry records a gate measurement
-// and the run ids in evidence, omits GOMAXPROCS, and leaves measured_alone null
+// evidence; max_alone is half the timeout_seconds basis. An entry with
+// measurements carries a MEASURED CI budget: max_gate must equal the rule
+// applied to the highest measured gate wall and stay under the class ceiling.
+// An entry without measurements derives max_gate as 70% of the basis. The
+// maintainer class records an alone measurement and its command; a CI entry
+// records gate measurements, omits GOMAXPROCS, and leaves measured_alone null
 // (alone baselines are audited only on the pinned maintainer class).
 type entry struct {
-	Package                  string   `json:"package"`
-	HostClass                string   `json:"host_class"`
-	TimeoutSeconds           *int64   `json:"timeout_seconds"`
-	MeasuredAloneWallSeconds *float64 `json:"measured_alone_wall_seconds"`
-	MeasuredGateWallSeconds  *float64 `json:"measured_gate_wall_seconds"`
-	MaxAloneWallSeconds      *int64   `json:"max_alone_wall_seconds"`
-	MaxGateWallSeconds       *int64   `json:"max_gate_wall_seconds"`
-	GOMAXPROCS               *int     `json:"GOMAXPROCS"`
-	MeasurementCommand       string   `json:"measurement_command"`
-	Evidence                 []string `json:"evidence"`
+	Package                  string        `json:"package"`
+	HostClass                string        `json:"host_class"`
+	TimeoutSeconds           *int64        `json:"timeout_seconds"`
+	MeasuredAloneWallSeconds *float64      `json:"measured_alone_wall_seconds"`
+	MeasuredGateWallSeconds  *float64      `json:"measured_gate_wall_seconds"`
+	MaxAloneWallSeconds      *int64        `json:"max_alone_wall_seconds"`
+	MaxGateWallSeconds       *int64        `json:"max_gate_wall_seconds"`
+	GOMAXPROCS               *int          `json:"GOMAXPROCS"`
+	MeasurementCommand       string        `json:"measurement_command"`
+	Measurements             []measurement `json:"measurements"`
+	Evidence                 []string      `json:"evidence"`
+}
+
+// measurement is one public-runner gate observation behind a measured CI budget.
+type measurement struct {
+	Run             string  `json:"run"`
+	Attempt         int     `json:"attempt"`
+	Head            string  `json:"head"`
+	GateWallSeconds float64 `json:"gate_wall_seconds"`
 }
 
 // event is the package-level subset of a `go test -json` record.
@@ -172,15 +192,22 @@ func run(args []string, stdout, stderr io.Writer) int {
 	return 0
 }
 
+// runtimeHostClass is the runtime-class probe. It is a variable so a test can
+// exercise a non-Darwin runtime without the explicit CI label.
+var runtimeHostClass = e2ehost.RuntimeCPUHostClass
+
 // resolveHostClass returns the ledger key for this run. An explicit environment
-// label wins; otherwise reuse e2ehost's runtime host class and reduce it to a
-// stable label. The runtime class fields are populated even when hardware
-// classification is unavailable, so the fallback always has OS/arch/CPUs.
+// label is the ONLY way to select a non-runtime class (CI exports one because
+// the hosted runner CPU model varies); otherwise reuse e2ehost's runtime host
+// class and reduce it to a stable label. The runtime class fields are populated
+// even when hardware classification is unavailable, so the fallback always has
+// OS/arch/CPUs. The derived identity matches entries exactly, never by
+// similarity.
 func resolveHostClass(getenv func(string) string) string {
 	if label := strings.TrimSpace(getenv(budgetHostClassEnv)); label != "" {
 		return label
 	}
-	host, _ := e2ehost.RuntimeCPUHostClass()
+	host, _ := runtimeHostClass()
 	if label := appleClassLabel(host.Hardware); label != "" {
 		return label
 	}
@@ -199,10 +226,17 @@ func appleClassLabel(hardware string) string {
 	return ""
 }
 
-// deriveBudgets computes the two budgets from one timeout basis. 50% is the
-// audit baseline, 70% is the gate budget under make check's parallel load.
+// deriveBudgets computes the pair budget from one timeout basis: the alone
+// baseline is 50% and the derived gate budget is 70%.
 func deriveBudgets(timeoutSeconds int64) (alone, gate int64) {
 	return timeoutSeconds / 2, timeoutSeconds * 7 / 10
+}
+
+// measuredBudget applies the CI-class rule: 1.25x the highest measured gate
+// wall, rounded up to the next 10 s. Callers also enforce the class ceiling of
+// 70% of the timeout basis.
+func measuredBudget(highest float64) int64 {
+	return int64(math.Ceil(highest*1.25/10)) * 10
 }
 
 // readLedger parses and validates the ledger. Every entry's max_* is checked
@@ -242,15 +276,37 @@ func readLedger(path string) (ledger, error) {
 			return ledger{}, fmt.Errorf("%s (%s on %s): missing max_alone_wall_seconds or max_gate_wall_seconds", where, e.Package, e.HostClass)
 		}
 		alone, gate := deriveBudgets(*e.TimeoutSeconds)
-		if *e.MaxAloneWallSeconds != alone || *e.MaxGateWallSeconds != gate {
-			return ledger{}, fmt.Errorf("%s (%s on %s): max_* = %d/%d, want %d/%d derived from timeout_seconds=%d",
-				where, e.Package, e.HostClass, *e.MaxAloneWallSeconds, *e.MaxGateWallSeconds, alone, gate, *e.TimeoutSeconds)
+		if *e.MaxAloneWallSeconds != alone {
+			return ledger{}, fmt.Errorf("%s (%s on %s): max_alone_wall_seconds=%d, want %d derived from timeout_seconds=%d",
+				where, e.Package, e.HostClass, *e.MaxAloneWallSeconds, alone, *e.TimeoutSeconds)
+		}
+		if len(e.Measurements) > 0 {
+			highest := 0.0
+			for j, m := range e.Measurements {
+				if strings.TrimSpace(m.Run) == "" || m.Attempt < 1 || strings.TrimSpace(m.Head) == "" || m.GateWallSeconds <= 0 {
+					return ledger{}, fmt.Errorf("%s (%s on %s): measurement %d is incomplete", where, e.Package, e.HostClass, j)
+				}
+				highest = math.Max(highest, m.GateWallSeconds)
+			}
+			if e.MeasuredGateWallSeconds == nil || *e.MeasuredGateWallSeconds != highest {
+				return ledger{}, fmt.Errorf("%s (%s on %s): measured_gate_wall_seconds must equal the highest measurement %g", where, e.Package, e.HostClass, highest)
+			}
+			want := measuredBudget(highest)
+			if *e.MaxGateWallSeconds != want {
+				return ledger{}, fmt.Errorf("%s (%s on %s): max_gate_wall_seconds=%d, want %d measured from the evidence", where, e.Package, e.HostClass, *e.MaxGateWallSeconds, want)
+			}
+			if ceiling := *e.TimeoutSeconds * 7 / 10; want > ceiling {
+				return ledger{}, fmt.Errorf("%s (%s on %s): measured max_gate_wall_seconds=%d exceeds the class ceiling %d", where, e.Package, e.HostClass, want, ceiling)
+			}
+		} else if *e.MaxGateWallSeconds != gate {
+			return ledger{}, fmt.Errorf("%s (%s on %s): max_gate_wall_seconds=%d, want %d derived from timeout_seconds=%d",
+				where, e.Package, e.HostClass, *e.MaxGateWallSeconds, gate, *e.TimeoutSeconds)
 		}
 		if e.GOMAXPROCS != nil && *e.GOMAXPROCS < 1 {
 			return ledger{}, fmt.Errorf("%s (%s on %s): non-positive GOMAXPROCS", where, e.Package, e.HostClass)
 		}
-		if strings.TrimSpace(e.MeasurementCommand) == "" && len(e.Evidence) == 0 {
-			return ledger{}, fmt.Errorf("%s (%s on %s): missing measurement_command or evidence", where, e.Package, e.HostClass)
+		if strings.TrimSpace(e.MeasurementCommand) == "" && len(e.Measurements) == 0 && len(e.Evidence) == 0 {
+			return ledger{}, fmt.Errorf("%s (%s on %s): missing measurement_command, measurements or evidence", where, e.Package, e.HostClass)
 		}
 		key := [2]string{e.Package, e.HostClass}
 		if seen[key] {

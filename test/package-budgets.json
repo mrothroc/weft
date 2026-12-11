@@ -3,21 +3,35 @@
     "Wall-time budgets for the heavy non-e2e Go test packages, enforced PER HOST",
     "CLASS: an entry applies only on the host_class it was measured on, and a",
     "package recorded for another class is reported unbudgeted on this one.",
-    "max_alone_wall_seconds is 50% and max_gate_wall_seconds is 70% of the entry's",
-    "recorded timeout_seconds; the checker derives both and refuses a mismatch.",
-    "The pinned maintainer class is m5 (this workstation's resolved class). Its",
-    "entries carry an alone baseline measured on m5 at load1 <= 15 with the",
-    "entry's measurement_command, and leave measured_gate_wall_seconds null for the",
-    "supervisor to fill from a full make check. Alone baselines are audited ONLY on",
-    "the pinned maintainer class; CI-class entries have measured_alone null.",
-    "The CI class github-ubuntu-24.04 is measured gate-only inside make check on the",
-    "public runner. Its basis is ci-check's GO_TEST_TIMEOUT=30m (1800 s), so its",
-    "max_gate is 1260 s. CI entries omit GOMAXPROCS (the runner's CPU count is not a",
-    "stable hardware string); the checker prints runtime.NumCPU() instead. Each CI",
-    "measured_gate_wall_seconds is the maximum observed across the cited runs and",
-    "attempts, recorded in evidence.",
-    "internal/cli's entries (all classes) wait for the supervisor's post-change",
-    "numbers and are deliberately absent."
+    "The maintainer class m5 derives its budgets from the 10m default (600 s):",
+    "max_alone_wall_seconds 300 and max_gate_wall_seconds 420 (50%/70% of 600 s).",
+    "Its entries carry an alone baseline measured on m5 at load1 <= 15 with the",
+    "entry's measurement_command and leave measured_gate_wall_seconds null for the",
+    "supervisor. Alone baselines are audited ONLY on the pinned maintainer class;",
+    "CI entries have measured_alone null.",
+    "The CI class github-ubuntu-24.04 runs under ci-check's GO_TEST_TIMEOUT=30m",
+    "(1800 s; class ceiling 70% = 1260 s). Its max_gate_wall_seconds is MEASURED,",
+    "not 70% of 30m: max_gate = ceil(highest measured gate wall x 1.25 / 10) x 10,",
+    "capped at 70% of the class timeout. The checker recomputes it from the",
+    "per-run measurements and refuses a mismatch or an over-ceiling budget. A",
+    "re-measure follows the same rule. CI entries omit GOMAXPROCS (the runner's",
+    "CPU count is not a stable hardware string); the checker prints runtime.NumCPU().",
+    "The explicit WEFT_PACKAGE_BUDGET_HOST_CLASS label (exported by ci-check) is",
+    "the only way to select the CI class; a runtime-derived class matches entries",
+    "by exact identity only.",
+    "Observed public-runner gate walls, run/attempt/head = seconds:",
+    "  internal/cli: 48821342316/1/eae1378=593.554 (FAIL, timeout case),",
+    "    48821342316/2/eae1378=555.996, 48809898871/1/c3ed9a1=398.482",
+    "    -> highest 593.554, max_gate 750",
+    "  plugins/weft-local/pluginserver: 48821342316/1=419.296,",
+    "    48821342316/2=489.689, 48809898871/1=232.861",
+    "    -> highest 489.689, max_gate 620",
+    "  internal/daemon/dispatch: 48821342316/1=193.150,",
+    "    48821342316/2=261.498, 48809898871/1=166.441",
+    "    -> highest 261.498, max_gate 330",
+    "  tools/check-runtime-isolation: 48821342316/1=104.416, 48821342316/2=88.650",
+    "    -> highest 104.416, max_gate 140",
+    "internal/cli's maintainer entry waits for the supervisor's re-measure."
   ],
   "entries": [
     {
@@ -54,17 +68,31 @@
       "measurement_command": "go test -count=1 -json ./internal/daemon/dispatch"
     },
     {
+      "package": "internal/cli",
+      "host_class": "github-ubuntu-24.04",
+      "timeout_seconds": 1800,
+      "measured_alone_wall_seconds": null,
+      "measured_gate_wall_seconds": 593.554,
+      "max_alone_wall_seconds": 900,
+      "max_gate_wall_seconds": 750,
+      "measurements": [
+        {"run": "48821342316", "attempt": 1, "head": "eae1378", "gate_wall_seconds": 593.554},
+        {"run": "48821342316", "attempt": 2, "head": "eae1378", "gate_wall_seconds": 555.996},
+        {"run": "48809898871", "attempt": 1, "head": "c3ed9a1", "gate_wall_seconds": 398.482}
+      ]
+    },
+    {
       "package": "plugins/weft-local/pluginserver",
       "host_class": "github-ubuntu-24.04",
       "timeout_seconds": 1800,
       "measured_alone_wall_seconds": null,
       "measured_gate_wall_seconds": 489.689,
       "max_alone_wall_seconds": 900,
-      "max_gate_wall_seconds": 1260,
-      "evidence": [
-        "run 48821342316 attempt 1 (head eae1378): 419.296",
-        "run 48821342316 attempt 2 (head eae1378): 489.689",
-        "run 48809898871 attempt 1 (head c3ed9a1): 232.861"
+      "max_gate_wall_seconds": 620,
+      "measurements": [
+        {"run": "48821342316", "attempt": 1, "head": "eae1378", "gate_wall_seconds": 419.296},
+        {"run": "48821342316", "attempt": 2, "head": "eae1378", "gate_wall_seconds": 489.689},
+        {"run": "48809898871", "attempt": 1, "head": "c3ed9a1", "gate_wall_seconds": 232.861}
       ]
     },
     {
@@ -74,10 +102,10 @@
       "measured_alone_wall_seconds": null,
       "measured_gate_wall_seconds": 104.416,
       "max_alone_wall_seconds": 900,
-      "max_gate_wall_seconds": 1260,
-      "evidence": [
-        "run 48821342316 attempt 1 (head eae1378): 104.416",
-        "run 48821342316 attempt 2 (head eae1378): 88.650"
+      "max_gate_wall_seconds": 140,
+      "measurements": [
+        {"run": "48821342316", "attempt": 1, "head": "eae1378", "gate_wall_seconds": 104.416},
+        {"run": "48821342316", "attempt": 2, "head": "eae1378", "gate_wall_seconds": 88.650}
       ]
     },
     {
@@ -87,11 +115,11 @@
       "measured_alone_wall_seconds": null,
       "measured_gate_wall_seconds": 261.498,
       "max_alone_wall_seconds": 900,
-      "max_gate_wall_seconds": 1260,
-      "evidence": [
-        "run 48821342316 attempt 1 (head eae1378): 193.150",
-        "run 48821342316 attempt 2 (head eae1378): 261.498",
-        "run 48809898871 attempt 1 (head c3ed9a1): 166.441"
+      "max_gate_wall_seconds": 330,
+      "measurements": [
+        {"run": "48821342316", "attempt": 1, "head": "eae1378", "gate_wall_seconds": 193.150},
+        {"run": "48821342316", "attempt": 2, "head": "eae1378", "gate_wall_seconds": 261.498},
+        {"run": "48809898871", "attempt": 1, "head": "c3ed9a1", "gate_wall_seconds": 166.441}
       ]
     }
   ]

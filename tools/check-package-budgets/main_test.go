@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"fmt"
+	"math"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -10,6 +11,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"wefthq.dev/weft/internal/testutil/e2ehost"
 )
 
 // writeFixture writes one ledger and one timing file and returns their paths.
@@ -81,6 +84,28 @@ const m5DispatchLedger = `{
 
 const dispatchTiming = `{"Action":"pass","Package":"wefthq.dev/weft/internal/daemon/dispatch","Elapsed":45.6}` + "\n"
 
+// ciInternalCLILedger is the real public-runner internal/cli entry: the highest
+// measured gate wall (593.554 s) times 1.25, rounded up to 10 s, is 750 s.
+const ciInternalCLILedger = `{
+  "comment": ["measured CI budget: max_gate is 1.25x the highest measured gate wall rounded up to 10 s, capped at 70% of the class timeout."],
+  "entries": [
+    {
+      "package": "internal/cli",
+      "host_class": "github-ubuntu-24.04",
+      "timeout_seconds": 1800,
+      "measured_alone_wall_seconds": null,
+      "measured_gate_wall_seconds": 593.554,
+      "max_alone_wall_seconds": 900,
+      "max_gate_wall_seconds": 750,
+      "measurements": [
+        {"run":"48821342316","attempt":1,"head":"eae1378","gate_wall_seconds":593.554},
+        {"run":"48821342316","attempt":2,"head":"eae1378","gate_wall_seconds":555.996},
+        {"run":"48809898871","attempt":1,"head":"c3ed9a1","gate_wall_seconds":398.482}
+      ]
+    }
+  ]
+}`
+
 // TestBudgetDiscrimination is the core contract: an under-budget package
 // passes, an over-budget package fails and names the package and its cost. The
 // resolved host class is printed so a misfiled ledger is diagnosable.
@@ -109,61 +134,117 @@ func TestBudgetDiscrimination(t *testing.T) {
 }
 
 // TestSameTimingPerHostClassBudget proves the SAME timing file passes against
-// its own class's budget and fails against another class's tighter budget.
+// its own class's measured budget and fails against another class's tighter
+// budget.
 func TestSameTimingPerHostClassBudget(t *testing.T) {
 	ledger := `{
   "comment": ["per-class budgets"],
   "entries": [
-    {"package":"internal/cli","host_class":"ci","timeout_seconds":1800,"max_alone_wall_seconds":900,"max_gate_wall_seconds":1260,"evidence":["run fixture"]},
-    {"package":"internal/cli","host_class":"tight","timeout_seconds":200,"max_alone_wall_seconds":100,"max_gate_wall_seconds":140,"evidence":["run fixture"]}
+    {"package":"internal/cli","host_class":"ci","timeout_seconds":1800,"max_alone_wall_seconds":900,"max_gate_wall_seconds":750,"measured_gate_wall_seconds":593.554,"measurements":[{"run":"r","attempt":1,"head":"h","gate_wall_seconds":593.554}]},
+    {"package":"internal/cli","host_class":"tight","timeout_seconds":800,"max_alone_wall_seconds":400,"max_gate_wall_seconds":560,"measurement_command":"go test ./internal/cli"}
   ]
 }`
-	timings := `{"Action":"pass","Package":"wefthq.dev/weft/internal/cli","Elapsed":500}` + "\n"
+	timings := `{"Action":"pass","Package":"wefthq.dev/weft/internal/cli","Elapsed":593.554}` + "\n"
 
 	code, stdout, stderr := runFixture(t, "ci", ledger, timings)
 	if code != 0 {
 		t.Fatalf("ci class: exit=%d stdout=%q stderr=%q", code, stdout, stderr)
 	}
-	if !strings.Contains(stdout, "max_gate_wall_seconds=1260s") {
-		t.Fatalf("ci class did not use the ci budget: %q", stdout)
+	if !strings.Contains(stdout, "max_gate_wall_seconds=750s") {
+		t.Fatalf("ci class did not use the measured ci budget: %q", stdout)
 	}
 
 	code, stdout, stderr = runFixture(t, "tight", ledger, timings)
 	if code != 1 {
 		t.Fatalf("tight class: exit=%d stdout=%q stderr=%q", code, stdout, stderr)
 	}
-	if !strings.Contains(stdout, "exceeds max_gate_wall_seconds=140s") {
+	if !strings.Contains(stdout, "exceeds max_gate_wall_seconds=560s") {
 		t.Fatalf("tight class did not use the tighter budget: %q", stdout)
 	}
 }
 
 // TestCIHostClassEntry proves a run labelled with the CI class is checked
-// against the CI entry, not the maintainer entry. The CI budget (1260 s) passes
-// a timing the maintainer budget (420 s) would reject.
+// against the 750 s internal/cli CI entry: it passes at 593.554 and fails at
+// 760.
 func TestCIHostClassEntry(t *testing.T) {
-	ledger := `{
-  "comment": ["per-class budgets"],
-  "entries": [
-    {"package":"plugins/weft-local/pluginserver","host_class":"github-ubuntu-24.04","timeout_seconds":1800,"max_alone_wall_seconds":900,"max_gate_wall_seconds":1260,"evidence":["run 48821342316 attempt 2: 489.689"]},
-    {"package":"plugins/weft-local/pluginserver","host_class":"m5","timeout_seconds":600,"max_alone_wall_seconds":300,"max_gate_wall_seconds":420,"measurement_command":"go test ./plugins/weft-local/pluginserver"}
-  ]
-}`
-	timings := `{"Action":"pass","Package":"wefthq.dev/weft/plugins/weft-local/pluginserver","Elapsed":489.689}` + "\n"
-
-	code, stdout, stderr := runFixture(t, "github-ubuntu-24.04", ledger, timings)
+	pass := `{"Action":"pass","Package":"wefthq.dev/weft/internal/cli","Elapsed":593.554}` + "\n"
+	code, stdout, stderr := runFixture(t, "github-ubuntu-24.04", ciInternalCLILedger, pass)
 	if code != 0 {
-		t.Fatalf("ci label: exit=%d stdout=%q stderr=%q", code, stdout, stderr)
+		t.Fatalf("ci pass: exit=%d stdout=%q stderr=%q", code, stdout, stderr)
 	}
-	if !strings.Contains(stdout, "github-ubuntu-24.04") || !strings.Contains(stdout, "max_gate_wall_seconds=1260s") {
+	if !strings.Contains(stdout, "github-ubuntu-24.04") || !strings.Contains(stdout, "max_gate_wall_seconds=750s") {
 		t.Fatalf("ci label did not use the CI entry: %q", stdout)
 	}
 
-	code, stdout, stderr = runFixture(t, "m5", ledger, timings)
+	fail := `{"Action":"pass","Package":"wefthq.dev/weft/internal/cli","Elapsed":760}` + "\n"
+	code, stdout, stderr = runFixture(t, "github-ubuntu-24.04", ciInternalCLILedger, fail)
 	if code != 1 {
-		t.Fatalf("m5 label: exit=%d stdout=%q stderr=%q", code, stdout, stderr)
+		t.Fatalf("ci fail: exit=%d stdout=%q stderr=%q", code, stdout, stderr)
 	}
-	if !strings.Contains(stdout, "exceeds max_gate_wall_seconds=420s") {
-		t.Fatalf("m5 label did not use the m5 entry: %q", stdout)
+	if !strings.Contains(stdout, "exceeds max_gate_wall_seconds=750s") {
+		t.Fatalf("ci label did not use the 750 s budget: %q", stdout)
+	}
+}
+
+// TestMeasuredCIBudgetRule proves the checker recomputes a measurement-bearing
+// entry's max_gate from its per-run evidence (1.25x the highest, rounded up to
+// 10 s, capped at 70% of the basis), so the rule cannot drift from the numbers.
+func TestMeasuredCIBudgetRule(t *testing.T) {
+	entry := func(maxGate, measuredGate, measurements string) string {
+		return `{"comment":["x"],"entries":[{"package":"a/b","host_class":"github-ubuntu-24.04","timeout_seconds":1800,` +
+			`"measured_gate_wall_seconds":` + measuredGate +
+			`,"max_alone_wall_seconds":900,"max_gate_wall_seconds":` + maxGate + `,"measurements":[` + measurements + `]}]}`
+	}
+	timings := `{"Action":"pass","Package":"wefthq.dev/weft/a/b","Elapsed":1}` + "\n"
+	one := `{"run":"r","attempt":1,"head":"h","gate_wall_seconds":489.689}`
+
+	if code, _, stderr := runFixture(t, "github-ubuntu-24.04", entry("620", "489.689", one), timings); code != 0 {
+		t.Fatalf("correct measured budget: exit=%d stderr=%q", code, stderr)
+	}
+	if code, _, stderr := runFixture(t, "github-ubuntu-24.04", entry("1260", "489.689", one), timings); code != 2 {
+		t.Fatalf("hand-copied 1260 must be refused: exit=%d stderr=%q", code, stderr)
+	}
+	over := `{"run":"r","attempt":1,"head":"h","gate_wall_seconds":1100}`
+	if code, _, stderr := runFixture(t, "github-ubuntu-24.04", entry("1380", "1100", over), timings); code != 2 {
+		t.Fatalf("over-ceiling budget must be refused: exit=%d stderr=%q", code, stderr)
+	}
+}
+
+// TestRuntimeClassDoesNotMasqueradeAsCI proves an explicitly-labelled class is
+// the only way to select the CI entries. A Linux runtime-derived class without
+// the label must match entries by exact identity only, never by similarity.
+func TestRuntimeClassDoesNotMasqueradeAsCI(t *testing.T) {
+	oldRuntime := runtimeHostClass
+	runtimeHostClass = func() (e2ehost.CPUHostClass, error) {
+		return e2ehost.CPUHostClass{OS: "linux", Arch: "amd64", LogicalCPUs: 4}, nil
+	}
+	t.Cleanup(func() { runtimeHostClass = oldRuntime })
+	oldEnv, had := os.LookupEnv(budgetHostClassEnv)
+	if err := os.Unsetenv(budgetHostClassEnv); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if had {
+			_ = os.Setenv(budgetHostClassEnv, oldEnv)
+		}
+	})
+
+	if got := resolveHostClass(os.Getenv); got != "linux-amd64-4cpu" {
+		t.Fatalf("runtime-derived class = %q, want linux-amd64-4cpu", got)
+	}
+
+	ledgerPath, timingsPath := writeFixture(t, ciInternalCLILedger,
+		`{"Action":"pass","Package":"wefthq.dev/weft/internal/cli","Elapsed":1}`+"\n")
+	var stdout, stderr bytes.Buffer
+	code := run([]string{"--ledger", ledgerPath, "--timings", timingsPath}, &stdout, &stderr)
+	if code != 0 {
+		t.Fatalf("exit=%d stderr=%q", code, stderr.String())
+	}
+	if !strings.Contains(stdout.String(), "UNBUDGETED internal/cli on linux-amd64-4cpu") {
+		t.Fatalf("linux runtime class did not report unbudgeted: %q", stdout.String())
+	}
+	if strings.Contains(stdout.String(), "max_gate_wall_seconds=750s") {
+		t.Fatalf("linux runtime class picked up the CI entry: %q", stdout.String())
 	}
 }
 
@@ -337,8 +418,8 @@ func TestCommittedLedgerIsValid(t *testing.T) {
 		t.Fatal("committed ledger has no entries")
 	}
 	for _, e := range l.Entries {
-		if e.Package == "internal/cli" {
-			t.Fatal("internal/cli entry must not be committed until the supervisor supplies its numbers")
+		if e.Package == "internal/cli" && e.HostClass == "m5" {
+			t.Fatal("internal/cli's maintainer entry must wait for the supervisor")
 		}
 	}
 }
@@ -394,11 +475,28 @@ func TestCommittedLedgerBasesMatchSources(t *testing.T) {
 			if e.MeasuredGateWallSeconds == nil {
 				t.Errorf("CI entry %s must carry a gate measurement", e.Package)
 			}
-			if len(e.Evidence) == 0 {
-				t.Errorf("CI entry %s must cite the run ids in evidence", e.Package)
-			}
 			if e.GOMAXPROCS != nil {
 				t.Errorf("CI entry %s must not guess GOMAXPROCS", e.Package)
+			}
+			if len(e.Measurements) == 0 {
+				t.Errorf("CI entry %s must carry the per-run measurements", e.Package)
+				continue
+			}
+			highest := 0.0
+			for _, m := range e.Measurements {
+				if m.Run == "" || m.Attempt < 1 || m.Head == "" || m.GateWallSeconds <= 0 {
+					t.Errorf("CI entry %s has an incomplete measurement: %+v", e.Package, m)
+				}
+				highest = math.Max(highest, m.GateWallSeconds)
+			}
+			if *e.MeasuredGateWallSeconds != highest {
+				t.Errorf("CI entry %s measured_gate=%g, want the highest measurement %g", e.Package, *e.MeasuredGateWallSeconds, highest)
+			}
+			if want := measuredBudget(highest); *e.MaxGateWallSeconds != want {
+				t.Errorf("CI entry %s max_gate=%d, want measured budget %d", e.Package, *e.MaxGateWallSeconds, want)
+			}
+			if ceiling := *e.TimeoutSeconds * 7 / 10; *e.MaxGateWallSeconds > ceiling {
+				t.Errorf("CI entry %s max_gate=%d exceeds the class ceiling %d", e.Package, *e.MaxGateWallSeconds, ceiling)
 			}
 		case "m5":
 			if *e.TimeoutSeconds != int64(m5Timeout/time.Second) {
@@ -416,6 +514,15 @@ func TestCommittedLedgerBasesMatchSources(t *testing.T) {
 		default:
 			t.Errorf("unexpected host class %q", e.HostClass)
 		}
+	}
+	seenInternalCLICI := false
+	for _, e := range l.Entries {
+		if e.Package == "internal/cli" && e.HostClass == ciLabel {
+			seenInternalCLICI = true
+		}
+	}
+	if !seenInternalCLICI {
+		t.Error("internal/cli must have a CI entry from the cited runs")
 	}
 }
 
