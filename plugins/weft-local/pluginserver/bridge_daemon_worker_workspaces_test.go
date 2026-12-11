@@ -77,7 +77,11 @@ func newWorkspacePruneFixture(t *testing.T) *workspacePruneFixture {
 	if err != nil {
 		t.Fatal(err)
 	}
-	p, err := weftlocal.New("", weftlocal.WithStore(s), weftlocal.WithProjectRoot(source))
+	// Capture after HOME/WEFT_HOME/WEFT_RUNTIME_DIR are set so every
+	// fixture-built plugin has the same production-shaped runtime inputs the real
+	// composition root passes; otherwise the worker resolves HOME "" and its
+	// startup/periodic prune cannot run.
+	p, err := weftlocal.New("", weftlocal.WithStore(s), weftlocal.WithProjectRoot(source), weftlocal.WithRuntimeInputs(runtimepath.Capture()))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -146,6 +150,13 @@ func (f *workspacePruneFixture) reportPath() string {
 func fmtHash(value string) string {
 	sum := sha256.Sum256([]byte(filepath.ToSlash(value)))
 	return fmt.Sprintf("%x", sum)
+}
+
+// composeRuntimeInputs re-captures the process environment for callers that
+// change HOME or WEFT_RUNTIME_DIR after the fixture (and plugin) was built, such
+// as the runtime-override and runtime-inside-repository tests.
+func (f *workspacePruneFixture) composeRuntimeInputs() {
+	weftlocal.WithRuntimeInputs(runtimepath.Capture())(f.plugin)
 }
 func requirePruneRoot(t *testing.T, ws *executor.Workspace, exists bool) {
 	t.Helper()
@@ -869,8 +880,4 @@ func TestWorktreePruneUnpublishedTerminalDeleted(t *testing.T) {
 	if _, err := os.Stat(f.reportPath()); !os.IsNotExist(err) {
 		t.Fatalf("empty report remains: %v", err)
 	}
-}
-
-func (f *workspacePruneFixture) composeRuntimeInputs() {
-	weftlocal.WithRuntimeInputs(runtimepath.Capture())(f.plugin)
 }
