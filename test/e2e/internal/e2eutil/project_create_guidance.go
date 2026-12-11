@@ -7,7 +7,7 @@ import (
 )
 
 // AssertProjectCreateGuidance checks the pattern_guidance block of a decoded
-// projects create response, as returned by either the CLI or MCP surface.
+// MCP projects create response.
 // A new project must not mark epic or release creation required: its only
 // required action is a project-only task create, next_step_required is false,
 // and release/epic planning is named as optional in the guidance text.
@@ -15,6 +15,17 @@ import (
 // A negative-control subtest runs the same contract against the earlier
 // mandatory-planning response and requires it to be rejected.
 func AssertProjectCreateGuidance(t *testing.T, project map[string]any) {
+	t.Helper()
+	assertProjectCreateGuidance(t, project, "tasks action=create project_id=")
+}
+
+// AssertCLIProjectCreateGuidance checks the CLI form and returns the action to run.
+func AssertCLIProjectCreateGuidance(t *testing.T, project map[string]any) string {
+	t.Helper()
+	return assertProjectCreateGuidance(t, project, "weft tasks create --project-id ")
+}
+
+func assertProjectCreateGuidance(t *testing.T, project map[string]any, commandPrefix string) string {
 	t.Helper()
 
 	projectID, _ := project["id"].(string)
@@ -26,14 +37,15 @@ func AssertProjectCreateGuidance(t *testing.T, project map[string]any) {
 		t.Fatalf("projects create response has no pattern_guidance object: %#v", project)
 	}
 
-	t.Run("real response satisfies contract", func(t *testing.T) {
-		if vs := projectCreateGuidanceViolations(pg, projectID); len(vs) != 0 {
+	wantPrefix := commandPrefix + projectID + " "
+	valid := t.Run("real response satisfies contract", func(t *testing.T) {
+		if vs := projectCreateGuidanceViolations(pg, wantPrefix); len(vs) != 0 {
 			t.Errorf("real response violates contract:\n%s", strings.Join(vs, "\n"))
 		}
 	})
 
 	t.Run("legacy response is rejected", func(t *testing.T) {
-		vs := projectCreateGuidanceViolations(legacyProjectCreateGuidance(t, projectID), projectID)
+		vs := projectCreateGuidanceViolations(legacyProjectCreateGuidance(t, projectID), wantPrefix)
 		joined := strings.Join(vs, "\n")
 		for _, want := range []string{
 			"next_step_required must be false",
@@ -46,11 +58,15 @@ func AssertProjectCreateGuidance(t *testing.T, project map[string]any) {
 			}
 		}
 	})
+	if !valid {
+		t.FailNow()
+	}
+	return pg["required_actions"].([]any)[0].(map[string]any)["command"].(string)
 }
 
 // projectCreateGuidanceViolations returns every way pg departs from the
 // project-create contract; an empty result means it satisfies it.
-func projectCreateGuidanceViolations(pg map[string]any, projectID string) []string {
+func projectCreateGuidanceViolations(pg map[string]any, wantPrefix string) []string {
 	var violations []string
 
 	if got, ok := pg["next_step_required"].(bool); !ok || got {
@@ -64,7 +80,6 @@ func projectCreateGuidanceViolations(pg map[string]any, projectID string) []stri
 	if len(actions) != 1 {
 		violations = append(violations, "must have exactly one required action (a project-only task create)")
 	}
-	wantPrefix := "tasks action=create project_id=" + projectID + " "
 	for _, a := range actions {
 		step, ok := a.(map[string]any)
 		if !ok {

@@ -82,11 +82,13 @@ func emitPluginStreams(stdoutRaw, stderrRaw []byte, bt app.ActiveBundleTool, vie
 			}
 		}
 	}
-	if !renderTable && hasGuidanceCommands(stdoutRaw) {
-		notice.WriteString(guidanceSyntaxNotice)
-	}
 	var err error
 	if !renderTable {
+		var hasMCP bool
+		stdoutRaw, hasMCP = renderPatternGuidance(stdoutRaw)
+		if hasMCP {
+			notice.WriteString(guidanceSyntaxNotice)
+		}
 		stdoutRaw, err = stampPluginJSON(stdoutRaw, bt)
 		if err != nil {
 			return reportOutputCollision(stderr, bt, err)
@@ -150,26 +152,6 @@ func dispatchCLIControl(result json.RawMessage, bt app.ActiveBundleTool, view pl
 	return true, commandFailedWithExit("PLUGIN_EXIT", message, control.ExitCode)
 }
 
-// guidanceSyntaxNotice labels pattern guidance for CLI readers. Its
-// required_actions are written in MCP tool syntax, shared with MCP clients.
-const guidanceSyntaxNotice = "Note: pattern_guidance commands use MCP tool syntax (tool action=<action> key=value). " +
-	"From the CLI, run them as weft <tool> <action> --<key> value with underscores in keys written as hyphens, " +
-	"for example `tasks action=create project_id=X` is `weft tasks create --project-id X`; see weft <tool> <action> --help.\n"
-
-// hasGuidanceCommands reports whether a complete JSON object payload carries
-// pattern guidance with at least one required action.
-func hasGuidanceCommands(raw []byte) bool {
-	trimmed := bytes.TrimSpace(raw)
-	if len(trimmed) == 0 || trimmed[0] != '{' {
-		return false
-	}
-	var payload struct {
-		PatternGuidance *struct {
-			RequiredActions []json.RawMessage `json:"required_actions"`
-		} `json:"pattern_guidance"`
-	}
-	if err := json.Unmarshal(trimmed, &payload); err != nil {
-		return false
-	}
-	return payload.PatternGuidance != nil && len(payload.PatternGuidance.RequiredActions) > 0
-}
+const guidanceSyntaxNotice = "Note: Some pattern_guidance commands use MCP tool syntax (tool action=<action> key=value). " +
+	"For example, `tasks action=create project_id=X` maps to `weft tasks create --project-id X`. " +
+	"Check available CLI flags with `weft __complete <tool> <action> --`.\n"
