@@ -5,7 +5,6 @@ package adhocorch
 import (
 	"errors"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -71,36 +70,16 @@ func aoRefusalYAML() string {
 	return strings.Replace(withBinding, "gates:\n", "gates:\n  fixture_ao_unroutable: {}\n", 1)
 }
 
+// aoEvaluatedRefusalYAML is the shared evaluated-refusal workflow; the fixture
+// vocabulary is shared with the Runtime correctness I capstone so both observe
+// the same gate, not two independently authored copies.
 func aoEvaluatedRefusalYAML() string {
-	withBinding := strings.Replace(aoProcessYAML, "gate_bindings:\n",
-		"gate_bindings:\n"+
-			"  - transition: {from: design_ready, to: design_resume}\n"+
-			"    gate: design_review\n"+
-			"    auto: true\n", 1)
-	return strings.Replace(withBinding, "gates:\n", "gates:\n  design_review: {}\n", 1)
+	return e2eutil.OrchestrationEvaluatedRefusalWorkflow()
 }
 
 func aoInstallRejectingReview(t *testing.T, f aoFixture) {
 	t.Helper()
-	dir := filepath.Join(f.root, ".weft", "plugins", "ao-review")
-	const binary = "reject-approved-artifact"
-	aoWrite(t, filepath.Join(dir, "plugin.yaml"), `name: ao-review
-version: 0.1.0
-transport: stdio
-binary: reject-approved-artifact
-components:
-  review:
-    enabled: true
-    handles_gate_types: [design_review]
-    config:
-      review_kind_by_type:
-        design_review: [change]
-`, 0600)
-	build := exec.CommandContext(t.Context(), "go", "build", "-o", filepath.Join(dir, binary), "./test/e2e/testdata/gate-provider")
-	build.Dir = e2eutil.FindRepoRoot()
-	if out, err := build.CombinedOutput(); err != nil {
-		t.Fatalf("build review fixture: %v\n%s", err, out)
-	}
+	e2eutil.InstallRejectingReviewPlugin(t, f.root)
 }
 
 // aoDaemonYAML declares both engines the fixture uses. Only built-in adapters are

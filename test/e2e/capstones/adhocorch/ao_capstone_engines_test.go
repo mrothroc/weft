@@ -9,7 +9,6 @@ import (
 	"strings"
 	"testing"
 
-	"wefthq.dev/weft/internal/executor/executortest"
 	"wefthq.dev/weft/test/e2e/internal/e2eutil"
 )
 
@@ -20,34 +19,16 @@ import (
 // continuity are only observable at that process boundary.
 //
 // The witness ordinal comes from the files present, so a stub is identified by
-// its engine and its position rather than by a host log line.
-// aoCodexStub is a codex-streamjson-shaped engine. The host's native session
-// collector requires thread.started with a stable thread id, an
-// item.completed agent message and turn.completed, and it rejects a session id
-// that contradicts the one it asked to resume — which is exactly the evidence
-// the continuity assertions read.
-var aoCodexStub = e2eutil.OrchestrationAuthorEngine
-
-// aoPiStub is the reviewer engine: a different adapter, so "a different engine"
-// is visible at the process boundary.
+// its engine and its position rather than by a host log line. The stub bodies
+// are shared through e2eutil (OrchestrationAuthorEngine / OrchestrationReviewerEngine)
+// so the Runtime correctness I capstone observes the same engine vocabulary.
 //
-// Two obligations come from the host, not from this test's convenience:
-//   - the design verdict must copy the reference, revision and structural
-//     receipt the runner supplies as review input data;
-//   - when the host asks for a native session, the engine must leave a valid
-//     private session file where the host asked for it.
-var aoPiStub = e2eutil.OrchestrationReviewerEngine
-
 // aoInstallEngines installs both stubs plus a deterministic absence of every
 // credential helper, so a credential read fails observably instead of silently
 // succeeding on the operator's machine.
 func aoInstallEngines(t *testing.T, bin string) {
 	t.Helper()
-	executortest.WriteFakeEngine(t, filepath.Join(bin, "codex"), executortest.WithReadinessArgv(strings.ReplaceAll(aoCodexStub, "ENGINE", "codex"), "login", "status"))
-	aoWrite(t, filepath.Join(bin, "pi"), strings.ReplaceAll(aoPiStub, "ENGINE", "pi"), 0700)
-	for _, name := range []string{"osascript", "security", "gh", "aws", "notify-send", "open"} {
-		aoWrite(t, filepath.Join(bin, name), "#!/bin/sh\nexit 1\n", 0700)
-	}
+	e2eutil.InstallOrchestrationEngines(t, bin)
 }
 
 // aoWitness is one recorded engine invocation.
