@@ -19,7 +19,7 @@ func TestEngineIdentityFailureRendering(t *testing.T) {
 		t.Run(fmt.Sprint(class), func(t *testing.T) {
 			cause := &os.PathError{Op: "fork/exec", Path: binary, Err: os.ErrPermission}
 			result := execproc.Result{Class: class, Err: cause}
-			events := adapter.eventsFromResult("task", result)
+			events := adapter.eventsFromResult("task", result, StreamFailure{})
 			if len(events) != 1 {
 				t.Fatalf("events = %v", events)
 			}

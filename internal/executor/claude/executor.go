@@ -3,10 +3,12 @@ package claude
 import (
 	"context"
 	"fmt"
+	"io"
 	"log/slog"
 	"strings"
 
 	"wefthq.dev/weft/core/execproc"
+	coreexecutor "wefthq.dev/weft/core/executor"
 	"wefthq.dev/weft/internal/executor"
 	"wefthq.dev/weft/internal/executor/cliexec"
 )
@@ -50,16 +52,29 @@ func (e *ClaudeCodeExecutor) Execute(ctx context.Context, workspace string, ques
 		"prompt_len", len(prompt),
 		"root", workDir,
 	)
-	result := cliexec.Run(ctx, cliexec.WithInProcessTees(cliexec.Invocation{AdapterKind: "claude",
-		EnvAllowlist:    e.config.EnvAllowlist,
-		Binary:          e.config.BinaryPath,
-		Args:            buildArgs(e.config),
-		Stdin:           strings.NewReader(prompt),
-		Dir:             workDir,
-		Timeout:         e.config.Timeout,
-		TaskToken:       quest.Credentials.TaskToken,
-		StdoutTransform: NewStreamJSONTextWriter,
-	}))
+	invocation := cliexec.WithInProcessTees(cliexec.Invocation{AdapterKind: "claude",
+		EnvAllowlist: e.config.EnvAllowlist,
+		Binary:       e.config.BinaryPath,
+		Args:         buildArgs(e.config),
+		Stdin:        strings.NewReader(prompt),
+		Dir:          workDir,
+		Timeout:      e.config.Timeout,
+		TaskToken:    quest.Credentials.TaskToken,
+	})
+	// Keep the typed writer so the accumulated stream classification reaches
+	// eventsFromResult. ParseOutput sees only the rendered capture, whose
+	// operator signal preserves the class but not the structured markers the
+	// retention mapping needs.
+	var streamWriter *streamJSONTextWriter
+	invocation.StdoutTransform = func(capture, tee io.Writer) io.Writer {
+		streamWriter = newStreamJSONTextWriter(capture, tee)
+		return streamWriter
+	}
+	result := cliexec.Run(ctx, invocation)
+	var classified StreamFailure
+	if streamWriter != nil {
+		classified = streamWriter.failure
+	}
 	slog.Info("dispatch: claude CLI result",
 		"task_id", quest.Task.ID,
 		"exit_code", result.ExitCode,
@@ -68,7 +83,7 @@ func (e *ClaudeCodeExecutor) Execute(ctx context.Context, workspace string, ques
 		"duration", result.Duration,
 	)
 
-	events := e.eventsFromResult(quest.Task.ID, result)
+	events := e.eventsFromResult(quest.Task.ID, result, classified)
 	ch := make(chan executor.Event, len(events))
 	go func() {
 		defer close(ch)
@@ -83,7 +98,7 @@ func (e *ClaudeCodeExecutor) Execute(ctx context.Context, workspace string, ques
 	return ch, nil
 }
 
-func (e *ClaudeCodeExecutor) eventsFromResult(taskID string, result execproc.Result) []executor.Event {
+func (e *ClaudeCodeExecutor) eventsFromResult(taskID string, result execproc.Result, classified StreamFailure) []executor.Event {
 	diagnostic := cliexec.NewDiagnostic("claude", e.config.BinaryPath)
 	if failure, ok := cliexec.ProcessObservationEvent(taskID, "claude CLI", result); ok {
 		return []executor.Event{failure}
@@ -115,8 +130,17 @@ func (e *ClaudeCodeExecutor) eventsFromResult(taskID string, result execproc.Res
 			case executor.FailedEvent:
 				if e.TaskID == "" {
 					e.TaskID = taskID
-					events[i] = e
 				}
+				// A nonzero claude exit that ParseOutput recognized as a failure
+				// must retain an engine-exit diagnostic so `weft run inspect` can
+				// show it, exactly as the codex in-process recipe and the streaming
+				// cliexec recipe do. BuildEngineExit owns the redaction and tail
+				// policy; a stream classification supplies the typed reason and
+				// neutral evidence code.
+				if e.Err == nil && result.Class == execproc.ExitError {
+					e.Err = retainEngineFailure(diagnostic, result, classified)
+				}
+				events[i] = e
 			}
 		}
 
@@ -146,6 +170,24 @@ func (e *ClaudeCodeExecutor) eventsFromResult(taskID string, result execproc.Res
 			Reason: fmt.Sprintf("CLI execution failed: unclassified claude CLI result: %v", diagnostic.Error(result.Err)),
 		}}
 	}
+}
+
+// retainEngineFailure builds the retained engine-exit error for a FailedEvent
+// from a nonzero claude exit so `weft run inspect` can show it, reusing
+// cliexec.BuildEngineExit's shared redaction, tail bounding and summary. A
+// stream-classified failure supplies its typed reason and neutral evidence
+// code and is not legacy-retried; an unclassified fallback keeps the crash
+// default and the legacy retry classification the streaming cliexec recipe
+// would apply.
+func retainEngineFailure(diagnostic cliexec.Diagnostic, result execproc.Result, classified StreamFailure) *coreexecutor.EngineExitError {
+	reason, code := coreexecutor.EscalationReasonEngineCrash, ""
+	legacyRetry := true
+	if classified.Class != FailureClassNone {
+		reason, code = streamFailureRetention(classified)
+		legacyRetry = false
+	}
+	exit, _ := cliexec.BuildEngineExit(diagnostic, result, reason, code, legacyRetry)
+	return exit
 }
 
 func hasFailedEvent(events []executor.Event) bool {
