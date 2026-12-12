@@ -100,9 +100,8 @@
         "contract_version": {
           "type": "integer",
           "description": "Human decision contract version",
-          "enum": [
-            1
-          ]
+          "minimum": 1,
+          "maximum": 1
         }
       },
       "required": [
@@ -230,9 +229,8 @@
         "contract_version": {
           "type": "integer",
           "description": "Human decision contract version",
-          "enum": [
-            1
-          ]
+          "minimum": 1,
+          "maximum": 1
         },
         "project_id": {
           "type": "string",
@@ -289,9 +287,8 @@
         "contract_version": {
           "type": "integer",
           "description": "Human decision contract version",
-          "enum": [
-            1
-          ]
+          "minimum": 1,
+          "maximum": 1
         },
         "request_id": {
           "type": "string",
@@ -321,9 +318,8 @@
         "contract_version": {
           "type": "integer",
           "description": "Human decision contract version",
-          "enum": [
-            1
-          ]
+          "minimum": 1,
+          "maximum": 1
         },
         "request_id": {
           "type": "string",
@@ -363,9 +359,8 @@
         "contract_version": {
           "type": "integer",
           "description": "Human decision contract version",
-          "enum": [
-            1
-          ]
+          "minimum": 1,
+          "maximum": 1
         },
         "request_id": {
           "type": "string",
