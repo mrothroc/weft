@@ -18,7 +18,7 @@ func managedAssetPaths(ins install.ClientInstaller, scope install.Scope, root st
 	if !ok {
 		return nil
 	}
-	paths, err := install.ManagedFilePaths(asAsset, install.AssetContext{Scope: scope, ProjectRoot: root, WeftVersion: Version})
+	paths, err := install.ManagedFilePaths(asAsset, install.AssetContext{Scope: scope, ProjectRoot: root, WeftVersion: effectiveVersion()})
 	if err != nil {
 		return nil
 	}
