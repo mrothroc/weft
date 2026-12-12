@@ -6,16 +6,18 @@ import (
 	"errors"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 	"time"
-	"wefthq.dev/weft/core/plugin/transport"
-	"wefthq.dev/weft/plugins/weft-local/internal/testutil/poolidentity"
 
+	"wefthq.dev/weft/core/plugin/transport"
+	weftlocal "wefthq.dev/weft/plugins/weft-local"
 	"wefthq.dev/weft/plugins/weft-local/internal/model"
 	"wefthq.dev/weft/plugins/weft-local/internal/service"
 	"wefthq.dev/weft/plugins/weft-local/internal/storage"
 	"wefthq.dev/weft/plugins/weft-local/internal/storage/sqlite"
+	"wefthq.dev/weft/plugins/weft-local/internal/testutil/poolidentity"
 )
 
 // These fixtures are local to this new file; other lanes own existing fixtures.
@@ -89,6 +91,30 @@ func b4BridgeHistory(t *testing.T, s *sqlite.SQLiteStore, id string) []model.Sta
 	return rows
 }
 
+type b4HistoryEntry struct {
+	TaskID    string `json:"task_id"`
+	From      string `json:"old_status"`
+	To        string `json:"new_status"`
+	Actor     string `json:"changed_by"`
+	Timestamp string `json:"changed_at"`
+	Reason    string `json:"change_reason"`
+}
+
+func b4WorkerHistory(t *testing.T, r *Registry, id string) []b4HistoryEntry {
+	t.Helper()
+	raw, err := r.HandleRequest(t.Context(), "history", "tasks", "list_status_history", b4BridgeRaw(t, map[string]any{"task_id": id}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var response struct {
+		History []b4HistoryEntry `json:"history"`
+	}
+	if err := json.Unmarshal(raw, &response); err != nil {
+		t.Fatal(err)
+	}
+	return response.History
+}
+
 func TestB4Characterization_WorkerTaskUpdater(t *testing.T) {
 	ctx := context.Background()
 	t.Run("neutral_progress_and_strict_completion", func(t *testing.T) {
@@ -130,11 +156,18 @@ func TestB4Characterization_WorkerTaskUpdater(t *testing.T) {
 	for _, mode := range []string{"fail", "pause_interactive", "pause_atomic", "pause_pending"} {
 		t.Run(mode, func(t *testing.T) {
 			base, s, task := b4BridgeFixture(t)
-			owned, err := base.Claim(ctx, task.ID, "worker")
+			owned, err := base.Claim(ctx, task.ID, "prior-owner")
 			if err != nil {
 				t.Fatal(err)
 			}
 			b4BridgeQueue(t, s, task.ID)
+			plugin, err := weftlocal.New("", weftlocal.WithStore(s), weftlocal.WithProjectRoot(t.TempDir()))
+			if err != nil {
+				t.Fatal(err)
+			}
+			registry := NewRegistry()
+			RegisterPluginHandlers(registry, plugin)
+			beforeHistory := b4WorkerHistory(t, registry, task.ID)
 			checks := 0
 			opts := []service.TaskServiceOption{service.WithPreconditionEvaluator(func(context.Context, *model.Task, model.TaskStatus, model.TaskStatus) error {
 				checks++
@@ -172,14 +205,21 @@ func TestB4Characterization_WorkerTaskUpdater(t *testing.T) {
 			if got := b4BridgeQueueStatus(t, s, task.ID); got != queueWant {
 				t.Fatalf("queue=%s want=%s", got, queueWant)
 			}
-			rows := b4BridgeHistory(t, s, task.ID)
-			last := rows[len(rows)-1]
+			var edges []b4HistoryEntry
+			for _, entry := range b4WorkerHistory(t, registry, task.ID) {
+				if entry.TaskID == task.ID && entry.From == string(owned.Status) && entry.To == string(want) && !slices.Contains(beforeHistory, entry) {
+					edges = append(edges, entry)
+				}
+			}
+			if len(edges) != 1 {
+				t.Fatalf("want one new %s -> %s history edge, got %+v", owned.Status, want, edges)
+			}
 			reason := "worker escalated local queue task"
 			if mode == "fail" {
 				reason = "exact failure"
 			}
-			if last.ChangedBy != model.SystemAgentID || last.Reason != reason || last.ToStatus != string(want) {
-				t.Fatalf("default audit=%+v", last)
+			if edge := edges[0]; edge.Actor != model.SystemAgentID || edge.Reason != reason {
+				t.Fatalf("history actor=%q reason=%q, want actor=%q reason=%q", edge.Actor, edge.Reason, model.SystemAgentID, reason)
 			}
 			pending, e := s.ListPendingEscalations(ctx, "", 10)
 			if e != nil {
