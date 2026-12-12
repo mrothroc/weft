@@ -126,7 +126,7 @@ func (e *Executor) Execute(ctx context.Context, workspace string, quest *executo
 		Binary:       e.config.BinaryPath,
 		Args:         buildArgs(e.config.Model),
 		Stdin:        true,
-		Prompt:       cliexec.BuildQuestPrompt(quest),
+		Prompt:       cliexec.BuildQuestPromptBody(quest),
 		Timeout:      e.config.Timeout,
 		// VerbosityDefault, not Verbose. This recipe is registered only for
 		// builtins.SurfaceInProcess — the host single-shot dispatch surface, where
