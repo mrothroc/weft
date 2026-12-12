@@ -113,6 +113,14 @@ func TestInitAcceptedExecutorDoesNotFreezeHostDefaults(t *testing.T) {
 					t.Errorf("output missing prompt %q: %s", prompt, out)
 				}
 			}
+			// Interactive mode keeps its prompts but still closes with the next
+			// CLI command; it never prints the detection JSON.
+			if !strings.HasSuffix(out.String(), nextCLIAction) {
+				t.Errorf("interactive output must end with %q:\n%s", nextCLIAction, out)
+			}
+			if strings.Contains(out.String(), "Executor detection results:") {
+				t.Errorf("interactive output must not print detection JSON:\n%s", out)
+			}
 			assertExecutorSelections(t, root, names)
 		})
 	}

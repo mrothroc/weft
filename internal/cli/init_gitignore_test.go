@@ -13,7 +13,8 @@ import (
 // TestWeftInit_WritesStateGitignore pins the version-control posture of a new
 // project: init writes .weft/.gitignore so the live databases, credentials and
 // runtime state stay out of Git while the shareable project files stay
-// visible, and its output says what to do with the files weft install writes.
+// visible, and its output names the .gitignore it wrote while leaving weft
+// install's MCP detail to weft install.
 func TestWeftInit_WritesStateGitignore(t *testing.T) {
 	cleanup := stubLookPath(t, nil)
 	defer cleanup()
@@ -48,9 +49,12 @@ func TestWeftInit_WritesStateGitignore(t *testing.T) {
 	}
 
 	output := buf.String()
-	for _, want := range []string{".weft/.gitignore", ".mcp.json", ".claude/.weft-managed-index.json", "weft install"} {
-		if !strings.Contains(output, want) {
-			t.Errorf("init output should mention %q, got: %s", want, output)
+	if !strings.Contains(output, ".weft/.gitignore") {
+		t.Errorf("init output should mention .weft/.gitignore, got: %s", output)
+	}
+	for _, absent := range []string{".mcp.json", ".claude/.weft-managed-index.json", "weft install"} {
+		if strings.Contains(output, absent) {
+			t.Errorf("init output should leave %q to weft install, got: %s", absent, output)
 		}
 	}
 }
