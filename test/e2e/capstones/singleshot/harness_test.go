@@ -299,6 +299,7 @@ func newSingleShotScenario(t *testing.T, mode, workflowOverride string) *singleS
 		"GIT_CONFIG_COUNT=0",
 	)
 	f.assertEngineResolves(t)
+	f.prepareStore(t)
 	f.seed(t)
 	f.repoBefore = f.snapshotSource(t)
 	return f
@@ -362,6 +363,32 @@ func (f *singleShotFixture) assertSourceUntouched(t *testing.T) {
 	t.Helper()
 	if got := f.snapshotSource(t); got != f.repoBefore {
 		t.Fatalf("operator checkout changed:\nbefore=%q\nafter=%q", f.repoBefore, got)
+	}
+}
+
+// prepareStore runs weft-local's fresh schema and migrations before the first
+// CLI mutation starts its command timer. The opener cannot cancel fresh DDL,
+// so run it in a child we can stop and reap before fixture cleanup.
+func (f *singleShotFixture) prepareStore(t *testing.T) {
+	t.Helper()
+	self, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	budget := cliIdleLimit
+	if deadline, ok := t.Deadline(); ok {
+		// Reserve at least half the remaining test time for the scenario.
+		budget = min(budget, time.Until(deadline)/2)
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), budget)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, self, initStoreArg, f.db, f.root)
+	cmd.Dir, cmd.Env = f.root, f.env
+	if out, err := cmd.CombinedOutput(); err != nil {
+		if ctx.Err() != nil {
+			err = ctx.Err()
+		}
+		t.Fatalf("prepare weft-local store (budget %s): %v\n%s", budget, err, out)
 	}
 }
 
