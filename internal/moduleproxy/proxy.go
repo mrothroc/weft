@@ -189,18 +189,26 @@ func readPins(repo string) (map[string]string, error) {
 	return pins, nil
 }
 
-func verifySums(base, path, version string, sums []byte) error {
+func moduleHashes(base string) (zipSum, modSum string, err error) {
 	mod, err := os.ReadFile(base + ".mod")
 	if err != nil {
-		return err
+		return "", "", err
 	}
-	modSum, err := dirhash.Hash1([]string{"go.mod"}, func(string) (io.ReadCloser, error) {
+	modSum, err = dirhash.Hash1([]string{"go.mod"}, func(string) (io.ReadCloser, error) {
 		return io.NopCloser(bytes.NewReader(mod)), nil
 	})
 	if err != nil {
-		return err
+		return "", "", err
 	}
-	zipSum, err := dirhash.HashZip(base+".zip", dirhash.Hash1)
+	zipSum, err = dirhash.HashZip(base+".zip", dirhash.Hash1)
+	if err != nil {
+		return "", "", err
+	}
+	return zipSum, modSum, nil
+}
+
+func verifySums(base, path, version string, sums []byte) error {
+	zipSum, modSum, err := moduleHashes(base)
 	if err != nil {
 		return err
 	}
@@ -268,6 +276,12 @@ func prepare(repo string, operation preparation) error {
 		return err
 	}
 	proxy := filepath.Join(scratch, "proxy")
+	// --refresh-sums includes origin's tags; the offline --check-sums and
+	// prefetch paths read local tags only.
+	tags, err := publicationTags(repo, refresh)
+	if err != nil {
+		return fmt.Errorf("%w: %w", ErrCheckout, err)
+	}
 	args := []string{"mod", "download", "-json"}
 	for _, subdir := range nested {
 		path := rootModule + "/" + subdir
@@ -278,8 +292,12 @@ func prepare(repo string, operation preparation) error {
 		if err := pack(source, env, revision, subdir, version, proxy, time.Unix(0, 0)); err != nil {
 			return err
 		}
+		stagedBase := filepath.Join(proxy, path, "@v", version)
+		if err := checkPublished(repo, scratch, stagedBase, subdir, version, path, tags); err != nil {
+			return err
+		}
 		if !refresh {
-			if err := verifySums(filepath.Join(proxy, path, "@v", version), path, version, sums); err != nil {
+			if err := verifySums(stagedBase, path, version, sums); err != nil {
 				return err
 			}
 		}

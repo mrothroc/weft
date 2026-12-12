@@ -131,6 +131,17 @@ func TestLinkedWorktreePublicationProxy(t *testing.T) {
 	if err != nil || !info.Mode().IsRegular() {
 		t.Fatalf("expected linked worktree Git file, got %v, %v", info, err)
 	}
+	// refresh-sums reads origin's tags; point it at a reachable bare remote.
+	remote := filepath.Join(parent, "origin.git")
+	if err := os.MkdirAll(remote, 0700); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := git(remote, "init", "--bare", "-q"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := git(repo, "remote", "add", "origin", remote); err != nil {
+		t.Fatal(err)
+	}
 	if err := RefreshSums(linked); err != nil {
 		t.Fatal(err)
 	}
