@@ -359,6 +359,10 @@ func (w *WorkflowRunner) executeWorkAttempt(
 		return gate.StageOutput{}, w.finalizer.Finalize(ctx, executor.Finalization{Diagnostic: &diagnostic, Payload: executor.TerminalPayload{Kind: executor.TerminalReportFail, Reason: diagnostic.Reason + ": " + diagnostic.Message}, AcceptedResult: errors.Join(&executor.HandledRunError{Reason: failure.Reason}, failure)})
 	}
 	if err != nil {
+		var problem *executor.EnvironmentProblemError
+		if errors.As(err, &problem) && problem != nil {
+			return gate.StageOutput{}, w.finalizer.FinalizeEnvironmentProblem(ctx, problem.Problem, true)
+		}
 		var engineExit *executor.EngineExitError
 		if errors.As(err, &engineExit) {
 			return gate.StageOutput{}, w.finalizer.FinalizeEngineExit(ctx, engineExit, true)

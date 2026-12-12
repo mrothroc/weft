@@ -233,6 +233,10 @@ func (r *RunnerRuntime) retryTransient(ctx context.Context, origErr error, outpu
 		if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
 			return output, err
 		}
+		var problem *EnvironmentProblemError
+		if errors.As(err, &problem) && problem != nil {
+			return output, err
+		}
 		var escalation *EscalationError
 		if errors.As(err, &escalation) && escalation != nil {
 			return output, err
