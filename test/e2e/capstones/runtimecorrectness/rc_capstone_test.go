@@ -50,14 +50,26 @@ func rcArms() []rcArm {
 	}
 }
 
-// rcCPUCalibrations is deliberately empty: this capstone is new and has no
-// reviewed calibration for any admitted host class. An empty table is the
-// documented pending-calibration state — e2ehost.RunCalibratedCPU reports
-// "affordability skipped" and still runs every verdict rather than inventing a
-// budget. Admission requires reviewed samples collected by calibrate.sh on the
-// calibrated Linux host class and a doubled-work replay; see
-// docs/architecture/e2e-capstones.md.
-var rcCPUCalibrations []e2ehost.CPUCalibration
+// rcCPUCalibrations admits the calibrated Linux host class. The samples came
+// from calibrate.sh run as an exclusive job on that class at the capstone's
+// first revision; the raw transcript and derived limit are recorded on the
+// release task. Any other host (including the macOS development hosts) stays
+// unadmitted: e2ehost.RunCalibratedCPU reports "affordability skipped" there and
+// still runs every verdict. See docs/architecture/e2e-capstones.md.
+var rcCPUCalibrations = []e2ehost.CPUCalibration{
+	{
+		Host: e2ehost.CPUHostClass{OS: "linux", Arch: "amd64", LogicalCPUs: 8,
+			Hardware: "vendor_id=AuthenticAMD cpu_family=23 model=49 stepping=0 model_name=AMD EPYC 7B12"},
+		Compiler: "go1.27.3", Date: "2026-12-12", Revision: "f52f8ce7158c0e0e5295b6390e0a1026324891a6",
+		// The job recorded load1 1.57 at its start and 1.41 at its end; load was not
+		// captured per sample, so only the first sample carries the start reading.
+		Samples: [3]e2ehost.CPUCalibrationSample{
+			{CPU: 5882353 * time.Microsecond, Wall: 5945166 * time.Microsecond, Load1: 1.57},
+			{CPU: 5828810 * time.Microsecond, Wall: 5864672 * time.Microsecond},
+			{CPU: 5979500 * time.Microsecond, Wall: 5954240 * time.Microsecond},
+		},
+	},
+}
 
 // TestRCCapstone runs every registered arm against one selected binary. The CPU
 // affordability hook follows the AH capstone: an empty calibration table marks

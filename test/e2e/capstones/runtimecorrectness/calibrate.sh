@@ -6,9 +6,10 @@
 # calibration mode N times and prints one intentional nonzero sample per run.
 # Admission of a new hardware class requires these samples, a doubled-work
 # replay, and a reviewed entry in rcCPUCalibrations (test/e2e/capstones/
-# runtimecorrectness/rc_capstone_test.go). That table is deliberately empty
-# today, so every uncalibrated host runs the verdicts and reports
-# "AH AFFORDABILITY SKIPPED" instead of enforcing an invented budget.
+# runtimecorrectness/rc_capstone_test.go). Hosts outside the admitted classes
+# run the verdicts and report "AH AFFORDABILITY SKIPPED" instead of enforcing
+# an invented budget. Rerun this job on every admitted class after a toolchain
+# pin change.
 #
 # Run from a clean disposable checkout with the repository toolchain staged
 # (make build). Do not set HOME, GOPATH, GOCACHE or GOMODCACHE yourself; the
