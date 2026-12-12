@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"slices"
+	"strings"
 	"time"
 
 	"wefthq.dev/weft/core/timefmt"
@@ -16,7 +17,10 @@ import (
 
 // HumanDecisions uses the local stdio principal. Attribution is never
 // supplied by the tool caller.
-type HumanDecisions struct{ Store storage.TxStore }
+type HumanDecisions struct {
+	Store storage.TxStore
+	Runs  RunOwner
+}
 
 const humanActor = "operator"
 
@@ -73,6 +77,12 @@ func (s HumanDecisions) List(ctx context.Context, f storage.HumanDecisionFilter)
 	default:
 		return nil, model.ErrInvalid
 	}
+	if f.Subject != "project" && s.Runs.Inbox != nil {
+		return s.listRuns(ctx, f)
+	}
+	if f.Subject == "run" {
+		return nil, nil
+	}
 	err = storage.ReadTx(ctx, s.Store, func(tx storage.Store) error {
 		if storeinit.IsEmptyReadStore(tx) {
 			return nil
@@ -88,6 +98,16 @@ func (s HumanDecisions) List(ctx context.Context, f storage.HumanDecisionFilter)
 }
 
 func (s HumanDecisions) read(ctx context.Context, id string) (r *model.HumanDecisionRequest, err error) {
+	if strings.HasPrefix(id, "r.") {
+		d, err := s.snapshot(ctx, id)
+		if err != nil {
+			return nil, err
+		}
+		if d.request.RecoveryRequired {
+			return nil, &RecoveryRequired{id, model.ErrConflict}
+		}
+		return &d.request, nil
+	}
 	err = storage.ReadTx(ctx, s.Store, func(tx storage.Store) error {
 		if storeinit.IsEmptyReadStore(tx) {
 			return model.ErrNotFound
@@ -141,10 +161,21 @@ func (s HumanDecisions) AnswerHumanDecision(ctx context.Context, id, option, not
 	if role != model.DecidedByHuman {
 		return nil, fmt.Errorf("only human decisions are supported: %w", model.ErrInvalid)
 	}
-	return s.settle(ctx, id, &model.DecisionAnswerReceipt{RequestID: id, Option: option, Note: note, DecidedBy: role, Actor: humanActor, Effect: "recorded"}, note)
+	a := model.DecisionAnswerReceipt{RequestID: id, Option: option, Note: note, DecidedBy: role, Actor: humanActor, Effect: "recorded"}
+	if strings.HasPrefix(id, "r.") {
+		out, err := s.answerRun(ctx, "", a)
+		return out.Request, err
+	}
+	return s.settle(ctx, id, &a, note)
 }
 
 func (s HumanDecisions) Cancel(ctx context.Context, id, note string) (*model.HumanDecisionRequest, error) {
+	if strings.HasPrefix(id, "r.") {
+		if _, err := s.snapshot(ctx, id); err != nil {
+			return nil, err
+		}
+		return nil, model.ErrServiceUnavailable
+	}
 	return s.settle(ctx, id, nil, note)
 }
 

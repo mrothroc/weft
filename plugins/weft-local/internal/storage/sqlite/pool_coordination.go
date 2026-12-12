@@ -346,11 +346,27 @@ func ReleasePoolLock(ctx context.Context, store storage.Store, c coord.PoolComma
 	} else if basis.Ref.Slot != "terminal" {
 		return &PoolRefusalError{coord.OwnershipConflict}
 	}
+	var parked *model.Task
+	if basis.Ref.Kind == coord.KindEscalate {
+		parked, err = store.GetTask(ctx, ref.TaskRef)
+		if err != nil {
+			return err
+		}
+	}
 	if err := deleteExactCompletionLock(ctx, q, *lock); err != nil {
 		return err
 	}
 	if err := restore(locker, undo.ClaimedBy, undo.AssignedTo, claimedAt, compensate); err != nil {
 		return err
+	}
+	if parked != nil {
+		unlocked, err := store.GetTask(ctx, ref.TaskRef)
+		if err != nil {
+			return err
+		}
+		if err = advanceParkedGeneration(ctx, q, parked, unlocked); err != nil {
+			return err
+		}
 	}
 	if undo.Previous != nil {
 		prior := ref

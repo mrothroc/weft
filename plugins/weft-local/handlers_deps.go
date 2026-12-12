@@ -2,7 +2,6 @@ package weftlocal
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"log/slog"
 	"os"
@@ -13,7 +12,6 @@ import (
 	"time"
 
 	coregate "wefthq.dev/weft/core/gate"
-	"wefthq.dev/weft/internal/daemon/escalation"
 	"wefthq.dev/weft/internal/provenance"
 	plugingates "wefthq.dev/weft/plugins/weft-local/internal/gates"
 	plangate "wefthq.dev/weft/plugins/weft-local/internal/gates/plan"
@@ -167,6 +165,8 @@ func (p *Plugin) registerTaskDepHandlers() {
 	})
 
 	registerHandler(p, "tasks", "list_escalations", "task_escalation", func(ctx context.Context, req taskDepParams) (HandlerResult, error) {
+		ctx, cancel := p.humanDecisions().Runs.Scope(ctx)
+		defer cancel()
 		pending, err := p.PendingEscalations(ctx, req.TaskID)
 		if err != nil {
 			return HandlerResult{}, fmt.Errorf("listing escalations: %w", err)
@@ -182,37 +182,11 @@ func (p *Plugin) registerTaskDepHandlers() {
 		// are supplied (id-flag naming convention), matching remove_dep's
 		// coalesceID(DependencyID, ID).
 		escID := coalesceID(req.EscalationID, req.ID)
-		answer := req.Answer
-		// The stdio plugin protocol does not carry a per-request resolver
-		// identity, so escalations resolved through this surface are
-		// attributed to the generic "operator" actor — matching the gate
-		// input below.
-		const resolvedBy = "operator"
-		gateInput := plugingates.EscalationResolutionInput{
-			EscalationID:     escID,
-			ResolutionText:   answer,
-			ResolutionOption: -1,
-			ResolvedBy:       resolvedBy,
+		row, err := p.humanDecisions().AnswerLegacy(ctx, escID, req.Answer)
+		if err == model.ErrNotFound {
+			return HandlerResult{}, &ProtocolError{Code: "NOT_FOUND", Message: fmt.Sprintf("escalation %s not found in this project root", escID)}
 		}
-		gateResult, err := plugingates.NewEscalationResolutionCompleteGate().Check(ctx, coregate.StageOutput{Data: gateInput})
-		if err != nil {
-			return HandlerResult{}, &ProtocolError{Code: "GATE_FAILED", Message: fmt.Sprintf("escalation resolution gate failed: %v", err)}
-		}
-		if !gateResult.Passed {
-			msgs := make([]string, 0, len(gateResult.Violations))
-			for _, v := range gateResult.Violations {
-				msgs = append(msgs, fmt.Sprintf("[%s] %s", v.Severity, v.Description))
-			}
-			return HandlerResult{}, &ProtocolError{Code: "GATE_BLOCKED", Message: strings.Join(msgs, "; ")}
-		}
-		resolved, err := p.escStore.ResolveEscalation(ctx, escID, answer, resolvedBy)
-		if err != nil {
-			if errors.Is(err, escalation.ErrNotFound) {
-				return HandlerResult{}, &ProtocolError{Code: "NOT_FOUND", Message: fmt.Sprintf("escalation %s not found in this project root", escID)}
-			}
-			return HandlerResult{}, fmt.Errorf("resolving escalation: %w", err)
-		}
-		return result(resolved), nil
+		return decisionResult(row, err)
 	})
 }
 
@@ -590,4 +564,25 @@ func countTrainReviewFindings(findings []pluginreview.Finding) (blocking int, ad
 		advisory++
 	}
 	return blocking, advisory
+}
+
+func decisionGate(ctx context.Context, escID, answer, resolvedBy string, index int) error {
+	gateInput := plugingates.EscalationResolutionInput{
+		EscalationID:     escID,
+		ResolutionText:   answer,
+		ResolutionOption: index,
+		ResolvedBy:       resolvedBy,
+	}
+	gateResult, err := plugingates.NewEscalationResolutionCompleteGate().Check(ctx, coregate.StageOutput{Data: gateInput})
+	if err != nil {
+		return &ProtocolError{Code: "GATE_FAILED", Message: fmt.Sprintf("escalation resolution gate failed: %v", err)}
+	}
+	if !gateResult.Passed {
+		msgs := make([]string, 0, len(gateResult.Violations))
+		for _, v := range gateResult.Violations {
+			msgs = append(msgs, fmt.Sprintf("[%s] %s", v.Severity, v.Description))
+		}
+		return &ProtocolError{Code: "GATE_BLOCKED", Message: strings.Join(msgs, "; ")}
+	}
+	return nil
 }

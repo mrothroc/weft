@@ -105,7 +105,10 @@ func pauseForEscalation(ctx context.Context, id string, p storage.AuditedTaskLif
 				return err
 			}
 		}
-		return execer.insertPendingEscalation(ctx, pending)
+		if err := execer.insertPendingEscalation(ctx, pending); err != nil || pending == nil {
+			return err
+		}
+		return tx.(*txStore).bindHumanPause(ctx, result, pending)
 	})
 	if err != nil {
 		return nil, err

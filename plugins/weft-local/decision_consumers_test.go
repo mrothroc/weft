@@ -87,6 +87,10 @@ func TestNativeDecisionPublicTools(t *testing.T) {
 					if err == nil {
 						t.Fatal("manual resolve bypassed claim")
 					}
+				} else if answer == "replacement" {
+					if decisionCode(err) != "CONFLICT/decision_answer_conflict" {
+						t.Fatalf("replacement: %v", err)
+					}
 				} else if err != nil {
 					t.Fatal(err)
 				}
@@ -103,7 +107,7 @@ func TestNativeDecisionPublicTools(t *testing.T) {
 				if !reflect.DeepEqual(e, saved) {
 					t.Fatal("claim refusal wrote answer")
 				}
-			} else if saved.Answer != "replacement" || saved.ResolvedBy != "operator" || saved.ResolvedAt == nil {
+			} else if saved.Answer != "first" || saved.ResolvedBy != "operator" || saved.ResolvedAt == nil {
 				t.Fatal("answer overwrite changed", saved)
 			}
 			c, err := native.Context(t.Context(), params)

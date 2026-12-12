@@ -11,6 +11,12 @@ import (
 	"testing/synctest"
 	"time"
 
+	"wefthq.dev/weft/core/plugin/daemonproto"
+	"wefthq.dev/weft/core/timefmt"
+	"wefthq.dev/weft/internal/daemon/escalation"
+	"wefthq.dev/weft/plugins/weft-local/internal/model"
+	"wefthq.dev/weft/plugins/weft-local/internal/service"
+	"wefthq.dev/weft/plugins/weft-local/internal/storage"
 	"wefthq.dev/weft/plugins/weft-local/internal/storage/sqlite"
 	"wefthq.dev/weft/plugins/weft-local/internal/storeinit"
 	hd "wefthq.dev/weft/sdlc-contract/humandecision"
@@ -350,5 +356,365 @@ func TestHumanDecisionReceiptFailureRollsBackKB(t *testing.T) {
 	}
 	if n, k := f.counts(r.ID); n != 0 || k != 0 || !reflect.DeepEqual(f.await(r.ID, 0).Request, r) {
 		t.Fatalf("failed transaction leaked %d receipts, %d KB records", n, k)
+	}
+}
+
+type decisionBudgetKey struct{}
+type decisionProbe struct {
+	t        *testing.T
+	prepared service.RunIntent
+	first    storage.Store
+	finals   []service.RunFinal
+	reject   error
+}
+
+func (p *decisionProbe) Prepared(ctx context.Context, tx storage.Store, i service.RunIntent) error {
+	b, err := tx.(storage.RunDecisionTx).RunBinding(ctx, i.RequestID)
+	if err != nil || p.first != nil || i.Token == "" || !strings.Contains(b.Prepared, i.Token) || i.Fingerprint != b.Fingerprint || i.Generation != b.Parked || i.Actor != "operator" || ctx.Value(decisionBudgetKey{}) != "scoped" {
+		p.t.Fatalf("preparation: %+v %+v %v", i, b, err)
+	}
+	p.first, p.prepared = tx, i
+	return p.reject
+}
+func (p *decisionProbe) Finalized(ctx context.Context, tx storage.Store, f service.RunFinal) error {
+	task, err := tx.GetTask(ctx, f.TaskID)
+	if err != nil || tx == p.first || f.RunIntent != p.prepared || f.TaskStamp != timefmt.Format(task.UpdatedAt) || f.Claim != "operator" || task.ClaimedBy != f.Claim || f.AnswerReference != storage.DecisionFingerprint([]byte("yes\ncheck totals")) || ctx.Value(decisionBudgetKey{}) != "scoped" {
+		p.t.Fatalf("final: %+v %+v %v", task, f, err)
+	}
+	binding, err := tx.(storage.RunDecisionTx).RunBinding(ctx, f.RequestID)
+	if err != nil || binding == nil || binding.Receipt == nil || binding.Receipt.Answer == nil || binding.Receipt.Answer.Actor != f.Actor || binding.Resolved != "" {
+		p.t.Fatalf("final writer must see staged receipt before daemon CAS: %+v %v", binding, err)
+	}
+	// The knowledge row is already visible on the borrowed transaction.
+	hits, err := tx.SearchKnowledge(ctx, f.RequestID, storage.DecisionFilter{})
+	if err != nil || len(hits.Items) != 1 {
+		p.t.Fatalf("knowledge before CAS: %+v %v", hits, err)
+	}
+	p.finals = append(p.finals, f)
+	return nil
+}
+
+type checkedDecisionStore struct {
+	*sqlite.SQLiteStore
+	t             *testing.T
+	writes, reads int
+	interrupt     context.CancelFunc
+}
+
+func (s *checkedDecisionStore) WithTx(ctx context.Context, fn func(storage.Store) error) error {
+	if ctx.Value(decisionBudgetKey{}) != "scoped" {
+		s.t.Fatal("writer missing caller budget")
+	}
+	s.writes++
+	if s.writes == 2 && s.interrupt != nil {
+		s.interrupt()
+		return ctx.Err()
+	}
+	return s.SQLiteStore.WithTx(ctx, fn)
+}
+func (s *checkedDecisionStore) WithReadTx(ctx context.Context, fn func(storage.Store) error) error {
+	if ctx.Value(decisionBudgetKey{}) != "scoped" {
+		s.t.Fatal("snapshot missing caller budget")
+	}
+	s.reads++
+	return s.SQLiteStore.WithReadTx(ctx, fn)
+}
+
+type checkedDecisionInbox struct {
+	*escalation.LazyStore
+	t *testing.T
+}
+
+func (s checkedDecisionInbox) ListAllEscalationsLimited(ctx context.Context, n int) ([]*escalation.Escalation, error) {
+	if ctx.Value(decisionBudgetKey{}) != "scoped" {
+		s.t.Fatal("source lookup missing budget")
+	}
+	return s.LazyStore.ListAllEscalationsLimited(ctx, n)
+}
+
+func TestHumanDecisionParticipant(t *testing.T) {
+	for _, mode := range []string{"nil", "fresh", "recovered", "refused", "legacy"} {
+		t.Run(mode, func(t *testing.T) {
+			f, task, e := parkedDecision(t)
+			id := f.runs("pending")[0].ID
+			svc := f.p.humanDecisions()
+			store := &checkedDecisionStore{SQLiteStore: f.p.Store().(*sqlite.SQLiteStore), t: t}
+			svc.Store = store
+			svc.Runs.Inbox = checkedDecisionInbox{f.p.ownedEscStore, t}
+			calls, done := 0, 0
+			svc.Runs.Budget = func(ctx context.Context) (context.Context, context.CancelFunc) {
+				if ctx.Value(decisionBudgetKey{}) != "caller" {
+					t.Fatal("lost caller or nested budget")
+				}
+				calls++
+				return context.WithValue(ctx, decisionBudgetKey{}, "scoped"), func() { done++ }
+			}
+			ctx := context.WithValue(t.Context(), decisionBudgetKey{}, "caller")
+			v, err := svc.LookupRun(ctx, f.project, id)
+			if err != nil || v.TaskID != task || v.Root != f.p.projectRootResolved || v.RunID != "run-one" || v.Metadata["run_id"] != v.RunID || v.PauseID != "pause-one" || v.Generation == "" || v.Fingerprint == "" || v.Options[0].Effect != "redirected" || v.State != "pending" {
+				t.Fatalf("projection: %+v %v", v, err)
+			}
+			if _, err = svc.LookupRun(ctx, "other", id); !errors.Is(err, model.ErrNotFound) {
+				t.Fatal("cross-project lookup", err)
+			}
+			if mode == "legacy" {
+				saved, err := svc.AnswerLegacy(ctx, e.ID, "free text")
+				if err != nil || saved.Answer != "free text" || store.writes != 2 || calls != 3 || done != calls {
+					t.Fatal(saved, err, calls, done)
+				}
+				return
+			}
+			probe := &decisionProbe{t: t}
+			if mode != "nil" {
+				svc.Runs.Participant = probe
+			}
+			if mode == "refused" {
+				probe.reject = errors.New("participant refused")
+			}
+			first, cancel := context.WithCancel(ctx)
+			defer cancel()
+			if mode == "recovered" {
+				store.interrupt = cancel
+			}
+			answer, err := svc.AnswerHumanDecision(first, id, "choice_1", "check totals", "human")
+			if mode == "refused" {
+				if !errors.Is(err, probe.reject) || store.writes != 1 {
+					t.Fatal(err)
+				}
+				var prepared int
+				if err = store.DB().QueryRow("SELECT count(*) FROM human_decision_requests WHERE prepared_json IS NOT NULL").Scan(&prepared); err != nil || prepared != 0 {
+					t.Fatal(err, prepared)
+				}
+				return
+			}
+			if mode == "recovered" {
+				var recovery *service.RecoveryRequired
+				if !errors.As(err, &recovery) || len(probe.finals) != 0 {
+					t.Fatal(err)
+				}
+				answer, err = svc.AnswerHumanDecision(ctx, id, "choice_1", "check totals", "human")
+			}
+			if err != nil || answer.Answer.Effect != "redirected" {
+				t.Fatal(answer, err)
+			}
+			replay, err := svc.AnswerHumanDecision(ctx, id, "choice_1", "check totals", "human")
+			if err != nil || !reflect.DeepEqual(answer, replay) {
+				t.Fatal(err, replay)
+			}
+			if mode != "nil" && (len(probe.finals) != 1 || string(probe.finals[0].Outcome) != mode) {
+				t.Fatal(probe.finals)
+			}
+			terminal, err := svc.LookupRun(ctx, f.project, id)
+			if err != nil || terminal.State != "answered" || calls != done || calls != store.reads {
+				t.Fatal(terminal, err, calls, done, store.reads)
+			}
+		})
+	}
+}
+
+func TestHumanDecisionCASRecovery(t *testing.T) {
+	f, task, e := parkedDecision(t)
+	id := f.runs("pending")[0].ID
+	cmd := runChoice(id)
+	f.dbExec("CREATE TEMP TRIGGER stop_commit BEFORE UPDATE OF resolved_at ON human_decision_requests BEGIN SELECT RAISE(ABORT,'lost local commit'); END")
+	requireRecovery := func(a decisionArgs) {
+		_, err := f.p.HandleRequest(t.Context(), "decisions", mustMarshal(t, a))
+		pe := requireEscalationError(t, err, "FAILED_PRECONDITION")
+		if pe.Details["error_kind"] != "decision_recovery_required" || pe.Details["request_id"] != id {
+			t.Fatal(pe)
+		}
+	}
+	requireRecovery(cmd)
+	f.dbExec("DROP TRIGGER stop_commit")
+	requireRecovery(decisionArgs{"action": "await", "request_id": id, "timeout_seconds": 0})
+	pending := f.runs("pending")
+	if len(pending) != 1 || !pending[0].RecoveryRequired {
+		t.Fatal(pending)
+	}
+	if audit, kb := f.counts(id); audit != 0 || kb != 0 {
+		t.Fatal(audit, kb)
+	}
+	before, err := f.p.store.GetTask(t.Context(), task)
+	if err != nil || before.Status != model.TaskStatusEscalated {
+		t.Fatal(before, err)
+	}
+	sources, err := f.p.escStore.ListAllEscalationsLimited(t.Context(), 0)
+	if err != nil || len(sources) != 1 || sources[0].ResolvedAt == nil || sources[0].ID != e.ID {
+		t.Fatal(sources, err)
+	}
+	other := runChoice(id)
+	other["option"] = "choice_2"
+	if got := f.code(other); got != "CONFLICT/decision_answer_conflict" {
+		t.Fatalf("adopted same-label rival: %s", got)
+	}
+	if err = f.p.Close(); err != nil {
+		t.Fatal(err)
+	}
+	f.p, err = New(f.path, WithProjectRoot(filepath.Dir(filepath.Dir(f.path))))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = f.p.Close() }()
+	saved := f.write(cmd)
+	if !reflect.DeepEqual(saved, f.write(cmd)) || len(f.search(f.project, id)) != 1 {
+		t.Fatal("repeated recovery effects")
+	}
+	after, err := f.p.escStore.ListAllEscalationsLimited(t.Context(), 0)
+	if err != nil || !reflect.DeepEqual(sources, after) {
+		t.Fatal(after, err)
+	}
+}
+
+func TestHumanDecisionReservationExclusion(t *testing.T) {
+	for _, answerFirst := range []bool{true, false} {
+		f, task, e := parkedDecision(t)
+		store := f.p.Store().(*sqlite.SQLiteStore)
+		c, err := store.DispatchAcceptanceContract(t.Context())
+		if err != nil {
+			t.Fatal(err)
+		}
+		q := daemonproto.WorkSessionReserveParams{Version: 1, PreparationID: "operator-race", ExpectedProviderNamespace: c.ProviderNamespace, Begin: daemonproto.DispatchSessionBegin{TaskID: task, RepoRoot: f.p.projectRoot, ExecutionSource: "redispatch", AgentID: "dispatcher", Metadata: map[string]string{"escalation_id": e.ID}}}
+		cmd := runChoice(f.runs("pending")[0].ID)
+		if answerFirst {
+			cmd["option"] = "record"
+			f.write(cmd)
+		}
+		_, err = store.ReserveDispatchSession(t.Context(), q)
+		if answerFirst {
+			if err == nil {
+				t.Fatal("reserved settled decision")
+			}
+			continue
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := f.code(cmd); got == "OK" {
+			t.Fatal("stole reservation")
+		}
+		if len(f.runs("pending")) != 1 {
+			t.Fatal("lost question")
+		}
+	}
+}
+
+func TestHumanDecisionPassiveRunBudget(t *testing.T) {
+	f, _, _ := parkedDecision(t)
+	id := f.runs("pending")[0].ID
+	svc := f.p.humanDecisions()
+	if _, err := svc.LookupRun(t.Context(), f.project, id); err != nil {
+		t.Fatal(err)
+	}
+	scopes, released := 0, 0
+	svc.Runs.Budget = func(ctx context.Context) (context.Context, context.CancelFunc) {
+		if scopes != released {
+			t.Fatal("budget spans snapshots")
+		}
+		scopes++
+		return ctx, func() { released++ }
+	}
+	svc.Runs.Pending = func(context.Context, string) ([]*escalation.Escalation, error) {
+		t.Fatal("passive wait drained outbox")
+		return nil, nil
+	}
+	synctest.Test(t, func(t *testing.T) {
+		result, err := svc.Await(t.Context(), id, 1)
+		if err != nil || !result.TimedOut || scopes < 2 || released != scopes {
+			t.Fatal(result, err, scopes, released)
+		}
+	})
+}
+
+func TestHumanDecisionUnboundHistory(t *testing.T) {
+	f, task, _ := parkedDecision(t)
+	store, err := escalation.NewStore(filepath.Join(f.p.projectRoot, ".weft", "daemon.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = store.Close() }()
+	old, err := store.CreateEscalation(t.Context(), &escalation.Escalation{TaskID: task, Question: "before upgrade", Options: []string{" ", "manual"}, Metadata: map[string]string{"run_id": "forged"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	rows := f.runs("pending")
+	if len(rows) != 2 {
+		t.Fatal(rows)
+	}
+	r := rows[1]
+	if r.ID != storage.RunRequestID("inbox", old.ID) || r.RunID != "" || r.Options[0].Key != "choice_2" || r.Options[0].Effect != "recorded" {
+		t.Fatal(r)
+	}
+	var alias escalation.Escalation
+	cmd := decisionArgs{"action": "resolve_escalation", "escalation_id": old.ID, "answer": "  exact text  "}
+	f.call("tasks", cmd, &alias)
+	var replay escalation.Escalation
+	f.call("tasks", cmd, &replay)
+	if !reflect.DeepEqual(alias, replay) || alias.Answer != cmd["answer"] || alias.ResolvedBy != "operator" {
+		t.Fatal(alias, replay)
+	}
+	result := f.await(r.ID, 0)
+	if result.Request.Answer == nil || result.Request.Answer.Option != "record" || result.Request.Answer.Note != alias.Answer || len(f.search(f.project, r.ID)) != 1 {
+		t.Fatal(result)
+	}
+	current, err := f.p.store.GetTask(t.Context(), task)
+	if err != nil || current.Status != model.TaskStatusEscalated {
+		t.Fatal(current, err)
+	}
+}
+
+func TestHumanDecisionRunEvidence(t *testing.T) {
+	for _, mode := range []string{"generation", "fingerprint", "duplicate", "knowledge"} {
+		t.Run(mode, func(t *testing.T) {
+			f, task, e := parkedDecision(t)
+			id := f.runs("pending")[0].ID
+			db := f.p.Store().(*sqlite.SQLiteStore)
+			switch mode {
+			case "generation":
+				current, err := db.GetTask(t.Context(), task)
+				if err != nil {
+					t.Fatal(err)
+				}
+				title := "changed while parked"
+				if _, err = db.UpdateTask(t.Context(), task, model.UpdateTaskData{Title: &title, ExpectedUpdatedAt: &current.UpdatedAt}); err != nil {
+					t.Fatal(err)
+				}
+			case "duplicate":
+				store, err := escalation.NewStore(filepath.Join(f.p.projectRoot, ".weft", "daemon.db"))
+				if err != nil {
+					t.Fatal(err)
+				}
+				defer func() { _ = store.Close() }()
+				if _, err = store.CreateEscalation(t.Context(), e); err != nil {
+					t.Fatal(err)
+				}
+			case "fingerprint":
+				f.dbExec("UPDATE human_decision_requests SET source_fingerprint='foreign'")
+			case "knowledge":
+				f.dbExec("CREATE TEMP TRIGGER stop_kb BEFORE INSERT ON decisions BEGIN SELECT RAISE(ABORT,'refused KB'); END")
+			}
+			before, err := db.GetTask(t.Context(), task)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if code := f.code(runChoice(id)); code == "OK" {
+				t.Fatal("unverified answer succeeded")
+			}
+			after, err := db.GetTask(t.Context(), task)
+			if err != nil || !reflect.DeepEqual(before, after) {
+				t.Fatal(after, err)
+			}
+			pending, err := f.p.PendingEscalations(t.Context(), task)
+			if err != nil || len(pending) == 0 {
+				t.Fatal(pending, err)
+			}
+			if mode == "knowledge" {
+				f.dbExec("DROP TRIGGER stop_kb")
+				next := runChoice(id)
+				next["option"] = "choice_2"
+				if got := f.write(next); got.Answer.Option != "choice_2" {
+					t.Fatal(got)
+				}
+			}
+		})
 	}
 }
