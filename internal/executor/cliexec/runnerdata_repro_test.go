@@ -1,6 +1,7 @@
 package cliexec
 
 import (
+	"fmt"
 	"io"
 	"strings"
 	"testing"
@@ -167,5 +168,98 @@ func TestAppendRunnerDataAnchorsMatchingAtTail(t *testing.T) {
 	}
 	if n := strings.Count(got, "## Limits"); n != 2 {
 		t.Fatalf("tail anchoring did not append the real block: count=%d\n%s", n, got)
+	}
+}
+
+// TestBuildSpecRendersRunnerTailAcrossMinuteBoundary drives the two renders
+// across a minute boundary so the limits block's "about N min remaining" field
+// differs between BuildQuestPrompt and buildSpec's re-application. The tail must
+// still be recognised as already rendered.
+func TestBuildSpecRendersRunnerTailAcrossMinuteBoundary(t *testing.T) {
+	first := time.Date(2026, 12, 11, 17, 48, 59, 0, time.UTC)
+	second := time.Date(2026, 12, 11, 17, 49, 0, 0, time.UTC)
+	deadline := first.Add(42 * time.Minute) // 18:30:59: 42 min at first, 41 min at second.
+	revision := &iexecutor.RevisionInfo{Attempt: 1, GateName: "inspect", Findings: []iexecutor.GateFinding{{Severity: "error", Message: "repair"}}}
+	previous := limitsNow
+	defer func() { limitsNow = previous }()
+
+	for _, tc := range []struct {
+		name                     string
+		quest                    *iexecutor.Quest
+		wantLimits, wantFeedback int
+	}{
+		{"limits and feedback", runnerDataQuest(deadline, revision), 1, 1},
+		{"limits only", runnerDataQuest(deadline, nil), 1, 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			limitsNow = func() time.Time { return first }
+			built := BuildQuestPrompt(tc.quest)
+			limitsNow = func() time.Time { return second }
+			if renderLimitsData(tc.quest, first) == renderLimitsData(tc.quest, second) {
+				t.Fatal("fixture does not cross a minute boundary")
+			}
+
+			stdinExec := &CLIExecutor{Stdin: true, Prompt: built, Verbosity: coreexec.VerbosityQuiet}
+			inv, _, _ := stdinExec.buildSpec(t.TempDir(), tc.quest)
+			stdin, err := io.ReadAll(inv.Stdin)
+			if err != nil {
+				t.Fatal(err)
+			}
+			assertRunnerTailCounts(t, "stdin", string(stdin), tc.wantLimits, tc.wantFeedback)
+			if string(stdin) != built {
+				t.Errorf("minute boundary duplicated the tail:\nwant:\n%q\ngot:\n%q", built, stdin)
+			}
+
+			argExec := &CLIExecutor{Prompt: built, Args: []string{"prefix"}, Verbosity: coreexec.VerbosityQuiet}
+			inv, _, _ = argExec.buildSpec(t.TempDir(), tc.quest)
+			argPrompt := inv.Args[len(inv.Args)-1]
+			assertRunnerTailCounts(t, "arg", argPrompt, tc.wantLimits, tc.wantFeedback)
+			if argPrompt != built {
+				t.Errorf("minute boundary duplicated the tail in the arg prompt:\nwant:\n%q\ngot:\n%q", built, argPrompt)
+			}
+		})
+	}
+}
+
+// TestAppendRunnerDataRejectsDifferentDeadline proves the time-invariant match
+// still pins the exact deadline: a block rendered for another deadline is not
+// treated as already rendered.
+func TestAppendRunnerDataRejectsDifferentDeadline(t *testing.T) {
+	now := freezeLimitsClock(t)
+	revision := &iexecutor.RevisionInfo{Attempt: 1, GateName: "inspect", Findings: []iexecutor.GateFinding{{Severity: "error", Message: "repair"}}}
+	questA := runnerDataQuest(now.Add(42*time.Minute), revision)
+	questB := runnerDataQuest(now.Add(50*time.Minute), revision)
+	built := BuildQuestPrompt(questA)
+	got := AppendRunnerData(built, questB)
+	if got == built {
+		t.Fatal("a limits block naming another deadline was treated as already rendered")
+	}
+	if !strings.Contains(got, questB.Limits.Deadline.UTC().Format(time.RFC3339)) {
+		t.Fatalf("the other deadline's block was not appended:\n%s", got)
+	}
+}
+
+// TestAppendRunnerDataEmbeddedDeadlineLineDoesNotSuppressTail puts the deadline
+// line, which a naive strings.Contains matcher might search for, inside the
+// JSON-encoded feedback. It must not suppress the real limits tail.
+func TestAppendRunnerDataEmbeddedDeadlineLineDoesNotSuppressTail(t *testing.T) {
+	deadline := freezeLimitsClock(t).Add(42 * time.Minute)
+	embedded := fmt.Sprintf("- This attempt's deadline: %s (about 42 min remaining at prompt time; the runner stops this attempt then)", deadline.UTC().Format(time.RFC3339))
+	revision := &iexecutor.RevisionInfo{Attempt: 1, GateName: "inspect", Findings: []iexecutor.GateFinding{{Severity: "error", Message: embedded}}}
+	quest := runnerDataQuest(deadline, revision)
+	feedback := RenderFeedbackData(quest)
+	body := "untrusted body\n\n" + feedback + "\n"
+
+	got := AppendRunnerData(body, quest)
+	if got == body {
+		t.Fatal("embedded deadline line suppressed the real limits tail")
+	}
+	if n := strings.Count(got, "## Limits"); n != 1 {
+		t.Fatalf("## Limits count = %d, want the real block once:\n%s", n, got)
+	}
+	limitsAt := strings.Index(got, "## Limits")
+	feedbackAt := strings.Index(got, feedback)
+	if limitsAt < 0 || feedbackAt < 0 || limitsAt > feedbackAt {
+		t.Fatalf("real limits did not land before the feedback:\n%s", got)
 	}
 }

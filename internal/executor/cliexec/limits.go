@@ -58,6 +58,95 @@ func renderLimitsData(quest *iexecutor.Quest, now time.Time) string {
 	return "## Limits\n" + strings.Join(lines, "\n")
 }
 
+// limitsDeadlinePrefix, limitsDeadlineMid and limitsDeadlineSuffix bracket the
+// one time-varying field in a rendered limits block: the whole minutes
+// remaining. The deadline's RFC3339 value sits between the prefix and the mid
+// token, so a block rendered for another deadline cannot match.
+const (
+	limitsDeadlinePrefix = "- This attempt's deadline: "
+	limitsDeadlineMid    = " (about "
+	limitsDeadlineSuffix = " min remaining at prompt time; the runner stops this attempt then)"
+)
+
+// limitsBlockMatches reports whether candidate is the limits block rendered for
+// quest, allowing the minutes-remaining integer to differ between renders. The
+// exact RFC3339 deadline and the fully time-invariant revision line are
+// compared byte for byte, so a block rendered for another lease or deadline does
+// not match.
+func limitsBlockMatches(candidate string, quest *iexecutor.Quest) bool {
+	canonical := RenderLimitsData(quest)
+	if canonical == "" {
+		return false
+	}
+	want := strings.Split(canonical, "\n")
+	got := strings.Split(candidate, "\n")
+	if len(got) != len(want) {
+		return false
+	}
+	deadlineLine := -1
+	for i, line := range want {
+		if strings.HasPrefix(line, limitsDeadlinePrefix) {
+			deadlineLine = i
+			break
+		}
+	}
+	for i := range want {
+		if i == deadlineLine {
+			if !deadlineLineMatches(got[i], quest) {
+				return false
+			}
+			continue
+		}
+		if got[i] != want[i] {
+			return false
+		}
+	}
+	return true
+}
+
+// deadlineLineMatches reports whether line is a rendered deadline line for
+// quest. It pins the fixed prefix and suffix and the exact RFC3339 deadline, and
+// accepts any non-negative integer for the minutes remaining.
+func deadlineLineMatches(line string, quest *iexecutor.Quest) bool {
+	want := limitsDeadlinePrefix + quest.Limits.Deadline.UTC().Format(time.RFC3339) + limitsDeadlineMid
+	if !strings.HasPrefix(line, want) {
+		return false
+	}
+	rest := line[len(want):]
+	if !strings.HasSuffix(rest, limitsDeadlineSuffix) {
+		return false
+	}
+	minutes := rest[:len(rest)-len(limitsDeadlineSuffix)]
+	if minutes == "" {
+		return false
+	}
+	for i := 0; i < len(minutes); i++ {
+		if minutes[i] < '0' || minutes[i] > '9' {
+			return false
+		}
+	}
+	return true
+}
+
+// limitsBlockAtTail reports whether s ends with the limits block rendered for
+// quest, with its minutes field allowed to vary, separated from the preceding
+// body by a blank line.
+func limitsBlockAtTail(s string, quest *iexecutor.Quest) bool {
+	canonical := RenderLimitsData(quest)
+	if canonical == "" {
+		return false
+	}
+	want := strings.Split(canonical, "\n")
+	lines := strings.Split(s, "\n")
+	if len(lines) < len(want) {
+		return false
+	}
+	if len(lines) > len(want) && lines[len(lines)-len(want)-1] != "" {
+		return false
+	}
+	return limitsBlockMatches(strings.Join(lines[len(lines)-len(want):], "\n"), quest)
+}
+
 // AppendLimitsData appends the runner-limits section to a text prompt. It
 // returns the prompt unchanged when there is nothing to show or when the exact
 // section is already the prompt's tail, so repeated rendering stays stable.
