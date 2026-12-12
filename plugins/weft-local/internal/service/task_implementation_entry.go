@@ -17,23 +17,40 @@ type TaskDependencyReader interface {
 	ListTaskDependencies(context.Context, storage.TaskDependencyFilter) ([]model.TaskDependency, error)
 }
 
+const claimFirstGuidance = "claim first using the explicit claim operation (tasks claim)"
+
 func (s *TaskService) checkImplementationMutation(ctx context.Context, current *model.Task, m taskMutation) error {
 	target := m.status
 	if m.kind == taskLifecycleMutation && m.lifecycle.status != nil {
 		target = *m.lifecycle.status
 	}
-	return s.checkImplementationEntry(ctx, current, target, m.policy, func() error { return s.checkTaskMutation(ctx, current, m) })
+	var claimRefusal error
+	if (m.kind == taskTransitionMutation || m.kind == taskCombinedMutation) &&
+		(target == model.TaskStatusClaimed || target == model.TaskStatusInProgress) &&
+		strings.TrimSpace(m.claimedBy) == "" && strings.TrimSpace(current.ClaimedBy) == "" &&
+		s.isValidStatus(ctx, current, target) {
+		claimRefusal = fmt.Errorf("transition to %q requires a claimant. %s: %w", target, claimFirstGuidance, model.ErrInvalid)
+	}
+	return s.checkImplementationEntry(ctx, current, target, m.policy, claimRefusal, func() error { return s.checkTaskMutation(ctx, current, m) })
 }
 
 // checkImplementationEntry owns the one prerequisite observation per ordinary
 // entry attempt, including decoration of an earlier design refusal.
-func (s *TaskService) checkImplementationEntry(ctx context.Context, current *model.Task, target model.TaskStatus, policy taskMutationPolicy, validate func() error) error {
+func (s *TaskService) checkImplementationEntry(ctx context.Context, current *model.Task, target model.TaskStatus, policy taskMutationPolicy, claimRefusal error, validate func() error) error {
 	if policy.force || target != model.TaskStatusInProgress || current.Status == target {
+		if claimRefusal != nil {
+			return claimRefusal
+		}
 		return validate()
 	}
-	var primary error
+	primary := claimRefusal
 	if current.Status == model.TaskStatusNeedsDesign {
-		primary = s.checkDesignClearGuard(current, target, policy)
+		if designRefusal := s.checkDesignClearGuard(current, target, policy); designRefusal != nil {
+			primary = designRefusal
+			if claimRefusal != nil {
+				primary = fmt.Errorf("%w. %s", designRefusal, claimFirstGuidance)
+			}
+		}
 	}
 	if primary == nil {
 		primary = validate()

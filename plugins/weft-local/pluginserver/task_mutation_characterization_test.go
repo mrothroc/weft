@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"wefthq.dev/weft/core/plugin/daemonproto"
 	"wefthq.dev/weft/core/plugin/transport"
 	weftlocal "wefthq.dev/weft/plugins/weft-local"
 	"wefthq.dev/weft/plugins/weft-local/internal/model"
@@ -218,8 +219,8 @@ func TestB4Characterization_WorkerTaskUpdater(t *testing.T) {
 			if mode == "fail" {
 				reason = "exact failure"
 			}
-			if edge := edges[0]; edge.Actor != model.SystemAgentID || edge.Reason != reason {
-				t.Fatalf("history actor=%q reason=%q, want actor=%q reason=%q", edge.Actor, edge.Reason, model.SystemAgentID, reason)
+			if edge := edges[0]; edge.Actor != u.workerID || edge.Reason != reason {
+				t.Fatalf("history actor=%q reason=%q, want actor=%q reason=%q", edge.Actor, edge.Reason, u.workerID, reason)
 			}
 			pending, e := s.ListPendingEscalations(ctx, "", 10)
 			if e != nil {
@@ -231,6 +232,26 @@ func TestB4Characterization_WorkerTaskUpdater(t *testing.T) {
 			}
 			if len(pending) != count {
 				t.Fatalf("intents=%+v", pending)
+			}
+		})
+	}
+}
+
+func TestRetiredDaemonFailAndPauseRefusal(t *testing.T) {
+	b := &daemonLifecycleBackend{}
+	for _, tc := range []struct {
+		name   string
+		call   func(context.Context, json.RawMessage) (json.RawMessage, error)
+		params json.RawMessage
+	}{
+		{"fail", b.handleFail, json.RawMessage(`{"task_id":"task","reason":"daemon failure"}`)},
+		{"pause", b.handlePause, json.RawMessage(`{"task_id":"task"}`)},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			raw, err := tc.call(t.Context(), tc.params)
+			var refused *transport.ProtocolError
+			if raw != nil || !errors.As(err, &refused) || refused.Code != "METHOD_NOT_SUPPORTED" || refused.ErrorKind() != daemonproto.ErrorKindLifecycleRequired {
+				t.Fatalf("want lifecycle-required refusal, got response=%s err=%v", raw, err)
 			}
 		})
 	}
@@ -272,7 +293,7 @@ func TestB4Characterization_DaemonMutationBridges(t *testing.T) {
 			t.Fatalf("retired methods invoked policy: %d", checks)
 		}
 	})
-	for _, operation := range []string{"progress", "complete", "fail", "pause", "release"} {
+	for _, operation := range []string{"progress", "complete", "release"} {
 		t.Run("lifecycle/"+operation, func(t *testing.T) {
 			svc, s, task := b4BridgeFixture(t)
 			owned, err := svc.Claim(ctx, task.ID, lifecycleAgentID)
@@ -280,15 +301,8 @@ func TestB4Characterization_DaemonMutationBridges(t *testing.T) {
 				t.Fatal(err)
 			}
 			b4BridgeQueue(t, s, task.ID)
-			checks := 0
-			if operation == "fail" || operation == "pause" {
-				svc = service.NewTaskService(service.DepsFromFullStore(s), service.WithPreconditionEvaluator(func(context.Context, *model.Task, model.TaskStatus, model.TaskStatus) error {
-					checks++
-					return model.ErrForbidden
-				}))
-			}
 			b := &daemonLifecycleBackend{store: s, taskSvc: svc, taskStore: s}
-			call := map[string]func(context.Context, json.RawMessage) (json.RawMessage, error){"progress": b.handleLogProgress, "complete": b.handleComplete, "fail": b.handleFail, "pause": b.handlePause, "release": b.handleReleaseClaim}[operation]
+			call := map[string]func(context.Context, json.RawMessage) (json.RawMessage, error){"progress": b.handleLogProgress, "complete": b.handleComplete, "release": b.handleReleaseClaim}[operation]
 			params := map[string]any{"task_id": task.ID}
 			switch operation {
 			case "progress":
@@ -296,8 +310,6 @@ func TestB4Characterization_DaemonMutationBridges(t *testing.T) {
 				params["notes"] = "daemon progress"
 			case "complete":
 				params["summary"] = "daemon summary"
-			case "fail":
-				params["reason"] = "daemon failure"
 			}
 			raw, err := call(ctx, b4BridgeRaw(t, params))
 			if operation == "release" {
@@ -315,9 +327,6 @@ func TestB4Characterization_DaemonMutationBridges(t *testing.T) {
 			var refused *transport.ProtocolError
 			if raw != nil || !errors.As(err, &refused) || refused.Code != "METHOD_NOT_SUPPORTED" {
 				t.Fatalf("retired lifecycle admitted response=%s err=%v", raw, err)
-			}
-			if checks != 0 {
-				t.Fatal("retired lifecycle invoked task policy")
 			}
 			b4BridgeSame(t, owned, b4BridgeGet(t, s, task.ID))
 			if b4BridgeQueueStatus(t, s, task.ID) != "pending" {

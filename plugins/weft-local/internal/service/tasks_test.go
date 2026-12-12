@@ -811,12 +811,23 @@ func TestPluginTaskDesignClearToClaimedRejected(t *testing.T) {
 		t.Fatalf("Create: %v", err)
 	}
 
-	_, err = svc.TransitionTask(ctx, task.ID, TaskTransitionCommand{Status: model.TaskStatusClaimed, Reason: "not required", DesignClear: &TaskDesignClear{Actor: "alice", Reason: "no design needed"}})
-	if !errors.Is(err, model.ErrInvalid) {
-		t.Fatalf("Transition claimed with design clear error = %v, want ErrInvalid", err)
-	}
-	if !strings.Contains(err.Error(), "returns the task to todo") {
-		t.Fatalf("Transition claimed with design clear error = %v, want todo guidance", err)
+	for _, tc := range []struct {
+		name     string
+		claimant string
+		guidance string
+	}{
+		{name: "missing_claimant", guidance: "claim first"},
+		{name: "explicit_claimant", claimant: "agent-alpha", guidance: "returns the task to todo"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			_, err := svc.TransitionTask(ctx, task.ID, TaskTransitionCommand{
+				Status: model.TaskStatusClaimed, ClaimedBy: tc.claimant, Reason: "not required",
+				DesignClear: &TaskDesignClear{Actor: "alice", Reason: "no design needed"},
+			})
+			if !errors.Is(err, model.ErrInvalid) || !strings.Contains(err.Error(), tc.guidance) {
+				t.Fatalf("transition claimed with design clear error = %v, want invalid with %q", err, tc.guidance)
+			}
+		})
 	}
 }
 

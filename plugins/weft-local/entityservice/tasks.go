@@ -527,9 +527,15 @@ func (a *tasksAdapter) transition(ctx context.Context, op entity.LifecycleOp) (e
 	if err != nil {
 		return entity.Record{}, err
 	}
-	t, err := a.svc.TransitionTask(ctx, op.Ref.ID, service.TaskTransitionCommand{
+	command := service.TaskTransitionCommand{
 		Status: stage, Reason: op.Reason, Force: force, ChangedBy: changedBy, ExpectedUpdatedAt: expected,
-	})
+	}
+	clearActor, hasClearActor := op.Extras["design_cleared_by"].(string)
+	clearReason, hasClearReason := op.Extras["design_cleared_reason"].(string)
+	if hasClearActor || hasClearReason {
+		command.DesignClear = &service.TaskDesignClear{Actor: clearActor, Reason: clearReason}
+	}
+	t, err := a.svc.TransitionTask(ctx, op.Ref.ID, command)
 	if err != nil {
 		return entity.Record{}, translateError(err)
 	}
