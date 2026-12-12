@@ -131,11 +131,32 @@ type legacyBindingFixture struct {
 	attachment *adhoclease.EffectAttachment
 	call       taskcoord.Call
 	claimant   string
+	census     *legacyCensus
+}
+
+// The runner and roster leader have both been reaped. Model their absence
+// without requiring every unrelated process on the build host to be readable.
+type legacyCensus struct {
+	table procidentity.IndependentTable
+	err   error
+	reads int
+}
+
+func (c *legacyCensus) capture(context.Context) (procidentity.IndependentTable, error) {
+	c.reads++
+	return c.table, c.err
 }
 
 func newLegacyBindingFixture(t *testing.T) legacyBindingFixture {
 	t.Helper()
-	return newFencedBindingFixture(t, func(f *coordFixture, hostDB string) { makeBindingLegacy(t, f, hostDB) })
+	l := newFencedBindingFixture(t, func(f *coordFixture, hostDB string) { makeBindingLegacy(t, f, hostDB) })
+	l.census = &legacyCensus{table: procidentity.IndependentTable{
+		OperatorUID: int64(os.Geteuid()),
+		Host:        daemonproto.ProcessHostIdentity{ScopeID: strings.Repeat("a", 64), BootID: strings.Repeat("b", 64)},
+	}}
+	// Both real births are after this fixed boot, exercising the same-boot proof.
+	l.attachment.SetRecoveryCensusForTest(time.Unix(1, 0).UTC(), l.census.capture)
+	return l
 }
 
 func newFencedBindingFixture(t *testing.T, prepare func(*coordFixture, string)) legacyBindingFixture {
@@ -232,6 +253,49 @@ func TestLegacyBindingSettlesWithAttestationThenReleasesAndReclaims(t *testing.T
 		t.Fatalf("re-claim after release: %v", err)
 	}
 	t.Log("native identity available: legacy binding settled, then released and re-claimed")
+}
+
+func TestLegacyBindingRecoveryLivenessUnderLoad(t *testing.T) {
+	l := newLegacyBindingFixture(t)
+	ctx := t.Context()
+	row := l.retained(t)
+	req := adhoclease.BindingRecoveryRequest{BindingID: row.ID, Source: l.f.root, ExpectedRecord: row.Digest, Reason: "settle a legacy binding",
+		LegacyHostAttestation: "this machine and PID namespace ran the binding"}
+
+	// A missed inspection deadline must hold the guard even after both
+	// children exited. Only a fresh, complete observation can clear it.
+	l.census.err = context.DeadlineExceeded
+	if _, _, err := l.attachment.BeginBindingRecovery(ctx, req); !errors.Is(err, adhoclease.ErrBindingOwnerUnproven) || l.f.count(t, "adhoc_task_guards") != 1 {
+		t.Fatalf("unavailable census did not hold the binding: %v", err)
+	}
+	l.census.err = nil
+	if nativeIdentityAvailable() {
+		var runner execproc.ProcessIdentity
+		if err := l.openHostDB(t).QueryRow(`SELECT runner_pid, runner_start_identity FROM adhoc_execution_drains WHERE lease_token=?`,
+			l.f.adapter.Grant.Run.Lease.Token).Scan(&runner.PID, &runner.Birth); err != nil {
+			t.Fatal(err)
+		}
+		l.census.table.Processes = []procidentity.NativeProcess{{Process: runner, UID: int64(os.Geteuid())}}
+		if _, _, err := l.attachment.BeginBindingRecovery(ctx, req); !errors.Is(err, adhoclease.ErrBindingOwnerLive) || l.f.count(t, "adhoc_task_guards") != 1 {
+			t.Fatalf("live runner did not hold the binding: %v", err)
+		}
+		l.census.table.Processes = nil
+	}
+	handle, _, err := l.attachment.BeginBindingRecovery(ctx, req)
+	if !nativeIdentityAvailable() {
+		if !errors.Is(err, adhoclease.ErrBindingOwnerUnproven) || l.census.reads < 2 {
+			t.Fatalf("expected refusal after fresh census without native identity: %v", err)
+		}
+		return
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	before := l.census.reads
+	result, err := taskcoord.SettleBinding(ctx, handle, l.settleOpen(l.call))
+	if err != nil || result.State != "confirmed" || !result.GuardAbsent || l.census.reads == before {
+		t.Fatalf("settlement state=%s guardAbsent=%v census reads=%d->%d: %v", result.State, result.GuardAbsent, before, l.census.reads, err)
+	}
 }
 
 // openHostDB opens the authority store the fixture's recovery reads.

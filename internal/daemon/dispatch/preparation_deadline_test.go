@@ -40,8 +40,9 @@ type deadlineProbe struct {
 	cleanupExpected bool
 	cleanupSeen     int
 	// blocked, when set, is closed once the call named by block starts waiting.
-	blocked     chan struct{}
-	blockedOnce sync.Once
+	blocked       chan struct{}
+	blockedOnce   sync.Once
+	expireOnBlock func()
 	// budget is the context of the first call, which runs under the
 	// preparation budget, so a test can wait for that budget's expiry.
 	budget context.Context
@@ -68,6 +69,9 @@ func (p *deadlineProbe) call(ctx context.Context, name string) error {
 	if name == p.block {
 		if p.blocked != nil {
 			p.blockedOnce.Do(func() { close(p.blocked) })
+		}
+		if p.expireOnBlock != nil {
+			p.expireOnBlock()
 		}
 		watchdog := time.NewTimer(5 * time.Second)
 		defer watchdog.Stop()
@@ -284,8 +288,10 @@ func TestPreparationDeadlineBlockingSubmission(t *testing.T) {
 	for _, entry := range []string{"enqueue", "redispatch", "dispatch/pool", "dispatch/adhoc"} {
 		t.Run(entry, func(t *testing.T) {
 			deps, p, prepare := deadlineFixture(t, entry)
-			// The blocking transport is unwound by the preparation deadline; a
-			// shorter budget crosses the same boundary sooner.
+			// Expire only inside the blocking transport. If the journal read
+			// times out first, submission is unknown and the session is held.
+			caller, expire, arms := preparationTimer(t)
+			p.expireOnBlock = expire
 			deps.PreparationTimeout = time.Second
 			var engineStarts atomic.Int32
 			if deps.Adhoc != nil {
@@ -300,17 +306,22 @@ func TestPreparationDeadlineBlockingSubmission(t *testing.T) {
 				p.block = daemonproto.MethodTaskAdhocReserve
 			}
 			started := time.Now()
-			q, err := prepare(context.Background(), dispatch.NewService(deps))
+			q, err := prepare(caller, dispatch.NewService(deps))
 			if err != nil {
 				t.Fatal(err)
 			}
 			err = q.submit(context.Background())
+			endsAtSubmit := len(p.ends)
 			q.finalize(context.Background())
 			q.finalize(context.Background())
 			if !errors.Is(err, context.DeadlineExceeded) || time.Since(started) > 5*time.Second {
 				t.Fatalf("blocking transport not unwound: %v in %s", err, time.Since(started))
 			}
-			// Exact reconciliation state machine: normal Submit retains D; receipt compensation must witness its own detached grace.
+			if arms() != 1 || p.seen[p.block] != 1 || !p.cleanupExpected {
+				t.Fatalf("expected one preparation expiry at %s: arms=%d calls=%v cancelled=%t", p.block, arms(), p.seen, p.cleanupExpected)
+			}
+			// Submit compensates a rejection synchronously. The dedup probe
+			// witnesses the separate detached deadline during finalization.
 			if entry != "dispatch/adhoc" && p.cleanupSeen == 0 {
 				t.Fatal("detached compensation grace was not observed")
 			}
@@ -333,8 +344,8 @@ func TestPreparationDeadlineBlockingSubmission(t *testing.T) {
 					t.Fatalf("expired admission left active authority: count=%d err=%v", active, err)
 				}
 			}
-			if len(p.ends) != wantEnds {
-				t.Fatalf("ownership finalizer ends=%v want %d", p.ends, wantEnds)
+			if endsAtSubmit != wantEnds || len(p.ends) != wantEnds {
+				t.Fatalf("session ends at submit=%d after finalization=%v want %d", endsAtSubmit, p.ends, wantEnds)
 			}
 		})
 	}
