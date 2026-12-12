@@ -688,16 +688,16 @@ func (u *workerUpdater) CompleteTask(ctx context.Context, taskID string, summary
 }
 
 func (u *workerUpdater) FailTask(ctx context.Context, taskID string, reason string) error {
-	_, err := u.taskSvc.FailTask(ctx, taskID, service.TaskClaimClearIntent{Reason: reason, Force: true})
+	_, err := u.taskSvc.FailTask(ctx, taskID, service.TaskClaimClearIntent{Reason: reason, Force: true, ChangedBy: u.workerID})
 	return err
 }
 
 func (u *workerUpdater) PauseTask(ctx context.Context, taskID string) error {
 	if u.pending != nil {
-		_, err := u.taskSvc.PauseTaskWithEscalation(ctx, taskID, service.TaskPauseEscalationCommand{Reason: "worker escalated local queue task", Pending: u.pending, Force: true})
+		_, err := u.taskSvc.PauseTaskWithEscalation(ctx, taskID, service.TaskPauseEscalationCommand{Reason: "worker escalated local queue task", Pending: u.pending, Force: true, ChangedBy: u.workerID})
 		return err
 	}
-	_, err := u.taskSvc.PauseTask(ctx, taskID, service.TaskPauseCommand{Reason: "worker escalated local queue task", Force: true})
+	_, err := u.taskSvc.PauseTask(ctx, taskID, service.TaskPauseCommand{Reason: "worker escalated local queue task", Force: true, ChangedBy: u.workerID})
 	return err
 }
 
