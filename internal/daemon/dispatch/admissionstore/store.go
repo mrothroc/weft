@@ -83,6 +83,9 @@ type Store struct {
 	// afterRecoveryRead is a barrier seam for testing replacement before lock
 	// acquisition. It runs with all snapshot connections closed; nil in production.
 	afterRecoveryRead func()
+	// Test barriers for the creator's last close and the observer's handoff.
+	beforeEnrollmentClose func(*sql.DB)
+	beforeEnrollmentProbe func()
 	// busyTimeout overrides the SQLite busy wait for a test that holds the
 	// journal lock deliberately. Zero keeps defaultJournalBusyTimeoutMillis.
 	busyTimeout time.Duration

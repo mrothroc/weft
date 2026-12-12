@@ -12,13 +12,28 @@ import (
 func TestResolvePluginInstallDir_UserGlobal(t *testing.T) {
 	inputs := runtimepath.CaptureProcess()
 	t.Parallel()
-	tmpHome := t.TempDir()
-	inputs.Paths = fixtureEnvironment(fixtureInputs{inputs.Paths}, "HOME", tmpHome).Inputs
+	checkUserPluginInstall(t, inputs, t.TempDir())
+}
 
-	installed := filepath.Join(tmpHome, ".weft", "plugins", "my-plugin")
-	if err := os.MkdirAll(installed, 0o755); err != nil {
+func TestResolvePluginInstallDirSymlinkedHome(t *testing.T) {
+	inputs := runtimepath.CaptureProcess()
+	t.Parallel()
+	// Model macOS /var -> /private/var even on hosts with a physical temp root.
+	root := t.TempDir()
+	alias := filepath.Join(t.TempDir(), "alias")
+	if err := os.Symlink(root, alias); err != nil {
 		t.Fatal(err)
 	}
+	checkUserPluginInstall(t, inputs, filepath.Join(alias, "home"))
+}
+
+func checkUserPluginInstall(t *testing.T, inputs runtimepath.ProcessInputs, tmpHome string) {
+	t.Helper()
+	inputs.WorkingDir = t.TempDir()
+	inputs.WorkingDirErr = nil
+	inputs.Paths = fixtureEnvironment(fixtureInputs{inputs.Paths}, b2cHomeKey(), tmpHome).Inputs
+
+	installed := installUserPluginFixture(t, tmpHome, "my-plugin")
 
 	got, err := resolvePluginInstallDir("my-plugin", false, inputs)
 	if err != nil {
@@ -27,6 +42,21 @@ func TestResolvePluginInstallDir_UserGlobal(t *testing.T) {
 	if got != installed {
 		t.Errorf("dir = %q, want %q", got, installed)
 	}
+}
+
+// Keep the supplied HOME spelling in the inputs, but expect the resolver to
+// report the physical path. Derive it independently of plugin.UserPluginDirectory.
+func installUserPluginFixture(t *testing.T, home, name string) string {
+	t.Helper()
+	dir := filepath.Join(home, ".weft", "plugins", name)
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	physical, err := filepath.EvalSymlinks(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return physical
 }
 
 func TestResolvePluginInstallDir_NotFound(t *testing.T) {

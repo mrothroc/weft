@@ -31,10 +31,7 @@ func TestB2cInstallCaptureOnce(t *testing.T) {
 				inputs.Paths.Home = ""
 				inputs.Paths.HomeErr = errors.New("captured HOME unavailable")
 			}
-			installed := filepath.Join(home, ".weft", "plugins", "snapshot-probe")
-			if err := os.MkdirAll(installed, 0755); err != nil {
-				t.Fatal(err)
-			}
+			installed := installUserPluginFixture(t, home, "snapshot-probe")
 			t.Setenv(b2cHomeKey(), t.TempDir())
 			t.Chdir(t.TempDir())
 			before := os.Environ()
@@ -45,7 +42,7 @@ func TestB2cInstallCaptureOnce(t *testing.T) {
 					t.Fatal("b2c_install_refused: captured HOME error lost")
 				}
 			} else if err != nil || got != installed {
-				t.Fatal("b2c_install_refused: ambient HOME recaptured")
+				t.Fatalf("b2c_install_refused: got %q, err %v, want %q", got, err, installed)
 			}
 			if !reflect.DeepEqual(before, os.Environ()) || !reflect.DeepEqual(saved, inputs) {
 				t.Fatal("b2c_install_refused: input or parent mutated")
@@ -105,7 +102,7 @@ func TestB2cIndependentInputs(t *testing.T) {
 		t.Fatal(err)
 	}
 	var inputs [2]runtimepath.ProcessInputs
-	var roots [2]string
+	var roots, installed [2]string
 	for i := range inputs {
 		inputs[i] = runtimepath.CaptureProcess()
 		home := t.TempDir()
@@ -114,17 +111,15 @@ func TestB2cIndependentInputs(t *testing.T) {
 		inputs[i].Paths = fixtureEnvironment(fixtureInputs{inputs[i].Paths}, "WEFT_HOME", home).Inputs
 		inputs[i].WorkingDir = roots[i]
 		inputs[i].WorkingDirErr = nil
-		if err := os.MkdirAll(filepath.Join(home, ".weft", "plugins", "pair-probe"), 0755); err != nil {
-			t.Fatal(err)
-		}
+		installed[i] = installUserPluginFixture(t, home, "pair-probe")
 	}
 	var wg sync.WaitGroup
 	for i := range inputs {
 		wg.Go(func() {
-			want := filepath.Join(inputs[i].Paths.Home, ".weft", "plugins", "pair-probe")
+			want := installed[i]
 			got, err := resolvePluginInstallDir("pair-probe", false, inputs[i])
 			if err != nil || got != want {
-				t.Error("b2c_pair_refused: install crossed independent input")
+				t.Errorf("b2c_pair_refused: got %q, err %v, want %q", got, err, want)
 			}
 			pm, mp, tr := characterizationCLIPlugin(t, roots[i], "cloud", inputs[i])
 			if mp.Discovered.Dir != filepath.Join(inputs[i].Paths.Home, "plugins", "daemon-owner") {
@@ -165,10 +160,7 @@ func TestB2cRelativeProjectLookup(t *testing.T) {
 	inputs.WorkingDirErr = nil
 	home := t.TempDir()
 	inputs.Paths = fixtureEnvironment(fixtureInputs{inputs.Paths}, b2cHomeKey(), home).Inputs
-	expected := filepath.Join(home, ".weft", "plugins", "relative-probe")
-	if err := os.MkdirAll(expected, 0755); err != nil {
-		t.Fatal(err)
-	}
+	expected := installUserPluginFixture(t, home, "relative-probe")
 	ambient := t.TempDir()
 	markProjectFixture(t, ambient)
 	if err := os.MkdirAll(filepath.Join(ambient, ".weft", "plugins", "relative-probe"), 0755); err != nil {
@@ -177,7 +169,7 @@ func TestB2cRelativeProjectLookup(t *testing.T) {
 	t.Chdir(ambient)
 	got, err := resolvePluginInstallDir("relative-probe", false, inputs)
 	if err != nil || got != expected {
-		t.Fatal("b2c_install_refused: relative project lookup used ambient cwd")
+		t.Fatalf("b2c_install_refused: got %q, err %v, want %q", got, err, expected)
 	}
 	// A captured Getwd failure cannot authorize the ambient project.
 	inputs.WorkingDir = ambient // Existing marker makes a dropped error observably different.
@@ -203,10 +195,7 @@ func TestB2cPluginReloadExecute(t *testing.T) {
 	t.Setenv("WEFT_RUNTIME_DIR", filepath.Join(home, "runtime"))
 	t.Chdir(t.TempDir())
 	const name = "reload-binding-probe"
-	installed := filepath.Join(home, ".weft", "plugins", name)
-	if err := os.MkdirAll(installed, 0755); err != nil {
-		t.Fatal(err)
-	}
+	installed := installUserPluginFixture(t, home, name)
 	command, _, err := rootCmd.Find([]string{"plugin", "reload"})
 	if err != nil {
 		t.Fatal(err)
