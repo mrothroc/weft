@@ -71,6 +71,20 @@ func newRawRuntimeSpellingCases(t *testing.T) []rawRuntimeSpellingCase {
 	}
 }
 
+// privateRuntimeRoot returns an explicit runtime root that meets the 0700
+// contract regardless of the host umask; a bare t.TempDir() can be 0755.
+func privateRuntimeRoot(t *testing.T) string {
+	t.Helper()
+	root := filepath.Join(t.TempDir(), "runtime")
+	if err := os.Mkdir(root, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(root, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	return root
+}
+
 func captureRuntimeRegistry(t *testing.T, constructor *func(runtimepath.Inputs) (*runtimeregistry.Registry, error)) **runtimeregistry.Registry {
 	t.Helper()
 	previous := *constructor
@@ -113,7 +127,7 @@ func TestWorkerLossEntryPointCarriesRawRuntimeSpelling(t *testing.T) {
 	}
 
 	t.Run("control", func(t *testing.T) {
-		inputs := runtimepath.Inputs{Home: t.TempDir(), RuntimeDir: t.TempDir()}
+		inputs := runtimepath.Inputs{Home: t.TempDir(), RuntimeDir: privateRuntimeRoot(t)}
 		captured := captureRuntimeRegistry(t, &newRuntimeRegistryForLoss)
 		closeObserver := installWorkerLossObserver(&worker.WorkerLoop{}, "control-worker", t.TempDir(), inputs)
 		t.Cleanup(closeObserver)
@@ -163,7 +177,7 @@ func TestWorkerProcessDrainEntryPointCarriesRawRuntimeSpelling(t *testing.T) {
 	}
 
 	t.Run("control", func(t *testing.T) {
-		inputs := runtimepath.Inputs{Home: t.TempDir(), RuntimeDir: t.TempDir()}
+		inputs := runtimepath.Inputs{Home: t.TempDir(), RuntimeDir: privateRuntimeRoot(t)}
 		captured := captureRuntimeRegistry(t, &newRuntimeRegistryForProcessDrain)
 		backend := &pluginWorkerBackend{}
 		closeObserver := installWorkerProcessDrainObserver(backend, "control-worker", t.TempDir(), inputs)
