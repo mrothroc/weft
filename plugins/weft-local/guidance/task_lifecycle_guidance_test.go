@@ -7,6 +7,22 @@ import (
 	guide "wefthq.dev/weft/plugins/weft-local/guidance"
 )
 
+func TestClaimGuidanceProgressOrder(t *testing.T) {
+	text := guide.ClaimGuidance("task-1", "Task", "agent-1").Guidance
+	for _, step := range []string{
+		"claimed.", "in_progress", "log your approach at 0%",
+		"your claim expires if no progress is logged within 30 minutes.",
+		"Continue logging progress as work advances.",
+		"For solo work, you complete the task yourself",
+	} {
+		_, rest, ok := strings.Cut(text, step)
+		if !ok {
+			t.Fatalf("expected %q next in %q", step, text)
+		}
+		text = rest
+	}
+}
+
 // TestClaimGuidanceAcknowledgesSoloCompletion pins the claim response for a
 // solo agent. The first-use guide has the claiming agent complete its own
 // task, so the claim guidance must say that solo work is completed by the
