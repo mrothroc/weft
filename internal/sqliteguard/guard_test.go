@@ -175,3 +175,42 @@ func TestRecycledConnectionResetsTransactionState(t *testing.T) {
 		t.Error("recycled schema writer omitted its own reservation", recorder.commands)
 	}
 }
+
+// Model modernc's ExecContext when cancellation wins its interrupt flag
+// just before SQLite steps BEGIN. The step can succeed while the driver
+// returns ctx.Err() and still considers the connection reusable.
+type cancelReadBegin struct {
+	driverConnection
+	cancel context.CancelFunc
+}
+
+func (c *cancelReadBegin) ExecContext(ctx context.Context, q string, args []driver.NamedValue) (driver.Result, error) {
+	if q == "BEGIN" && c.cancel != nil {
+		c.cancel()
+		c.cancel = nil
+		result, err := c.driverConnection.ExecContext(context.WithoutCancel(ctx), q, args)
+		if err != nil {
+			return nil, err
+		}
+		return result, ctx.Err()
+	}
+	return c.driverConnection.ExecContext(ctx, q, args)
+}
+
+func TestCanceledReadBeginDoesNotPoisonNextBorrower(t *testing.T) {
+	db, conn, c := testConnection(t)
+	c.b.BeginInitialization()
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	c.raw = &cancelReadBegin{driverConnection: c.raw, cancel: cancel}
+	var n int
+	if err := conn.QueryRowContext(ctx, "SELECT 1").Scan(&n); !errors.Is(err, context.Canceled) {
+		t.Fatalf("interrupted read = %v, want cancellation", err)
+	}
+	if err := conn.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.QueryRowContext(t.Context(), "SELECT 2").Scan(&n); err != nil || n != 2 {
+		t.Fatalf("next guarded read = %d, %v", n, err)
+	}
+}
