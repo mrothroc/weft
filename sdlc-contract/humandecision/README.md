@@ -57,10 +57,11 @@ Retain pre-v1 resolutions as answered with `legacy=true` and
 `legacy_resolution:{answer,resolved_by,resolved_at}` without inferring a key.
 Reserve standalone task and release subjects for later versions.
 
-### weft-sdlc-cloud
+### Hosted providers
 
-Deploy compatible data-service and c2 readers and handlers first. Verify live
-support before publishing the plugin or sending new fields. Preserve IDs and
+A provider whose state spans separate services deploys compatible readers and
+handlers in every service first. Verify live support before publishing the
+plugin or sending new fields. Preserve IDs and
 map proposed requests by provenance, superseded cancellations and recorded
 choices separately from unrelated knowledge proposals. Route existing UI and
 legacy operations through the same authenticated conditional settlement.
