@@ -967,7 +967,7 @@ func TestWorkerBinding_RetirementCleanupFailure(t *testing.T) {
 	f.register(t, "worker-a", f.rootA)
 	old := f.b.snapshotBinding()
 	old.escalation.mu.Lock()
-	store, err := old.escalation.ensureStoreLocked()
+	store, err := old.escalation.ensureStoreLocked(t.Context())
 	old.escalation.mu.Unlock()
 	if err != nil {
 		t.Fatal(err)

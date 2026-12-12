@@ -6,7 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
-	"time"
+
 	"wefthq.dev/weft/plugins/weft-local/internal/escalationoutbox"
 	"wefthq.dev/weft/plugins/weft-local/internal/storage"
 
@@ -49,7 +49,20 @@ func (p *Plugin) validateNativeDecisionComposition() error {
 }
 
 // PendingEscalations recovers committed intents before reading the local inbox.
-func (p *Plugin) PendingEscalations(ctx context.Context, task string) ([]*escalation.Escalation, error) {
+func (p *Plugin) PendingEscalations(ctx context.Context, task string) (pending []*escalation.Escalation, failure error) {
+	ctx, cancel := escalation.WithInboxBudget(ctx)
+	defer cancel()
+	defer func() {
+		if failure != nil {
+			pending = nil
+			if busy := InboxBusyProtocol(failure); busy != nil {
+				failure = busy
+			}
+		}
+	}()
+	if err := ctx.Err(); err != nil {
+		return nil, escalation.InboxAcquisitionError(ctx, escalation.InboxStore, err, false)
+	}
 	if p.escStore == nil {
 		return []*escalation.Escalation{}, nil
 	}
@@ -57,8 +70,6 @@ func (p *Plugin) PendingEscalations(ctx context.Context, task string) ([]*escala
 		rows, err := p.escStore.ListPendingEscalations(ctx)
 		return filterPendingEscalations(rows, task), err
 	}
-	ctx, cancel := context.WithTimeout(ctx, 2*time.Second)
-	defer cancel()
 
 	root, err := filepath.EvalSymlinks(p.projectRoot)
 	if err != nil {

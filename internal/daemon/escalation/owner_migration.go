@@ -90,7 +90,7 @@ func checkOwnerOpen(ctx context.Context, db *sql.DB) error {
 	}
 	state, err := sqliteguard.NewOwner(db, sqliteguard.Config{Control: "escalation_owner_control"}).State(ctx)
 	if err != nil {
-		return &sqliteguard.MaintenanceError{Reason: "state_unavailable"}
+		return sqliteguard.OwnerReadError(err)
 	}
 	if state.Phase != "legacy" {
 		return &sqliteguard.MaintenanceError{Reason: "owner_unavailable"}
@@ -117,6 +117,9 @@ func initializeOwnerSchema(ctx context.Context, db *sql.DB) error {
 	// Repeat the maintenance check under the same writer as initialization.
 	if version > 0 {
 		s, e := sqliteguard.NewOwner(db, sqliteguard.Config{Control: "escalation_owner_control"}).StateOn(ctx, conn)
+		if sqliteguard.IsContention(e) || errors.Is(e, context.DeadlineExceeded) || errors.Is(e, context.Canceled) {
+			return sqliteguard.OwnerReadError(e)
+		}
 		if e != nil || s.Phase != "legacy" {
 			return &sqliteguard.MaintenanceError{Reason: "owner_unavailable"}
 		}

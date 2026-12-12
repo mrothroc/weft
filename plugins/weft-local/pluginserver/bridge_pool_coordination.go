@@ -5,6 +5,7 @@ import (
 	"crypto/ed25519"
 	"encoding/json"
 	"time"
+	"wefthq.dev/weft/internal/daemon/escalation"
 
 	coord "wefthq.dev/weft/core/plugin/poolcoordproto"
 	"wefthq.dev/weft/core/plugin/transport"
@@ -24,7 +25,7 @@ type poolCoordinationTrust struct {
 
 func registerPoolCoordination(r *Registry, p *weftlocal.Plugin, trust *poolCoordinationTrust) []string {
 	handler := func(method string) MethodHandler {
-		return func(ctx context.Context, raw json.RawMessage) (json.RawMessage, error) {
+		return func(ctx context.Context, raw json.RawMessage) (response json.RawMessage, failure error) {
 			refuse := func() error {
 				return &transport.ProtocolError{Code: transport.ProtocolCodeConflict, Message: "pool coordination authority unavailable"}
 			}
@@ -65,6 +66,16 @@ func registerPoolCoordination(r *Registry, p *weftlocal.Plugin, trust *poolCoord
 			}
 			if p.DaemonCapabilities().ProjectRoot() != trust.scope.ProjectRoot {
 				return nil, refuse()
+			}
+			if ref.Kind == coord.KindEscalate && (method == coord.MethodPoolTaskApply || method == coord.MethodPoolTaskInspect) {
+				var cancel context.CancelFunc
+				ctx, cancel = escalation.WithInboxBudget(ctx)
+				defer cancel()
+				defer func() {
+					if busy := weftlocal.InboxBusyProtocol(failure); busy != nil {
+						failure = busy
+					}
+				}()
 			}
 			store := p.Store()
 			identity, err := localAdhocAttachmentScope(ctx, store, trust.scope.Provider, trust.scope.ProjectRoot)

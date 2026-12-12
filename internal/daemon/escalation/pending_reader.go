@@ -56,15 +56,12 @@ func (r *PendingReader) Read(ctx context.Context) (PendingReport, error) {
 		return PendingReport{}, fmt.Errorf("%w: select a project with a configured daemon owner", ErrPendingReaderUnavailable)
 	}
 	report, err := r.read(ctx, true)
-	if err != nil {
-		return PendingReport{}, err
-	}
 	if r.validate != nil {
 		if err := r.validate("worker escalations"); err != nil {
 			return PendingReport{}, err
 		}
 	}
-	return report, nil
+	return report, err
 }
 
 // ReadLegacy preserves the daemon alias's admission and best-effort enrichment.
