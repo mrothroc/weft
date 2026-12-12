@@ -27,7 +27,7 @@ func testEnrollmentSharedSources(t *testing.T) {
 	// Host-only recorder overrides use the same attested child route as other
 	// explicit fixtures: pin its real producer, not a parallel descriptor.
 	pins := map[string]string{
-		"internal/cli/adhoc_enroll_recorder_test.go":                   "a30f24fe833dc59ecd6287981cb7b407e2c05016348f40191160a142b1c0568c",
+		"internal/cli/adhoc_enroll_recorder_test.go":                   "3eecde5f3fa7265514deb3722522eefcb0d9105d4e7f77dafd9c507825475eb4",
 		"internal/cli/processtest/adhoc_enroll_bootstrap_race_test.go": "12e87863e96afbeebd2107cf217780e41a56257ac8ad68874002482e0fb7bc56",
 		"internal/cli/enrollment_shared_test.go":                       "f2437fb38fff280c865be8745a442d7d32c9ec1a869e966cb424af2a8a0fa990",
 		"internal/cli/processtest/enrollment_shared_test.go":           "6e129b1a1232904627c49e99eeb91a4f87c8714dbeece580075d68d13cd16389",
@@ -38,7 +38,7 @@ func testEnrollmentSharedSources(t *testing.T) {
 		"internal/testutil/enrollmenttest/fixture_unix.go":             "8f8028cea9e25327f69d27d09d3e0efd5221e6cf2c3e359b776aae14d1f00239",
 		"internal/testutil/enrollmenttest/inputs.go":                   "96e5215780c379cf7b2d0a1cc44cf903859795225032bb1ff22fdc2d4c2d2053",
 		"internal/testutil/enrollmenttest/outcome_unix.go":             "7c97aaf6b61fd948fae7e78777b413f8a397acea90a1e808e6ea26c18f285276",
-		"internal/testutil/enrollmenttest/overlay_unix.go":             "f8c651e0e6fc4b0675b6caa58f71ada2ce15f0bd77c885102f5f9884deff0f4f",
+		"internal/testutil/enrollmenttest/overlay_unix.go":             "315b522b1786beb287b8e554f8304cadb2ce04f3f3905575372415bdc5c00145",
 		"internal/testutil/enrollmenttest/read.go":                     "6a92d00513b4b2952801bb703ae93a459383a1eceb50d9b74a13d34d894640e2",
 		"internal/testutil/enrollmenttest/result_unix.go":              "230eddb586db5b8372053b482b3cdf7bb48812149e20babe1fa1ccf3a2228125",
 		"internal/testutil/enrollmenttest/snapshot_unix.go":            "140e4813919f5a49ac8453bec9112468dce155bd5d3a34016532f48ffecb5da7",
