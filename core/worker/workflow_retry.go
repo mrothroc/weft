@@ -387,7 +387,7 @@ func (w *WorkflowRunner) executeWorkAttempt(
 			if ctx.Err() != nil {
 				return gate.StageOutput{}, ctx.Err()
 			}
-			return gate.StageOutput{}, w.escalateForHumanReview(ctx, lease, workspace, workState, "engine", executor.EscalationReasonHumanReviewRequest, escalation.Question, escalation.Options, nil)
+			return gate.StageOutput{}, w.escalateForHumanReview(ctx, lease, workspace, workState, "engine", executor.EscalationReasonHumanReviewRequest, escalation.Question, escalation.Options, workEscalationMetadata(workState, workState, "engine", workspace))
 		}
 		if gateFrom == "" {
 			return gate.StageOutput{}, fmt.Errorf("engine execute at state %q: %w", workState, err)
@@ -656,7 +656,7 @@ func (w *WorkflowRunner) handleGateRejection(
 			if escalationState == "" {
 				escalationState = firstNonEmpty(gateFrom, workState, gateTo)
 			}
-			metadata := buildStateEscalationMetadata(escalationState, handler, workspace)
+			metadata := workEscalationMetadata(workState, escalationState, handler, workspace)
 			metadata["gate_name"] = rejectedGate
 			metadata["omega"] = fmt.Sprintf("%.3f", omega)
 			metadata["omega_threshold"] = fmt.Sprintf("%.3f", w.getOmegaThreshold())
@@ -825,7 +825,7 @@ func (w *WorkflowRunner) escalateGateViolations(
 		executor.EscalationReasonHumanReviewRequest,
 		question,
 		options,
-		buildStateEscalationMetadata(escalationState, handler, workspace),
+		workEscalationMetadata(workState, escalationState, handler, workspace),
 	); escErr != nil {
 		return gateRejectionResult{}, escErr
 	}
@@ -854,7 +854,7 @@ func (w *WorkflowRunner) handleBudgetExhaustion(
 		// escalateGateViolations) fall back to gateFrom for the same reason.
 		escalationState = firstNonEmpty(gateFrom, workState, gateTo)
 	}
-	metadata := buildStateEscalationMetadata(escalationState, handler, workspace)
+	metadata := workEscalationMetadata(workState, escalationState, handler, workspace)
 	metadata["gate_name"] = rejectedGate
 	metadata["attempt_count"] = fmt.Sprintf("%d", evaluationAttempt)
 	if escErr := w.escalateForHumanReview(
@@ -941,4 +941,13 @@ func buildRevisionPreamble(attempt int, gateName string, findings []gate.Violati
 	}
 	sb.WriteString("---\n\n")
 	return sb.String()
+}
+
+// workEscalationMetadata records both the active stage and the redispatch state.
+func workEscalationMetadata(origin, state, handler string, workspace *executor.Workspace) map[string]string {
+	metadata := buildStateEscalationMetadata(state, handler, workspace)
+	if origin != "" {
+		metadata["origin_stage"] = origin
+	}
+	return metadata
 }

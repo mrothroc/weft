@@ -184,7 +184,7 @@ func (p *journalAppTransport) Send(ctx context.Context, req *plugin.Request) (*p
 		result = hostproto.WorkerLivenessResult{Found: true, LastSeen: &now}
 	case "workflow_start_state":
 		result = map[string]any{"start_state": "pending", "source": "status", "process_name": "simple-pipeline"}
-	case daemonproto.MethodWorkSessionBegin:
+	case daemonproto.MethodWorkSessionBegin, daemonproto.MethodLocalPendingEscalations:
 		raw, err := p.provider.HandleComponentRequest(ctx, "daemon", req.Method, req.Params)
 		return &plugin.Response{Type: plugin.TypeResponse, RequestID: req.RequestID, Result: raw}, err
 	}

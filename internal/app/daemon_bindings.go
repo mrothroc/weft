@@ -194,7 +194,11 @@ func ResolveDaemonBindings(projectRoot string, registry *executor.ExecutorRegist
 	}
 	if deps.EscalationProvider != nil {
 		if _, remote := deps.EscalationProvider.(dispatch.RemoteSettlementProvider); !remote {
-			deps.EscalationProvider = &guardedEscalations{provider: deps.EscalationProvider, check: check}
+			guarded := &guardedEscalations{provider: deps.EscalationProvider, check: check}
+			if mode.Owner == "weft-local" && componentRouter != nil && componentRouter.HasDaemonProvider() {
+				guarded.pending = newDaemonInvoke(componentRouter)
+			}
+			deps.EscalationProvider = guarded
 		}
 	}
 	if componentRouter != nil && componentRouter.HasDaemonProvider() {

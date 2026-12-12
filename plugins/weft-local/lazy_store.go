@@ -101,12 +101,26 @@ func (l *lazyStore) resolveRead(ctx context.Context) (storage.Store, error) {
 	s, err := l.handle.ResolveRead(ctx, l.dbPath, storeinit.AbsentReadPolicy{ProjectRoot: l.projectRoot, RefusalMessage: l.absentReadRefusal})
 	var refusal *storeinit.AbsentReadRefusal
 	if errors.As(err, &refusal) {
-		return nil, &ProtocolError{Code: "STORE_READ_REFUSED", Message: refusal.Message}
+		return nil, &storeReadRefusedError{
+			ProtocolError: &ProtocolError{Code: "STORE_READ_REFUSED", Message: refusal.Message},
+			refusal:       refusal,
+		}
 	}
 	if rooted, ok := s.(interface{ SetWorkflowProjectRoot(string) }); ok {
 		rooted.SetWorkflowProjectRoot(l.WorkflowProjectRoot())
 	}
 	return s, err
+}
+
+// storeReadRefusedError keeps the absence available to the in-process outbox
+// reader while exposing the protocol error to ordinary read callers.
+type storeReadRefusedError struct {
+	*ProtocolError
+	refusal *storeinit.AbsentReadRefusal
+}
+
+func (e *storeReadRefusedError) Unwrap() []error {
+	return []error{e.ProtocolError, e.refusal}
 }
 
 var errStoreClosed = storeinit.ErrClosed
@@ -130,8 +144,10 @@ func (l *lazyStore) SQLiteDB() (*sql.DB, error) {
 }
 
 // SQLiteDBContext opens the same lazy store and exposes the same handle.
+// The request supplies opener metadata. The caller applies its cancellation
+// to SQL operations on the shared handle.
 func (l *lazyStore) SQLiteDBContext(ctx context.Context) (*sql.DB, error) {
-	s, err := l.resolveContext(ctx)
+	s, err := l.resolveContext(context.WithoutCancel(ctx))
 	if err != nil {
 		return nil, err
 	}

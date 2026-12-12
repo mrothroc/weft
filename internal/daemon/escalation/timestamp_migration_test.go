@@ -50,7 +50,7 @@ func TestNormalizeTimestamps_MixedFormatTableOrdersChronologically(t *testing.T)
 		t.Fatalf("clear normalization flag: %v", err)
 	}
 
-	if err := normalizeTimestamps(store.db); err != nil {
+	if err := normalizeTimestampsContext(context.Background(), store.db); err != nil {
 		t.Fatalf("normalizeTimestamps: %v", err)
 	}
 
@@ -94,7 +94,7 @@ func TestNormalizeTimestamps_MixedFormatTableOrdersChronologically(t *testing.T)
 	if err := store.db.QueryRow(`SELECT total_changes()`).Scan(&changesBefore); err != nil {
 		t.Fatalf("read total_changes before second normalization: %v", err)
 	}
-	if err := normalizeTimestamps(store.db); err != nil {
+	if err := normalizeTimestampsContext(context.Background(), store.db); err != nil {
 		t.Fatalf("second normalizeTimestamps: %v", err)
 	}
 	var changesAfter int64
@@ -139,7 +139,7 @@ func TestNormalizeTimestamps_SkipsUnparseable(t *testing.T) {
 		t.Fatalf("clear normalization flag: %v", err)
 	}
 
-	if err := normalizeTimestamps(store.db); err != nil {
+	if err := normalizeTimestampsContext(context.Background(), store.db); err != nil {
 		t.Fatalf("normalizeTimestamps: %v", err)
 	}
 

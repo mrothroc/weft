@@ -95,6 +95,12 @@ func (p *characterizationAppTransport) Send(_ context.Context, req *plugin.Reque
 		source = mcp.SourceCloud
 	}
 	switch req.Method {
+	case daemonproto.MethodLocalPendingEscalations:
+		return &plugin.Response{
+			Type:      plugin.TypeResponse,
+			RequestID: req.RequestID,
+			Error:     daemonproto.ErrorWithKind("METHOD_NOT_SUPPORTED", "inbox recovery method is unavailable", daemonproto.ErrorKindMethodNotFound),
+		}, nil
 	case hostproto.MethodRunContract:
 		result = hostproto.RunContractResult{Version: hostproto.RunContractVersion, PoolAdmission: true, RunBinding: true, PoolAdmissionDedup: hostproto.PoolAdmissionDedupContract, DedupNamespaceID: p.tag}
 	case daemonproto.MethodDispatchLifecycleContract:

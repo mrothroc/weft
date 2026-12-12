@@ -74,7 +74,11 @@ func pauseForEscalation(ctx context.Context, id string, p storage.AuditedTaskLif
 		// (BEGIN IMMEDIATE semantics; the driver can set its begin mode only per
 		// connection, which would change every transaction in the plugin). Even
 		// with no queue row, the UPDATE takes the write lock.
-		if ctx.Value(poolTerminalKey{}) != id {
+		adhoc, signedPause := ctx.Value(adhocEscalationPauseKey{}).(adhocEscalationPause)
+		if signedPause && (adhoc.tx != tx || adhoc.task != id || pending == nil || adhoc.operation != pending.PauseID) {
+			return model.ErrConflict
+		}
+		if !signedPause && ctx.Value(poolTerminalKey{}) != id {
 			if err := execer.execQueueTerminal(ctx, id); err != nil {
 				return err
 			}

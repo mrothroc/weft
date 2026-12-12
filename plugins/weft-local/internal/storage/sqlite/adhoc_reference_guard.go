@@ -79,3 +79,28 @@ func ReleaseAdhocReferenceGuard(ctx context.Context, tx storage.Store, p daemonp
 	}
 	return releaseAdhocTask(ctx, tx, p.Operation.Scope.TaskRef, p.Operation.BindingID, p.Operation.ActorID)
 }
+
+type adhocEscalationPauseKey struct{}
+
+type adhocEscalationPause struct {
+	tx        *txStore
+	task      string
+	operation string
+}
+
+// AuthorizeAdhocEscalationPause narrows the shared pause to the signed task effect.
+func AuthorizeAdhocEscalationPause(ctx context.Context, store storage.Store, p daemonproto.AdhocEffectParams) (context.Context, error) {
+	tx, ok := store.(*txStore)
+	binding, _ := ctx.Value(adhocMutationKey{}).(string)
+	if !ok || binding == "" || binding != p.Operation.BindingID || p.Operation.Kind != "escalate" {
+		return ctx, model.ErrConflict
+	}
+	phase, err := RequireAdhocReferenceGuard(ctx, tx, p)
+	if err != nil {
+		return ctx, err
+	}
+	if phase != "active" {
+		return ctx, model.ErrConflict
+	}
+	return context.WithValue(ctx, adhocEscalationPauseKey{}, adhocEscalationPause{tx, p.Operation.Scope.TaskRef, p.Operation.OperationID}), nil
+}

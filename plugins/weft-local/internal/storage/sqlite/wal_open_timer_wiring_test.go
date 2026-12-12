@@ -32,20 +32,21 @@ func TestWALOpenTimerProductionWiring(t *testing.T) {
 				}
 			case *ast.CallExpr:
 				if id, ok := n.Fun.(*ast.Ident); ok && id.Name == "walOpenContext" {
-					if fn.Name.Name == "NewWithContext" && len(n.Args) == 2 {
-						timer, ok := n.Args[1].(*ast.Ident)
+					if fn.Name.Name == "NewWithContext" && len(n.Args) == 3 {
+						timer, ok := n.Args[2].(*ast.Ident)
 						if ok && timer.Name == "walTimeout" {
 							sites++
 						}
 					}
 				}
 				if walTimerSelector(n.Fun, "execproc", "OwnedTimeoutSourceContext") && fn.Name.Name == "walOpenContext" && len(n.Args) == 4 {
-					base, ok := n.Args[0].(*ast.CallExpr)
+					base, ok := n.Args[0].(*ast.CompositeLit)
 					first, f := n.Args[2].(*ast.BasicLit)
 					second, s := n.Args[3].(*ast.BasicLit)
-					if ok && walTimerSelector(base.Fun, "context", "Background") && len(base.Args) == 0 && f && s &&
-						first.Value == `"sqlite-wal-open"` && second.Value == `"sqlite-wal-retry"` {
-						transplants++
+					if ok && f && s && first.Value == `"sqlite-wal-open"` && second.Value == `"sqlite-wal-retry"` {
+						if typ, ok := base.Type.(*ast.Ident); ok && typ.Name == "openDeadlineContext" {
+							transplants++
+						}
 					}
 				}
 			}
@@ -53,7 +54,7 @@ func TestWALOpenTimerProductionWiring(t *testing.T) {
 		})
 	}
 	if defaults != 1 || sites != 1 || transplants != 1 {
-		t.Errorf("WAL pin: defaults=%d sites=%d Background transplants with both exact tags=%d; want one of each", defaults, sites, transplants)
+		t.Errorf("WAL pin: defaults=%d sites=%d value-stripping transplants with both exact tags=%d; want one of each", defaults, sites, transplants)
 	}
 }
 

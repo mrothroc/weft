@@ -1,11 +1,14 @@
 package weftlocal
 
 import (
+	"context"
+	"database/sql"
 	"errors"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"wefthq.dev/weft/internal/daemon/escalation"
 	"wefthq.dev/weft/plugins/weft-local/internal/storage"
@@ -41,8 +44,23 @@ func noRootEscalationFiles(t *testing.T, path string) {
 }
 
 func TestRootEscalationColdHandlers(t *testing.T) {
-	p, path := rootEscalationPlugin(t)
-	noRootEscalationFiles(t, path)
+	root, selected := initializedLazyStoreProject(t)
+	p, err := New(selected, WithProjectRoot(root))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = p.Close() })
+	assertCold := func() {
+		t.Helper()
+		entries, err := os.ReadDir(filepath.Dir(selected))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(entries) != 1 || entries[0].Name() != "config.json" {
+			t.Fatalf("cold inbox changed project state: %v", entries)
+		}
+	}
+	assertCold()
 	for _, args := range []map[string]any{{"action": "list_escalations"}, {"action": "list_escalations", "task_id": "missing"}} {
 		raw, err := p.HandleRequest(t.Context(), "tasks", mustMarshal(t, args))
 		if err != nil {
@@ -51,18 +69,18 @@ func TestRootEscalationColdHandlers(t *testing.T) {
 		if string(raw) != "{\"data\":[]}" {
 			t.Fatalf("cold response: %s", raw)
 		}
-		noRootEscalationFiles(t, path)
+		assertCold()
 	}
-	_, err := p.HandleRequest(t.Context(), "tasks", mustMarshal(t, map[string]any{"action": "resolve_escalation", "escalation_id": "missing", "answer": "Proceed after inspection"}))
+	_, err = p.HandleRequest(t.Context(), "tasks", mustMarshal(t, map[string]any{"action": "resolve_escalation", "escalation_id": "missing", "answer": "Proceed after inspection"}))
 	requireEscalationCode(t, err, "NOT_FOUND")
-	noRootEscalationFiles(t, path)
+	assertCold()
 	if !strings.Contains(err.Error(), "not found in this project root") {
 		t.Fatal(err)
 	}
 	if err = p.Close(); err != nil {
 		t.Fatal(err)
 	}
-	noRootEscalationFiles(t, path)
+	assertCold()
 }
 
 func requireEscalationCode(t *testing.T, err error, code string) {
@@ -177,5 +195,50 @@ func TestRootEscalationResolutionValidation(t *testing.T) {
 			requireEscalationCode(t, err, tt.code)
 			noRootEscalationFiles(t, path)
 		})
+	}
+}
+
+func TestColdEscalationInboxReturnsWhileDaemonWriterIsHeld(t *testing.T) {
+	p, path := rootEscalationPlugin(t)
+	if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
+		t.Fatal(err)
+	}
+	store, err := escalation.NewStore(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := store.Close(); err != nil {
+			t.Error(err)
+		}
+	})
+	db, err := sql.Open("sqlite", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := db.Close(); err != nil {
+			t.Error(err)
+		}
+	})
+	tx, err := db.BeginTx(t.Context(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = tx.Rollback() })
+	if _, err = tx.ExecContext(t.Context(), "UPDATE decision_inbox SET question=question"); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 100*time.Millisecond)
+	defer cancel()
+	start := time.Now()
+	if _, err = p.PendingEscalations(ctx, ""); err == nil || time.Since(start) > time.Second {
+		t.Fatalf("contended cold read took %v, err=%v", time.Since(start), err)
+	}
+	if err = tx.Rollback(); err != nil {
+		t.Fatal(err)
+	}
+	if rows, err := p.PendingEscalations(t.Context(), ""); err != nil || len(rows) != 0 {
+		t.Fatalf("listing after release=%+v, %v", rows, err)
 	}
 }

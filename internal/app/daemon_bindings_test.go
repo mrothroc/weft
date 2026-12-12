@@ -13,6 +13,7 @@ import (
 
 	gomcp "github.com/mark3labs/mcp-go/mcp"
 	coreplugin "wefthq.dev/weft/core/plugin"
+	public "wefthq.dev/weft/core/plugin/daemonproto"
 	"wefthq.dev/weft/internal/authconfig"
 	"wefthq.dev/weft/internal/daemon"
 	"wefthq.dev/weft/internal/daemon/dispatcherrors"
@@ -478,5 +479,52 @@ func testBindingRedispatchMissingLiveness(t *testing.T) {
 	}
 	if tr.count("work_session_begin") != 0 || tr.count(daemon.MethodTaskReopenForRedispatch) != 0 || tr.count("enqueue") != 0 {
 		t.Fatalf("permission refusal performed writes: %v", tr.calls)
+	}
+}
+
+type localInboxTransport struct {
+	plugin.Transport
+	requests []public.LocalPendingEscalationsParams
+}
+
+func (p *localInboxTransport) Send(ctx context.Context, request *plugin.Request) (*plugin.Response, error) {
+	if request.Method != public.MethodLocalPendingEscalations {
+		return p.Transport.Send(ctx, request)
+	}
+	params, err := public.DecodeLocalPendingEscalationsParams(request.Params)
+	if err != nil {
+		return nil, err
+	}
+	p.requests = append(p.requests, params)
+	return &plugin.Response{Result: json.RawMessage(`[{"id":"decision","task_id":"task","question":"Proceed?","metadata":{"workflow_state":"review","origin_stage":"implement"}}]`)}, nil
+}
+
+func TestPinnedLocalInboxRecoveryLookup(t *testing.T) {
+	pm := plugin.NewPluginManager()
+	t.Cleanup(func() { _ = pm.Close() })
+	base := &characterizationAppTransport{tag: "weft-local"}
+	characterizationInsertAppPlugin(pm, base.tag, plugin.SourceBundled, base, "daemon")
+	managed, _ := pm.GetPlugin(base.tag)
+	inbox := &localInboxTransport{Transport: base}
+	managed.Transport = inbox
+	bindings := resolveBindingFixture(t, t.TempDir(), plugin.NewComponentRouter(pm))
+	reader := bindings.Deps.PendingEscalationReader()
+	for _, read := range []func(context.Context) (escalation.PendingReport, error){reader.ReadLegacy, reader.Read} {
+		result, err := read(t.Context())
+		if err != nil || result.Count != 1 || result.Escalations[0].ID != "decision" {
+			t.Fatalf("inbox report=%+v, err=%v", result, err)
+		}
+	}
+	local, ok := bindings.Deps.EscalationProvider.(*guardedEscalations)
+	if !ok {
+		t.Fatalf("local inbox uses %T", bindings.Deps.EscalationProvider)
+	}
+	rows, err := local.PendingLocalEscalations(t.Context(), "task")
+	if err != nil || len(rows) != 1 || rows[0].Metadata["workflow_state"] != "review" ||
+		rows[0].Metadata["origin_stage"] != "implement" {
+		t.Fatalf("task lookup=%+v, err=%v", rows, err)
+	}
+	if len(inbox.requests) != 3 || inbox.requests[0].TaskID != "" || inbox.requests[1].TaskID != "" || inbox.requests[2].TaskID != "task" {
+		t.Fatalf("unexpected provider lookups=%+v", inbox.requests)
 	}
 }

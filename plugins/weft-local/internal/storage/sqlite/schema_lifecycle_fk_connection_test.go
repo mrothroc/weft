@@ -69,7 +69,7 @@ func TestLifecycleRebuildRunsWhereForeignKeysAreOff(t *testing.T) {
 	}
 
 	s.db.SetMaxIdleConns(0)
-	if err := s.migrateTasksLifecycleConstraints(); err != nil {
+	if err := s.migrateTasksLifecycleConstraints(t.Context()); err != nil {
 		t.Fatalf("migrateTasksLifecycleConstraints: %v", err)
 	}
 	if got := countRows(t, s, "task_dependencies"); got != 1 {

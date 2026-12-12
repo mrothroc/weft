@@ -33,20 +33,21 @@ func storedSchemaVersion(ctx context.Context, q querier) (int, error) {
 }
 
 // verifySchemaVersion completes validation after the journal mode is initialized.
-func (s *SQLiteStore) verifySchemaVersion(ctx context.Context, upgraded bool) error {
-	version, err := s.readStoredSchemaVersion()
+func (s *SQLiteStore) verifySchemaVersion(open schemaMigrationOpen, upgraded bool) error {
+	ctx := open.sqlContext()
+	version, err := storedSchemaVersion(ctx, s.db)
 	if err != nil {
 		return err
 	}
-	if err := s.verifyMigrationSource(context.Background(), s.db); err != nil {
+	if err := s.verifyMigrationSource(ctx, s.db); err != nil {
 		return err
 	}
 	if version != SchemaVersion {
-		if err := s.migrateSchema(version, schemaMigrationOpen{context: ctx}); err != nil {
+		if err := s.migrateSchema(version, open); err != nil {
 			return err
 		}
 	} else if !upgraded {
-		if err := s.migrateTasksLifecycleConstraints(); err != nil {
+		if err := s.migrateTasksLifecycleConstraints(ctx); err != nil {
 			return fmt.Errorf("verifying task lifecycle constraints: %w", err)
 		}
 	}
@@ -223,7 +224,7 @@ func (s *SQLiteStore) migrateSchema(from int, opens ...schemaMigrationOpen) (ret
 	if len(opens) != 0 {
 		open = opens[0]
 	}
-	ctx := context.Background()
+	ctx := open.sqlContext()
 	// END migration admission context
 
 	// Disable foreign-key enforcement for the duration of the migration, then

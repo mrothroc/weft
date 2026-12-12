@@ -97,8 +97,7 @@ func checkOwnerOpen(ctx context.Context, db *sql.DB) error {
 	}
 	return nil
 }
-func initializeOwnerSchema(db *sql.DB) error {
-	ctx := context.Background()
+func initializeOwnerSchema(ctx context.Context, db *sql.DB) error {
 	conn, err := db.Conn(ctx)
 	if err != nil {
 		return err
