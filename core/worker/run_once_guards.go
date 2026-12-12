@@ -31,7 +31,11 @@ func (d *runExecutionDeps) closeWorkspace() {
 	}
 }
 func (r *RunOnceExecutor) guardRunEffects(ctx context.Context, h *LeaseHandle, lease *executor.TaskLease, next uint64, expectation string) (*runExecutionDeps, error) {
-	provider, workspace := scopeRunWorkspace(r.config.Provisioner, h)
+	factory, err := parkedFactory(r.config.Provisioner, lease)
+	if err != nil {
+		return nil, err
+	}
+	provider, workspace := scopeRunWorkspace(factory, h)
 	d, err := bindRunReporting(r.config, h, provider, next, expectation)
 	if err != nil {
 		return nil, err
