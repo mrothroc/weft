@@ -10,6 +10,8 @@ import (
 	"strings"
 )
 
+var errManagedWorkspaceActivityStale = errors.New("managed workspace activity is stale")
+
 // ValidateWorkspaceReadiness admits a successful workspace before root use or
 // engine entry. Nonmanaged modes retain their own root contracts; managed checks
 // depend only on existing Workspace, WorktreeRecord and LeaseRef primitives, not
@@ -27,6 +29,12 @@ func ValidateWorkspaceReadiness(ctx context.Context, ws *Workspace, lease LeaseR
 	ctx, cancel := context.WithTimeout(ctx, worktreeLockTimeout)
 	defer cancel()
 	_, err := inspectManagedWorkspace(ctx, ws, lease, inspectReadiness)
+	if reconcileStaleWorkspaceActivity(ctx, ws, lease, err, errManagedWorkspaceActivityStale) {
+		_, err = inspectManagedWorkspace(ctx, ws, lease, inspectReadiness)
+		if err == nil {
+			logWorkspaceActivityReconciled(ctx, "readiness", ws)
+		}
+	}
 	return err
 }
 
@@ -77,7 +85,7 @@ func managedWorkspaceIdentity(ws *Workspace, lease LeaseRef) (*WorktreeRecord, e
 		return nil, errors.New("managed workspace is quarantined or inaccessible")
 	}
 	if WorktreeRecordActivityStale(ws.RootDir) {
-		return nil, errors.New("managed workspace activity is stale")
+		return nil, errManagedWorkspaceActivityStale
 	}
 	if filepath.Base(filepath.Dir(dir)) != fmt.Sprintf("%x", sha256.Sum256([]byte(filepath.ToSlash(record.CommonDir)))) {
 		return nil, errors.New("managed workspace repository allocation mismatch")

@@ -11,6 +11,12 @@ import (
 func (r *RunOnceExecutor) runBody(ctx context.Context, lease *executor.TaskLease, h *LeaseHandle, authority any, d *runExecutionDeps) error {
 	slog.Info("executing task", "task_id", lease.TaskID, "engine", lease.RequiredEngine)
 
+	var reconciler executor.WorkspaceResultReconciler
+	if h != nil && d.workspace != nil && d.workspace.handle == h {
+		reconciler = d.workspace
+	}
+	ctx = executor.WithWorkspaceActivityReconciliation(ctx, reconciler)
+
 	if d.locker != nil && lease.TaskID != "" {
 		if err := d.locker.LockTask(ctx, lease.TaskID, r.config.LockerID); err != nil {
 			if h == nil {

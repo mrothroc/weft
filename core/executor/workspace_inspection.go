@@ -9,6 +9,8 @@ import (
 	"strings"
 )
 
+var errManagedResultActivityStale = errors.New("managed result activity record is stale")
+
 type managedInspectionProfile uint8
 
 const (
@@ -99,7 +101,7 @@ func inspectManagedWorkspace(ctx context.Context, ws *Workspace, lease LeaseRef,
 			return result, errors.New("managed result record does not match ready acquisition")
 		}
 		if WorktreeRecordActivityStale(ws.RootDir) {
-			return result, errors.New("managed result activity record is stale")
+			return result, errManagedResultActivityStale
 		}
 		if _, err := os.Lstat(filepath.Join(filepath.Dir(ws.RootDir), worktreeQuarantineFileName)); !os.IsNotExist(err) {
 			return result, errors.New("managed result record is quarantined or inaccessible")
