@@ -76,7 +76,7 @@ func runInstallAssetCheck(cmd *cobra.Command, args []string) error {
 			}
 		}
 	}
-	_, _ = fmt.Fprintf(installOutput, "client=%s scope=%s binary=%q version=%q revision=%q project=%q accept_namespace=%t\n", client, scope, binary, Version, revision, root, accept)
+	_, _ = fmt.Fprintf(installOutput, "client=%s scope=%s binary=%q version=%q revision=%q project=%q accept_namespace=%t\n", client, scope, binary, effectiveVersion(), revision, root, accept)
 	_, _ = fmt.Fprintln(installOutput, "comparison=active plugin assets visible to this binary; repository/latest-release currency not checked")
 	// Scope of this command, not a comparison outcome. Printed before discovery so
 	// every path past flag validation carries it, including index absence.
@@ -108,7 +108,7 @@ func runInstallAssetCheck(cmd *cobra.Command, args []string) error {
 	for _, warning := range merged.Warnings {
 		_, _ = fmt.Fprintf(installOutput, "warning=%q\n", warning.Message)
 	}
-	report, err := install.InspectClaudeCodeAssets(install.AssetContext{Scope: scope, ProjectRoot: root, WeftVersion: Version, Merged: merged}, reader)
+	report, err := install.InspectClaudeCodeAssets(install.AssetContext{Scope: scope, ProjectRoot: root, WeftVersion: effectiveVersion(), Merged: merged}, reader)
 	if err != nil {
 		return assetCheckFailure(err)
 	}
