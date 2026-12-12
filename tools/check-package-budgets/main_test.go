@@ -435,6 +435,67 @@ func TestDuplicateTimingTakesMax(t *testing.T) {
 	}
 }
 
+// m4InternalCLILedger is the committed over-budget m4 entry as a fixture: the
+// package timed out at 601.097 s against its 420 s budget, and the entry names
+// the remediation task that must appear in the gate's report.
+const m4InternalCLILedger = `{
+  "comment": ["m4 over budget"],
+  "entries": [
+    {
+      "package": "internal/cli",
+      "host_class": "m4",
+      "timeout_seconds": 600,
+      "measured_alone_wall_seconds": 364,
+      "measured_gate_wall_seconds": 601.097,
+      "max_alone_wall_seconds": 300,
+      "max_gate_wall_seconds": 420,
+      "GOMAXPROCS": 16,
+      "gate_gomaxprocs": 7,
+      "measurement_command": "go test -count=1 -json ./internal/cli",
+      "over_budget": true,
+      "timed_out": true,
+      "remediation_task": "7252717807908310753",
+      "evidence": ["gate job fixture: 601.097 (FAIL, timed out)"]
+    }
+  ]
+}`
+
+// TestOverBudgetM4ReportedWithRemediation proves a recorded overrun is not
+// hidden: an m4 internal/cli fail at 601 s produces a failure naming the
+// package, its cost, and the remediation task.
+func TestOverBudgetM4ReportedWithRemediation(t *testing.T) {
+	timings := `{"Action":"fail","Package":"wefthq.dev/weft/internal/cli","Elapsed":601}` + "\n"
+	code, stdout, stderr := runFixture(t, "m4", m4InternalCLILedger, timings)
+	if code != 1 {
+		t.Fatalf("exit=%d want 1 stderr=%q stdout=%q", code, stderr, stdout)
+	}
+	for _, want := range []string{"internal/cli", "601", "7252717807908310753"} {
+		if !strings.Contains(stdout, want) {
+			t.Fatalf("over-budget report missing %q: %q", want, stdout)
+		}
+	}
+}
+
+// TestOverBudgetWithoutRemediationRefused proves a known overrun cannot be
+// recorded silently: an entry whose measured gate exceeds its budget must name
+// a remediation_task.
+func TestOverBudgetWithoutRemediationRefused(t *testing.T) {
+	ledger := `{
+  "comment": ["x"],
+  "entries": [
+    {"package":"internal/cli","host_class":"m4","timeout_seconds":600,"measured_alone_wall_seconds":364,"measured_gate_wall_seconds":601.097,"max_alone_wall_seconds":300,"max_gate_wall_seconds":420,"GOMAXPROCS":16,"gate_gomaxprocs":7,"measurement_command":"go test ./internal/cli","over_budget":true,"evidence":["job"]}
+  ]
+}`
+	timings := `{"Action":"fail","Package":"wefthq.dev/weft/internal/cli","Elapsed":601}` + "\n"
+	code, _, stderr := runFixture(t, "m4", ledger, timings)
+	if code != 2 {
+		t.Fatalf("exit=%d want 2 stderr=%q", code, stderr)
+	}
+	if !strings.Contains(stderr, "remediation_task") {
+		t.Fatalf("refusal did not name the missing remediation_task: %q", stderr)
+	}
+}
+
 // The real ledger must satisfy the exact schema the checker enforces. This is
 // a guardrail test over the committed tree, not a fixture.
 func TestCommittedLedgerIsValid(t *testing.T) {
@@ -454,8 +515,10 @@ func TestCommittedLedgerIsValid(t *testing.T) {
 
 // TestCommittedLedgerBasesMatchSources validates the recorded timeout bases
 // against the sources that set them: the CI class against ci-check's exports,
-// and the maintainer class against the Makefile's default. It also pins the
-// per-class evidence shape (CI is gate-only, maintainer is alone-only).
+// and the m5/m4 maintainer classes against the Makefile's default. It also
+// pins the per-class evidence shape (CI is measured-gate-only, maintainers
+// carry alone measurements, and an over-budget m4 entry names its remediation
+// task).
 func TestCommittedLedgerBasesMatchSources(t *testing.T) {
 	ciCheck, err := os.ReadFile("../../.github/scripts/ci-check")
 	if err != nil {
@@ -539,18 +602,44 @@ func TestCommittedLedgerBasesMatchSources(t *testing.T) {
 			if e.GOMAXPROCS == nil {
 				t.Errorf("m5 entry %s must record GOMAXPROCS", e.Package)
 			}
+		case "m4":
+			if *e.TimeoutSeconds != int64(m5Timeout/time.Second) {
+				t.Errorf("m4 entry %s basis=%ds, want Makefile default %s", e.Package, *e.TimeoutSeconds, m5Timeout)
+			}
+			if *e.MaxAloneWallSeconds != 300 || *e.MaxGateWallSeconds != 420 {
+				t.Errorf("m4 entry %s budgets=%d/%d, want 300/420", e.Package, *e.MaxAloneWallSeconds, *e.MaxGateWallSeconds)
+			}
+			if e.MeasuredAloneWallSeconds == nil || e.MeasuredGateWallSeconds == nil {
+				t.Errorf("m4 entry %s must carry both measurements", e.Package)
+			}
+			if e.GOMAXPROCS == nil || e.GateGOMAXPROCS == nil {
+				t.Errorf("m4 entry %s must record logical CPUs and the gate GOMAXPROCS", e.Package)
+			}
+			if len(e.Evidence) == 0 {
+				t.Errorf("m4 entry %s must cite the vmq jobs in evidence", e.Package)
+			}
+			if e.MeasuredGateWallSeconds != nil && *e.MeasuredGateWallSeconds > float64(*e.MaxGateWallSeconds) && e.RemediationTask == "" {
+				t.Errorf("m4 over-budget entry %s must name a remediation_task", e.Package)
+			}
 		default:
 			t.Errorf("unexpected host class %q", e.HostClass)
 		}
 	}
 	seenInternalCLICI := false
+	seenInternalCLIM4 := false
 	for _, e := range l.Entries {
 		if e.Package == "internal/cli" && e.HostClass == ciLabel {
 			seenInternalCLICI = true
 		}
+		if e.Package == "internal/cli" && e.HostClass == "m4" {
+			seenInternalCLIM4 = true
+		}
 	}
 	if !seenInternalCLICI {
 		t.Error("internal/cli must have a CI entry from the cited runs")
+	}
+	if !seenInternalCLIM4 {
+		t.Error("internal/cli must have the over-budget m4 entry")
 	}
 }
 
