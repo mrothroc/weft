@@ -96,6 +96,17 @@ latest silently. The [independent attestation stage](independent-design-stage.md
 operation through a restricted, transaction-fenced locked-task adapter. A revised design requires a
 fresh independent verdict, bound to that revision.
 
+When an independent work visit publishes approval that advances the revision of
+its single pinned artifact from its independence anchor, a rejection on the
+visit's direct outgoing edge ends the attempt. The runner records the gate's
+findings and waits for the audit acknowledgment before reporting a handled gate
+refusal. Retrying that work visit would use the superseded input revision. This
+rule uses the completed publication's receipt and the matching artifact
+reference. An active finding dispute still follows its escalation path.
+Workflow authors who want another author visit can route revision
+feedback before publishing approval. Existing hook acknowledgments and
+exact-revision checks carry the same meaning.
+
 ## Local storage owner
 
 `plugins/weft-local/internal/service/artifact_hooks.go:ArtifactHookService.Invoke`

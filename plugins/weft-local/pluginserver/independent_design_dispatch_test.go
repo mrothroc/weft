@@ -38,22 +38,133 @@ func (attestationPrompts) ObservePromptCapabilities(context.Context, []string) (
 	return map[string][]string{"daemon": {"execution:artifact-hooks-v1", "review:design-attestation-v1", daemonproto.ArtifactFindingIdentityCapability}}, func(context.Context) error { return nil }, nil
 }
 
-type attestationGates struct{}
+type attestationGates struct {
+	rejectDesign bool
+}
 
-func (attestationGates) RunGates(_ context.Context, names []string, _ gate.StageOutput) (*gate.RunResult, error) {
+var resumeFinding = gate.Violation{Type: "fixture", Severity: "HIGH", Description: "Explain how the author verifies the approved revision"}
+
+func (g attestationGates) RunGates(_ context.Context, names []string, output gate.StageOutput) (*gate.RunResult, error) {
 	r := &gate.RunResult{Accepted: true}
 	for _, n := range names {
-		r.Merge(gate.GateResult{GateName: n, Passed: true})
+		result := gate.GateResult{GateName: n, Passed: true}
+		if g.rejectDesign && n == "design_review" {
+			input, ok := output.Data.(worker.WorkflowGateInput)
+			if !ok {
+				return nil, fmt.Errorf("expected workflow gate input, got %T", output.Data)
+			}
+			artifact, ok := input.Artifact.(executor.ArtifactStageOutput)
+			if !ok || artifact.Receipt.Review != "approved" || !artifact.Receipt.LifecycleAcknowledged ||
+				!artifact.Receipt.LifecycleSatisfied || len(artifact.Inputs) != 1 ||
+				artifact.Inputs[0].StoredRef != artifact.Receipt.StoredRef || artifact.Inputs[0].Revision == artifact.Receipt.Revision {
+				return nil, fmt.Errorf("review gate did not receive an approved replacement of the pinned revision")
+			}
+			result.Passed = false
+			result.Violations = []gate.Violation{resumeFinding}
+		}
+		r.Merge(result)
 	}
 	return r, nil
+}
+
+type designResumeTrace struct {
+	request *executor.ArtifactRequest
+	receipt daemonproto.AdhocEffectReceipt
+	gate    *executor.GateEvaluationRecord
+}
+
+func observeDesignResume(call taskcoord.Call, trace *[]designResumeTrace, beforeArtifact func(context.Context, *executor.ArtifactRequest) error) taskcoord.Call {
+	return func(ctx context.Context, method string, raw json.RawMessage) (json.RawMessage, error) {
+		if method != daemonproto.MethodTaskAdhocApply {
+			return call(ctx, method, raw)
+		}
+		params, err := daemonproto.DecodeAdhocEffectRequest(method, raw)
+		if err != nil {
+			return nil, err
+		}
+		command, err := daemonproto.DecodeTaskAdhocCommand(params.Operation.Command)
+		if err != nil {
+			return nil, err
+		}
+		if beforeArtifact != nil && command.Artifact != nil {
+			if err := beforeArtifact(ctx, command.Artifact); err != nil {
+				return nil, err
+			}
+		}
+		reply, err := call(ctx, method, raw)
+		if err != nil || (command.Artifact == nil && command.Gate == nil) {
+			return reply, err
+		}
+		result, err := daemonproto.DecodeAdhocEffectResult(reply, params)
+		if err != nil {
+			return nil, err
+		}
+		*trace = append(*trace, designResumeTrace{request: command.Artifact, receipt: result.Receipt, gate: command.Gate})
+		return reply, nil
+	}
+}
+
+func assertDesignResumeRefusal(t *testing.T, outcome dispatch.DispatchOutcome, runErr error, trace []designResumeTrace) {
+	t.Helper()
+	var approved *executor.ArtifactAck
+	var pinned executor.ArtifactInput
+	gates := 0
+	for _, event := range trace {
+		if r := event.request; r != nil && r.Binding.Stage == "design_ready" {
+			t.Logf("hook phase=%s visit=%d workflow=%s operation=%s expected=%s result=%s reason=%s",
+				r.Phase, r.Binding.Visit, r.Binding.WorkflowDigest, r.OperationKey, r.ExpectedRevision, event.receipt.Phase, event.receipt.ArtifactReason)
+			if r.Phase == "publish" && event.receipt.Artifact != nil && len(r.Inputs) == 1 {
+				pinned, approved = r.Inputs[0], event.receipt.Artifact
+				t.Logf("approved receipt=%s input_revision=%s approved_revision=%s", approved.Receipt, pinned.Revision, approved.Revision)
+			}
+			if gates != 0 {
+				if approved == nil || r.Phase != "read" || r.Binding.Visit != approved.Binding.Visit+1 ||
+					r.StoredRef != pinned.StoredRef || r.ExpectedRevision != pinned.Revision ||
+					r.OperationKey == approved.OperationKey || event.receipt.ArtifactReason != "ARTIFACT_REVISION_CONFLICT" {
+					t.Fatalf("unexpected artifact request after rejection: phase=%s visit=%d reason=%s", r.Phase, r.Binding.Visit, event.receipt.ArtifactReason)
+				}
+			}
+		}
+		if g := event.gate; g != nil {
+			gates++
+			t.Logf("edge=%s->%s attempt=%d outcome=%s policy=%s audit=%s", g.FromState, g.ToState, g.Attempt, g.Outcome, g.PolicyAction, event.receipt.Phase)
+			if approved == nil || approved.Review != "approved" || g.GateName != "design_review" ||
+				g.FromState != "design_ready" || g.ToState != "design_resume" || g.Attempt != 1 ||
+				g.Outcome != "rejected" || event.receipt.Phase == "refused" || len(g.Violations) != 1 || g.Violations[0] != resumeFinding {
+				t.Fatalf("expected a persisted rejection after approval: %+v", g)
+			}
+		}
+	}
+	if gates != 1 {
+		t.Fatalf("expected one rejection, got %d: %v", gates, runErr)
+	}
+	status, code := dispatch.ClassifyOutcome(outcome, runErr)
+	if status != "gate_refused" || code != 1 || outcome.Observation == nil ||
+		!outcome.Observation.Terminal.Confirmed || outcome.Observation.Terminal.Kind != executor.TerminalReportFail {
+		t.Fatalf("expected handled gate_refused exit 1, got %s exit %d: %v", status, code, runErr)
+	}
+	if trace[len(trace)-1].gate == nil || trace[len(trace)-1].gate.PolicyAction != "fail" {
+		t.Fatal("rejection did not end the artifact operation sequence with fail policy")
+	}
+	terminals := 0
+	for _, receipt := range outcome.Observation.Events {
+		if receipt.Event != nil && receipt.Event.Kind == "terminal_outcome" {
+			terminals++
+		}
+	}
+	if terminals != 1 {
+		t.Fatalf("terminal reports = %d, want one", terminals)
+	}
 }
 
 func TestIndependentDesignDispatchRunState(t *testing.T) {
 	for _, tc := range []struct {
 		name                                                       string
 		revise, unavailable, collision, stale, exhausted, repeated bool
-	}{{name: "approved"}, {name: "revision", revise: true}, {name: "unavailable", unavailable: true}, {name: "collision", collision: true}, {name: "stale", stale: true}, {name: "budget", exhausted: true}, {name: "repeated", repeated: true}} {
+	}{{name: "approved"}, {name: "revision", revise: true}, {name: "unavailable", unavailable: true}, {name: "collision", collision: true}, {name: "stale", stale: true}, {name: "budget", exhausted: true}, {name: "repeated", repeated: true}, {name: "resume-rejected"}, {name: "concurrent-revision"}} {
 		revise := tc.revise
+		rejectResume := tc.name == "resume-rejected"
+		concurrentRevision := tc.name == "concurrent-revision"
 		t.Run(tc.name, func(t *testing.T) {
 			t.Setenv("HOME", t.TempDir())
 			t.Setenv("WEFT_BUNDLED_PLUGIN_CACHE", t.TempDir())
@@ -121,6 +232,9 @@ func TestIndependentDesignDispatchRunState(t *testing.T) {
 			var resumes []string
 			factory := func(string) (executor.RuntimeEngine, error) {
 				return executor.NewExecutorEngine(func(ctx context.Context, lease executor.TaskLease, root string) (<-chan executor.AdapterEvent, error) {
+					if rejectResume && lease.Contract.RevisionBudget <= 0 {
+						return nil, errors.New("resume rejection fixture requires a positive revision budget")
+					}
 					if !json.Valid(lease.TaskSpec) {
 						return nil, errors.New("runner broke native JSON task envelope")
 					}
@@ -243,13 +357,76 @@ func TestIndependentDesignDispatchRunState(t *testing.T) {
 			}
 			// A codex stage runs in a native session, so dispatch requires a resolved
 			// model (ADR 0022 section 4); the configured default supplies it.
-			caps := runcomposition.Capabilities{Gates: attestationGates{}, Prompts: attestationPrompts{workflow.NewPromptContextExtractor()}, ArtifactContract: func(context.Context) error { return nil }}
+			var trace []designResumeTrace
+			var beforeArtifact func(context.Context, *executor.ArtifactRequest) error
+			if concurrentRevision {
+				beforeArtifact = func(ctx context.Context, r *executor.ArtifactRequest) error {
+					if r.Binding.Stage != "design_ready" || r.Phase != "prepare" {
+						return nil
+					}
+					design, err := f.store.GetDesignByTaskID(ctx, f.task)
+					if err != nil {
+						return err
+					}
+					if serviceRevision(design) != r.ExpectedRevision {
+						return errors.New("prepare did not pin the draft before the intervening update")
+					}
+					content := design.Content + "\nConcurrent author edit."
+					saved, err := service.NewDesignService(f.store).Update(ctx, design.ID, model.UpdateDesign{
+						Content: &content, ExpectedUpdatedAt: &design.UpdatedAt,
+					})
+					if err != nil {
+						return err
+					}
+					if saved.Author != design.Author || serviceRevision(saved) == r.ExpectedRevision {
+						return errors.New("intervening draft update did not advance the same author's revision")
+					}
+					return nil
+				}
+			}
+			call := f.adapter.Call
+			if rejectResume || concurrentRevision {
+				call = observeDesignResume(call, &trace, beforeArtifact)
+			}
+			caps := runcomposition.Capabilities{Gates: attestationGates{rejectDesign: rejectResume}, Prompts: attestationPrompts{workflow.NewPromptContextExtractor()}, ArtifactContract: func(context.Context) error { return nil }}
 			deps := dispatch.Deps{ProjectRoot: f.root, ProcessResolver: resolver, WorkflowStartStateResolver: reads, Hydration: &dispatch.DispatchDeps{Lifecycle: reads, Hydrator: reads}, PrerequisitePolicy: func(context.Context, dispatch.DispatchTask, bool) (dispatch.PrerequisiteResult, error) {
 				return dispatch.PrerequisiteResult{MayBegin: true}, nil
-			}, BootConfig: dispatch.ConfigSnapshot{ExecutorDefaults: executor.ExecutionSettingsSnapshot{"fixture": {Adapter: "codex", Model: "fixture-model"}}}, Adhoc: &dispatch.AdhocDeps{RuntimeInputs: f.runtimeInputs(t), ExecutionSettingsVersion: 1, Capabilities: caps, EngineFactory: factory, TaskOwner: "weft-local", TaskCall: f.adapter.Call, ReferenceBootstrap: func(context.Context, *adhoclease.Store) (daemonproto.AdhocIssuerBootstrap, error) {
+			}, BootConfig: dispatch.ConfigSnapshot{ExecutorDefaults: executor.ExecutionSettingsSnapshot{"fixture": {Adapter: "codex", Model: "fixture-model"}}}, Adhoc: &dispatch.AdhocDeps{RuntimeInputs: f.runtimeInputs(t), ExecutionSettingsVersion: 1, Capabilities: caps, EngineFactory: factory, TaskOwner: "weft-local", TaskCall: call, ReferenceBootstrap: func(context.Context, *adhoclease.Store) (daemonproto.AdhocIssuerBootstrap, error) {
 				return f.adapter.Bootstrap, nil
 			}}}
 			outcome, err := dispatch.NewService(deps).Dispatch(t.Context(), dispatch.DispatchInput{Placement: "adhoc", EnqueueInput: dispatch.EnqueueInput{TaskID: f.task, Executor: "fixture"}})
+			if rejectResume {
+				if authorCalls != 1 || reviewCalls != 1 || implementCalls != 0 {
+					t.Fatalf("expected one author and one reviewer visit, got %d/%d/%d: %v", authorCalls, reviewCalls, implementCalls, err)
+				}
+				assertDesignResumeRefusal(t, outcome, err, trace)
+				assertProjectedPublicTaskReads(t, plugin, f.task, model.TaskStatusBlocked)
+				history, readErr := svc.ListGateEvaluations(t.Context(), f.task)
+				if readErr != nil || len(history.Records) != 1 || len(history.Records[0].Violations) != 1 ||
+					history.Records[0].Violations[0] != resumeFinding {
+					t.Fatalf("expected the original finding in the persisted audit: %+v, %v", history, readErr)
+				}
+				return
+			}
+			if concurrentRevision {
+				status, code := dispatch.ClassifyOutcome(outcome, err)
+				var conflict *executor.ArtifactError
+				if status != "infrastructure_error" || code != 2 || !errors.As(err, &conflict) ||
+					conflict.Reason != "ARTIFACT_REVISION_CONFLICT" || reviewCalls != 0 || implementCalls != 0 {
+					t.Fatalf("genuine revision conflict: outcome=%s exit=%d review=%d implement=%d: %v", status, code, reviewCalls, implementCalls, err)
+				}
+				last := trace[len(trace)-1]
+				if last.request == nil || last.request.Phase != "prepare" || last.receipt.ArtifactReason != conflict.Reason {
+					t.Fatalf("expected a provider prepare conflict: %+v", last)
+				}
+				for _, event := range trace {
+					if event.gate != nil {
+						t.Fatalf("unexpected gate after revision conflict: %+v", event.gate)
+					}
+				}
+				t.Logf("genuine prepare conflict: outcome=%s exit=%d reason=%s", status, code, conflict.Reason)
+				return
+			}
 			if tc.unavailable || tc.collision || tc.exhausted || tc.repeated {
 				if err == nil || outcome.Observation == nil || outcome.Observation.Terminal.Kind != executor.TerminalReportEscalate || implementCalls != 0 {
 					t.Fatalf("unavailable reviewer did not escalate: err=%v implementation=%d terminal=%+v", err, implementCalls, outcome.Observation)

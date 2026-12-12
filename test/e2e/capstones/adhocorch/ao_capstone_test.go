@@ -12,6 +12,9 @@ import (
 	"testing"
 	"time"
 
+	"wefthq.dev/weft/core/executor"
+	"wefthq.dev/weft/core/gate"
+	"wefthq.dev/weft/core/plugin/daemonproto"
 	"wefthq.dev/weft/internal/daemon/adhoclease"
 	"wefthq.dev/weft/plugins/weft-local/testfixture"
 	"wefthq.dev/weft/test/e2e/internal/e2eutil"
@@ -258,6 +261,8 @@ func TestAOCapstone(t *testing.T) {
 			t.Errorf("planted gate policy=%q want fail", got)
 		}
 	})
+
+	t.Run("evaluated_design_refusal", aoEvaluatedDesignRefusal)
 
 	t.Run("6_stage_range_stops_on_arrival", func(t *testing.T) {
 		const entry, end = "needs_design", "ready_for_implementation"
@@ -556,6 +561,105 @@ func TestAOCapstone(t *testing.T) {
 			t.Errorf("retained branch %s is %s, the printed head is %s", ref, got, head)
 		}
 	})
+}
+
+func aoEvaluatedDesignRefusal(t *testing.T) {
+	const message = "Explain how the author verifies the approved revision"
+	f := newAOFixture(t, aoOptions{process: aoEvaluatedRefusalYAML(), title: "evaluated design refusal"})
+	aoInstallRejectingReview(t, f)
+	run := f.dispatch(t)
+	terminal := aoTerminal(t, run.out)
+	lines := aoParse(run.out)
+	judgments := aoFind(lines, "gate", "design_review")
+	if len(judgments) != 1 || judgments[0].get("provider") != "ao-review" ||
+		judgments[0].get("edge") != "design_ready->design_resume" || judgments[0].get("outcome") != "rejected" ||
+		judgments[0].get("audit") != "confirmed" || judgments[0].get("evaluation_attempt") != "1" {
+		t.Fatalf("expected one acknowledged evaluated rejection after approval, terminal=%s\n%s\n%s", terminal.raw, aoExcerpt(run.out), aoExcerpt(run.stderr))
+	}
+	aoAssertTerminal(t, run, "gate_refused")
+	if terminal.get("provider_terminal") != "confirmed" || terminal.get("report_kind") != "fail" || judgments[0].get("policy") != "fail" {
+		t.Errorf("expected confirmed fail from the rejected gate: %s\n%s", terminal.raw, judgments[0].raw)
+	}
+	aoAssertNoValidatedResult(t, run.out, "evaluated design refusal")
+	for _, stage := range []string{"design_resume", "design_claimed", "implement_design"} {
+		if len(aoFind(lines, "state", stage)) != 0 {
+			t.Errorf("advanced to %s after the refusal", stage)
+		}
+	}
+	if findings := aoFind(lines, "message", message); len(findings) != 1 ||
+		findings[0].get("type") != "fixture" || findings[0].get("severity") != "HIGH" {
+		t.Errorf("CLI did not return the finding: %v", findings)
+	}
+	var history struct {
+		Rows []executor.GateEvaluationRecord `json:"gate_evaluations"`
+	}
+	raw := f.run(t, "tasks", "list_gate_evaluations", "--task-id", f.task)
+	want := gate.Violation{Type: "fixture", Severity: "HIGH", Description: message}
+	if err := json.Unmarshal([]byte(raw), &history); err != nil || len(history.Rows) != 1 ||
+		len(history.Rows[0].Violations) != 1 || history.Rows[0].Violations[0] != want {
+		t.Fatalf("stored gate finding: %v, response=%s", err, aoExcerpt(raw))
+	}
+	aoAssertRefusalArtifactHistory(t, f, terminal.get("run"), judgments[0].get("gate_reason"))
+}
+
+func aoAssertRefusalArtifactHistory(t *testing.T, f aoFixture, runID, gateReason string) {
+	t.Helper()
+	db, ok := aoOpenDB(t, f.daemonDB)
+	if !ok {
+		t.Fatalf("host lease store %s does not exist", f.daemonDB)
+	}
+	defer func() { _ = db.Close() }()
+	var raw []byte
+	if err := db.QueryRowContext(t.Context(), "SELECT state_json FROM run_states WHERE run_id=?", runID).Scan(&raw); err != nil {
+		t.Fatal(err)
+	}
+	var state executor.RunState
+	if err := json.Unmarshal(raw, &state); err != nil || len(state.StageVisits) != 2 ||
+		state.StageVisits[0].Stage != "needs_design" || state.StageVisits[0].Status != "complete" ||
+		state.StageVisits[1].Stage != "design_ready" || state.StageVisits[1].Status != "complete" {
+		t.Fatalf("expected only completed author and reviewer visits: %v, visits=%v", err, state.StageVisits)
+	}
+	var review struct{ Data executor.ArtifactStageOutput }
+	if err := json.Unmarshal([]byte(state.StageVisits[1].Output.Content), &review); err != nil ||
+		review.Data.Receipt.Review != "approved" || gateReason != "reviewed approved revision "+review.Data.Receipt.Revision {
+		t.Fatalf("gate did not evaluate the persisted approval: %v, reason=%q, receipt=%+v", err, gateReason, review.Data.Receipt)
+	}
+	rows, err := db.QueryContext(t.Context(),
+		"SELECT state, payload FROM adhoc_operations WHERE run_id=? AND kind='artifact'", runID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = rows.Close() }()
+	want := map[string]bool{"needs_design/prepare": true, "needs_design/publish": true,
+		"design_ready/read": true, "design_ready/prepare": true, "design_ready/publish": true}
+	for rows.Next() {
+		var disposition string
+		var journal []byte
+		if err := rows.Scan(&disposition, &journal); err != nil {
+			t.Fatal(err)
+		}
+		var payload struct {
+			Value daemonproto.AdhocEffectOperation
+		}
+		if err := json.Unmarshal(journal, &payload); err != nil {
+			t.Fatal(err)
+		}
+		command, err := daemonproto.DecodeTaskAdhocCommand(payload.Value.Command)
+		if err != nil || command.Artifact == nil {
+			t.Fatalf("artifact intent payload: %v", err)
+		}
+		op := command.Artifact.Binding.Stage + "/" + command.Artifact.Phase
+		if !want[op] || disposition != "confirmed" {
+			t.Errorf("unexpected artifact intent %s visit %d state %s", op, command.Artifact.Binding.Visit, disposition)
+		}
+		delete(want, op)
+	}
+	if err := rows.Err(); err != nil {
+		t.Fatal(err)
+	}
+	if len(want) != 0 {
+		t.Errorf("missing confirmed artifact intents: %v", want)
+	}
 }
 
 // aoHappyRun is the shared happy-path dispatch: one fixture, one completed run.
