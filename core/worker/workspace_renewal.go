@@ -25,6 +25,23 @@ type renewalRecord struct {
 	reply LeaseRenewal
 	epoch uint64
 }
+
+// workspaceActivityReplay is guarded by the observer's metadata lock. Its
+// completion joins one frontier without closing the recording subscription.
+type workspaceActivityReplay struct {
+	record   renewalRecord
+	ctx      context.Context
+	done     chan struct{}
+	finished bool
+	err      error
+}
+
+func (r *workspaceActivityReplay) finish(err error) {
+	r.err = err
+	r.finished = true
+	close(r.done)
+}
+
 type renewalSubscription struct {
 	sink             func(context.Context, LeaseRenewal) error
 	ctx              context.Context
@@ -46,6 +63,7 @@ type renewalSubscription struct {
 	deciding         bool
 	repair           bool
 	forceReplay      bool
+	live             *workspaceActivityReplay
 }
 
 func newLeaseRenewalObserver() *leaseRenewalObserver {

@@ -26,7 +26,15 @@ func CaptureWorkspaceGateSnapshot(ctx context.Context, ws *Workspace, lease Leas
 	if ws == nil || ws.ManagedIdentity == nil {
 		return nil, &WorkspaceResultRecoveryError{RootDir: root, Err: errors.New("managed workspace gate identity is missing")}
 	}
+	ctx, cancel := context.WithTimeout(ctx, worktreeLockTimeout)
+	defer cancel()
 	evidence, err := captureWorkspaceResultEvidence(ctx, ws, lease, resultForGate)
+	if reconcileStaleWorkspaceActivity(ctx, ws, lease, err, errManagedResultActivityStale) {
+		evidence, err = captureWorkspaceResultEvidence(ctx, ws, lease, resultForGate)
+		if err == nil {
+			logWorkspaceActivityReconciled(ctx, "gate_snapshot", ws)
+		}
+	}
 	if err != nil {
 		return nil, err
 	}

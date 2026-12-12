@@ -2,6 +2,8 @@ package worker
 
 import (
 	"context"
+	"errors"
+
 	"wefthq.dev/weft/core/executor"
 )
 
@@ -27,6 +29,8 @@ func (o *leaseRenewalObserver) runSubscription(ref executor.LeaseRef, s *renewal
 			}
 			record := s.pending
 			frontierAttempt := s.frontier != nil && s.repair
+			parent, budget := s.ctx, s.budget
+			var live *workspaceActivityReplay
 			if frontierAttempt {
 				if (s.persisted == s.frontier.epoch && s.err == nil && !s.forceReplay) || s.frontierAttempts == 0 {
 					s.pending = nil
@@ -35,6 +39,15 @@ func (o *leaseRenewalObserver) runSubscription(ref executor.LeaseRef, s *renewal
 				}
 				record = s.frontier
 				s.frontierAttempts--
+				parent = s.frontierContext
+			} else if s.live != nil && !s.live.finished && !s.closing {
+				if err := context.Cause(s.live.ctx); err != nil {
+					s.live.finish(err)
+				} else {
+					live = s.live
+					record = &live.record
+					parent = live.ctx
+				}
 			}
 			if record == nil {
 				closed := s.closing
@@ -44,16 +57,14 @@ func (o *leaseRenewalObserver) runSubscription(ref executor.LeaseRef, s *renewal
 				}
 				break
 			}
-			s.pending = nil
-			s.working = true
-			parent, budget := s.ctx, s.budget
-			if frontierAttempt {
-				parent = s.frontierContext
+			if s.pending != nil && s.pending.epoch <= record.epoch {
+				s.pending = nil
 			}
+			s.working = true
 			o.mu.Unlock()
 			var ctx context.Context
 			var cancel context.CancelFunc
-			if frontierAttempt {
+			if frontierAttempt || live != nil {
 				ctx, cancel = context.WithCancel(parent)
 			} else {
 				ctx, cancel = context.WithTimeout(parent, budget)
@@ -81,6 +92,13 @@ func (o *leaseRenewalObserver) runSubscription(ref executor.LeaseRef, s *renewal
 				}
 			} else {
 				o.stale[ref] = true
+			}
+			if request := s.live; request != nil && !request.finished && request.record.epoch == record.epoch {
+				// A same-epoch ordinary success can satisfy the request. Otherwise
+				// the live frontier gets one replay after the current write returns.
+				if live != nil || err == nil {
+					request.finish(errors.Join(err, context.Cause(request.ctx)))
+				}
 			}
 			closed := s.closing && s.pending == nil && !s.repair && !s.deciding
 			o.mu.Unlock()
