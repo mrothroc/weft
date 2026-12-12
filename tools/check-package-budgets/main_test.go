@@ -407,6 +407,34 @@ func TestSkipActionIsSkipped(t *testing.T) {
 	}
 }
 
+// TestDuplicateTimingTakesMax proves a package recorded more than once (a rerun,
+// or the same package in both legs) keeps its largest Elapsed: the budget is
+// enforced against the worst observed cost, not the last record, in either
+// arrival order.
+func TestDuplicateTimingTakesMax(t *testing.T) {
+	const pkg = "wefthq.dev/weft/internal/daemon/dispatch"
+	// m5DispatchLedger's max_gate is 420.
+	for _, tc := range []struct {
+		name    string
+		elapsed [2]float64
+	}{
+		{"lower-first", [2]float64{100, 421}},
+		{"higher-first", [2]float64{421, 100}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			timings := fmt.Sprintf(`{"Action":"pass","Package":%q,"Elapsed":%g}`+"\n"+
+				`{"Action":"pass","Package":%q,"Elapsed":%g}`+"\n", pkg, tc.elapsed[0], pkg, tc.elapsed[1])
+			code, stdout, stderr := runFixture(t, "m5", m5DispatchLedger, timings)
+			if code != 1 {
+				t.Fatalf("exit=%d want 1 stderr=%q stdout=%q", code, stderr, stdout)
+			}
+			if !strings.Contains(stdout, "421") {
+				t.Fatalf("report did not enforce the maximum 421: %q", stdout)
+			}
+		})
+	}
+}
+
 // The real ledger must satisfy the exact schema the checker enforces. This is
 // a guardrail test over the committed tree, not a fixture.
 func TestCommittedLedgerIsValid(t *testing.T) {

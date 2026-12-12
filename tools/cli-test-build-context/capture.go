@@ -16,12 +16,21 @@ import (
 // command runs so a nested invocation cannot capture a second time.
 const timingEnv = "WEFT_PACKAGE_TIMING_OUT"
 
+// openTimingFile opens the shim's timing ledger. O_APPEND is required: the
+// parallel and serial legs both run through this shim with
+// WEFT_PACKAGE_TIMING_OUT set, and a truncating open would erase the first
+// leg's records. The `test` recipe deletes the file once before both legs, so
+// append (not truncate) is what preserves freshness per run.
+func openTimingFile(path string) (*os.File, error) {
+	return os.OpenFile(path, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o644)
+}
+
 // runCaptured runs the Go command with `-json` inserted into `go test`, streams
-// the human-readable output to stdout, and truncates outPath before writing the
-// package-level pass/fail/skip events (with their Elapsed) for
-// check-package-budgets to read. Truncation is intended: there is one
-// parallel-leg invocation per test run, so each run starts from a fresh file and
-// a stale file from an earlier run can never be read as current. It returns the
+// the human-readable output to stdout, and appends one JSON line per
+// package-level pass/fail/skip event (with its Elapsed) to outPath for
+// check-package-budgets to read. Appending is required because both the
+// parallel and serial legs run through this shim; the `test` recipe deletes the
+// file once before the legs, so each run still starts fresh. It returns the
 // child's exit status.
 func runCaptured(outPath string, args []string) int {
 	if dir := filepath.Dir(outPath); dir != "" && dir != "." {
@@ -30,7 +39,7 @@ func runCaptured(outPath string, args []string) int {
 			return 2
 		}
 	}
-	timing, err := os.OpenFile(outPath, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o644)
+	timing, err := openTimingFile(outPath)
 	if err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		return 2
@@ -108,7 +117,11 @@ func streamTimings(r io.Reader, timing, out io.Writer) error {
 				if err != nil {
 					return err
 				}
-				if _, err := timing.Write(append(record, '\n')); err != nil {
+				// One Write of one complete line. With O_APPEND a single regular-file
+				// write is atomic, so concurrent shim invocations cannot interleave a
+				// partial line even though they share the file.
+				line := append(record, '\n')
+				if _, err := timing.Write(line); err != nil {
 					return err
 				}
 			}

@@ -49,7 +49,9 @@
 // recorded package over its gate budget), and exit 2 is could-not-evaluate (a
 // missing/empty/malformed ledger or timing file, derivation drift, or a
 // duplicate or incomplete entry). A recorded package absent from the timing file
-// was skipped by a path-filtered check; it is reported by name.
+// was skipped by a path-filtered check; it is reported by name. The timing file
+// is append-only (the parallel and serial legs both write it), and a package
+// recorded more than once is enforced at its largest Elapsed.
 package main
 
 import (
@@ -320,6 +322,9 @@ func readLedger(path string) (ledger, error) {
 // readTimings parses the package-level `go test -json` records. A nonblank line
 // that is not a JSON object is refused: the capture tool writes only well-formed
 // records, so an unparsable line is a corrupt input rather than test output.
+// When a package appears more than once (a rerun, or the same package in both
+// legs), the LARGEST Elapsed is kept, so the budget is enforced against the
+// worst observed cost and a later cheap record cannot lower it.
 func readTimings(path string) (map[string]event, error) {
 	f, err := os.Open(path)
 	if err != nil {
@@ -345,6 +350,8 @@ func readTimings(path string) (map[string]event, error) {
 			continue
 		}
 		// Keep a real terminal result over a skip, and the largest elapsed seen.
+		// The capture file is append-only across both legs and any rerun, so MAX
+		// (not last) is what keeps the enforced cost from being lowered.
 		previous, ok := events[ev.Package]
 		if !ok || (previous.Action == "skip" && ev.Action != "skip") || ev.Elapsed > previous.Elapsed {
 			events[ev.Package] = ev
