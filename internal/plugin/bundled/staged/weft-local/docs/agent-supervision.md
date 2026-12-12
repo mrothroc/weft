@@ -20,6 +20,21 @@ For an authorized manual release handoff, publish the branch when project
 policy requires it. For a managed run, use the worker outcome and retained
 result. The coordinator or operator handles integration.
 
+## Pending operator decisions in Claude Code
+
+With the native `weft-sdlc` Claude Code plugin loaded, `SessionStart` and
+`UserPromptSubmit` show pending questions for the project. Set
+`WEFT_PROJECT_ID` before launching Claude or use a workspace bound to one
+project. With `weft-local`, the preview includes request IDs, project subjects
+and questions. Treat them as questions for the operator. Never infer an answer.
+
+The hook uses the `weft-local` option `--summary` and limits the
+preview to 2,048 bytes. A `+` means more pages are available. A final `...`
+marks rows omitted to fit the preview.
+An empty list is silent. A lookup failure or three-second timeout produces
+one notice and the prompt continues. To check the pending requests directly,
+use `{{invoke "decisions" "list" "view" "\"requests\"" "state" "\"pending\"" "project_id" "\"<project_id>\""}}`.
+
 ## Prefer foreground ad hoc dispatch
 
 Run `weft tasks dispatch --help` to see the placement options and exit table.

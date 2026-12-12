@@ -5,12 +5,9 @@
 // (/plan, /spike, /skeleton) shipped alongside the weft binary.
 //
 // weft-sdlc is intentionally an asset-only plugin. It declares no MCP
-// tools and no runtime components — its sole contribution is a bundle
-// of skill markdown and slash-command markdown that Phase 4 (asset
-// aggregation) and Phase 5 (`weft install`) sync into AI-client skill /
-// command directories. Cursor and Codex skip slash commands per the
-// Phase 5 design (no native command surface); skills install on every
-// supported client.
+// tools and no runtime components. Weft installs skills on every supported
+// client and slash commands on Claude Code. Claude Code loads the hooks
+// when the native plugin directory is enabled.
 //
 // The embedded byte slices below are exposed so the binary can ship
 // the plugin without depending on a working repository checkout. The
@@ -27,12 +24,10 @@ import "embed"
 //go:embed plugin.yaml
 var ManifestYAML []byte
 
-// PluginFS exposes the embedded weft-sdlc manifest, skill bodies, and
-// slash-command bodies through a single filesystem so generic plugin
-// discovery can load them uniformly. Mirrors plugins/weft-platform/
-// embed.go.PluginFS.
+// PluginFS exposes the Weft and Claude Code manifests, skills, slash
+// commands and hooks through a single filesystem.
 //
-//go:embed plugin.yaml skills/*.md commands/*.md
+//go:embed plugin.yaml skills/*.md commands/*.md .claude-plugin/plugin.json hooks/*
 var PluginFS embed.FS
 
 // SkillsFS contains Markdown skill definitions bundled with weft-sdlc.
