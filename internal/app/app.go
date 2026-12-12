@@ -815,12 +815,16 @@ func (a *App) ReloadPlugin(name string) (*plugin.ReloadResult, error) {
 	a.heartbeatsMu.Unlock()
 	// Load invalidates the publication snapshot. Reconcile before refreshing
 	// capabilities or tools, even when the reload preserves all same-name owners.
-	if _, err := a.pluginManager.Reconcile(a.pluginConfigSnapshot); err != nil {
-		slog.Warn("plugin ownership reconcile failed after reload", "plugin", name, "error", err)
+	_, reconcileErr := a.pluginManager.Reconcile(a.pluginConfigSnapshot)
+	if reconcileErr != nil && !errors.Is(reconcileErr, plugin.ErrCapabilityConflict) {
+		slog.Warn("plugin ownership reconcile failed after reload", "plugin", name, "error", reconcileErr)
 	}
-	_ = registerManifestCapabilitiesByOwnership(a.pluginManager, a.capabilityRegistry)
+	err = registerManifestCapabilitiesByOwnership(a.pluginManager, a.capabilityRegistry)
 	a.refreshPluginTools()
-	return result, nil
+	if errors.Is(reconcileErr, plugin.ErrCapabilityConflict) {
+		return nil, reconcileErr
+	}
+	return result, err
 }
 
 // Close releases all resources held by the App.

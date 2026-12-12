@@ -249,12 +249,22 @@ for an active review owner with an empty gate vocabulary (ADR 0008).
 
 Manifest-declared capabilities reuse `PluginSourceRank` in
 `internal/plugin/precedence.go`: **project > installed/user > embedded > bundled**.
-For the same opaque capability name, the registry in `internal/capability` selects
-one contributor deterministically, independently of plugin iteration order.
-Equal-rank ties resolve by ascending plugin id, then component name. Trust,
-sovereignty reporting, label and source metadata all come from the winner;
-metadata is not merged from losing contributors. Activation and daemon startup
-publish complete manifest contribution snapshots through the same registry.
+Equal ranks resolve by ascending plugin ID, then component name. For each
+opaque name, `Registry.Providers(name)` returns a copy of the effective records
+in that order, or nil for absence. Only active component owners contribute.
+By default one winner supplies the whole record. Omission, false and null
+all select this behavior in YAML and JSON.
+
+When every contributor declares `composable: true` on the capability, all
+distinct providers are effective. `All` and `ComponentForCapability` use the
+first provider. `AllProviders`, sovereignty and auth diagnostics include
+secondary providers with their own trust and metadata. Daemon worker
+registration stays scoped to the daemon component.
+
+Mixed declarations refuse the entire replacement atomically. At the host
+boundary, reconciliation withdraws the manifest namespace, invalidates the
+runtime context and refuses managed sends and capability routing until a
+clean reconcile. This also applies when a reload preserves the same owners.
 
 Legacy direct `Registry.Register` remains replacement by capability name:
 a later direct registration replaces the earlier direct record. Direct callers

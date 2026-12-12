@@ -527,6 +527,14 @@ lists of resolved provider records keyed by capability. The payload starts
 at version 1 and is separately versioned from the request envelope. The
 host stamps it at request admission, outside caller-supplied arguments.
 Protected methods can require the context and refuse when it is unavailable.
+Each capability list contains one winner by default. When every active
+contributor for that name declares `composable: true`, it contains every
+distinct active provider in descending discovery precedence (project,
+user and installed tied, embedded, bundled), then ascending plugin ID and
+component. Each entry binds `plugin_id`, `discovery_source` and `component`.
+Component ownership stays singular. Mixed declarations refuse publication.
+The host refuses oversized composable contexts at the 64 KiB V1 limit
+without truncating the list. Consumers decide how to use the providers.
 See [the request schema](schemas/request.json) for the payload shape.
 
 ## Security Considerations

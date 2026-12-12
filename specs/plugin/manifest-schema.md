@@ -314,6 +314,7 @@ components:
             "properties": {
               "name": {"type": "string"},
               "category": {"type": "string"},
+              "composable": {"type": ["boolean", "null"], "default": false},
               "trust": {"type": "string"},
               "label": {"type": "string"}
             }

@@ -316,7 +316,7 @@ func (t *AuthTool) baseStatus() map[string]any {
 
 	if t.capReg != nil {
 		base["sovereignty"] = t.capReg.Sovereignty()
-		caps := t.capReg.All()
+		caps := t.capReg.AllProviders()
 		capList := make([]map[string]string, len(caps))
 		for i, c := range caps {
 			capList[i] = map[string]string{

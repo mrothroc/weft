@@ -167,7 +167,7 @@ func bootStdioPlugins(pm *plugin.PluginManager, snapshot coreplugin.ConfigSnapsh
 	// Reconcile did not already activate.
 	if _, err := pm.Reconcile(snapshot); err != nil {
 		var diagnostic *plugin.ReviewOwnerDeclaresNoGateTypesError
-		if errors.As(err, &diagnostic) {
+		if errors.As(err, &diagnostic) || errors.Is(err, plugin.ErrCapabilityConflict) {
 			return nil, err
 		}
 		// A reconcile error means at least one winner failed to activate; the

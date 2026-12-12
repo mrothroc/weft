@@ -76,6 +76,7 @@ type PluginManager struct {
 	// Publication requires a reconciled view after load and during owner changes.
 	publicationOwnershipReady bool
 	runtimeContext            *runtimeContextSnapshot
+	capabilityErr             error // cleared only by a clean reconcile
 }
 
 // NewPluginManager creates an empty PluginManager.
