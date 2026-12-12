@@ -13,8 +13,15 @@ import (
 	"wefthq.dev/weft/internal/worker/runtimeregistry"
 )
 
+// newRuntimeRegistryForLoss opens the invocation-captured runtime registry for
+// lease-loss publication. Overridable so tests can observe the exact registry
+// the observer builds without touching the real ~/.weft.
+var newRuntimeRegistryForLoss = func(inputs runtimepath.Inputs) (*runtimeregistry.Registry, error) {
+	return runtimeregistry.NewWithInputs(inputs)
+}
+
 func installWorkerLossObserver(loop *worker.WorkerLoop, id, root string, inputs runtimepath.Inputs) func() {
-	registry, err := runtimeregistry.NewWithInputs(inputs)
+	registry, err := newRuntimeRegistryForLoss(inputs)
 	if err != nil {
 		slog.Warn("worker loss publication unavailable", "worker_id", id, "error", err)
 		return func() {}

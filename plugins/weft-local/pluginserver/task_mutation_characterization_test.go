@@ -6,16 +6,19 @@ import (
 	"errors"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 	"time"
-	"wefthq.dev/weft/core/plugin/transport"
-	"wefthq.dev/weft/plugins/weft-local/internal/testutil/poolidentity"
 
+	"wefthq.dev/weft/core/plugin/daemonproto"
+	"wefthq.dev/weft/core/plugin/transport"
+	weftlocal "wefthq.dev/weft/plugins/weft-local"
 	"wefthq.dev/weft/plugins/weft-local/internal/model"
 	"wefthq.dev/weft/plugins/weft-local/internal/service"
 	"wefthq.dev/weft/plugins/weft-local/internal/storage"
 	"wefthq.dev/weft/plugins/weft-local/internal/storage/sqlite"
+	"wefthq.dev/weft/plugins/weft-local/internal/testutil/poolidentity"
 )
 
 // These fixtures are local to this new file; other lanes own existing fixtures.
@@ -89,6 +92,30 @@ func b4BridgeHistory(t *testing.T, s *sqlite.SQLiteStore, id string) []model.Sta
 	return rows
 }
 
+type b4HistoryEntry struct {
+	TaskID    string `json:"task_id"`
+	From      string `json:"old_status"`
+	To        string `json:"new_status"`
+	Actor     string `json:"changed_by"`
+	Timestamp string `json:"changed_at"`
+	Reason    string `json:"change_reason"`
+}
+
+func b4WorkerHistory(t *testing.T, r *Registry, id string) []b4HistoryEntry {
+	t.Helper()
+	raw, err := r.HandleRequest(t.Context(), "history", "tasks", "list_status_history", b4BridgeRaw(t, map[string]any{"task_id": id}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var response struct {
+		History []b4HistoryEntry `json:"history"`
+	}
+	if err := json.Unmarshal(raw, &response); err != nil {
+		t.Fatal(err)
+	}
+	return response.History
+}
+
 func TestB4Characterization_WorkerTaskUpdater(t *testing.T) {
 	ctx := context.Background()
 	t.Run("neutral_progress_and_strict_completion", func(t *testing.T) {
@@ -130,11 +157,18 @@ func TestB4Characterization_WorkerTaskUpdater(t *testing.T) {
 	for _, mode := range []string{"fail", "pause_interactive", "pause_atomic", "pause_pending"} {
 		t.Run(mode, func(t *testing.T) {
 			base, s, task := b4BridgeFixture(t)
-			owned, err := base.Claim(ctx, task.ID, "worker")
+			owned, err := base.Claim(ctx, task.ID, "prior-owner")
 			if err != nil {
 				t.Fatal(err)
 			}
 			b4BridgeQueue(t, s, task.ID)
+			plugin, err := weftlocal.New("", weftlocal.WithStore(s), weftlocal.WithProjectRoot(t.TempDir()))
+			if err != nil {
+				t.Fatal(err)
+			}
+			registry := NewRegistry()
+			RegisterPluginHandlers(registry, plugin)
+			beforeHistory := b4WorkerHistory(t, registry, task.ID)
 			checks := 0
 			opts := []service.TaskServiceOption{service.WithPreconditionEvaluator(func(context.Context, *model.Task, model.TaskStatus, model.TaskStatus) error {
 				checks++
@@ -172,14 +206,21 @@ func TestB4Characterization_WorkerTaskUpdater(t *testing.T) {
 			if got := b4BridgeQueueStatus(t, s, task.ID); got != queueWant {
 				t.Fatalf("queue=%s want=%s", got, queueWant)
 			}
-			rows := b4BridgeHistory(t, s, task.ID)
-			last := rows[len(rows)-1]
+			var edges []b4HistoryEntry
+			for _, entry := range b4WorkerHistory(t, registry, task.ID) {
+				if entry.TaskID == task.ID && entry.From == string(owned.Status) && entry.To == string(want) && !slices.Contains(beforeHistory, entry) {
+					edges = append(edges, entry)
+				}
+			}
+			if len(edges) != 1 {
+				t.Fatalf("want one new %s -> %s history edge, got %+v", owned.Status, want, edges)
+			}
 			reason := "worker escalated local queue task"
 			if mode == "fail" {
 				reason = "exact failure"
 			}
-			if last.ChangedBy != model.SystemAgentID || last.Reason != reason || last.ToStatus != string(want) {
-				t.Fatalf("default audit=%+v", last)
+			if edge := edges[0]; edge.Actor != u.workerID || edge.Reason != reason {
+				t.Fatalf("history actor=%q reason=%q, want actor=%q reason=%q", edge.Actor, edge.Reason, u.workerID, reason)
 			}
 			pending, e := s.ListPendingEscalations(ctx, "", 10)
 			if e != nil {
@@ -191,6 +232,26 @@ func TestB4Characterization_WorkerTaskUpdater(t *testing.T) {
 			}
 			if len(pending) != count {
 				t.Fatalf("intents=%+v", pending)
+			}
+		})
+	}
+}
+
+func TestRetiredDaemonFailAndPauseRefusal(t *testing.T) {
+	b := &daemonLifecycleBackend{}
+	for _, tc := range []struct {
+		name   string
+		call   func(context.Context, json.RawMessage) (json.RawMessage, error)
+		params json.RawMessage
+	}{
+		{"fail", b.handleFail, json.RawMessage(`{"task_id":"task","reason":"daemon failure"}`)},
+		{"pause", b.handlePause, json.RawMessage(`{"task_id":"task"}`)},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			raw, err := tc.call(t.Context(), tc.params)
+			var refused *transport.ProtocolError
+			if raw != nil || !errors.As(err, &refused) || refused.Code != "METHOD_NOT_SUPPORTED" || refused.ErrorKind() != daemonproto.ErrorKindLifecycleRequired {
+				t.Fatalf("want lifecycle-required refusal, got response=%s err=%v", raw, err)
 			}
 		})
 	}
@@ -232,7 +293,7 @@ func TestB4Characterization_DaemonMutationBridges(t *testing.T) {
 			t.Fatalf("retired methods invoked policy: %d", checks)
 		}
 	})
-	for _, operation := range []string{"progress", "complete", "fail", "pause", "release"} {
+	for _, operation := range []string{"progress", "complete", "release"} {
 		t.Run("lifecycle/"+operation, func(t *testing.T) {
 			svc, s, task := b4BridgeFixture(t)
 			owned, err := svc.Claim(ctx, task.ID, lifecycleAgentID)
@@ -240,15 +301,8 @@ func TestB4Characterization_DaemonMutationBridges(t *testing.T) {
 				t.Fatal(err)
 			}
 			b4BridgeQueue(t, s, task.ID)
-			checks := 0
-			if operation == "fail" || operation == "pause" {
-				svc = service.NewTaskService(service.DepsFromFullStore(s), service.WithPreconditionEvaluator(func(context.Context, *model.Task, model.TaskStatus, model.TaskStatus) error {
-					checks++
-					return model.ErrForbidden
-				}))
-			}
 			b := &daemonLifecycleBackend{store: s, taskSvc: svc, taskStore: s}
-			call := map[string]func(context.Context, json.RawMessage) (json.RawMessage, error){"progress": b.handleLogProgress, "complete": b.handleComplete, "fail": b.handleFail, "pause": b.handlePause, "release": b.handleReleaseClaim}[operation]
+			call := map[string]func(context.Context, json.RawMessage) (json.RawMessage, error){"progress": b.handleLogProgress, "complete": b.handleComplete, "release": b.handleReleaseClaim}[operation]
 			params := map[string]any{"task_id": task.ID}
 			switch operation {
 			case "progress":
@@ -256,8 +310,6 @@ func TestB4Characterization_DaemonMutationBridges(t *testing.T) {
 				params["notes"] = "daemon progress"
 			case "complete":
 				params["summary"] = "daemon summary"
-			case "fail":
-				params["reason"] = "daemon failure"
 			}
 			raw, err := call(ctx, b4BridgeRaw(t, params))
 			if operation == "release" {
@@ -275,9 +327,6 @@ func TestB4Characterization_DaemonMutationBridges(t *testing.T) {
 			var refused *transport.ProtocolError
 			if raw != nil || !errors.As(err, &refused) || refused.Code != "METHOD_NOT_SUPPORTED" {
 				t.Fatalf("retired lifecycle admitted response=%s err=%v", raw, err)
-			}
-			if checks != 0 {
-				t.Fatal("retired lifecycle invoked task policy")
 			}
 			b4BridgeSame(t, owned, b4BridgeGet(t, s, task.ID))
 			if b4BridgeQueueStatus(t, s, task.ID) != "pending" {

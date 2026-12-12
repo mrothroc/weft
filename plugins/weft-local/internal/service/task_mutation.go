@@ -177,13 +177,7 @@ func (s *TaskService) checkTaskMutation(ctx context.Context, current *model.Task
 		}
 		return nil
 	}
-	if err := s.checkTransitionPreconditions(ctx, current, m.status, m.status != current.Status, m.policy); err != nil {
-		return err
-	}
-	if (m.kind == taskTransitionMutation || m.kind == taskCombinedMutation) && (m.status == model.TaskStatusClaimed || m.status == model.TaskStatusInProgress) && strings.TrimSpace(m.claimedBy) == "" && strings.TrimSpace(current.ClaimedBy) == "" {
-		return fmt.Errorf("transition to %q requires a claimant; supply TaskTransitionCommand.ClaimedBy: %w", m.status, model.ErrInvalid)
-	}
-	return nil
+	return s.checkTransitionPreconditions(ctx, current, m.status, m.status != current.Status, m.policy)
 }
 
 func (f TaskDataFields) storageUpdate(expected time.Time, score **model.TaskWSJF) model.UpdateTaskData {

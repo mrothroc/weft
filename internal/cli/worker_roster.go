@@ -121,6 +121,13 @@ func sanitizeCell(s string) string {
 	}, s)
 }
 
+// newRuntimeRegistryForRoster opens the invocation-captured runtime registry for
+// `worker list`. Overridable so tests can observe the exact registry the roster
+// builds without touching the real ~/.weft.
+var newRuntimeRegistryForRoster = func(inputs runtimepath.Inputs) (*runtimeregistry.Registry, error) {
+	return runtimeregistry.NewWithInputs(inputs)
+}
+
 // runWorkerListRoster merges the observed local roster with the selected
 // daemon's fleet when advertised, then reads any declared drain diagnostics. The
 // registry is built from the invocation-captured inputs, never ambiently.
@@ -132,7 +139,7 @@ func runWorkerListRoster(cmd *cobra.Command, asJSON bool, inputs runtimepath.Inp
 		ctx = context.Background()
 		cmd.SetContext(ctx)
 	}
-	reg, err := runtimeregistry.NewWithInputs(inputs)
+	reg, err := newRuntimeRegistryForRoster(inputs)
 	if err != nil {
 		return fmt.Errorf("open worker runtime registry: %w", err)
 	}

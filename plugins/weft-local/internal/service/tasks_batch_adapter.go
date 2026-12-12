@@ -163,7 +163,7 @@ func (a *pluginBatchAdapter) CheckTransition(ctx context.Context, task batchupda
 	}
 	target := model.TaskStatus(toStatus)
 	subject := TaskDataFields{ReleaseID: a.releaseID}.policySubject(current, nil)
-	return a.svc.checkImplementationEntry(ctx, subject, target, taskMutationPolicy{}, func() error {
+	return a.svc.checkImplementationEntry(ctx, subject, target, taskMutationPolicy{}, nil, func() error {
 		if err := a.checkTransition(ctx, task, toStatus); err != nil {
 			return err
 		}

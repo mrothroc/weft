@@ -285,7 +285,7 @@ func TestB4Characterization_EntityTaskTransitions(t *testing.T) {
 			t.Fatalf("actor audit=%+v", history)
 		}
 	})
-	t.Run("no_generic_claimant_or_waiver", func(t *testing.T) {
+	t.Run("no_generic_claimant_and_audited_design_clear", func(t *testing.T) {
 		p, s, task := b4EntityFixture(t)
 		ctx := context.Background()
 		ref := entity.Ref{Kind: KindTask, ID: task.ID}
@@ -296,15 +296,17 @@ func TestB4Characterization_EntityTaskTransitions(t *testing.T) {
 		b4EntitySame(t, task, b4EntityGet(t, s, task.ID))
 		status := model.TaskStatusNeedsDesign
 		svc := service.NewTaskService(service.DepsFromFullStore(s))
-		before, err := svc.TransitionTask(ctx, task.ID, service.TaskTransitionCommand{Status: status, Reason: "setup", Force: true})
+		_, err = svc.TransitionTask(ctx, task.ID, service.TaskTransitionCommand{Status: status, Reason: "setup", Force: true})
 		if err != nil {
 			t.Fatal(err)
 		}
 		_, err = p.Transition(ctx, entity.LifecycleOp{Ref: ref, Stage: "todo", ActorID: "owner", Extras: map[string]any{"design_cleared_by": "operator", "design_cleared_reason": "scope"}})
-		if !errors.Is(err, apperrors.ErrInvalid) {
-			t.Fatalf("generic added waiver: %v", err)
+		if err != nil {
+			t.Fatalf("generic refused audited design clear: %v", err)
 		}
-		b4EntitySame(t, before, b4EntityGet(t, s, task.ID))
+		if after := b4EntityGet(t, s, task.ID); after.Status != model.TaskStatusTodo {
+			t.Fatalf("design clear status = %q, want todo", after.Status)
+		}
 	})
 	for _, operation := range []string{"update", "transition"} {
 		t.Run(operation+"/intervening_snapshot", func(t *testing.T) {
