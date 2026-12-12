@@ -37,14 +37,12 @@ func (s *TaskService) checkImplementationMutation(ctx context.Context, current *
 // checkImplementationEntry owns the one prerequisite observation per ordinary
 // entry attempt, including decoration of an earlier design refusal.
 func (s *TaskService) checkImplementationEntry(ctx context.Context, current *model.Task, target model.TaskStatus, policy taskMutationPolicy, claimRefusal error, validate func() error) error {
-	if policy.force || target != model.TaskStatusInProgress || current.Status == target {
-		if claimRefusal != nil {
-			return claimRefusal
-		}
-		return validate()
-	}
+	ordinaryEntry := !policy.force && target == model.TaskStatusInProgress && current.Status != target
 	primary := claimRefusal
-	if current.Status == model.TaskStatusNeedsDesign {
+	// A supplied clear still has a target restriction when the claim check
+	// would otherwise return before the transition preconditions.
+	if current.Status == model.TaskStatusNeedsDesign &&
+		(ordinaryEntry || (!policy.force && claimRefusal != nil && policy.hasDesignClear())) {
 		if designRefusal := s.checkDesignClearGuard(current, target, policy); designRefusal != nil {
 			primary = designRefusal
 			if claimRefusal != nil {
@@ -54,6 +52,9 @@ func (s *TaskService) checkImplementationEntry(ctx context.Context, current *mod
 	}
 	if primary == nil {
 		primary = validate()
+	}
+	if !ordinaryEntry {
+		return primary
 	}
 	if primary != nil && !errors.Is(primary, model.ErrInvalid) {
 		return primary

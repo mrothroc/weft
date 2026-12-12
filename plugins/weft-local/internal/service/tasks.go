@@ -516,6 +516,10 @@ func (s *TaskService) checkTransitionPreconditions(ctx context.Context, current 
 	return s.checkDesignClearGuard(current, target, cfg)
 }
 
+func (cfg taskMutationPolicy) hasDesignClear() bool {
+	return strings.TrimSpace(cfg.designClearedBy) != "" && strings.TrimSpace(cfg.designClearedReason) != ""
+}
+
 // checkDesignClearGuard enforces that a task leaving needs_design toward an
 // implementation status carries an explicit audited design-clear decision
 // (who+why). It returns model.ErrInvalid with actionable guidance otherwise.
@@ -527,7 +531,7 @@ func (s *TaskService) checkDesignClearGuard(current *model.Task, target model.Ta
 	if needsDesignExitAllowedWithoutClear(target) {
 		return nil
 	}
-	if strings.TrimSpace(cfg.designClearedBy) == "" || strings.TrimSpace(cfg.designClearedReason) == "" {
+	if !cfg.hasDesignClear() {
 		return fmt.Errorf(
 			"task %s is in needs_design; a generic update cannot clear a design requirement. "+
 				"Either store and approve a design (designs store, then designs review) to proceed via the design path, "+
