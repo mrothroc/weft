@@ -52,10 +52,17 @@ type Tailer struct {
 	baseDir string
 }
 
+// newRuntimeRegistry opens the invocation-captured runtime registry for a
+// tailer. Overridable so tests can observe the exact registry the tailer builds
+// without touching the real ~/.weft.
+var newRuntimeRegistry = func(inputs runtimepath.Inputs) (*runtimeregistry.Registry, error) {
+	return runtimeregistry.NewWithInputs(inputs)
+}
+
 // NewWithInputs returns a Tailer rooted at the invocation-captured runtime
 // pool's worker registry directory.
 func NewWithInputs(inputs runtimepath.Inputs) (*Tailer, error) {
-	reg, err := runtimeregistry.NewWithInputs(inputs)
+	reg, err := newRuntimeRegistry(inputs)
 	if err != nil {
 		return nil, err
 	}
