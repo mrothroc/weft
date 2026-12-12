@@ -160,7 +160,7 @@ func TestSessionRefusesBeforeLease(t *testing.T) {
 	}{
 		{"revoked", "FLEET_ENROLLMENT_REVOKED", func(_ *transport.InitMessage, _ *Registration, a *fixtureAuthority) { a.revoked = true }, true},
 		{"build", "FLEET_BUILD_MISMATCH", func(_ *transport.InitMessage, r *Registration, _ *fixtureAuthority) { r.Build = "other-build" }, false},
-		{"exact-contract", "FLEET_CONTRACT_MISMATCH", func(i *transport.InitMessage, _ *Registration, _ *fixtureAuthority) { i.ProtocolVersion = "1.1" }, false},
+		{"exact-contract", "FLEET_CONTRACT_MISMATCH", func(i *transport.InitMessage, _ *Registration, _ *fixtureAuthority) { i.ProtocolVersion += ".0" }, false},
 		{"missing-strict-contract", "FLEET_CONTRACT_MISMATCH", func(i *transport.InitMessage, _ *Registration, _ *fixtureAuthority) {
 			delete(i.Capabilities, strictContract)
 		}, false},

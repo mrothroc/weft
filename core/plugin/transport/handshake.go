@@ -8,7 +8,7 @@ import (
 )
 
 const (
-	ProtocolVersion         = "1.0"
+	ProtocolVersion         = "1.1"
 	DefaultHandshakeTimeout = 10 * time.Second
 	DefaultShutdownTimeout  = 5 * time.Second
 	// DefaultTerminateGracePeriod is the cleanup window after SIGTERM before a hard kill.

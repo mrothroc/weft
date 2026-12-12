@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"sync"
+	coretransport "wefthq.dev/weft/core/plugin/transport"
 	"wefthq.dev/weft/internal/redaction"
 )
 
@@ -102,6 +103,10 @@ func (t *EmbeddedTransport) Send(ctx context.Context, req *Request) (resp *Respo
 		}
 	}()
 
+	ctx, err = coretransport.WithRequestRuntimeContext(ctx, req.RuntimeContext)
+	if err != nil {
+		return nil, err
+	}
 	result, err := fn(ctx, req.Params)
 	if err != nil {
 		// If the handler returned a ProtocolError (possibly wrapped), pass it through.

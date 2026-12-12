@@ -81,11 +81,6 @@ func completeBypassReleaseTask(t *testing.T, p *Plugin, taskID string) {
 
 func withCleanPushedGitCwdForBypass(t *testing.T, p *Plugin, releaseID string) {
 	t.Helper()
-	remote := t.TempDir()
-	if out, err := exec.Command("git", "init", "--bare", remote).CombinedOutput(); err != nil {
-		t.Fatalf("init bare: %v %s", err, out)
-	}
-
 	local := t.TempDir()
 	run := func(args ...string) {
 		cmd := exec.Command("git", args...)
@@ -98,8 +93,8 @@ func withCleanPushedGitCwdForBypass(t *testing.T, p *Plugin, releaseID string) {
 	run("config", "user.email", "t@t.test")
 	run("config", "user.name", "tester")
 	run("commit", "--allow-empty", "-m", "init")
-	run("remote", "add", "origin", remote)
-	run("push", "-u", "origin", "main")
+	run("branch", "fixture-upstream")
+	run("branch", "--set-upstream-to=fixture-upstream")
 	t.Chdir(local)
 	if _, err := p.HandleRequest(context.Background(), "releases",
 		json.RawMessage(`{"action":"update","id":"`+releaseID+`","labels":["repo:`+filepath.Base(local)+`"]}`)); err != nil {

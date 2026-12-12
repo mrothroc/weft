@@ -3,14 +3,16 @@ package pluginproxy
 import (
 	"bytes"
 	"context"
+	"encoding/json"
+	"io"
 	"reflect"
 	"strings"
 	"testing"
 	"time"
 
-	"encoding/json"
 	"github.com/spf13/cobra"
 	coreplugin "wefthq.dev/weft/core/plugin"
+	"wefthq.dev/weft/core/plugin/transport"
 	"wefthq.dev/weft/internal/app"
 	"wefthq.dev/weft/internal/plugin"
 )
@@ -168,10 +170,15 @@ func TestPluginJSONPassthroughLiveRoute(t *testing.T) {
 func TestSelectedToolServingIdentity(t *testing.T) {
 	pm := plugin.NewPluginManager()
 	tr := &fakeTransport{}
+	bundled := &fakeTransport{}
 	for _, source := range []string{plugin.SourceBundled, plugin.SourceProject} {
 		name := "provider-" + source
 		manifest := &plugin.Manifest{Name: name, Version: "3", Bundle: &plugin.Bundle{Tools: []plugin.BundleTool{{Name: "probe", Schema: bareSchema()}}}, Components: plugin.NewComponentMap(map[string]*plugin.Component{"storage": {Enabled: true}})}
-		pm.LoadDiscoveredWithTransport(plugin.DiscoveredPlugin{Manifest: manifest, Source: source}, tr)
+		target := bundled
+		if source == plugin.SourceProject {
+			target = tr
+		}
+		pm.LoadDiscoveredWithTransport(plugin.DiscoveredPlugin{Manifest: manifest, Source: source}, target)
 	}
 	if _, e := pm.Reconcile(coreplugin.NewConfigSnapshot(nil, nil)); e != nil {
 		t.Fatal(e)
@@ -183,8 +190,23 @@ func TestSelectedToolServingIdentity(t *testing.T) {
 	if got := tools[0].ServingIdentity; got != (plugin.ServingPluginIdentity{ID: "provider-project", Origin: "project", Version: "3"}) {
 		t.Fatal(got)
 	}
-	if tools[0].Transport != tr {
-		t.Fatal("transport changed")
+	wrapped, ok := tools[0].Transport.(interface{ Unwrap() plugin.Transport })
+	if !ok || wrapped.Unwrap() != tr {
+		t.Fatalf("selected transport must wrap the winning provider's transport, got %T", tools[0].Transport)
+	}
+	if err := dispatch(t.Context(), tools[0], nil, io.Discard, io.Discard); err != nil {
+		t.Fatal(err)
+	}
+	if tr.lastReq == nil || bundled.lastReq != nil {
+		t.Fatal("dispatch must reach only the winning provider")
+	}
+	stamp, err := transport.DecodeRuntimeContext(tr.lastReq.RuntimeContext)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := transport.PluginIdentity{PluginID: "provider-project", DiscoverySource: plugin.SourceProject}
+	if stamp.Recipient != want || stamp.ComponentOwners["storage"] != want {
+		t.Fatalf("unexpected runtime context: %+v", stamp)
 	}
 	// A component-free active provider can supply a unique last-resort tool.
 	pm.InsertTestPlugin("fallback", &plugin.ManagedPlugin{Discovered: plugin.DiscoveredPlugin{Source: plugin.SourceInstalled, Manifest: &plugin.Manifest{Name: "fallback", Version: "4", Bundle: &plugin.Bundle{Tools: []plugin.BundleTool{{Name: "unique", Schema: bareSchema()}}}}}, Transport: tr, State: plugin.StateActive})

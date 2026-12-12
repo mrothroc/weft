@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"wefthq.dev/weft/core/gate"
+	"wefthq.dev/weft/core/plugin/transport"
 	weftlocal "wefthq.dev/weft/plugins/weft-local"
 	"wefthq.dev/weft/plugins/weft-local/internal/gates"
 	"wefthq.dev/weft/plugins/weft-local/internal/model"
@@ -67,6 +68,22 @@ func TestSecretPolicyRecordedAndHistoricalGateAcceptance(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = p.Close() })
+	id := transport.PluginIdentity{PluginID: "weft-local", DiscoverySource: "bundled"}
+	hostContext, err := json.Marshal(transport.RuntimeContext{
+		Version:         transport.RuntimeContextVersion,
+		Recipient:       id,
+		ComponentOwners: map[string]transport.PluginIdentity{"gates": id},
+		Capabilities: map[string][]transport.CapabilityProvider{
+			"review:code": {{PluginIdentity: id, Component: "gates"}},
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, err = transport.WithRequestRuntimeContext(ctx, hostContext)
+	if err != nil {
+		t.Fatal(err)
+	}
 	request := func(files string) (releasecode.Evidence, error) {
 		t.Helper()
 		args, err := json.Marshal(map[string]any{"action": "review", "project_id": project.ID, "release_id": release.ID, "code_files": files, "root": root, "guidance": "certify full fixture"})
@@ -105,7 +122,7 @@ func TestSecretPolicyRecordedAndHistoricalGateAcceptance(t *testing.T) {
 		}
 		input := gates.ReleaseDeployInput{ReleaseID: release.ID, TaskCount: 1, CompletedTaskCount: 1,
 			Resolution: gates.Resolution{Status: gates.ResolutionResolved, Roots: []string{root}},
-			CodeReview: gates.CodeReviewEvidence{Required: true, ProjectID: project.ID, LatestVerdict: row.Verdict, LatestEvidenceJSON: row.EvidenceJSON, DeployRoot: root, DeployCommit: head}}
+			CodeReview: gates.CodeReviewEvidence{ActiveProvider: id, Required: true, ProjectID: project.ID, LatestVerdict: row.Verdict, LatestEvidenceJSON: row.EvidenceJSON, DeployRoot: root, DeployCommit: head}}
 		result, err := gates.NewReleaseShippedGate().Check(ctx, gate.StageOutput{Data: input})
 		if err != nil || result.Passed != wantPass {
 			t.Fatalf("policy %s gate passed=%t, want %t: %+v/%v", e.PolicyVersion, result.Passed, wantPass, result, err)

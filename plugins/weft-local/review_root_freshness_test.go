@@ -294,12 +294,15 @@ func TestReviewRootFreshnessUnscoped(t *testing.T) {
 }
 
 // TestReviewRootFreshnessReleaseScoped covers the release-scoped path. The
-// scoped fixture already commits review.txt on main; freshnessUpstream wires
-// the upstream when the case needs one.
+// scoped fixture already commits review.txt on main. Use a local upstream
+// branch to model a newer commit without networking.
 func TestReviewRootFreshnessReleaseScoped(t *testing.T) {
 	t.Run("behind upstream refuses", func(t *testing.T) {
 		p, _, root, project, release := scopedFixture(t)
-		freshnessUpstream(t, root, 1)
+		git(t, root, "checkout", "-q", "-b", "fixture-upstream")
+		git(t, root, "commit", "-q", "--allow-empty", "-m", "advance upstream")
+		git(t, root, "checkout", "-q", "main")
+		git(t, root, "branch", "--set-upstream-to=fixture-upstream")
 
 		_, err := scopedReview(t, p, root, project, release, `["review.txt"]`)
 		if pe := requireProtocolCode(t, err, "REVIEW_ROOT_BEHIND_UPSTREAM"); !strings.Contains(pe.Message, "1 commit(s) behind") {

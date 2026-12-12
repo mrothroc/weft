@@ -86,7 +86,7 @@ Sent once, immediately after the plugin process starts. Informs the plugin of th
 ```json
 {
   "type": "init",
-  "protocol_version": "1.0",
+  "protocol_version": "1.1",
   "capabilities": {
     "gates": true,
     "resources": true,
@@ -98,7 +98,7 @@ Sent once, immediately after the plugin process starts. Informs the plugin of th
 | Field | Type | Required | Description |
 |-------|------|----------|-------------|
 | `type` | string | yes | Always `"init"` |
-| `protocol_version` | string | yes | The protocol version the host speaks (currently `"1.0"`) |
+| `protocol_version` | string | yes | The protocol version the host speaks (currently `"1.1"`) |
 | `capabilities` | object | yes | Map of capability names to booleans; tells the plugin which component types the host understands |
 
 ### init_response
@@ -115,7 +115,7 @@ The `example-remote` name in the example below is an example plugin used for ill
   "name": "example-remote",
   "version": "1.0.0",
   "components": ["gates", "storage", "resources", "patterns", "quest", "auth", "config", "sync"],
-  "protocol_version": "1.0"
+  "protocol_version": "1.1"
 }
 ```
 
@@ -494,7 +494,7 @@ The protocol version is exchanged during the handshake. Both `init` and `init_re
 
 ### Current Version
 
-The current protocol version is `"1.0"`.
+The current protocol version is `"1.1"`.
 
 ### Negotiation Rules
 
@@ -512,6 +512,22 @@ Version numbers follow semantic versioning principles:
 - **Patch** (1.0.x): Bug fixes in serialization or timing. Fully backward compatible. No negotiation changes.
 - **Minor** (1.x.0): New optional fields added to existing message types, or new message types introduced. Old implementations ignore unknown fields and continue to work.
 - **Major** (x.0.0): Breaking changes to message structure or semantics. Hosts and plugins with different major versions are incompatible and the host should reject the plugin during handshake.
+
+### Runtime context
+
+Protocol 1.1 adds the optional top-level request member `runtime_context`.
+The final sender includes it only when both handshake versions advertise
+major 1 and minor 1 or higher. Each stdio child negotiates independently.
+A request sent to a 1.0 peer omits the member. Its method parameters are
+unchanged. An upgraded receiver refuses an unnegotiated occurrence and
+rejects duplicate or case-folded member names in the raw request.
+
+The context carries the recipient identity, the active component owners and
+lists of resolved provider records keyed by capability. The payload starts
+at version 1 and is separately versioned from the request envelope. The
+host stamps it at request admission, outside caller-supplied arguments.
+Protected methods can require the context and refuse when it is unavailable.
+See [the request schema](schemas/request.json) for the payload shape.
 
 ## Security Considerations
 

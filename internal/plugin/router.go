@@ -443,7 +443,7 @@ func (r *ComponentRouter) routeInvocation(ctx context.Context, component string,
 			}
 			return err
 		}
-		return sendRoutedInvocation(ctx, component, req, gate, transport, binding.delegatedGateMethods, validate)
+		return r.sendBoundInvocation(ctx, component, req, gate, transport, binding.servingIdentity, binding.delegatedGateMethods, validate)
 	}
 	r.mu.RLock()
 	mp := r.findProvider(component)
@@ -452,6 +452,7 @@ func (r *ComponentRouter) routeInvocation(ctx context.Context, component string,
 		return nil, noActiveComponentProvider(component)
 	}
 	target := mp.Transport
+	identity := ServingIdentityFromDiscovered(mp.Discovered)
 	methods := providerDelegatedGateMethods(mp, component)
 	r.mu.RUnlock()
 	validate := func() error {
@@ -466,7 +467,18 @@ func (r *ComponentRouter) routeInvocation(ctx context.Context, component string,
 		}
 		return nil
 	}
-	return sendRoutedInvocation(ctx, component, req, gate, target, methods, validate)
+	return r.sendBoundInvocation(ctx, component, req, gate, target, identity, methods, validate)
+}
+
+func (r *ComponentRouter) sendBoundInvocation(ctx context.Context, component string, req *Request, gate *gateInvocation, target Transport, identity ServingPluginIdentity, declarations map[string][]string, validate func() error) (*Response, error) {
+	bound, err := r.manager.stampRuntimeContext(identity, target, component, req)
+	if err != nil {
+		if bindingErr := r.ValidateBindings(component); bindingErr != nil {
+			return nil, bindingErr
+		}
+		return nil, err
+	}
+	return sendRoutedInvocation(ctx, component, bound, gate, target, declarations, validate)
 }
 
 func providerDelegatedGateMethods(mp *ManagedPlugin, component string) map[string][]string {

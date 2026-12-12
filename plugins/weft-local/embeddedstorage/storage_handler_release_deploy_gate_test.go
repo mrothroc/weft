@@ -438,7 +438,7 @@ func TestDeployGate_PassesWithApprovedReleaseScopedCodeReview(t *testing.T) {
 		Body: model.UpdateRelease{
 			Status: stringPtr("deployed"),
 		},
-	}); err != nil {
+	}, fixtureReviewRuntimeContext(t, "fixture-provider")); err != nil {
 		t.Fatalf("expected deploy to succeed with approved review, got: %v", err)
 	}
 }
@@ -647,7 +647,7 @@ func TestDeployGate_SurfacesStaleSourceSHAWarning(t *testing.T) {
 		Body: model.UpdateRelease{
 			Status: stringPtr("deployed"),
 		},
-	}); err != nil {
+	}, fixtureReviewRuntimeContext(t, "fixture-provider")); err != nil {
 		t.Fatalf("expected deploy to succeed with non-blocking WARNING, got: %v", err)
 	}
 
@@ -706,33 +706,16 @@ func createReleaseWithCompletedTasksForGate(t *testing.T, transport *EmbeddedTra
 	return release.ID
 }
 
-// withCleanPushedGitCwd chdirs to a fresh git worktree with a configured
-// upstream and a pushed HEAD, so the cwd-coupled git_state branch of
-// the release_shipped gate passes. This lets the code-review subcheck
-// assertions run in isolation rather than tangling with git-state noise.
+// withCleanPushedGitCwd sets up a clean checkout and a local upstream at HEAD.
+// The release gate compares refs, so the fixture needs no Git transport.
 func withCleanPushedGitCwd(t *testing.T) {
 	t.Helper()
-	remote := t.TempDir()
-	if out, err := exec.Command("git", "init", "--bare", remote).CombinedOutput(); err != nil {
-		t.Fatalf("init bare: %v %s", err, out)
-	}
-
-	local := t.TempDir()
-	run := func(args ...string) {
-		cmd := exec.Command("git", args...)
-		cmd.Dir = local
-		if out, err := cmd.CombinedOutput(); err != nil {
+	withCleanGitCwd(t)
+	for _, args := range [][]string{{"branch", "fixture-upstream"}, {"branch", "--set-upstream-to=fixture-upstream"}} {
+		if out, err := exec.Command("git", args...).CombinedOutput(); err != nil {
 			t.Fatalf("git %v: %v\n%s", args, err, out)
 		}
 	}
-	run("init", "--initial-branch=main")
-	run("config", "commit.gpgsign", "false")
-	run("config", "user.email", "t@t.test")
-	run("config", "user.name", "tester")
-	run("commit", "--allow-empty", "-m", "init")
-	run("remote", "add", "origin", remote)
-	run("push", "-u", "origin", "main")
-	t.Chdir(local)
 }
 
 func currentRepoBase(t *testing.T) string {
