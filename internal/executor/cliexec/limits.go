@@ -43,7 +43,14 @@ func renderLimitsData(quest *iexecutor.Quest, now time.Time) string {
 		if remaining < 0 {
 			remaining = 0
 		}
-		lines = append(lines, fmt.Sprintf("- Revision rounds: %d used, %d remaining", quest.Limits.RevisionUsed, remaining))
+		if quest.Limits.StageMayCapRevisions {
+			// A workflow stage can set max_revision_rounds below the lease-wide
+			// budget. The executing stage is not visible here, so qualify the
+			// lease-wide count instead of recounting it.
+			lines = append(lines, fmt.Sprintf("- Revisions: %d used, %d remaining across this lease; this stage may set a lower limit", quest.Limits.RevisionUsed, remaining))
+		} else {
+			lines = append(lines, fmt.Sprintf("- Revision rounds: %d used, %d remaining", quest.Limits.RevisionUsed, remaining))
+		}
 	}
 	if len(lines) == 0 {
 		return ""

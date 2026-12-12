@@ -410,7 +410,11 @@ prompt through `internal/executor/cliexec`'s sibling renderer `RenderLimitsData`
 field is not serialized). It reads the runner's own context deadline and lease revision
 budget, so no prompt recomputes the configured timeout. The deadline is the per-attempt
 cap the runner armed for this attempt, not the stage's total time; the runner arms a
-fresh cap for every attempt, including after a resume.
+fresh cap for every attempt, including after a resume. When the lease is a workflow —
+whose executing stage may set `max_revision_rounds` below the lease-wide budget — the
+revision line is qualified (`Revisions: N used, M remaining across this lease; this
+stage may set a lower limit`) because the executing stage is not visible to
+composition and the lease-wide count could overstate what remains.
 
 ## Known limits
 

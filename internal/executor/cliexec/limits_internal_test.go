@@ -47,6 +47,14 @@ func TestRenderLimitsData(t *testing.T) {
 			want: "## Limits\n- Revision rounds: 3 used, 0 remaining",
 		},
 		{
+			name: "workflow lease revision wording",
+			quest: &iexecutor.Quest{
+				Revision: revision,
+				Limits:   iexecutor.RunLimits{RevisionUsed: 1, RevisionLimit: 3, StageMayCapRevisions: true},
+			},
+			want: "## Limits\n- Revisions: 1 used, 2 remaining across this lease; this stage may set a lower limit",
+		},
+		{
 			name: "revision without runner values renders nothing",
 			quest: &iexecutor.Quest{
 				Revision: &iexecutor.RevisionInfo{Attempt: 1, GateName: "inspect"},

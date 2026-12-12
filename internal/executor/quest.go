@@ -47,6 +47,11 @@ type RunLimits struct {
 	// consumed and the effective allowed limit.
 	RevisionUsed  int
 	RevisionLimit int
+	// StageMayCapRevisions reports that this is a workflow lease, whose active
+	// stage may declare its own max_revision_rounds below the lease-wide budget.
+	// The executing stage is not visible to composition, so the rendered count is
+	// qualified rather than recounted. Only host composition populates it.
+	StageMayCapRevisions bool
 }
 
 // Credentials carries sensitive task-scoped material plumbed from the

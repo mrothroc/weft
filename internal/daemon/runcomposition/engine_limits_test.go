@@ -4,6 +4,7 @@ package runcomposition_test
 
 import (
 	"context"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -13,6 +14,7 @@ import (
 	"wefthq.dev/weft/internal/daemon/dispatch"
 	"wefthq.dev/weft/internal/daemon/runcomposition"
 	iexecutor "wefthq.dev/weft/internal/executor"
+	"wefthq.dev/weft/internal/executor/cliexec"
 )
 
 // limitsWorkflow is a gate-free two-stage workflow: it reaches the engine twice
@@ -28,13 +30,33 @@ transitions:
  - {from: beta, to: [omega]}
 `
 
+// revisionRoundsWorkflow declares a stage-level max_revision_rounds, so a
+// workflow lease built from it can park before the lease-wide budget runs out.
+// The definition is valid for core/process (the setting requires declared
+// outputs and an artifact hook); runcomposition itself never parses it.
+const revisionRoundsWorkflow = `process: {name: revision-rounds-fixture}
+initial: alpha
+states:
+ - name: alpha
+   executor_action: compose
+   execution: {max_revision_rounds: 1}
+   outputs:
+    - {name: draft, path: .weft/artifacts/draft.md}
+   artifact_hook: {version: 1, handler: opaque}
+ - {name: omega, terminal: true, terminal_kind: success}
+transitions:
+ - {from: alpha, to: [omega]}
+`
+
 // limitsRound is one adapter invocation as the engine saw it: the quest's
-// runner-populated limits and the deadline actually on the context.
+// runner-populated limits, the deadline actually on the context, and the block
+// the prompt renderer would produce.
 type limitsRound struct {
 	deadline    time.Time
 	hasDeadline bool
 	limits      iexecutor.RunLimits
 	revision    bool
+	rendered    string
 }
 
 type limitsCapture struct {
@@ -46,7 +68,7 @@ func (c *limitsCapture) record(ctx context.Context, quest *iexecutor.Quest) {
 	deadline, ok := ctx.Deadline()
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	c.rounds = append(c.rounds, limitsRound{deadline: deadline, hasDeadline: ok, limits: quest.Limits, revision: quest.Revision != nil})
+	c.rounds = append(c.rounds, limitsRound{deadline: deadline, hasDeadline: ok, limits: quest.Limits, revision: quest.Revision != nil, rendered: cliexec.RenderLimitsData(quest)})
 }
 
 func (c *limitsCapture) snapshot() []limitsRound {
@@ -251,5 +273,89 @@ func TestEnginePromptLimitsSpoofedSpecIgnored(t *testing.T) {
 	}
 	if !got.limits.Deadline.Equal(got.deadline) {
 		t.Fatalf("deadline %v is not ctx deadline %v", got.limits.Deadline, got.deadline)
+	}
+}
+
+// TestEnginePromptRevisionWordingFollowsWorkflowLease pins the qualification at
+// the composition seam: a workflow lease can cap a stage below the lease-wide
+// budget, so its revision line must say so; a non-workflow lease keeps the
+// plain line.
+func TestEnginePromptRevisionWordingFollowsWorkflowLease(t *testing.T) {
+	revisionSpec := []byte(`{"task":{"id":"fixture"},"revision":{"attempt":1,"gate_name":"inspect"}}`)
+	for _, tc := range []struct {
+		name         string
+		workflow     *executor.WorkflowSpec
+		wantContains string
+		wantAbsent   string
+	}{
+		{
+			name:         "workflow lease qualifies the lease-wide count",
+			workflow:     &executor.WorkflowSpec{ProcessYAML: revisionRoundsWorkflow, StartState: "alpha", TargetState: "omega"},
+			wantContains: "- Revisions: 1 used, 2 remaining across this lease; this stage may set a lower limit",
+			wantAbsent:   "Revision rounds:",
+		},
+		{
+			name:         "non-workflow lease keeps the plain count",
+			workflow:     nil,
+			wantContains: "- Revision rounds: 1 used, 2 remaining",
+			wantAbsent:   "across this lease",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			capture := &limitsCapture{}
+			factory := runcomposition.EngineFactoryFromRegistry(limitsRegistry(t, capture))
+			engine, err := factory("native")
+			if err != nil {
+				t.Fatal(err)
+			}
+			ctx, release := executor.ExecutionLaunchAttemptContext(t.Context(), time.Hour)
+			defer release()
+			lease := executor.TaskLease{RequiredEngine: "native", TaskSpec: revisionSpec, Workflow: tc.workflow}
+			lease.Contract.RevisionBudget = 3
+			if _, err := engine.Execute(ctx, lease, &executor.Workspace{RootDir: t.TempDir()}); err != nil {
+				t.Fatal(err)
+			}
+			got := capture.snapshot()[0]
+			if !strings.Contains(got.rendered, tc.wantContains) {
+				t.Fatalf("revision wording missing %q:\n%s", tc.wantContains, got.rendered)
+			}
+			if strings.Contains(got.rendered, tc.wantAbsent) {
+				t.Fatalf("revision wording unexpectedly contains %q:\n%s", tc.wantAbsent, got.rendered)
+			}
+		})
+	}
+}
+
+// TestEnginePromptRevisionWordingForStageMaxRevisionRounds builds a lease whose
+// workflow declares execution.max_revision_rounds on its executing stage. The
+// stage itself is not reachable here, so the composition only marks the lease
+// as stage-capable and the prompt qualifies the lease-wide count.
+func TestEnginePromptRevisionWordingForStageMaxRevisionRounds(t *testing.T) {
+	capture := &limitsCapture{}
+	factory := runcomposition.EngineFactoryFromRegistry(limitsRegistry(t, capture))
+	engine, err := factory("native")
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, release := executor.ExecutionLaunchAttemptContext(t.Context(), time.Hour)
+	defer release()
+	lease := executor.TaskLease{
+		RequiredEngine: "native",
+		TaskSpec:       []byte(`{"task":{"id":"fixture"},"revision":{"attempt":2,"gate_name":"inspect"}}`),
+		Workflow:       &executor.WorkflowSpec{ProcessYAML: revisionRoundsWorkflow, StartState: "alpha", TargetState: "omega"},
+	}
+	lease.Contract.RevisionBudget = 5
+	if _, err := engine.Execute(ctx, lease, &executor.Workspace{RootDir: t.TempDir()}); err != nil {
+		t.Fatal(err)
+	}
+	got := capture.snapshot()[0]
+	if !got.limits.StageMayCapRevisions {
+		t.Fatal("workflow lease did not mark the stage as possibly capping revisions")
+	}
+	if !strings.Contains(got.rendered, "- Revisions: 2 used, 3 remaining across this lease; this stage may set a lower limit") {
+		t.Fatalf("stage max_revision_rounds lease did not qualify the count:\n%s", got.rendered)
+	}
+	if strings.Contains(got.rendered, "Revision rounds:") {
+		t.Fatalf("stage max_revision_rounds lease used the plain wording:\n%s", got.rendered)
 	}
 }
