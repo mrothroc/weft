@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"io"
 	"strings"
 	"testing"
 	"time"
@@ -13,6 +14,13 @@ import (
 	"wefthq.dev/weft/internal/sqliteguard/sqliteguardtest"
 	"wefthq.dev/weft/plugins/weft-local/internal/storage"
 )
+
+func closeInboxFixture(t *testing.T, c io.Closer) {
+	t.Helper()
+	if err := c.Close(); err != nil {
+		t.Error(err)
+	}
+}
 
 func TestInboxConnectionRestored(t *testing.T) {
 	s := newTestStore(t)
@@ -56,12 +64,16 @@ func TestInboxOutboxWriterContention(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer db.Close()
+	defer closeInboxFixture(t, db)
 	lock, err := db.BeginTx(t.Context(), nil)
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer lock.Rollback()
+	defer func() {
+		if err := lock.Rollback(); err != nil && !errors.Is(err, sql.ErrTxDone) {
+			t.Error(err)
+		}
+	}()
 	if _, err = lock.Exec("UPDATE pending_escalations SET pause_id=pause_id"); err != nil {
 		t.Fatal(err)
 	}
@@ -103,12 +115,19 @@ func TestInboxColdSDLC(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer db.Close()
+	defer closeInboxFixture(t, db)
 	db.SetMaxOpenConns(1)
 	if _, err = db.Exec("PRAGMA journal_mode=DELETE; BEGIN EXCLUSIVE"); err != nil {
 		t.Fatal(err)
 	}
-	defer db.Exec("ROLLBACK")
+	active := true
+	defer func() {
+		if active {
+			if _, err := db.Exec("ROLLBACK"); err != nil {
+				t.Error(err)
+			}
+		}
+	}()
 	parent, stop := context.WithTimeout(t.Context(), 500*time.Millisecond)
 	defer stop()
 	ctx, cancel := escalation.WithInboxBudget(parent)
@@ -121,13 +140,14 @@ func TestInboxColdSDLC(t *testing.T) {
 	if _, err = db.Exec("ROLLBACK"); err != nil {
 		t.Fatal(err)
 	}
+	active = false
 	retry, done := escalation.WithInboxBudget(t.Context())
 	defer done()
 	opened, err = NewWithContext(retry, s.dbPath, s.projectRoot, false)
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer opened.Close()
+	defer closeInboxFixture(t, opened)
 	sqliteguardtest.RequirePragmas(t, opened.db, map[string]int{"busy_timeout": 5000, "foreign_keys": 1})
 }
 
@@ -151,16 +171,20 @@ func TestInboxSDLCPreflight(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer holder.Close()
+	defer closeInboxFixture(t, holder)
 	if _, err = holder.Exec("BEGIN EXCLUSIVE"); err != nil {
 		t.Fatal(err)
 	}
-	defer holder.Exec("ROLLBACK")
+	defer func() {
+		if _, err := holder.Exec("ROLLBACK"); err != nil {
+			t.Error(err)
+		}
+	}()
 	locked, err := sql.Open("sqlite", path)
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer locked.Close()
+	defer closeInboxFixture(t, locked)
 	for _, stmt := range []string{"FROM decision_migration_control WHERE singleton", "SELECT CAST(value AS INTEGER)<71"} {
 		if strings.HasPrefix(stmt, "SELECT CAST") {
 			if _, err = s.db.ExecContext(sqliteguard.OwnerReadContext(t.Context()), "DELETE FROM decision_migration_control"); err != nil {

@@ -5,7 +5,9 @@ import (
 	"database/sql"
 	"database/sql/driver"
 	"errors"
+	"io"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 	"testing/synctest"
@@ -15,6 +17,13 @@ import (
 	"wefthq.dev/weft/internal/sqliteguard"
 	"wefthq.dev/weft/internal/sqliteguard/sqliteguardtest"
 )
+
+func closeInboxFixture(t *testing.T, c io.Closer) {
+	t.Helper()
+	if err := c.Close(); err != nil {
+		t.Error(err)
+	}
+}
 
 func TestInboxOwnerLatch(t *testing.T) {
 	changed := false
@@ -37,7 +46,7 @@ func TestInboxWriterAcquisition(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer s.Close()
+	defer closeInboxFixture(t, s)
 	row, err := s.CreateEscalation(t.Context(), &Escalation{TaskID: "t", Question: "choice"})
 	if err != nil {
 		t.Fatal(err)
@@ -46,11 +55,15 @@ func TestInboxWriterAcquisition(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer block.Close()
+	defer closeInboxFixture(t, block)
 	if _, err = block.Exec("BEGIN IMMEDIATE"); err != nil {
 		t.Fatal(err)
 	}
-	defer block.Exec("ROLLBACK")
+	defer func() {
+		if _, err := block.Exec("ROLLBACK"); err != nil {
+			t.Error(err)
+		}
+	}()
 	ctx, cancel := context.WithTimeout(t.Context(), 500*time.Millisecond)
 	defer cancel()
 	_, err = s.ResolveEscalationAndAcknowledge(ctx, row.ID, "A", "actor", func(context.Context, *sql.Tx) error { t.Fatal("unexpected ack"); return nil })
@@ -94,6 +107,38 @@ func TestInboxRetryCutoff(t *testing.T) {
 	})
 }
 
+func TestInboxAcquisitionDeadlineEvidence(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		ctx, cancel := WithInboxBudget(t.Context())
+		defer cancel()
+		<-ctx.Done()
+		expired, stop := context.WithTimeout(t.Context(), -time.Second)
+		defer stop()
+		past, done := WithInboxBudget(expired)
+		defer done()
+		ordinary := errors.New("query failed")
+		for _, tc := range []struct {
+			label        string
+			ctx          context.Context
+			err          error
+			waited, busy bool
+		}{
+			{"contended cutoff", ctx, context.DeadlineExceeded, true, true},
+			{"uncontended cutoff", ctx, context.DeadlineExceeded, false, false},
+			{"detached without cutoff cause", context.WithoutCancel(ctx), context.DeadlineExceeded, true, false},
+			{"unrelated error after wait", ctx, ordinary, true, false},
+			{"expired on entry", past, context.DeadlineExceeded, false, true},
+			{"unrelated error on entry", past, ordinary, false, false},
+		} {
+			got := InboxAcquisitionError(tc.ctx, InboxStore, tc.err, tc.waited)
+			var busy *DecisionInboxBusyError
+			if errors.As(got, &busy) != tc.busy || !errors.Is(got, tc.err) {
+				t.Errorf("%s: got %v, want busy=%t and cause %v", tc.label, got, tc.busy, tc.err)
+			}
+		}
+	})
+}
+
 func TestInboxMonotonicBudget(t *testing.T) {
 	for input, want := range map[time.Duration]time.Duration{
 		100 * time.Millisecond: 75 * time.Millisecond, time.Second: 900 * time.Millisecond, 5 * time.Second: 2 * time.Second,
@@ -105,7 +150,10 @@ func TestInboxMonotonicBudget(t *testing.T) {
 	ctx, cancel := WithInboxBudget(t.Context())
 	defer cancel()
 	d, _ := InboxBudgetCutoff(ctx)
-	if d == d.Round(0) || time.Until(d) > InboxBudgetLimit {
+	// Round(0) strips only the monotonic reading. Equal checks the instant,
+	// so also require a difference in the stored representation.
+	wall := d.Round(0)
+	if !d.Equal(wall) || reflect.DeepEqual(d, wall) || time.Until(d) > InboxBudgetLimit {
 		t.Fatalf("cutoff lacks monotonic baseline or exceeds cap: %v", d)
 	}
 	nested, done := WithInboxBudget(context.WithoutCancel(ctx))
@@ -147,7 +195,7 @@ func TestInboxAcquisition(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer s.Close()
+	defer closeInboxFixture(t, s)
 	sqliteguardtest.ReplacePooledConnection(t, s.db)
 	sqliteguardtest.RequirePragmas(t, s.db, map[string]int{"busy_timeout": 0, "foreign_keys": 1})
 	pin, err := s.db.Conn(t.Context())
@@ -157,7 +205,9 @@ func TestInboxAcquisition(t *testing.T) {
 	ctx, cancel = context.WithTimeout(t.Context(), 120*time.Millisecond)
 	_, err = s.CountPendingEscalations(ctx)
 	cancel()
-	_ = pin.Close()
+	if err := pin.Close(); err != nil {
+		t.Fatal(err)
+	}
 	if !errors.As(err, &busy) {
 		t.Fatalf("pin: %v", err)
 	}
@@ -219,15 +269,19 @@ func TestInboxOwnerContention(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer s.Close()
+	defer closeInboxFixture(t, s)
 	f := &inboxOwnerFault{path: path}
 	db := sql.OpenDB(f)
-	defer db.Close()
+	defer closeInboxFixture(t, db)
 	tx, err := s.db.Begin()
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer tx.Rollback()
+	defer func() {
+		if err := tx.Rollback(); err != nil && !errors.Is(err, sql.ErrTxDone) {
+			t.Error(err)
+		}
+	}()
 	if _, err = tx.Exec("UPDATE decision_inbox SET question=question"); err != nil {
 		t.Fatal(err)
 	}
@@ -255,17 +309,24 @@ func TestInboxCreateWriterDeadline(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer s.Close()
+	defer closeInboxFixture(t, s)
 	holder, err := sql.Open("sqlite", path)
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer holder.Close()
+	defer closeInboxFixture(t, holder)
 	holder.SetMaxOpenConns(1)
 	if _, err = holder.Exec("BEGIN IMMEDIATE"); err != nil {
 		t.Fatal(err)
 	}
-	defer holder.Exec("ROLLBACK")
+	active := true
+	defer func() {
+		if active {
+			if _, err := holder.Exec("ROLLBACK"); err != nil {
+				t.Error(err)
+			}
+		}
+	}()
 
 	parent, cancel := context.WithTimeout(t.Context(), 500*time.Millisecond)
 	defer cancel()
@@ -284,6 +345,7 @@ func TestInboxCreateWriterDeadline(t *testing.T) {
 	if _, err = holder.Exec("ROLLBACK"); err != nil {
 		t.Fatal(err)
 	}
+	active = false
 	row, err = s.CreateEscalation(t.Context(), want)
 	if err != nil {
 		t.Fatal(err)
@@ -312,11 +374,18 @@ func TestInboxCreateWriterAttempts(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			defer holder.Close()
+			defer closeInboxFixture(t, holder)
 			if _, err = holder.db.Exec("BEGIN IMMEDIATE"); err != nil {
 				t.Fatal(err)
 			}
-			defer holder.db.Exec("ROLLBACK")
+			active := true
+			defer func() {
+				if active {
+					if _, err := holder.db.Exec("ROLLBACK"); err != nil {
+						t.Error(err)
+					}
+				}
+			}()
 			ctx, cancel := context.WithCancel(t.Context())
 			defer cancel()
 			var begins, inserts, commits int
@@ -344,6 +413,7 @@ func TestInboxCreateWriterAttempts(t *testing.T) {
 				if _, e := holder.db.Exec("COMMIT"); e != nil {
 					t.Fatal(e)
 				}
+				active = false
 			}
 			probe.beforeExec = func(q string) error {
 				switch {
@@ -361,7 +431,7 @@ func TestInboxCreateWriterAttempts(t *testing.T) {
 				return nil
 			}
 			s := &Store{db: sql.OpenDB(probe)}
-			defer s.Close()
+			defer closeInboxFixture(t, s)
 			s.db.SetMaxOpenConns(1)
 			row, err := s.CreateEscalation(ctx, &Escalation{TaskID: "t", Question: "question"})
 			if begins != tc.begins || inserts != tc.inserts || commits != tc.commits {

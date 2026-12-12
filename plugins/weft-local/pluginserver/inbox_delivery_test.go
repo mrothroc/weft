@@ -23,12 +23,16 @@ func TestInboxWorkerDeliveryBudget(t *testing.T) {
 	if err := os.Remove(path); err != nil {
 		t.Fatal(err)
 	}
-	_ = readOutboxEscalations(t, root)
+	readOutboxEscalations(t, root)
 	db, err := sql.Open("sqlite", path)
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer db.Close()
+	defer func() {
+		if err := db.Close(); err != nil {
+			t.Error(err)
+		}
+	}()
 	if _, err = db.Exec("BEGIN IMMEDIATE"); err != nil {
 		t.Fatal(err)
 	}
@@ -108,12 +112,16 @@ func TestWorkerOutboxConcurrentRecoveryWriterReservation(t *testing.T) {
 			if err := os.Remove(path); err != nil {
 				t.Fatal(err)
 			}
-			_ = readOutboxEscalations(t, root)
+			readOutboxEscalations(t, root)
 			other, err := sqlite.New(filepath.Join(root, "escalate-crash.db"), root, false)
 			if err != nil {
 				t.Fatal(err)
 			}
-			defer other.Close()
+			defer func() {
+				if err := other.Close(); err != nil {
+					t.Error(err)
+				}
+			}()
 			synctest.Test(t, func(t *testing.T) {
 				ctx, cancel := context.WithTimeout(t.Context(), time.Second)
 				defer cancel()
@@ -141,12 +149,23 @@ func TestWorkerOutboxConcurrentRecoveryWriterReservation(t *testing.T) {
 				if err != nil {
 					t.Fatal(err)
 				}
-				defer holder.Close()
+				defer func() {
+					if err := holder.Close(); err != nil {
+						t.Error(err)
+					}
+				}()
 				holder.SetMaxOpenConns(1)
 				if _, err = holder.Exec("BEGIN IMMEDIATE"); err != nil {
 					t.Fatal(err)
 				}
-				defer holder.Exec("ROLLBACK")
+				active := true
+				defer func() {
+					if active {
+						if _, err := holder.Exec("ROLLBACK"); err != nil {
+							t.Error(err)
+						}
+					}
+				}()
 				close(admitA)
 				select {
 				case <-entered:
@@ -175,6 +194,7 @@ func TestWorkerOutboxConcurrentRecoveryWriterReservation(t *testing.T) {
 				if _, err = holder.Exec("ROLLBACK"); err != nil {
 					t.Fatal(err)
 				}
+				active = false
 				if !tc.expire {
 					first, second := <-a, <-b
 					if first != nil || second != nil {

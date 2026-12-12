@@ -83,11 +83,11 @@ func InboxAcquisitionError(ctx context.Context, store string, err error, waited 
 		return err
 	}
 	var reservation *sqliteguard.ReservationContentionError
-	if !sqliteguard.IsContention(err) && !errors.As(err, &reservation) &&
-		!(errors.Is(err, context.DeadlineExceeded) && (b.expiredAtEntry || waited && errors.Is(context.Cause(ctx), errAcquisitionCutoff))) {
-		return err
+	if sqliteguard.IsContention(err) || errors.As(err, &reservation) ||
+		(errors.Is(err, context.DeadlineExceeded) && (b.expiredAtEntry || waited && errors.Is(context.Cause(ctx), errAcquisitionCutoff))) {
+		return &DecisionInboxBusyError{Store: store, RemainingBudgetMS: max(0, time.Until(b.cutoff).Milliseconds()), cause: err}
 	}
-	return &DecisionInboxBusyError{Store: store, RemainingBudgetMS: max(0, time.Until(b.cutoff).Milliseconds()), cause: err}
+	return err
 }
 
 // AcquireInboxLock avoids leaving a lock-taking goroutine behind on expiry.
