@@ -13,6 +13,7 @@ import (
 	"strings"
 	"testing"
 	"time"
+
 	"wefthq.dev/weft/internal/testutil/cliartifact"
 )
 
@@ -32,6 +33,7 @@ func main() {
  enc.Encode(map[string]any{"type":"init_response","name":name,"version":"1.0.0","protocol_version":"1.0","components":[]string{"storage","tools"}})
  case "shutdown": return
  case "request":
+ record(fmt.Sprintf("%s/%s",m["component"],m["method"]))
  var result any = map[string]any{}
  if m["component"]=="tools" {
  record("call")
@@ -82,23 +84,32 @@ type precedenceFixture struct {
 	env                                  []string
 }
 
-func newPrecedenceFixture(t *testing.T) *precedenceFixture {
+// Passing provider names builds just the recording providers for another CLI fixture.
+func newPrecedenceFixture(t *testing.T, providerOnly ...string) *precedenceFixture {
 	t.Helper()
-	f := &precedenceFixture{root: t.TempDir(), home: t.TempDir(), providerDir: t.TempDir()}
-	f.bin = filepath.Join(t.TempDir(), "weft")
+	f := &precedenceFixture{providerDir: t.TempDir()}
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 	defer cancel()
-	build := cliartifact.OwnedGoCommand(t, ctx, "build", "-o", f.bin, cliartifact.RepositoryPath("cmd/weft"))
-	if out, err := cliartifact.RunSharedCompile(ctx, build); err != nil {
-		t.Fatalf("build host: %v\n%s", err, out)
+	names := providerOnly
+	if len(names) == 0 {
+		names = []string{"project-provider", "user-provider"}
 	}
 	src := filepath.Join(f.providerDir, "main.go")
 	writePrecedenceFile(t, src, precedenceFixtureSource)
-	for _, name := range []string{"project-provider", "user-provider"} {
-		build = cliartifact.OwnedGoCommand(t, ctx, "build", "-o", filepath.Join(f.providerDir, name), src)
+	for _, name := range names {
+		build := cliartifact.OwnedGoCommand(t, ctx, "build", "-o", filepath.Join(f.providerDir, name), src)
 		if out, err := cliartifact.RunSharedCompile(ctx, build); err != nil {
 			t.Fatalf("build provider: %v\n%s", err, out)
 		}
+	}
+	if len(providerOnly) != 0 {
+		return f
+	}
+	f.root, f.home = t.TempDir(), t.TempDir()
+	f.bin = filepath.Join(t.TempDir(), "weft")
+	build := cliartifact.OwnedGoCommand(t, ctx, "build", "-o", f.bin, cliartifact.RepositoryPath("cmd/weft"))
+	if out, err := cliartifact.RunSharedCompile(ctx, build); err != nil {
+		t.Fatalf("build host: %v\n%s", err, out)
 	}
 	// Strip inherited application configuration; preserve the ambient Go environment.
 	for _, entry := range os.Environ() {

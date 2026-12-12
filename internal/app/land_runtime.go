@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"slices"
 
 	wire "wefthq.dev/weft/core/plugin/daemonproto"
 	"wefthq.dev/weft/internal/capability"
@@ -18,8 +19,9 @@ import (
 )
 
 // OpenLandRuntime boots the provider layer without dispatch or a store probe.
-func OpenLandRuntime(m landqueue.Manifest) (landqueue.Coordinator, func() error, error) {
+func OpenLandRuntime(j *landqueue.Journal) (landqueue.Coordinator, func() error, error) {
 	var coordinator landqueue.Coordinator
+	m := j.Manifest
 	cfg, err := config.Resolve(m.Scope.Project)
 	if err != nil {
 		return coordinator, nil, err
@@ -54,18 +56,24 @@ func OpenLandRuntime(m landqueue.Manifest) (landqueue.Coordinator, func() error,
 	if err != nil {
 		return coordinator, nil, err
 	}
-
-	storageBinding := router.Binding("storage")
-	if err = storageBinding.Validate(); err != nil {
-		return coordinator, nil, err
+	coordinator.Identity = landqueue.Identity{Git: gitIdentity, Verification: verifyIdentity}
+	if j.LegacyTerminalOutcome() != "" {
+		ok = true
+		return coordinator, closeRuntime, nil
 	}
-	if !router.HasComponentProvider("storage") {
-		return coordinator, nil, errors.New("landing admission requires an active storage provider")
+
+	storageBinding, storageIdentity, err := landStorageBinding(router, reg)
+	if err != nil {
+		return coordinator, nil, err
 	}
 
 	bindings := []plugin.ComponentBinding{gitBinding, verifyBinding, storageBinding}
 	latch := &daemonBindingLatch{manager: pm, bindings: bindings}
 	unwatch := pm.OnOwnershipChange(func(_ []plugin.OwnershipChange) { _ = latch.check("land") })
+	if err = latch.check("land"); err != nil {
+		unwatch()
+		return coordinator, nil, err
+	}
 	pinned := plugin.NewPinnedComponentRouter(router, bindings, latch.check)
 	gitLatch := &daemonBindingLatch{manager: pm, bindings: bindings[:1]}
 	cleanup := plugin.NewPinnedComponentRouter(router, bindings[:1], gitLatch.check)
@@ -94,10 +102,11 @@ func OpenLandRuntime(m landqueue.Manifest) (landqueue.Coordinator, func() error,
 		names = append(names, inventory.Names...)
 	}
 	admission := NewLandAdmissionPolicy(landqueue.AdmissionClient{Router: pinned, Scope: m.Scope})
+	coordinator.Identity.Storage = storageIdentity
 	coordinator = landqueue.Coordinator{
 		Git:      landqueue.GitClient{Router: pinned, CleanupRouter: cleanup},
 		Verifier: landqueue.VerificationClient{Router: pinned, StatusRouter: status, Workflow: cfg.Process, Fallback: string(fallback), Gates: names},
-		Identity: landqueue.Identity{Git: gitIdentity, Verification: verifyIdentity},
+		Identity: coordinator.Identity,
 		Validate: func() error { return latch.check("land") },
 		Ports: landqueue.Ports{
 			Admit:         admission.Admit,
@@ -107,6 +116,30 @@ func OpenLandRuntime(m landqueue.Manifest) (landqueue.Coordinator, func() error,
 	}
 	ok = true
 	return coordinator, func() error { unwatch(); return closeRuntime() }, nil
+}
+
+func landStorageBinding(router *plugin.ComponentRouter, reg *capability.Registry) (plugin.ComponentBinding, string, error) {
+	const component = "storage"
+	const name = wire.LandSettlementCapability
+	b := router.Binding(component)
+	if err := b.Validate(); err != nil {
+		return b, "", fmt.Errorf("landing requires %s on the active %s owner: %w", name, component, err)
+	}
+	if b.Owner == "" || !router.HasComponentProvider(component) {
+		return b, "", fmt.Errorf("landing requires an active %s owner serving %s", component, name)
+	}
+	// Ownership selected the route already. A declaration elsewhere cannot supply it.
+	if !slices.ContainsFunc(b.Capabilities, func(decl plugin.CapabilityDecl) bool { return decl.Name == name }) ||
+		!slices.ContainsFunc(reg.Contributions(), func(decl capability.Capability) bool {
+			return decl.Name == name && decl.Source == b.Owner && decl.Component == component && decl.DiscoverySource == b.Source
+		}) {
+		return b, "", fmt.Errorf("active %s owner %q does not supply %s", component, b.Owner, name)
+	}
+	id, err := landInstallationIdentity(router.Manager(), b)
+	if err != nil {
+		return b, "", fmt.Errorf("identify %s owner %q for %s: %w", component, b.Owner, name, err)
+	}
+	return b, id, nil
 }
 
 func landBinding(router *plugin.ComponentRouter, reg *capability.Registry, root, component, name, expected string) (plugin.ComponentBinding, string, error) {
@@ -134,6 +167,19 @@ func landInstallationIdentity(pm *plugin.PluginManager, b plugin.ComponentBindin
 		return "", errors.New("provider installation disappeared")
 	}
 	manifest := p.Discovered.Manifest
+	digest := sha256.New()
+	identity := []any{b.Dir, b.Source, manifest.Name, manifest.Version, manifest.Components.Get(b.Component)}
+	if b.TransportKind == "http" {
+		endpoint, err := plugin.SubstituteEnv(manifest.Endpoint)
+		if err != nil {
+			return "", err
+		}
+		identity = append(identity, b.TransportKind, endpoint)
+		if err = json.NewEncoder(digest).Encode(identity); err != nil {
+			return "", err
+		}
+		return fmt.Sprintf("%x", digest.Sum(nil)), nil
+	}
 	path, err := plugin.ResolveBinary(manifest.Binary, p.Discovered.Dir)
 	if err != nil {
 		return "", err
@@ -143,8 +189,7 @@ func landInstallationIdentity(pm *plugin.PluginManager, b plugin.ComponentBindin
 		return "", err
 	}
 	defer func() { _ = file.Close() }()
-	digest := sha256.New()
-	if err = json.NewEncoder(digest).Encode([]any{b.Dir, b.Source, manifest.Name, manifest.Version, manifest.Components.Get(b.Component)}); err != nil {
+	if err = json.NewEncoder(digest).Encode(identity); err != nil {
 		return "", err
 	}
 	if _, err = io.Copy(digest, file); err != nil {
