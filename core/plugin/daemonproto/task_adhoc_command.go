@@ -25,7 +25,7 @@ type TaskAdhocCommand struct {
 
 func DecodeTaskAdhocCommand(raw json.RawMessage) (TaskAdhocCommand, error) {
 	command, err := DecodeLifecycle[TaskAdhocCommand](raw, func(value any) (bool, bool) { _, ok := value.(TaskAdhocCommand); return ok, ok })
-	if err == nil && (command.ArtifactFeedbackVersion < 0 || command.ArtifactFeedbackVersion > 1 || (command.ArtifactFeedbackVersion != 0 && command.Artifact == nil)) {
+	if err == nil && (command.ArtifactFeedbackVersion < 0 || command.ArtifactFeedbackVersion > ArtifactFeedbackIdentityVersion || (command.ArtifactFeedbackVersion != 0 && command.Artifact == nil)) {
 		return command, executor.ArtifactFailure("ARTIFACT_HOOK_VERSION_UNSUPPORTED", nil)
 	}
 	if err == nil && command.RangePrecondition != nil {

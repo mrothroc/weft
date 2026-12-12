@@ -46,7 +46,7 @@ func TestPoolArtifactWireDecoders(t *testing.T) {
 		"unknown key":      func(m map[string]any) { m["source_root"] = "/elsewhere" },
 		"missing request":  func(m map[string]any) { delete(m, "request") },
 		"version":          func(m map[string]any) { m["version"] = 2 },
-		"feedback version": func(m map[string]any) { m["artifact_feedback_version"] = 2 },
+		"feedback version": func(m map[string]any) { m["artifact_feedback_version"] = 3 },
 		"missing lease":    func(m map[string]any) { delete(m, "lease") },
 		"ad hoc placement": func(m map[string]any) {
 			run := m["run_binding"].(executor.RunBinding)
@@ -131,5 +131,45 @@ func TestPoolArtifactInspectDecoder(t *testing.T) {
 		if _, err := DecodeWorkerArtifactInspectResult(raw, p, r); (err == nil) != tc.ok {
 			t.Errorf("%s: accepted=%v want %v (%v)", name, err == nil, tc.ok, err)
 		}
+	}
+}
+
+func TestRevisionRoundsPoolFeedbackNegotiation(t *testing.T) {
+	base, request := poolArtifactFixture(t)
+	request.Phase = "publish"
+	executor.SealArtifactRequest(&request)
+	base["request"] = request
+	for _, version := range []int{0, 1, public.ArtifactFeedbackIdentityVersion} {
+		base["artifact_feedback_version"] = version
+		raw, err := json.Marshal(base)
+		if err != nil {
+			t.Fatal(err)
+		}
+		p, r, err := DecodeWorkerArtifactParams(raw)
+		if err != nil || p.ArtifactFeedbackVersion != version {
+			t.Fatalf("version %d lost during decode: %v", version, err)
+		}
+		ack := executor.ArtifactAck{
+			Version: 1, Phase: r.Phase, Binding: r.Binding, OperationKey: r.OperationKey,
+			InputDigest: r.InputDigest, StoredRef: "ref", Revision: "rev", Receipt: "receipt",
+			LifecycleAcknowledged: true, LifecycleSatisfied: true, Review: "revision_required",
+			Feedback: []string{"repair"},
+		}
+		result := WorkerArtifactResult{WorkerExecutionBinding: p.WorkerExecutionBinding, Version: 1, Ack: &ack}
+		assertFeedback := func(want bool) {
+			t.Helper()
+			raw, err := json.Marshal(result)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err = DecodeWorkerArtifactResult(raw, p, r); (err == nil) != want {
+				t.Fatalf("version %d accepted=%t want %t: %v", version, err == nil, want, err)
+			}
+		}
+		assertFeedback(version == 0)
+		ack.Findings = []executor.ArtifactFinding{{Severity: "HIGH", Message: "repair"}}
+		assertFeedback(version > 0)
+		ack.Findings[0].RuleID, ack.Findings[0].TargetAnchor = "missing-proof", "AC9"
+		assertFeedback(version == public.ArtifactFeedbackIdentityVersion)
 	}
 }

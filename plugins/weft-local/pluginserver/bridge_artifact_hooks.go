@@ -11,7 +11,7 @@ import (
 )
 
 func artifactHookContract(_ context.Context, _ json.RawMessage) (json.RawMessage, error) {
-	return hostproto.MarshalResult(daemonproto.ArtifactHookContract{Version: 1, Supported: true, Handlers: []string{"design.store_review", "design.attest"}, Extensions: append([]string{daemonproto.ArtifactFindingsExtension}, daemonproto.ArtifactDistinctActorExtensions()...)}, "artifact hook contract")
+	return hostproto.MarshalResult(daemonproto.ArtifactHookContract{Version: 1, Supported: true, Handlers: []string{"design.store_review", "design.attest"}, Extensions: append([]string{daemonproto.ArtifactFindingsExtension, daemonproto.ArtifactFindingIdentityExtension}, daemonproto.ArtifactDistinctActorExtensions()...)}, "artifact hook contract")
 }
 
 func newArtifactTaskService(store storage.Store, root string) *service.TaskService {

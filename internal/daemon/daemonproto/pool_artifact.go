@@ -48,7 +48,7 @@ func DecodeWorkerArtifactParams(raw json.RawMessage) (WorkerArtifactParams, exec
 	if err := DecodeParams(raw, &p, MethodWorkerArtifact); err != nil {
 		return p, executor.ArtifactRequest{}, err
 	}
-	if p.Version != 1 || p.ArtifactFeedbackVersion < 0 || p.ArtifactFeedbackVersion > 1 || p.ExecutionID == "" || p.Lease == nil || p.Run == nil || p.Run.Validate() != nil || p.Run.Placement != "pool" || p.Run.Lease != *p.Lease || len(p.Request) == 0 {
+	if p.Version != 1 || p.ArtifactFeedbackVersion < 0 || p.ArtifactFeedbackVersion > daemonproto.ArtifactFeedbackIdentityVersion || p.ExecutionID == "" || p.Lease == nil || p.Run == nil || p.Run.Validate() != nil || p.Run.Placement != "pool" || p.Run.Lease != *p.Lease || len(p.Request) == 0 {
 		return p, executor.ArtifactRequest{}, daemonproto.Error(daemonproto.CodeInvalidParams, "worker_artifact requires v1 and an exact pool acquisition")
 	}
 	r, err := daemonproto.DecodeArtifactRequest(p.Request)
@@ -81,8 +81,8 @@ func DecodeWorkerArtifactResult(raw json.RawMessage, p WorkerArtifactParams, r e
 		}
 		return result, nil
 	}
-	if (p.ArtifactFeedbackVersion == 0 && result.Ack.Findings != nil) || (p.ArtifactFeedbackVersion == 1 && result.Ack.Review == "revision_required" && len(result.Ack.Findings) == 0) {
-		return result, mismatch
+	if err := daemonproto.ValidateArtifactFeedback(p.ArtifactFeedbackVersion, *result.Ack); err != nil {
+		return result, err
 	}
 	if err := executor.ValidateArtifactAck(r, *result.Ack); err != nil {
 		return result, err

@@ -665,6 +665,7 @@ func initStringMap(m map[string]string) map[string]string {
 
 // ExecutionSettings selects invocation settings for an opaque work state.
 type ExecutionSettings struct {
+	MaxRevisionRounds int               `yaml:"max_revision_rounds,omitempty"`
 	ExecutionTimeout  *time.Duration    `yaml:"execution_timeout,omitempty"`
 	Engine            string            `yaml:"engine,omitempty"`
 	Model             string            `yaml:"model,omitempty"`
@@ -765,7 +766,7 @@ func executionOptions(n *yaml.Node) (map[string]string, error) {
 }
 
 func (e *ExecutionSettings) UnmarshalYAML(n *yaml.Node) error {
-	fields, err := executionFields(n, "engine", "model", "options", "execution_timeout", "session_affinity", "independent_of", "context_transfer", "fallback_models", "capacity_fallback")
+	fields, err := executionFields(n, "engine", "model", "options", "execution_timeout", "max_revision_rounds", "session_affinity", "independent_of", "context_transfer", "fallback_models", "capacity_fallback")
 	if err != nil {
 		return err
 	}
@@ -782,6 +783,10 @@ func (e *ExecutionSettings) UnmarshalYAML(n *yaml.Node) error {
 				return fmt.Errorf("execution.execution_timeout must be a positive duration")
 			}
 			e.ExecutionTimeout = &timeout
+		case "max_revision_rounds":
+			if node.Tag != "!!int" || node.Decode(&e.MaxRevisionRounds) != nil || e.MaxRevisionRounds <= 0 {
+				return fmt.Errorf("execution.max_revision_rounds must be a positive integer")
+			}
 		case "options":
 			e.Options, err = executionOptions(node)
 		case "fallback_models":
@@ -887,6 +892,9 @@ func validateExecutionReferences(states map[string]State) error {
 		}
 		if state.ExecutorAction == "" || state.Terminal {
 			return fmt.Errorf("state %q execution requires a work state", name)
+		}
+		if e.MaxRevisionRounds != 0 && (len(state.Outputs) == 0 || state.ArtifactHook == nil) {
+			return fmt.Errorf("state %q execution.max_revision_rounds requires declared outputs and an artifact hook", name)
 		}
 		if e.SessionAffinity != "" && e.IndependentOf != "" {
 			return fmt.Errorf("state %q cannot combine session_affinity and independent_of", name)

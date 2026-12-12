@@ -130,7 +130,7 @@ states:
             Here is the task to design:
   - name: design_ready
     executor_action: design_review
-    execution: {independent_of: needs_design}
+    execution: {independent_of: needs_design, max_revision_rounds: 5}
     outputs:
       - {name: design_verdict, path: .weft/artifacts/design-verdict.json, media_type: application/json}
     artifact_hook:
@@ -151,6 +151,27 @@ states:
       implementation. Do not supply an actor: the runner binds your identity.
       The runner publishes your verdict after you exit. A revised design requires
       a fresh independent verdict. Neither author nor claimant may self-attest.
+    prompt_sections:
+      version: 1
+      sections:
+        - id: verdict
+          text: |
+            Independently review the exact stored design supplied by the runner.
+            Write .weft/artifacts/design-verdict.json as a JSON object with exactly:
+            version (1), stored_ref, revision, structural_review_id, verdict (APPROVED or
+            NEEDS_REVISION), and findings (an array of objects with message and severity).
+            Copy the exact reference, revision and structural receipt supplied as input.
+            NEEDS_REVISION requires actionable findings. Do not modify the design or
+            implementation. Do not supply an actor: the runner binds your identity.
+            The runner publishes your verdict after you exit. A revised design requires
+            a fresh independent verdict. Neither author nor claimant may self-attest.
+        - id: finding-identity
+          requires:
+            - {scope: provider, component: daemon, name: 'execution:artifact-finding-identity-v1'}
+          text: |
+            For each finding, include a stable rule_id or category and a target_anchor.
+            Use an exact acceptance-criterion ID or a stable document section identifier
+            as the anchor. Reuse it if the same issue survives a revision.
     escalation_state: escalated
     retry_prompt: |
       Revise the design to satisfy the gate findings below. Keep the design aligned

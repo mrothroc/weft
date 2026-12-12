@@ -17,8 +17,8 @@
     },
     {
       "path": "staged/weft-local/docs/agent-supervision.md",
-      "size_bytes": 57541,
-      "sha256": "eee9ad10f5fd910724d52d81d876d4beb5a766d87f4608fbb58bd01571947bf0"
+      "size_bytes": 58437,
+      "sha256": "2499f6d181aeceb32dcafb94c44b53fc33d07345db605384d627346d4b0765ba"
     },
     {
       "path": "staged/weft-local/docs/dependency-management.md",
@@ -87,8 +87,8 @@
     },
     {
       "path": "staged/weft-local/plugin.yaml",
-      "size_bytes": 23605,
-      "sha256": "b94935a8b406d6b1e8a98ced12a2242fce5e4fb11054cbdd5487dc0e8f4356e0"
+      "size_bytes": 23763,
+      "sha256": "545c6414d833598f349fbd9185b33d3ec02e647ab009f8d7a60de7c1870b421b"
     },
     {
       "path": "staged/weft-local/schemas/code.json",
@@ -162,8 +162,8 @@
     },
     {
       "path": "staged/weft-local/skills/sdlc.md",
-      "size_bytes": 12184,
-      "sha256": "f0d536703e95a86240cd421d91a88e942861f1a2eca15be0adb7c4cf8f4d25d1"
+      "size_bytes": 12587,
+      "sha256": "ad3c070c0012e63ff08f5c58c79d12c4f9b359ef01056d43dde105af733faeab"
     },
     {
       "path": "staged/weft-local/workflows/default.yaml",
@@ -192,9 +192,9 @@
     },
     {
       "path": "staged/weft-local/workflows/software-engineering.yaml",
-      "size_bytes": 24685,
-      "sha256": "5e8142ef17b8ae4c5e51b52da33fcc2e66065599532b46ab9901221c74c39192"
+      "size_bytes": 26003,
+      "sha256": "9ad8a31521f05b9161e5f6ec1c78897cc686ca3329fec381a0a15a51385b76da"
     }
   ],
-  "aggregate_size_bytes": 433373
+  "aggregate_size_bytes": 436148
 }

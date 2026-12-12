@@ -64,7 +64,7 @@ func TestStockCodexWithoutModelRefusedOnBothPlacements(t *testing.T) {
 	// Redispatch already requires --model, so its refusal comes from a stage
 	// engine without one: the reviewer stage names its own engine here.
 	t.Run("pool redispatch", func(t *testing.T) {
-		reviewed := strings.Replace(string(stock), "execution: {independent_of: needs_design}", "execution: {engine: reviewer, independent_of: needs_design}", 1)
+		reviewed := strings.Replace(string(stock), "execution: {independent_of: needs_design,", "execution: {engine: reviewer, independent_of: needs_design,", 1)
 		named := strings.Replace(reviewed, "name: software-engineering", "name: simple-pipeline", 1)
 		if named == string(stock) || !strings.Contains(named, "engine: reviewer") {
 			t.Fatal("stock reviewer stage moved; update the fixture")

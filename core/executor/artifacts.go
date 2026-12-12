@@ -78,6 +78,8 @@ type ArtifactFinding struct {
 	Message        string `json:"message"`
 	Category       string `json:"category,omitempty"`
 	Recommendation string `json:"recommendation,omitempty"`
+	RuleID         string `json:"rule_id,omitempty"`
+	TargetAnchor   string `json:"target_anchor,omitempty"`
 }
 
 const MaxArtifactFindings = 128
@@ -193,7 +195,7 @@ func ValidateArtifactFindings(a ArtifactAck) error {
 		if strings.TrimSpace(finding.Message) == "" || strings.TrimSpace(finding.Severity) == "" {
 			return ArtifactFailure("ARTIFACT_ACK_MISMATCH", nil)
 		}
-		for _, value := range []string{finding.Severity, finding.Message, finding.Category, finding.Recommendation} {
+		for _, value := range []string{finding.Severity, finding.Message, finding.Category, finding.Recommendation, finding.RuleID, finding.TargetAnchor} {
 			if !utf8.ValidString(value) {
 				return ArtifactFailure("ARTIFACT_ACK_MISMATCH", nil)
 			}

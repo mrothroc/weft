@@ -273,6 +273,9 @@ components:
           description: |
             Classification of required response action.
             Added per KG decision 0b0abe28 (product philosophy).
+        target_anchor:
+          type: string
+          description: Stable identifier of the reviewed target, such as an acceptance criterion or a document section.
 
     Severity:
       type: string

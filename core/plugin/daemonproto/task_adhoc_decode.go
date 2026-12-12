@@ -132,9 +132,8 @@ func DecodeArchivedTaskAdhocReceipt(raw json.RawMessage, p TaskAdhocParams) (Tas
 		if command.Artifact == nil || r.Artifact == nil {
 			return r, Error(CodeInvalidParams, "artifact acknowledgment required")
 		}
-		if (command.ArtifactFeedbackVersion == 0 && r.Artifact.Findings != nil) ||
-			(command.ArtifactFeedbackVersion == 1 && r.Artifact.Review == "revision_required" && len(r.Artifact.Findings) == 0) {
-			return r, executor.ArtifactFailure("ARTIFACT_ACK_MISMATCH", nil)
+		if err := ValidateArtifactFeedback(command.ArtifactFeedbackVersion, *r.Artifact); err != nil {
+			return r, err
 		}
 		if err := executor.ValidateArtifactAck(*command.Artifact, *r.Artifact); err != nil {
 			return r, err
