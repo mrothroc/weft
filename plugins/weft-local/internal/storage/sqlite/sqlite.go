@@ -113,15 +113,13 @@ func NewWithContext(request context.Context, dbPath, projectRoot string, exportE
 	for _, option := range options {
 		option(&opts)
 	}
-	const normalBusyTimeout = "5000"
+	const normalBusyTimeout = 5000 // milliseconds
+	normalBusyPragma := fmt.Sprintf("PRAGMA busy_timeout=%d", normalBusyTimeout)
 	operationCtx := context.Background()
-	busy := normalBusyTimeout
-	bounded := opts.existingOnly && !opts.maintenance && request.Done() != nil
-	if bounded {
-		// SQLite's busy handler can outwait a canceled context.
+	if opts.existingOnly && !opts.maintenance {
 		operationCtx = openDeadlineContext{request}
-		busy = "0"
 	}
+	deadline, bounded := operationCtx.Deadline()
 	guard, err := admitSQLiteProjectOpen(operationCtx, dbPath, !opts.maintenance && !opts.existingOnly, opts.project)
 	if err != nil {
 		return nil, err
@@ -150,12 +148,12 @@ func NewWithContext(request context.Context, dbPath, projectRoot string, exportE
 	// connection, never once with db.Exec: database/sql replaces a connection
 	// the driver reports bad (and the WAL switch discards its own), and a
 	// replacement would otherwise run with no busy handler and no foreign-key
-	// enforcement for the rest of the process. busy_timeout comes first so
-	// every later statement, including the WAL switch, waits for a held lock.
-	// Decision-migration maintenance only needs the busy handler.
-	connectionPragmas := []string{"PRAGMA busy_timeout=" + normalBusyTimeout, "PRAGMA foreign_keys=ON"}
+	// enforcement for the rest of the process. Set busy_timeout first so
+	// subsequent statements can wait for a held lock. Decision-migration
+	// maintenance only needs the busy handler.
+	connectionPragmas := []string{normalBusyPragma, "PRAGMA foreign_keys=ON"}
 	if opts.maintenance {
-		connectionPragmas = []string{"PRAGMA busy_timeout=" + normalBusyTimeout}
+		connectionPragmas = []string{normalBusyPragma}
 	}
 	db, boundary, err := sqliteguard.Open(locator, "decision_migration_control", connectionPragmas)
 	if err != nil {
@@ -171,10 +169,25 @@ func NewWithContext(request context.Context, dbPath, projectRoot string, exportE
 		}
 	}()
 	db.SetMaxOpenConns(1)
-	if bounded {
-		if _, err := db.ExecContext(operationCtx, "PRAGMA busy_timeout=0"); err != nil {
-			return nil, err
+	busy := normalBusyTimeout
+	// SQLite may finish its native busy wait after context cancellation.
+	// Refresh the budget before each initialization phase, rounding up to
+	// milliseconds so SQLite does not give up just before the deadline.
+	setInitBusyTimeout := func() error {
+		if !bounded {
+			return nil
 		}
+		remaining := time.Until(deadline)
+		if remaining <= 0 {
+			return context.DeadlineExceeded
+		}
+		wait := min(remaining, normalBusyTimeout*time.Millisecond)
+		busy = int((wait + time.Millisecond - 1) / time.Millisecond)
+		_, err := db.ExecContext(operationCtx, fmt.Sprintf("PRAGMA busy_timeout=%d", busy))
+		return err
+	}
+	if err := setInitBusyTimeout(); err != nil {
+		return nil, err
 	}
 	if err := checkDecisionMigrationOpenOn(operationCtx, db); err != nil && !opts.maintenance {
 		return nil, err
@@ -197,6 +210,9 @@ func NewWithContext(request context.Context, dbPath, projectRoot string, exportE
 	}
 
 	boundary.BeginInitialization()
+	if err := setInitBusyTimeout(); err != nil {
+		return nil, err
+	}
 	migration := schemaMigrationOpen{context: request, operationContext: operationCtx}
 	upgraded, err := s.upgradeBeforeWAL(migration)
 	if err != nil {
@@ -205,12 +221,15 @@ func NewWithContext(request context.Context, dbPath, projectRoot string, exportE
 	// Set pragmas for performance and correctness, and verify each took effect.
 	// The WAL switch retries contention under its own budget, capped by
 	// the request's deadline on existing-file opens.
+	if err := setInitBusyTimeout(); err != nil {
+		return nil, err
+	}
 	pragmas := []struct {
 		set    string
 		verify string
 		expect string
 	}{
-		{"", "PRAGMA busy_timeout", busy},
+		{"", "PRAGMA busy_timeout", fmt.Sprint(busy)},
 		{"PRAGMA journal_mode=WAL", "PRAGMA journal_mode", "wal"},
 		{"", "PRAGMA foreign_keys", "1"}, // Set on every connection by the connector.
 	}
@@ -227,10 +246,9 @@ func NewWithContext(request context.Context, dbPath, projectRoot string, exportE
 						return sqliteguard.CheckSourceLegacyOn(ctx, c, "decision_migration_control", true)
 					})
 					cancelWAL()
-					if setErr == nil && bounded {
-						// WAL switching releases its native connection. Reset the
-						// busy handler before the replacement runs initialization.
-						_, setErr = db.ExecContext(operationCtx, "PRAGMA busy_timeout=0")
+					if setErr == nil {
+						// WAL switching may replace the native connection.
+						setErr = setInitBusyTimeout()
 					}
 				}
 			} else {
@@ -250,18 +268,24 @@ func NewWithContext(request context.Context, dbPath, projectRoot string, exportE
 		}
 	}
 
+	if err := setInitBusyTimeout(); err != nil {
+		return nil, err
+	}
 	if err := s.initSchema(migration, upgraded); err != nil {
 		return nil, fmt.Errorf("initializing schema: %w", err)
 	}
 
 	boundary.Enable()
 	if opts.initialize != nil {
+		if err := setInitBusyTimeout(); err != nil {
+			return nil, err
+		}
 		if err := opts.initialize(operationCtx, db); err != nil {
 			return nil, err
 		}
 	}
 	if bounded {
-		if _, err := db.ExecContext(operationCtx, "PRAGMA busy_timeout="+normalBusyTimeout); err != nil {
+		if _, err := db.ExecContext(operationCtx, normalBusyPragma); err != nil {
 			return nil, err
 		}
 	}

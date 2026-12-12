@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"sync"
 	"testing"
 	"time"
 
@@ -89,5 +90,82 @@ func TestExistingStoreInitializationHonorsRequestDeadline(t *testing.T) {
 	var busyTimeout int
 	if err := opened.DB().QueryRow("PRAGMA busy_timeout").Scan(&busyTimeout); err != nil || busyTimeout != 5000 {
 		t.Fatalf("published connection busy_timeout=%d, err=%v", busyTimeout, err)
+	}
+}
+
+func TestExistingStoreConcurrentInitializationWaitsForWriter(t *testing.T) {
+	for _, tt := range []struct {
+		name     string
+		deadline time.Duration
+		wantErr  error
+	}{
+		{name: "writer releases before deadline", deadline: 2 * time.Second},
+		{name: "deadline expires before writer releases", deadline: 50 * time.Millisecond, wantErr: context.DeadlineExceeded},
+		{name: "cancellable context without deadline"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			store := newTestStore(t)
+			lockHeld, release := make(chan struct{}), make(chan struct{})
+			releaseWriter := sync.OnceFunc(func() { close(release) })
+			writerDone := make(chan error, 1)
+			go func() {
+				writer, err := NewWithContext(t.Context(), store.dbPath, store.projectRoot, false, WithExistingFile(),
+					WithOpenInitializer(func(ctx context.Context, db *sql.DB) error {
+						conn, err := db.Conn(ctx)
+						if err != nil {
+							return err
+						}
+						defer conn.Close()
+						if _, err := conn.ExecContext(ctx, "BEGIN IMMEDIATE"); err != nil {
+							return err
+						}
+						close(lockHeld)
+						<-release
+						_, err = conn.ExecContext(ctx, "ROLLBACK")
+						return err
+					}))
+				if writer != nil {
+					err = errors.Join(err, writer.Close())
+				}
+				writerDone <- err
+			}()
+			select {
+			case <-lockHeld:
+			case err := <-writerDone:
+				t.Fatalf("first opener failed to hold a writer lock: %v", err)
+			}
+			defer func() {
+				releaseWriter()
+				if err := <-writerDone; err != nil {
+					t.Errorf("first opener: %v", err)
+				}
+			}()
+
+			// Release the first opener while the second waits. For the short
+			// deadline keep the writer locked until the second opener returns.
+			if tt.wantErr == nil {
+				timer := time.AfterFunc(300*time.Millisecond, releaseWriter)
+				defer timer.Stop()
+			}
+			ctx := t.Context()
+			if tt.deadline != 0 {
+				var cancel context.CancelFunc
+				ctx, cancel = context.WithTimeout(ctx, tt.deadline)
+				defer cancel()
+			}
+			start := time.Now()
+			opened, err := NewWithContext(ctx, store.dbPath, store.projectRoot, false, WithExistingFile())
+			elapsed := time.Since(start)
+			if opened != nil {
+				t.Cleanup(func() { _ = opened.Close() })
+			}
+			if tt.wantErr != nil {
+				if opened != nil || !errors.Is(err, tt.wantErr) || elapsed > 500*time.Millisecond {
+					t.Fatalf("open with writer held returned %v after %v, want %v within 500 ms", err, elapsed, tt.wantErr)
+				}
+			} else if err != nil || opened == nil || ctx.Err() != nil {
+				t.Fatalf("open should wait for the writer and succeed, returned %v after %v", err, elapsed)
+			}
+		})
 	}
 }
