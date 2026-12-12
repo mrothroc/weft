@@ -13,6 +13,7 @@ import (
 
 type ahMCP struct {
 	s      *e2eutil.MCPSession
+	ctx    context.Context
 	cancel context.CancelFunc
 }
 
@@ -43,11 +44,22 @@ func ahStartMCP(t *testing.T, binary string, f e2eutil.IsolatedEnv, disabled boo
 		t.Fatal(err)
 	}
 	s := &e2eutil.MCPSession{Cmd: cmd, Stdin: stdin, Reader: bufio.NewReader(stdout), T: t, NextID: 1}
-	t.Cleanup(func() { _ = stdin.Close(); cancel(); _ = cmd.Wait() })
+	// EOF lets the host join its plugins, including any in-flight scheduler
+	// store open. Cancelling first kills only the host and races TempDir.
+	// Keep the session deadline armed through Wait as the kill backstop.
+	t.Cleanup(func() {
+		defer cancel()
+		if err := stdin.Close(); err != nil {
+			t.Errorf("close MCP stdin (pid %d): %v", cmd.Process.Pid, err)
+		}
+		if err := cmd.Wait(); err != nil {
+			t.Errorf("MCP shutdown (pid %d): %v", cmd.Process.Pid, err)
+		}
+	})
 	startupTimer := time.AfterFunc(20*time.Second, cancel)
 	s.Initialize()
 	startupTimer.Stop()
-	return &ahMCP{s: s, cancel: cancel}
+	return &ahMCP{s: s, ctx: ctx, cancel: cancel}
 }
 
 type ahTool struct {
