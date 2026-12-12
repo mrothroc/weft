@@ -36,6 +36,7 @@ func renderLimitsData(quest *iexecutor.Quest, now time.Time) string {
 		if remaining < 0 {
 			remaining = 0
 		}
+		// timefmt-format-allow: human-readable deadline in the engine prompt text; never stored, compared or parsed back
 		lines = append(lines, fmt.Sprintf("- This attempt's deadline: %s (about %d min remaining at prompt time; the runner stops this attempt then)", quest.Limits.Deadline.UTC().Format(time.RFC3339), int(remaining/time.Minute)))
 	}
 	if quest.Revision != nil && (quest.Limits.RevisionUsed > 0 || quest.Limits.RevisionLimit > 0) {
