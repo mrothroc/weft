@@ -103,22 +103,18 @@ Do NOT create dependencies for:
 
 ### Step 6: Record Decisions
 
-Any human decisions from the design conversation that constrain future work should be recorded in the knowledge base:
+Search `{{invoke "knowledge" "search"}}` first. If no human decision applies,
+use weft-local’s `{{invoke "decisions" "request"}}` with the project ID, options
+and a recommendation in the question. Continue unblocked work. Use
+`{{invoke "decisions" "await"}}` or `{{invoke "decisions" "list" "view" "requests" "state" "all" "project_id" "\"<project_id>\""}}`
+to check the request. When the operator uses `{{invoke "decisions" "answer"}}`,
+weft-local records the choice in knowledge automatically. Never write agent conclusions to
+the KB. See `{{invoke "docs" "get" "topic" "agent-supervision"}}` for the full example.
 
-```
-{{invoke "knowledge" "decide" "project_id" "\"<pid>\"" "title" "\"What was decided\"" "rationale" "\"Why\"" "decided_by" "human"}}
-```
-
-Keep the identifier the decide response returned (`decision_id`, or the
-record's `id`) and read that record back with
-`{{invoke "knowledge" "get" "decision_id" "\"<that id>\""}}`. Cite that
-identifier -- never the first ranked search hit (`results[0]`) -- as the authority
-for the decision. A `decide` is permanent and search is an eventually-consistent
-projection, so never repeat a `decide` because a later search came back empty: an
-ambiguous or timed-out `decide` must be reconciled before any retry, and a rising
-search count under concurrent writers is not proof the record is yours.
-
-This ensures future agents can find the decision instead of re-asking the question.
+Read the recorded decision back with `{{invoke "knowledge" "get" "decision_id" "\"<answer.knowledge_decision_id>\""}}`
+and cite that ID. Search can lag. Never substitute `results[0]` or file a
+duplicate after an empty search. A rising result count is not proof the record is yours.
+An ambiguous submission must be reconciled before any retry using the request list.
 
 ### Step 7: Review the Plan
 

@@ -85,7 +85,8 @@ Inline `findings` is a JSON array of objects:
 
 **You are the reviewer of record.** Never submit a verdict that was not obtained. If you attest under your own identity you must yourself be independent of the design's author and the task's current claimant; attesting under another alias or switching `reviewer_kind` does not create independence. This local mechanism cannot authenticate reviewer aliases — it records the identity you declare, not proof that an independent reviewer performed the review. If independent review is unavailable, only a local operator may use the audited override documented in `weft docs get --topic design-attestation`. Approval never waives dependency checks, authorship continuity, or release prerequisites. Approvals saved before the attestation upgrade are reported as `legacy_grandfathered`; that migration accommodation covers the pinned revisions only — new designs, revised content and tasks still in the design phase need an attestation. The recorded migration rule and its limits are described under "Migration-time grandfathering" in docs/architecture/local-design-attestation.md.
 
-For a managed design run parked by the workflow, read the question with
+For a parked design run, use the deprecated escalation aliases until
+weft-local supports run answers through `weft decisions answer`. Read the question with
 `weft worker escalations` in the owning project. Use
 `tasks action=resolve_escalation escalation_id=<id> answer="<operator decision>"`
 to record an answer and keep the task parked. Use a fresh design-required task
@@ -199,4 +200,21 @@ When blocked by ambiguity, search for prior human decisions:
 knowledge action=search project_id="<project_id>" query="the ambiguity"
 ```
 
-If no prior guidance exists, present 3 options to the human and record their decision.
+If no prior decision applies, file a project question with weft-local using
+`weft decisions request --project-id <pid> --question "<question and recommendation>" --options '<JSON array>'`.
+Supply the options in order as `{"key":"…","label":"…"}` objects with
+distinct keys and descriptive labels.
+
+Keep the `request_id` and continue unblocked work. Use
+`weft decisions await --request-id <id>` or find that ID with
+`weft decisions list --view requests --project-id <pid> --state all`.
+A timeout leaves the request `pending`. A `cancelled` request grants no approval.
+The operator answers with `weft decisions answer --request-id <id> --option <key> --decided-by human`.
+Never write agent conclusions to the KB.
+
+When `answered`, weft-local automatically records the human decision in knowledge.
+Read it back with `knowledge action=get decision_id="<answer.knowledge_decision_id>"`
+and cite that ID, never `results[0]`. Search can lag. Never repeat a request
+because a later search came back empty. An ambiguous submission must be reconciled
+before any retry using the request list. A rising search count is
+not proof the record is yours.

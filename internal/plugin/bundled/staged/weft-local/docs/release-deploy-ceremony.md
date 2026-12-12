@@ -290,6 +290,15 @@ scope came out close to the whole range. That can exceed what one review call
 reads; deciding between themed groups and a narrower scope is an operator
 decision, recorded before deploying.
 
+Search `{{invoke "knowledge" "search"}}` first. If no human decision applies,
+use weft-local’s `{{invoke "decisions" "request"}}` with the project ID, options
+and a recommendation in the question. Continue unblocked work. Use
+`{{invoke "decisions" "await"}}` or `{{invoke "decisions" "list" "view" "requests" "state" "all" "project_id" "\"<project_id>\""}}`
+to check the request. When the operator uses `{{invoke "decisions" "answer"}}`,
+weft-local records the choice in knowledge automatically. Never write agent conclusions to
+the KB. See `{{invoke "docs" "get" "topic" "agent-supervision"}}` for the full example.
+A project answer does not waive deploy gates or submit an audited deferral.
+
 ### With an agentic provider, a review draw may not converge
 
 The local static evaluator is deterministic; the draw/non-convergence observations
@@ -332,8 +341,8 @@ it puts in the prompt and truncate beyond it. Two consequences follow from split
    it is not re-raised.
 3. **File the pre-existing remainder** as tracked tasks with acceptance
    criteria.
-4. **Then stop**, and put the decision to the operator with the
-   non-convergence evidence rather than a judgement call.
+4. **Stop the review loop.** Follow the decision procedure above and include
+   the evidence of non-convergence in the question.
 
 ⚠️ Supplying the next round a **disposition record** (what was fixed, what was
 refuted and with what evidence, what was filed) is legitimate and works —

@@ -650,9 +650,14 @@ belong in the public record go in an untracked `AGENTS.local.md`; read it if it 
 
 ## Decision recording
 
-Human decisions go in the knowledge base (`knowledge action=decide`); architectural ones
-become [ADRs](adr/). Technical decisions an agent makes go in the repository: design
-documents, `AGENTS.md` files, and `docs/`.
+Search knowledge first. For an unresolved project choice on weft-local, use
+`weft decisions request` with options and a recommendation in the question.
+Continue unblocked work and check `weft decisions await` or
+`weft decisions list --view requests --state all --project-id <pid>`.
+The operator’s `weft decisions answer` records the choice in knowledge.
+See [agent supervision](../sdlc-contract/docs/agent-supervision.md#processing-escalations)
+for the receipt and the separate parked run procedure. Architectural decisions
+become [ADRs](adr/). Keep agent conclusions in repository docs and designs.
 
 ## The weft repository is the exception
 

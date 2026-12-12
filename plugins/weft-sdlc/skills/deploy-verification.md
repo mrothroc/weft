@@ -103,32 +103,30 @@ rollback, degraded behavior, or user impact. Run:
 knowledge action=search project_id="<project_id>" query="<deployment decision>"
 ```
 
-If no prior decision exists, STOP and present exactly 3 options. After
-the user decides, run:
+If no prior decision applies, file a project question with weft-local using
+`weft decisions request --project-id <pid> --question "<question and recommendation>" --options '<JSON array>'`.
+Supply the options in order as `{"key":"…","label":"…"}` objects with
+distinct keys and descriptive labels.
 
-```text
-knowledge action=decide project_id="<pid>" title="<decision>" rationale="<why>" decided_by=human
-```
+Keep the `request_id` and continue unblocked work. Use
+`weft decisions await --request-id <id>` or find that ID with
+`weft decisions list --view requests --project-id <pid> --state all`.
+A timeout leaves the request `pending`. A `cancelled` request grants no approval.
+The operator answers with `weft decisions answer --request-id <id> --option <key> --decided-by human`.
+Never write agent conclusions to the KB.
+
+When `answered`, weft-local automatically records the human decision in knowledge.
+Read it back with `knowledge action=get decision_id="<answer.knowledge_decision_id>"`
+and cite that ID, never `results[0]`. Search can lag. Never repeat a request
+because a later search came back empty. An ambiguous submission must be reconciled
+before any retry using the request list. A rising search count is
+not proof the record is yours.
 
 Examples:
 
 - rolled forward despite a non-critical smoke warning,
 - rolled back because error rate exceeded threshold,
 - accepted an environment-only limitation for this release.
-
-Keep the identifier the decide response returned (`decision_id`, or
-the record's `id`) and read that record back with
-`knowledge action=get decision_id="<that id>"`. Cite that identifier —
-never the first ranked search hit (`results[0]`) — as the authority for
-the change.
-
-Search is a projection and can lag a write: an empty search after a
-`decide` is not evidence the decision is absent, and a KB write is
-permanent — never repeat a `decide` because a later search came back
-empty. An ambiguous or timed-out `decide` must be reconciled before any
-retry: `get` by the returned id if one came back, otherwise search for
-the exact title with a known positive control. A rising search count
-under concurrent writers is not proof the record is yours.
 
 ## Completion Rule
 
@@ -146,8 +144,8 @@ each off only after running the listed action:
 3. **Follow-up bugs filed for missed gaps.** Run `tasks list project_id="<project_id>"
    filter.release_id=<next>` and confirm any phase-5/6 gap caught
    here is represented.
-4. **Deployment-time human decisions recorded.** Run `knowledge action=search project_id="<project_id>" query="<deployment decision>"` and confirm any pivotal decisions
-   from this verification phase are persisted.
+4. **Deployment-time human decisions recorded.** Read back each pivotal
+   decision by its knowledge ID as described in KB Escalation.
 
 This phase is complete only when all four checklist entries are
 checked off with captured evidence.

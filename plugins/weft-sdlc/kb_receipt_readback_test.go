@@ -8,14 +8,8 @@ import (
 // TestKBEscalation_ReceiptReadbackAnchors pins the receipt-first recipe in the
 // KB Escalation section of every shared burndown/verification skill.
 //
-// WHY (the defect this prevents): agents were taught to confirm a recorded
-// decision by searching again. Search is a projection that can lag the write,
-// so an empty result after a decide was read as "no decision exists" — and some
-// agents then ran a second, permanent decide, while others cited the first
-// ranked search hit instead of the record their own decide returned. The recipe
-// is: keep the identifier the decide response returned, read that record back by
-// it, cite it, and treat lag, ambiguity and concurrency as reconciliation
-// problems rather than as licence to write again.
+// Search can lag a write. Pin readback by the answer receipt so a stale
+// search cannot be mistaken for a reason to file another request.
 //
 // The assertions are scoped to the "## KB Escalation" section on purpose: the
 // recipe being present anywhere else in the file does not help an agent who is
@@ -30,21 +24,15 @@ func TestKBEscalation_ReceiptReadbackAnchors(t *testing.T) {
 		phrase string
 		why    string
 	}{
+		{"answer-receipt", "answer.knowledge_decision_id", "read the KB identifier from the human answer"},
 		{"readback-command", "knowledge action=get decision_id=", "the recipe must name the authoritative read surface"},
 		{"cite-returned-id", "results[0]", "the first ranked search hit is not the decision that was recorded"},
-		{"never-repeat-decide", "repeat a `decide` because a later search came back empty", "a permanent write must not be repeated on projection lag"},
-		{"reconcile-before-retry", "must be reconciled before any retry", "an ambiguous or timed-out decide needs the write reconciled first"},
+		{"never-repeat-request", "repeat a request because a later search came back empty", "a permanent write must not be repeated on projection lag"},
+		{"reconcile-before-retry", "must be reconciled before any retry", "an ambiguous or timed-out request needs the write reconciled first"},
 		{"count-is-not-identity", "not proof the record is yours", "a rising search count under concurrent writers is not identity proof"},
 	}
 
-	for _, skill := range []string{
-		"code-review-burndown",
-		"plan-review-burndown",
-		"test-verification-burndown",
-		"deploy-verification",
-		"deploy-ceremony",
-		"plan-breakdown",
-	} {
+	for _, skill := range operatorDecisionSkills {
 		t.Run(skill, func(t *testing.T) {
 			body, err := SkillsFS.ReadFile("skills/" + skill + ".md")
 			if err != nil {
@@ -101,4 +89,24 @@ func sectionByHeading(body, heading string) (string, bool) {
 		}
 	}
 	return strings.Join(lines[start:end], "\n"), true
+}
+
+var operatorDecisionSkills = []string{
+	"agent-dispatch-burndown", "code-review-burndown", "coordinator-task-discipline",
+	"deploy-ceremony", "deploy-verification", "plan-breakdown",
+	"plan-review-burndown", "test-verification-burndown",
+}
+
+// TestOperatorDecisionsRequest pins the instruction in the escalation procedure.
+func TestOperatorDecisionsRequest(t *testing.T) {
+	for _, skill := range operatorDecisionSkills {
+		body, err := SkillsFS.ReadFile("skills/" + skill + ".md")
+		if err != nil {
+			t.Fatal(err)
+		}
+		section, _ := kbEscalationSection(string(body))
+		if !strings.Contains(collapseForPhraseMatch(section), "weft decisions request") {
+			t.Errorf("%s missing weft decisions request in %s", skill, kbEscalationHeading)
+		}
+	}
 }
