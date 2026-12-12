@@ -1,10 +1,12 @@
 # First useful result
 
+<!-- weft:source-only -->
 > Reading the repository source? Build and install weft first (README § From
 > source), then run `weft docs get --topic first-use` for copyable CLI commands,
 > or request that topic through MCP for tool calls. The source below contains
 > invocation templates. This guide is owned and served by the bundled
 > `weft-local` plugin.
+<!-- /weft:source-only -->
 
 Use this guide when starting with Weft in a repository. Finish with one small
 change, a recorded task, and verification evidence you can inspect. Weft OSS
@@ -27,41 +29,20 @@ releases with `weft releases list --label`.
 Already assigned a task in an initialized project? Read
 `{{invoke "docs" "get" "topic" "agent-onboarding"}}` instead.
 
-For a one-off local prompt you can wait for, start with
-`weft tasks dispatch --help` and the foreground recipe in
-`{{invoke "docs" "get" "topic" "executor-adapters"}}`. The engine inherits the
-environment you dispatch from, so `PATH` (and with it the toolchain), `TMPDIR`
-and `HOME` are yours to prepare first; "Engine environment and workspace" in
-`{{invoke "docs" "get" "topic" "multi-executor"}}` shows how.
+## 1. Complete one small task with the CLI
 
-## 1. Connect once, in the repository you want to work on
-
-Install a release binary, or build from a weft clone and install a copy on PATH:
-
-```bash
-make install                          # in the weft clone: builds, then copies weft to ~/.local/bin
-export PATH="$HOME/.local/bin:$PATH"  # add this line to your shell profile to keep it
-weft --version
-```
-
-The target repository is your own project, not the weft clone. To practise on a
-disposable repository first, create one outside the clone:
-
-```bash
-mkdir ~/weft-practice && cd ~/weft-practice && git init
-git -c user.name='Weft Practice' -c user.email=practice@example.invalid commit --allow-empty -m init
-```
-
-The `-c` options give this one commit an identity on a machine with no Git
-identity configured; they change no Git configuration.
-
-Run these terminal commands from the target repository root:
+Build and install weft first (README § From source), or install a release
+binary. Then run these terminal commands from the repository root you want to
+work in:
 
 ```bash
 weft init
 weft plugin list
-weft install --client claude-code --scope project --install-db "$PWD/.weft/sdlc.db"
 ```
+
+This terminal exercise is entirely CLI: it needs no MCP registration and no
+dispatch, and no worker. The later sections add assistant registration and
+dispatch once the task is done.
 
 On a fresh installation, `weft-local` is the bundled storage/gates/daemon
 provider. If an installed plugin supersedes it, `weft auth status` names the
@@ -74,47 +55,19 @@ weft config set plugins_disabled '["<plugin>"]'
 weft auth status
 ```
 
-For Cursor, replace `claude-code` with `cursor`. Codex uses user-scoped config:
+The target repository is your own project, not the weft clone. To practise on a
+disposable repository first, create one outside the clone and run the commands
+above there:
 
 ```bash
-weft install --client codex --install-db "$PWD/.weft/sdlc.db"
+mkdir ~/weft-practice && cd ~/weft-practice && git init
+git -c user.name='Weft Practice' -c user.email=practice@example.invalid commit --allow-empty -m init
 ```
 
-This deliberately gives the CLI and MCP client the **same absolute database
-path**. Without `--install-db`, installation defaults the MCP entry to
-`~/.weft/sdlc.db`, whereas CLI commands normally use the repository's store.
-For several repositories, choose a deliberate shared-store/client configuration;
-a user-scoped installation changes that client's Weft entry. Do not repeatedly
-repoint it while other sessions are using it.
+The `-c` options give this one commit an identity on a machine with no Git
+identity configured; they change no Git configuration.
 
-`weft install` also records the absolute path of the running `weft` binary,
-with symlinks resolved. A copy installed with `make install` stays put when you
-rebuild the clone; a symlink to the clone's `./weft` means every rebuild or move
-of the clone changes what the client runs. Rerun `weft install` after moving the
-binary.
-
-What to commit: `weft init` writes `.weft/.gitignore`, which keeps the live
-SQLite stores, credentials and runtime state under `.weft/` out of Git while
-leaving `.weft/process.yaml` and `.weft/doc-generators.yaml` shareable. Commit
-`.weft/.gitignore`. Do not commit what `weft install` writes: `.mcp.json` and,
-under `.claude/`, its skills, commands and `.weft-managed-index.json`. They hold
-this machine's paths and install state, and a committed copy without this
-machine's index is treated as user-authored, so later installs refuse to update
-it. A project-scope `weft install` ends by printing the exact `.gitignore` lines
-for what it wrote; add them to the repository's `.gitignore` and run
-`weft install` on each machine.
-
-Restart your assistant after registration. Installation also syncs bundled
-skills into the supported client's skill directory. The CLI works without MCP.
-No worker is required for the first task: your existing assistant does the work.
-
-## 2. Give the work a home
-
-Ask your assistant:
-
-> Use Weft for this repository. Read the first-use guide, create a project if
-> one does not already match, and help me complete one small task with explicit
-> acceptance criteria. Show me the result and the verification evidence.
+### Give the work a home
 
 Discover existing projects first; reuse the matching one:
 
@@ -132,10 +85,9 @@ weft workspace assign first-use <project-id>
 weft workspace bind first-use
 ```
 
-Restart an already-running MCP server after a workspace rebind. Explicit
-`project_id` works without a workspace binding.
+Explicit `project_id` works without a workspace binding.
 
-## 3. Complete one small change
+### Create a small task
 
 Pick a real, bounded improvement: fix a failing test, correct a small behavior,
 or document one useful command. Agree on the acceptance command before coding.
@@ -149,6 +101,8 @@ Expect `todo` and a task ID. A project-only task gets a Backlog journey
 without requiring release planning. This intentionally small task needs no
 separate design. For larger work, use `needs_design=true` and follow
 `{{invoke "docs" "get" "topic" "agent-onboarding"}}`.
+
+### Do, verify, and complete the work
 
 The implementing agent claims the task, moves it to `in_progress`, and records
 its approach:
@@ -193,25 +147,71 @@ workflow invokes the `verification` gate. See “Declare a repository verificati
 reports the command result. The acceptance gate can still report
 `AC not evaluated` when it has no applicable check for the task criteria.
 
-## 4. Choose the next benefit
+## 2. Register with your assistant (optional MCP)
 
-Read `{{invoke "docs" "get" "topic" "first-use-recipes"}}` for:
+The CLI task above is finished and verified. Register the same store with your
+assistant when you want it to call Weft tools directly. This step is optional:
+the CLI works without MCP, and no worker is required for the first task. Your
+existing assistant does the work.
 
-- Two independent tasks running in parallel, with separate file ownership.
-- A decision retrieved by the next session.
-- A failing check, its correction, and an enforced transition binding.
-- Choosing an implementation model independently of the supervisor.
+Run these from the same repository root to register a client:
 
-### Dispatch a stored task
+```bash
+weft install --client claude-code --scope project --install-db "$PWD/.weft/sdlc.db"
+```
+
+For Cursor, replace `claude-code` with `cursor`. Codex uses user-scoped config:
+
+```bash
+weft install --client codex --install-db "$PWD/.weft/sdlc.db"
+```
+
+This deliberately gives the CLI and MCP client the **same absolute database
+path**. Without `--install-db`, installation defaults the MCP entry to
+`~/.weft/sdlc.db`, whereas CLI commands normally use the repository's store.
+For several repositories, choose a deliberate shared-store/client configuration;
+a user-scoped installation changes that client's Weft entry. Do not repeatedly
+repoint it while other sessions are using it.
+
+`weft install` also records the absolute path of the running `weft` binary,
+with symlinks resolved. A copy installed with `make install` stays put when you
+rebuild the clone; a symlink to the clone's `./weft` means every rebuild or move
+of the clone changes what the client runs. Rerun `weft install` after moving the
+binary.
+
+What to commit: `weft init` writes `.weft/.gitignore`, which keeps the live
+SQLite stores, credentials and runtime state under `.weft/` out of Git while
+leaving `.weft/process.yaml` and `.weft/doc-generators.yaml` shareable. Commit
+`.weft/.gitignore`. Do not commit what `weft install` writes: `.mcp.json` and,
+under `.claude/`, its skills, commands and `.weft-managed-index.json`. They hold
+this machine's paths and install state, and a committed copy without this
+machine's index is treated as user-authored, so later installs refuse to update
+it. A project-scope `weft install` ends by printing the exact `.gitignore` lines
+for what it wrote; add them to the repository's `.gitignore` and run
+`weft install` on each machine.
+
+Restart your assistant after registration. Installation also syncs bundled
+skills into the supported client's skill directory. Restart an already-running
+MCP server after a workspace rebind.
+
+## 3. Dispatch a stored task
 
 A stored task can be executed by a dispatch, which claims and completes the
-task itself; the manual claim/update/complete loop is not needed. Prefer
-foreground ad hoc dispatch, the default way to run a task: it runs the selected
-workflow once in a provisioned checkout, needs no worker registration or running
-daemon, and retains the result on a local branch. Choose pool placement when
-many queued tasks are drained by long-lived workers, or for push-based remote
-execution. Use a manual lane — you or another agent does the work directly and
-records completion — for work no engine should run, or an operator-only step.
+task itself; the manual claim/update/complete loop is not needed. For a one-off
+local prompt you can wait for, start with `weft tasks dispatch --help` and the
+foreground recipe in
+`{{invoke "docs" "get" "topic" "executor-adapters"}}`. The engine inherits the
+environment you dispatch from, so `PATH` (and with it the toolchain), `TMPDIR`
+and `HOME` are yours to prepare first; "Engine environment and workspace" in
+`{{invoke "docs" "get" "topic" "multi-executor"}}` shows how.
+
+Prefer foreground ad hoc dispatch, the default way to run a task: it runs the
+selected workflow once in a provisioned checkout, needs no worker registration
+or running daemon, and retains the result on a local branch. Choose pool
+placement when many queued tasks are drained by long-lived workers, or for
+push-based remote execution. Use a manual lane — you or another agent does the
+work directly and records completion — for work no engine should run, or an
+operator-only step.
 
 **Known limitation: dispatch does not confine the engine.** Weft does not
 restrict which files the engine can read or write outside its run workspace.
@@ -261,6 +261,15 @@ push to a shared remote ends the run with `EXTERNAL_EFFECT_RECOVERY_REQUIRED`
 attribution `attribution_unavailable`. The rule comes from the core guard, so it
 applies to OSS users too. See KB fab55071, and KB 3a20cf96 for the operating
 practice.
+
+## 4. Choose the next benefit
+
+Read `{{invoke "docs" "get" "topic" "first-use-recipes"}}` for:
+
+- Two independent tasks running in parallel, with separate file ownership.
+- A decision retrieved by the next session.
+- A failing check, its correction, and an enforced transition binding.
+- Choosing an implementation model independently of the supervisor.
 
 ## When the first run stalls
 

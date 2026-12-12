@@ -42,18 +42,18 @@
     },
     {
       "path": "staged/weft-local/docs/first-use-recipes.md",
-      "size_bytes": 8911,
-      "sha256": "67b99eed1f16c4294401617ab7f7cfa3db11bfd870f096e8349baa980dc625c8"
+      "size_bytes": 8964,
+      "sha256": "39a7086ab6757db5b3f221f7361801428978f7e4c411befd0db4d361d7ce7858"
     },
     {
       "path": "staged/weft-local/docs/first-use.md",
-      "size_bytes": 13777,
-      "sha256": "d848b80086781d339a7c0ba3dfca879abce5ccc575d6c3383b5bb9c7577b0f60"
+      "size_bytes": 13904,
+      "sha256": "8c4c8cd87d3ef004747d9c22df1cc398df5412fb7ce0f7dd9bd7da8c6f468b73"
     },
     {
       "path": "staged/weft-local/docs/first-workflow.md",
-      "size_bytes": 6264,
-      "sha256": "bc5dcbc67d6564d6991af0b22ef67b707c2bde6f672b327ef1c5f4c0b20ecccb"
+      "size_bytes": 6317,
+      "sha256": "a523fb358feb5c089f9d68645ff5747d9fb96aa7ce2601ca1c0d05db802bb07e"
     },
     {
       "path": "staged/weft-local/docs/managed-completion-evidence.md",
@@ -196,5 +196,5 @@
       "sha256": "9ad8a31521f05b9161e5f6ec1c78897cc686ca3329fec381a0a15a51385b76da"
     }
   ],
-  "aggregate_size_bytes": 436314
+  "aggregate_size_bytes": 436547
 }

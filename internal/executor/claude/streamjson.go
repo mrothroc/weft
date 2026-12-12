@@ -39,6 +39,14 @@ const unknownLineLogLimit = 2048
 // The returned writer is what execproc sets as cmd.Stdout. tee may be nil (no
 // live mirror configured); capture is guarded for safety.
 func NewStreamJSONTextWriter(capture, tee io.Writer) io.Writer {
+	return newStreamJSONTextWriter(capture, tee)
+}
+
+// newStreamJSONTextWriter is the typed constructor the in-process claude recipe
+// uses to read back the accumulated StreamFailure after the run, so it can map
+// the classification into the retained engine-exit diagnostic. The exported
+// constructor keeps ordinary callers on io.Writer.
+func newStreamJSONTextWriter(capture, tee io.Writer) *streamJSONTextWriter {
 	if capture == nil {
 		capture = io.Discard
 	}

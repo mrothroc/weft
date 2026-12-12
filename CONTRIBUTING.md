@@ -271,7 +271,11 @@ verification scope for hand-backs, merges and deployment.
 Before publication, stage changes under `core/` or `sdlc-contract/` (or to
 the root `LICENSE`), run `make refresh-publication-sums`, and stage `go.sum`.
 The pre-commit checksum check and the standalone module guard refuse stale
-sums and name that target. Normal checkout commands resolve the nested modules
+sums and name that target. `--check-sums` reads local tags only so offline
+commits work; `--refresh-sums` also reads `origin`'s tags and refuses when the
+required version of a changed nested module is already published, naming the
+module, the version and the next version to bump to. Normal checkout commands
+resolve the nested modules
 locally using the version-specific replacements in `go.work`. After
 publication, release a new nested module version when changing the tree used
 by the root module, then update the root pin, its matching workspace

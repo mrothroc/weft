@@ -33,11 +33,13 @@ var initCmd = &cobra.Command{
 	Long: `Initialize a weft project in the current directory.
 
 Creates a .weft/ directory with default configuration. If the directory
-already exists, the command exits successfully with a message.
+already exists, init completes any missing layout and reports that the
+project was already initialized.
 
-After initialization, detects available executor CLIs on PATH. In interactive
-mode, prompts to enable each detected executor. In non-interactive mode
-(MCP/LLM), reports detection results without auto-enabling.`,
+The default output is CLI-only and ends with the next command to run. In
+interactive mode, init prompts to enable each executor CLI it detects on PATH;
+executor setup is optional for the first task. See weft docs get --topic
+multi-executor for the full guide.`,
 	RunE: runInit,
 }
 
@@ -73,16 +75,20 @@ const stateGitignore = `# Written by weft init. Weft's databases, credentials an
 !doc-generators.yaml
 `
 
-// versionControlHint tells a new project what to commit. weft install (not
-// init) writes .mcp.json and the managed client files, so the hint covers them.
-// Those files must stay machine-local: install treats a managed path that is
-// present on disk but absent from this machine's index as user-authored and
-// refuses to update it (internal/install claudeCodePlanWrite).
-const versionControlHint = `Wrote .weft/.gitignore: weft's databases, credentials and runtime state stay out of Git; commit .weft/.gitignore.
-weft install writes .mcp.json and, under .claude/, skills, commands and .claude/.weft-managed-index.json for this machine;
-do not commit them. A project-scope weft install prints the exact .gitignore lines for what it wrote; add them to your .gitignore,
-and run weft install on each machine: a committed copy without this machine's index is treated as user-authored and never updated.
-`
+// versionControlHint tells a new project what init wrote and to commit it. The
+// MCP install detail (weft install's .mcp.json and .claude/ files) lives with
+// weft install, which prints its own .gitignore lines; init's default output
+// stays CLI-only.
+const versionControlHint = "Wrote .weft/.gitignore: weft's databases, credentials and runtime state stay out of Git; commit .weft/.gitignore.\n"
+
+// executorGuidePointer is the one-line pointer that replaces init's executor
+// detection dump. Executor setup is optional for the first task, and the full
+// detection and configuration detail belongs to the served guide.
+const executorGuidePointer = "For optional executor setup, see: weft docs get --topic multi-executor\n"
+
+// nextCLIAction closes every init output: the first command a CLI-only user
+// runs once the project is initialized.
+const nextCLIAction = "Next: weft projects create --name <name>\n"
 
 // defaultConfig is the initial config.json content for a new project.
 //
@@ -233,47 +239,6 @@ func nativeSessionModelHint(name, adapter string) string {
 	return "Executor " + name + " runs workflow stages in a native session and needs a model: pass --model on the dispatch, set the stage's execution.model, or define it under executors: in .weft/daemon.yaml with model: <available-model-id>; otherwise dispatch refuses with " + coreexecutor.StageModelRequired + ". See weft docs get --topic multi-executor"
 }
 
-// executorDetectionReport is the JSON structure emitted in non-interactive mode.
-type executorDetectionReport struct {
-	Executors []DetectedExecutor `json:"executors"`
-	Hint      string             `json:"hint"`
-}
-
-// reportDetectedExecutors writes detection results as structured JSON output
-// for non-interactive consumers (MCP/LLM). Does not enable any executors.
-func reportDetectedExecutors(detected []DetectedExecutor, out io.Writer) error {
-	var names, commands, modelHints []string
-	for _, d := range detected {
-		if d.Detected {
-			names = append(names, d.Name)
-			commands = append(commands, "weft init add-executor "+d.Name)
-			if h := nativeSessionModelHint(d.Name, d.Adapter); h != "" {
-				modelHints = append(modelHints, h)
-			}
-		}
-	}
-	const dispatchOnly = " Executors are only needed to dispatch work to an engine (weft tasks dispatch); the first task needs none."
-	const guideHint = " " + hostExecutorName + " is the default executor and is always enabled, so detection does not list it; it still needs an installed, logged-in " + hostExecutorName + " CLI. For the full guide: weft docs get --topic multi-executor"
-	hint := "No executors detected on PATH." + dispatchOnly + guideHint
-	if len(names) > 0 {
-		hint = fmt.Sprintf("Detected executors: %s.%s To enable them for dispatch, ask the user and run: %s.",
-			strings.Join(names, ", "), dispatchOnly, strings.Join(commands, "; ")) + guideHint
-		for _, h := range modelHints {
-			hint += " " + h
-		}
-	}
-	report := executorDetectionReport{
-		Executors: detected,
-		Hint:      hint,
-	}
-	data, err := json.MarshalIndent(report, "", "  ")
-	if err != nil {
-		return fmt.Errorf("marshaling detection report: %w", err)
-	}
-	fmt.Fprintf(out, "\nExecutor detection results:\n%s\n", string(data))
-	return nil
-}
-
 // writeInitFile creates an init artifact, reporting whether this call created
 // it. An artifact that is already present is left untouched and reported as not
 // created, as is one whose write failed.
@@ -324,7 +289,9 @@ func runInit(cmd *cobra.Command, args []string) error {
 	}
 	defer func() { _ = state.Close() }()
 	if regularProjectEntry(weftDir, projectMarker) && regularProjectEntry(weftDir, "config.json") {
-		_, _ = fmt.Fprintln(cmd.OutOrStdout(), "Already initialized")
+		out := cmd.OutOrStdout()
+		_, _ = fmt.Fprintln(out, "Already initialized")
+		_, _ = fmt.Fprint(out, nextCLIAction)
 		return nil
 	}
 
@@ -420,22 +387,22 @@ func runInit(cmd *cobra.Command, args []string) error {
 	} else {
 		_, _ = fmt.Fprintf(cmd.OutOrStdout(), "Initialized weft project in %s\n", cwd)
 	}
+	out := cmd.OutOrStdout()
 	if wroteIgnore {
-		_, _ = fmt.Fprint(cmd.OutOrStdout(), versionControlHint)
+		_, _ = fmt.Fprint(out, versionControlHint)
 	}
 
-	// Detect available executor CLIs on PATH.
-	detected := DetectExecutors()
-
+	// Interactive mode keeps offering each detected executor; the default
+	// (non-interactive) output never dumps detection, only the guide pointer.
+	// Both modes close with the next CLI command.
 	if isInteractiveFunc(os.Stdin) {
-		if err := promptEnableExecutors(detected, os.Stdin, cmd.OutOrStdout(), weftDir); err != nil {
+		if err := promptEnableExecutors(DetectExecutors(), os.Stdin, out, weftDir); err != nil {
 			return fmt.Errorf("executor setup: %w", err)
 		}
 	} else {
-		if err := reportDetectedExecutors(detected, cmd.OutOrStdout()); err != nil {
-			return fmt.Errorf("executor detection report: %w", err)
-		}
+		_, _ = fmt.Fprint(out, executorGuidePointer)
 	}
+	_, _ = fmt.Fprint(out, nextCLIAction)
 
 	return nil
 }

@@ -63,8 +63,11 @@ func TestSchedulerRenewalStdioHelper(t *testing.T) {
   task,err:=f.store.GetTask(ctx,id);if err!=nil{return err}
   s.ClaimedBy=task.ClaimedBy;s.Status=string(task.Status);return write("snapshot",s)
  }
+ // The keyless contract read can overlap Extend. Keep it out of the
+ // snapshot writer shared by globally ordered v1 leases and commands
+ // for this one acquisition. It changes no observed state.
+ r.Register(hostproto.ComponentDaemon,daemonproto.MethodSchedulerLifecycleContract,f.backend.handleLifecycleContract)
  methods:=map[string]MethodHandler{
-  daemonproto.MethodSchedulerLifecycleContract:f.backend.handleLifecycleContract,
  daemonproto.MethodSchedulerLifecycleApply:f.backend.handleLifecycleApply,
  daemonproto.MethodSchedulerLeaseLost:f.backend.handleLeaseLost,
  daemonproto.MethodSchedulerLease:f.backend.handleLease,
@@ -76,7 +79,7 @@ func TestSchedulerRenewalStdioHelper(t *testing.T) {
  for method,handler:=range methods {
   r.Register(hostproto.ComponentDaemon,method,func(ctx context.Context,params json.RawMessage)(json.RawMessage,error){
    control,_:=os.ReadFile(filepath.Join(root,"control"));mode:=string(control)
-   if mode=="reap" {
+   if method==daemonproto.MethodSchedulerLease && mode=="reap" {
     summary,err:=f.backend.queue.ReapExpiredLeases(ctx)
     deferredOnly:=summary.Deferred>0&&summary.Released==0&&summary.Retired==0&&!errors.Is(err,context.DeadlineExceeded)&&!errors.Is(err,context.Canceled)
     if err!=nil&&!deferredOnly{return nil,err}

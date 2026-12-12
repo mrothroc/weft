@@ -30,10 +30,14 @@ func (p *Plugin) reviewReleaseCode(ctx context.Context, req codeReviewParams) (H
 	if req.ProjectID == "" || req.ReleaseID == "" {
 		return fail(fmt.Errorf("project_id and release_id must be supplied together"))
 	}
+	active, err := releasecode.ReviewRecipient(ctx)
+	if err != nil {
+		return fail(err)
+	}
 	rawFiles := coalesceID(req.CodeFiles, req.Files)
 	declared := codefiles.Parse(rawFiles)
 	svc := service.NewReleaseCodeReviewService(p.store)
-	marker, err := svc.BeginReleaseCodeReview(ctx, releasecode.Evidence{Version: releasecode.Version, Provider: releasecode.Provider{ID: "weft-local", Source: "bundled", Evaluator: "static", EvaluatorVersion: "1", PolicyVersion: "2"}, ProjectID: req.ProjectID, ReleaseID: req.ReleaseID, Declared: declared, Guidance: req.Guidance, Focus: req.Focus, Actor: "evaluator/system"})
+	marker, err := svc.BeginReleaseCodeReview(ctx, releasecode.Evidence{Version: releasecode.Version, Provider: releasecode.Provider{ID: active.PluginID, Source: active.DiscoverySource, Evaluator: "static", EvaluatorVersion: "1", PolicyVersion: "2"}, ProjectID: req.ProjectID, ReleaseID: req.ReleaseID, Declared: declared, Guidance: req.Guidance, Focus: req.Focus, Actor: "evaluator/system"})
 	if err != nil {
 		return fail(err)
 	}

@@ -31,7 +31,7 @@ func setupProjectTestTransport(t *testing.T) *EmbeddedTransport {
 
 // sendStorageRequest is a test helper that sends a storage protocol request
 // and returns the raw result or error.
-func sendStorageRequest(t *testing.T, transport *EmbeddedTransport, method string, payload any) (json.RawMessage, error) {
+func sendStorageRequest(t *testing.T, transport *EmbeddedTransport, method string, payload any, runtimeContext ...json.RawMessage) (json.RawMessage, error) {
 	t.Helper()
 	params, err := json.Marshal(payload)
 	if err != nil {
@@ -43,6 +43,9 @@ func sendStorageRequest(t *testing.T, transport *EmbeddedTransport, method strin
 		Method:    method,
 		Params:    params,
 		RequestID: "test-" + method,
+	}
+	if len(runtimeContext) != 0 {
+		req.RuntimeContext = runtimeContext[0]
 	}
 	resp, err := transport.Send(context.Background(), req)
 	if err != nil {

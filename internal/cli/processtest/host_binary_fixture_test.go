@@ -13,10 +13,15 @@ import (
 	"wefthq.dev/weft/internal/testutil/gotestenv"
 )
 
-func buildExecutionCredentialBinary(t *testing.T, root, target string) string {
+// buildExecutionCredentialBinary builds target with the owned go command. The
+// optional extra build flags (for example a -ldflags version pin) are placed
+// before the package argument; callers that pass none keep the default build.
+func buildExecutionCredentialBinary(t *testing.T, root, target string, extraBuildFlags ...string) string {
 	t.Helper()
 	binary := filepath.Join(t.TempDir(), "fixture")
-	command := cliartifact.OwnedGoCommand(t, nil, "build", "-o", binary, target)
+	args := append([]string{"build", "-o", binary}, extraBuildFlags...)
+	args = append(args, target)
+	command := cliartifact.OwnedGoCommand(t, nil, args...)
 	command.Dir = root
 	command.Env = gotestenv.NoTelemetry(t, os.Environ(), os.Getenv("HOME"), cliartifact.OwnedGoFactory(t))
 	if out, err := command.CombinedOutput(); err != nil {

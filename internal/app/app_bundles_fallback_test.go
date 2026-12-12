@@ -85,7 +85,7 @@ func TestSelectActiveBundleTools_NonOwnerDeclaredToolIsWired(t *testing.T) {
 	pm.LoadDiscoveredWithTransport(plugin.DiscoveredPlugin{
 		Manifest: embedded,
 		Source:   plugin.SourceEmbedded,
-	}, stubTransport{})
+	}, &providerShapeTransport{result: []byte(`{"provider":"tool-only"}`)})
 
 	// The user-rank plugin wins the only component, so "tool-only" owns
 	// nothing after Reconcile. It declares an unrelated tool.
@@ -127,6 +127,10 @@ func TestSelectActiveBundleTools_NonOwnerDeclaredToolIsWired(t *testing.T) {
 	}
 	if focus.OwnerPlugin != "tool-only" {
 		t.Fatalf("focus tool attributed to %q, want tool-only", focus.OwnerPlugin)
+	}
+	resp, err := focus.Transport.Send(t.Context(), &plugin.Request{Component: focus.Component, Method: "handle"})
+	if err != nil || resp == nil || string(resp.Result) != `{"provider":"tool-only"}` {
+		t.Fatalf("admitted fallback could not serve its tool: response=%v error=%v", resp, err)
 	}
 }
 

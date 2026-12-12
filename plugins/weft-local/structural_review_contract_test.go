@@ -197,7 +197,11 @@ func reviewCall(t *testing.T, p *weftlocal.Plugin, tool string, args map[string]
 	if err != nil {
 		t.Fatal(err)
 	}
-	raw, err := p.HandleRequest(t.Context(), tool, request)
+	ctx := t.Context()
+	if tool == "code" && args["release_id"] != nil {
+		ctx = scopedReviewContext(t)
+	}
+	raw, err := p.HandleRequest(ctx, tool, request)
 	if err != nil {
 		t.Fatal(err)
 	}

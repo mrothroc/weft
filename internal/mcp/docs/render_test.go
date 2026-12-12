@@ -27,6 +27,43 @@ func TestInvocationRendering(t *testing.T) {
 	}
 }
 
+// TestRenderStripsSourceOnlyRegions pins the source-only mechanism: text between
+// <!-- weft:source-only --> and <!-- /weft:source-only --> stays in the source
+// file for a reader of the repository but never reaches the served body on any
+// surface. Markers are whole lines and neither marker is served.
+func TestRenderStripsSourceOnlyRegions(t *testing.T) {
+	source := "# Title\n\n" +
+		"<!-- weft:source-only -->\n" +
+		"> Reading the repository source? Run `weft docs get` instead.\n" +
+		"<!-- /weft:source-only -->\n" +
+		"\nServed prose.\n"
+	for _, surface := range []Surface{CLI, MCP} {
+		got, err := Render("probe", source, surface)
+		if err != nil {
+			t.Fatalf("%s: %v", surface, err)
+		}
+		if strings.Contains(got, "Reading the repository source") {
+			t.Errorf("%s: served body leaks source-only prose: %q", surface, got)
+		}
+		if strings.Contains(got, "weft:source-only") {
+			t.Errorf("%s: served body leaks source-only markers: %q", surface, got)
+		}
+		if !strings.Contains(got, "# Title") || !strings.Contains(got, "Served prose.") {
+			t.Errorf("%s: stripping removed served prose: %q", surface, got)
+		}
+	}
+	// A source-only region may hold markup that would otherwise fail to parse;
+	// stripping happens before template parsing, so this must render.
+	source = "<!-- weft:source-only -->\n{{invoke \"broken\"}}\n<!-- /weft:source-only -->\nkept\n"
+	got, err := Render("probe", source, CLI)
+	if err != nil {
+		t.Fatalf("source-only markup must not fail template parsing: %v", err)
+	}
+	if got != "kept\n" {
+		t.Fatalf("got %q, want %q", got, "kept\n")
+	}
+}
+
 // This is the build/test drift gate, including the bytes actually embedded in
 // the distribution, not just the canonical plugin source.
 func TestShippedTopicsRenderBothSurfaces(t *testing.T) {

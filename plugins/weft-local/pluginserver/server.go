@@ -81,6 +81,7 @@ func (s *Server) serveFrames(session *serveSession, reader *transport.Reader) (b
 		return false, fmt.Errorf("expected init frame, got %q", init.Type)
 	}
 
+	session.runtimeContext = transport.SupportsRuntimeContext(init.ProtocolVersion, transport.ProtocolVersion)
 	done = s.initTrace.Begin("server.init_response_write")
 	if err := session.send(ctx, transport.InitResponse{
 		Type:            transport.TypeInitResponse,
@@ -218,11 +219,17 @@ func closeReaderOnCancel(ctx context.Context, r io.Reader) func() {
 }
 
 func (s *Server) admitRequest(session *serveSession, frame []byte) error {
+	raw, err := transport.RequestRuntimeContext(frame, session.runtimeContext)
+	if err != nil {
+		session.queue.release()
+		return session.send(session.intake, protocolErrorResponse("", transport.ProtocolCodeInvalidRequest, err.Error()))
+	}
 	var req transport.Request
 	if err := json.Unmarshal(frame, &req); err != nil {
 		session.queue.release()
 		return session.send(session.intake, protocolErrorResponse("", transport.ProtocolCodeInvalidRequest, fmt.Sprintf("parse request: %v", err)))
 	}
+	req.RuntimeContext = raw
 	ctx, cancel, err := transport.RequestContext(session.handlers, req)
 	if err != nil {
 		session.queue.release()

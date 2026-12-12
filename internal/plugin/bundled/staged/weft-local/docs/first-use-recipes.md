@@ -1,8 +1,10 @@
 # Next steps after your first task
 
+<!-- weft:source-only -->
 > Reading the repository source? Run `weft docs get --topic first-use-recipes`
 > for copyable CLI commands, or request that topic through MCP for tool calls.
 > The source below contains invocation templates.
+<!-- /weft:source-only -->
 
 Start with `{{invoke "docs" "get" "topic" "first-use"}}`. These recipes build
 on its initialized project, shared CLI/MCP store, and verified first task.

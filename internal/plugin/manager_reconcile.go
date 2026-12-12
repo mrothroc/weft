@@ -238,6 +238,7 @@ func (pm *PluginManager) reconcileSubset(ctx context.Context, snapshot coreplugi
 	// Step 1: snapshot plugins under pm.mu, compute desired ownership.
 	pm.mu.Lock()
 	pm.publicationOwnershipReady = false
+	pm.runtimeContext = nil
 
 	allComponents := components
 	if allComponents == nil {
@@ -401,6 +402,9 @@ func (pm *PluginManager) reconcileSubset(ctx context.Context, snapshot coreplugi
 	}
 	pm.ownership = desired
 	pm.publicationOwnershipReady = true
+	if firstErr == nil {
+		firstErr = pm.publishRuntimeContextLocked()
+	}
 	pm.mu.Unlock()
 
 	pm.notifyOwnershipListeners(changes)

@@ -32,6 +32,14 @@ If a nested tree changes before the cut, stage the desired inputs and run
 `make refresh-publication-sums`, then stage `go.sum`. The new checksums select
 a fresh prospective cache.
 
+After publication the nested tags are immutable. If a changed nested tree
+still requires an already-published version, `--refresh-sums` refuses (it
+reads local tags plus `git ls-remote --tags origin`, and fails closed when the
+remote is unreachable), and the pre-commit `--check-sums` refuses on local
+tags even offline. Bump the nested module to the next unpublished patch
+version, cut its tag, then update the root pin in `go.mod`, its matching
+`go.work` replacement version and `go.sum` before tagging the root release.
+
 ## Create the cut and publish the nested tags
 
 Start with a reviewed commit with prepared sums and a new empty destination.

@@ -8,13 +8,15 @@ import (
 	"testing"
 
 	"wefthq.dev/weft/core/gate"
+	"wefthq.dev/weft/internal/plugin"
 	"wefthq.dev/weft/plugins/weft-local/internal/model"
 	"wefthq.dev/weft/plugins/weft-local/internal/service"
 	"wefthq.dev/weft/plugins/weft-local/internal/storage"
 )
 
 func TestReleaseShipped_ReportsOperatorOverride(t *testing.T) {
-	_, store, _, release, review, router := externalReviewFixture(t)
+	_, store, _, release, review, pm := externalReviewFixture(t)
+	router := plugin.NewComponentRouter(pm)
 	ctx := context.Background()
 	tasks, err := store.ListTasks(ctx, storage.TaskFilter{ReleaseID: release})
 	if err != nil || len(tasks) == 0 {
@@ -54,7 +56,7 @@ func TestReleaseShipped_ReportsOperatorOverride(t *testing.T) {
 	if _, err := providerStorageCall(t, router, "complete_release_code_review", completeFromMarker(t, marker, review)); err != nil {
 		t.Fatal(err)
 	}
-	evidence, err = buildReleaseDeployEvidence(ctx, store, release, service.ReleaseTransitionIntent{})
+	evidence, err = buildReleaseDeployEvidence(fixtureReviewContext(t, review.ID), store, release, service.ReleaseTransitionIntent{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -72,7 +74,7 @@ func TestReleaseShipped_ReportsOperatorOverride(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	evidence, err = buildReleaseDeployEvidence(ctx, store, release, service.ReleaseTransitionIntent{})
+	evidence, err = buildReleaseDeployEvidence(fixtureReviewContext(t, review.ID), store, release, service.ReleaseTransitionIntent{})
 	if err != nil {
 		t.Fatal(err)
 	}

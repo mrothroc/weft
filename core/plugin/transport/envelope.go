@@ -50,7 +50,8 @@ type Request struct {
 	RequestID string          `json:"request_id"`
 	// Deadline bounds this invocation, independently of the opaque parameters.
 	// Nonempty values use timefmt.Format (absolute UTC, nine fractional digits).
-	Deadline string `json:"deadline,omitempty"`
+	Deadline       string          `json:"deadline,omitempty"`
+	RuntimeContext json.RawMessage `json:"runtime_context,omitempty"`
 }
 
 // Response is sent from a plugin back to weft with the result of a request.

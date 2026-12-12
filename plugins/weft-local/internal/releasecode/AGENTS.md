@@ -18,7 +18,7 @@ Full docs:
 - **The gate reads only the latest release-scoped row, in append order.** The handler
   writes an incomplete attempt row before evaluating and a terminal verdict only if that
   attempt is still the latest, so a fresh attempt supersedes an older approval.
-- **`Validate` is the whole acceptance contract.** Incomplete evaluation, a partial or
+- **`Validate` checks stored evidence.** Incomplete evaluation, a partial or
   replaced roster, unfinished per-file check counts, a scope mismatch or an unknown
   `Version` refuse. Never accept "zero findings" in place of `Complete`.
 - **Evidence is bound to a commit, not to a working tree.** `VerifyCommit` requires a
@@ -27,6 +27,7 @@ Full docs:
 - **Changing a field changes a stored contract.** Evidence is persisted as JSON in
   `review_results`; bump `Version` for an incompatible shape and follow the storage
   rules in [the SQLite store's AGENTS.md](../storage/sqlite/AGENTS.md).
-- **Evidence is not yet bound to the currently active review provider.** The gate accepts
-  any provider's row that satisfies the contract; it does not check that the recorded
-  provider is the one now selected.
+- **The latest row must match the active `review:code` provider.** The weft-local
+  deploy gate checks both plugin ID and discovery source against host runtime
+  context before accepting approval or deferrals. After a provider change, run
+  a fresh release-scoped review even if the commit is unchanged.

@@ -160,12 +160,57 @@ func TestExistingStoreConcurrentInitializationWaitsForWriter(t *testing.T) {
 				t.Cleanup(func() { _ = opened.Close() })
 			}
 			if tt.wantErr != nil {
-				if opened != nil || !errors.Is(err, tt.wantErr) || elapsed > 500*time.Millisecond {
+				deadline, _ := ctx.Deadline()
+				if opened != nil || !errors.Is(err, tt.wantErr) || time.Now().Before(deadline) || elapsed > 500*time.Millisecond {
 					t.Fatalf("open with writer held returned %v after %v, want %v within 500 ms", err, elapsed, tt.wantErr)
 				}
 			} else if err != nil || opened == nil || ctx.Err() != nil {
 				t.Fatalf("open should wait for the writer and succeed, returned %v after %v", err, elapsed)
 			}
 		})
+	}
+}
+
+// Model the interval after the request deadline but before its timer runs.
+// SQLite's native busy handler can finish in that interval.
+func TestExistingStoreWriterDeadlineBeforeTimerDelivery(t *testing.T) {
+	store := newTestStore(t)
+	conn, err := store.DB().Conn(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+	if _, err := conn.ExecContext(t.Context(), "BEGIN IMMEDIATE"); err != nil {
+		t.Fatal(err)
+	}
+	defer func() {
+		if _, err := conn.ExecContext(t.Context(), "ROLLBACK"); err != nil {
+			t.Error(err)
+		}
+	}()
+
+	ctx := walDeadline{Context: t.Context(), cutoff: time.Now().Add(50 * time.Millisecond)}
+	opened, err := NewWithContext(ctx, store.dbPath, store.projectRoot, false, WithExistingFile())
+	if opened != nil {
+		defer opened.Close()
+	}
+	if opened != nil || !errors.Is(err, context.DeadlineExceeded) || time.Now().Before(ctx.cutoff) {
+		t.Fatalf("writer held, deadline passed by %v, ctx.Err()=%v, opened=%t, err=%v", time.Since(ctx.cutoff), ctx.Err(), opened != nil, err)
+	}
+}
+
+func TestExistingStoreRefusesPublicationBeforeTimerDelivery(t *testing.T) {
+	store := newTestStore(t)
+	ctx := walDeadline{Context: t.Context(), cutoff: time.Now().Add(50 * time.Millisecond)}
+	opened, err := NewWithContext(ctx, store.dbPath, store.projectRoot, false, WithExistingFile(),
+		WithOpenInitializer(func(context.Context, *sql.DB) error {
+			time.Sleep(time.Until(ctx.cutoff))
+			return nil
+		}))
+	if opened != nil {
+		defer opened.Close()
+	}
+	if opened != nil || !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("deadline passed by %v, ctx.Err()=%v, opened=%t, err=%v", time.Since(ctx.cutoff), ctx.Err(), opened != nil, err)
 	}
 }

@@ -440,8 +440,13 @@ func TestTransportSecretBoundaryStreamDataAndProgress(t *testing.T) {
 func TestTransportSecretBoundaryHandshakeData(t *testing.T) {
 	t.Setenv("HOME", t.TempDir())
 	t.Setenv("WEFT_API_TOKEN", boundaryCanary)
+	// Production transport startup registers inherited secrets before logging.
+	if _, err := requestSecretInventory(nil, os.Environ()); err != nil {
+		t.Fatal(err)
+	}
 	var logs bytes.Buffer
-	data, _ := json.Marshal(InitResponse{Type: TypeInitResponse, Name: boundaryCanary, Version: "1.0.0", ProtocolVersion: "1.1", Components: []string{"tools"}})
+	// A compatible minor-version mismatch emits the metadata warning.
+	data, _ := json.Marshal(InitResponse{Type: TypeInitResponse, Name: boundaryCanary, Version: "1.0.0", ProtocolVersion: "1.0", Components: []string{"tools"}})
 	transport := NewStdioTransport("unused")
 	transport.reader = wire.NewReader(bytes.NewReader(append(data, '\n')))
 	resp, err := readInitResponse(transport, slog.New(slog.NewTextHandler(&logs, &slog.HandlerOptions{Level: slog.LevelDebug})), time.Second)
@@ -594,11 +599,13 @@ func TestTransportSecretBoundaryIngressInventory(t *testing.T) {
 		"transport_stdio.go": {"Send"}, "transport_http.go": {"Send"},
 		"transport_stdio_send.go": {"sendPrepared"},
 		"transport_embedded.go":   {"Send"}, "sse.go": {"SendStream"},
-		"handshake.go": {"readInitResponse", "readInitResponseContext"},
+		"handshake.go":       {"readInitResponse", "readInitResponseContext"},
+		"runtime_context.go": {"Send"},
 	}
 	delegates := map[string]map[string]string{
 		"transport_stdio.go": {"Send": "sendPrepared"},
 		"handshake.go":       {"readInitResponse": "readInitResponseContext"},
+		"runtime_context.go": {"Send": "Transport.Send"},
 	}
 	entries, err := os.ReadDir(".")
 	if err != nil {
@@ -638,13 +645,18 @@ func TestTransportSecretBoundaryIngressInventory(t *testing.T) {
 				}
 				ast.Inspect(fn.Body, func(node ast.Node) bool {
 					call, ok := node.(*ast.CallExpr)
-					if ok {
-						if name, ok := call.Fun.(*ast.Ident); ok && name.Name == target {
-							found = true
+					if !ok {
+						return true
+					}
+					switch name := call.Fun.(type) {
+					case *ast.Ident:
+						found = found || name.Name == target
+					case *ast.SelectorExpr:
+						part := name.Sel.Name
+						if receiver, ok := name.X.(*ast.SelectorExpr); ok {
+							part = receiver.Sel.Name + "." + part
 						}
-						if name, ok := call.Fun.(*ast.SelectorExpr); ok && name.Sel.Name == target {
-							found = true
-						}
+						found = found || part == target
 					}
 					return true
 				})
@@ -662,12 +674,22 @@ func TestEmbeddedProgressSecretBoundary(t *testing.T) {
 	ctx := WithProgress(t.Context(), func(message string) { captured.WriteString(message) })
 	tr := NewEmbeddedTransport()
 	if err := tr.RegisterHandler("tools", "handle", func(ctx context.Context, _ json.RawMessage) (json.RawMessage, error) {
+		if _, err := wire.RuntimeContextFromContext(ctx); err != nil {
+			return nil, err
+		}
 		ProgressFromContext(ctx)("progress " + boundaryCanary)
 		return json.RawMessage(`{"requested":"` + boundaryCanary + `"}`), nil
 	}); err != nil {
 		t.Fatal(err)
 	}
-	result, err := tr.Send(ctx, &Request{Component: "tools", Method: "handle"})
+	pm := NewPluginManager()
+	manifest := &Manifest{Name: "boundary", Components: NewComponentMap(map[string]*Component{"tools": {Enabled: true}})}
+	pm.LoadEmbeddedWithTransport(manifest, tr)
+	if _, err := pm.Reconcile(coreplugin.NewConfigSnapshot(nil, nil)); err != nil {
+		t.Fatal(err)
+	}
+	target := pm.BindToolRuntimeContext(tr, ServingPluginIdentity{ID: manifest.Name, Origin: SourceEmbedded})
+	result, err := target.Send(ctx, &Request{Component: "tools", Method: "handle"})
 	if err != nil {
 		t.Fatal(err)
 	}

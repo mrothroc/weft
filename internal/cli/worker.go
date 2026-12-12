@@ -233,7 +233,7 @@ func runWorkerRegister(cmd *cobra.Command, scopeID string) error {
 	}
 	setup.logCapacity()
 	identity := setup.identity
-	identity.Version = Version
+	identity.Version = effectiveVersion()
 	workerID, err := operatorRegisterWorker(cmd.Context(), identity)
 	if err != nil {
 		return err
