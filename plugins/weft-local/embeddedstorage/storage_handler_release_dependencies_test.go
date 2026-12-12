@@ -56,7 +56,7 @@ func deployRelease(t *testing.T, transport *EmbeddedTransport, id string) error 
 	t.Helper()
 	_, err := sendStorageRequest(t, transport, "update", plugin.EntityRequest{
 		Entity: "releases", ID: id, Body: model.UpdateRelease{Status: stringPtr("deployed")},
-	})
+	}, fixtureReviewRuntimeContext(t, "fixture-provider"))
 	return err
 }
 
@@ -114,7 +114,7 @@ func TestDeployGate_ReleaseDependency_BlocksThenAllows(t *testing.T) {
 // release_shipped gate. A builder error is itself a refusal.
 func deployVerdict(t *testing.T, store storage.Store, releaseID string) (coregate.GateResult, error) {
 	t.Helper()
-	ctx := context.Background()
+	ctx := fixtureReviewContext(t, "fixture-provider")
 	evidence, err := buildReleaseDeployEvidence(ctx, store, releaseID, taskservice.ReleaseTransitionIntent{})
 	if err != nil {
 		return coregate.GateResult{}, err

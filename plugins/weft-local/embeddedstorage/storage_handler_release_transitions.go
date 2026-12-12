@@ -160,6 +160,11 @@ func buildReleaseDeployEvidence(ctx context.Context, store storage.Store, releas
 		}
 	}
 	if !intent.AllowSkipCodeReview {
+		provider, err := releasecode.ActiveProvider(ctx)
+		if err != nil {
+			codeReview.ProviderError = err.Error()
+		}
+		codeReview.ActiveProvider = provider
 		if releaseLoadErr != nil {
 			// Fail-open on release-lookup error so a flaky storage hit
 			// doesn't hard-block deploys with a confusing "release not

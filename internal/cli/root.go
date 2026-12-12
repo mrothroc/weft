@@ -24,9 +24,6 @@ import (
 	"wefthq.dev/weft/internal/worker/runtimepath"
 )
 
-// Version is set at build time via ldflags (e.g. -ldflags "-X ...cli.Version=1.0.0").
-var Version = "dev"
-
 // cliApp is the shared application instance for CLI commands.
 // It is initialized in PersistentPreRunE and closed in PersistentPostRunE.
 // Commands that don't need a store (version, mcp, completion, plugin) skip
@@ -114,7 +111,7 @@ Run 'weft <command> --help' for details on any command.`,
 }
 
 func init() {
-	rootCmd.Version = Version
+	refreshRootVersion()
 	rootCmd.PersistentFlags().String("db", "", "path to the local SQLite store for an initialized project (default: select from the project; quest.db resolves beside it; daemon.db stays under the project root)")
 	rootCmd.PersistentFlags().BoolP("verbose", "v", false, "enable verbose logging")
 
@@ -532,6 +529,7 @@ func (i invocation) execute() {
 	// Version consumes no project, runtime or plugin resources. Let Cobra render
 	// and validate it before bootstrap can discover/materialize a plugin.
 	if startupVersionRequested(resolved) {
+		refreshRootVersion()
 		if err := rootCmd.Execute(); err != nil {
 			exitCommandError(err)
 		}
@@ -676,7 +674,7 @@ var versionCmd = &cobra.Command{
 	Use:   "version",
 	Short: "Print the version of weft",
 	Run: func(cmd *cobra.Command, args []string) {
-		fmt.Printf("weft version %s\n", Version)
+		fmt.Fprintf(cmd.OutOrStdout(), "weft version %s\n", effectiveVersion())
 	},
 }
 
@@ -706,8 +704,13 @@ func (i invocation) runDocsOnlyMCP(cmd *cobra.Command) error {
 		overrideDir = filepath.Join(root, ".weft", "docs")
 	}
 	tool := mcp.NewDocsToolWithDisabled(overrideDir, disabled)
-	return mcp.RunDocsOnly(cmd.Context(), Version, tool)
+	return mcp.RunDocsOnly(cmd.Context(), effectiveVersion(), tool)
 }
+
+// refreshRootVersion binds the effective version onto the root command so
+// Cobra's --version flag reports the same value as `weft version` and the MCP
+// server, including on a go-install build that never ran -ldflags.
+func refreshRootVersion() { rootCmd.Version = effectiveVersion() }
 
 func (i invocation) runMCP(cmd *cobra.Command, args []string) error {
 	if docsOnlyMCPCommand(cmd) {
@@ -719,7 +722,7 @@ func (i invocation) runMCP(cmd *cobra.Command, args []string) error {
 	if err != nil {
 		ctx, cancel := context.WithCancel(cmd.Context())
 		defer cancel()
-		return mcp.RunDegraded(ctx, Version, fmt.Errorf("loading config: %w", err))
+		return mcp.RunDegraded(ctx, effectiveVersion(), fmt.Errorf("loading config: %w", err))
 	}
 
 	ctx := app.WithCanonicalStorePolicy(cmd.Context(), true)
@@ -762,7 +765,7 @@ func (i invocation) runMCP(cmd *cobra.Command, args []string) error {
 		// failing to connect.
 		ctx, cancel := context.WithCancel(cmd.Context())
 		defer cancel()
-		return mcp.RunDegraded(ctx, Version, fmt.Errorf("initializing application: %w", err))
+		return mcp.RunDegraded(ctx, effectiveVersion(), fmt.Errorf("initializing application: %w", err))
 	}
 	defer func() { _ = application.Close() }()
 
@@ -773,5 +776,5 @@ func (i invocation) runMCP(cmd *cobra.Command, args []string) error {
 	// notifications/tools/list_changed when login/logout flips component
 	// ownership. application.MCPTools is recomputed each refresh under the
 	// App's lock.
-	return mcp.RunWithOwnershipAwareTools(ctx, Version, application.MCPTools, application.CapabilityRegistry(), application, i.inputs.Paths)
+	return mcp.RunWithOwnershipAwareTools(ctx, effectiveVersion(), application.MCPTools, application.CapabilityRegistry(), application, i.inputs.Paths)
 }

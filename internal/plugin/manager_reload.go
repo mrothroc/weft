@@ -57,6 +57,7 @@ func (pm *PluginManager) ReloadPlugin(name string) (*ReloadResult, error) {
 
 	// Invalidate pinned admissions before teardown, including failed reloads.
 	mp.bindingRevision++
+	pm.runtimeContext = nil
 
 	// Snapshot what we need to recreate the plugin AFTER the teardown.
 	previousDir := mp.Discovered.Dir

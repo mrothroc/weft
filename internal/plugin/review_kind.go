@@ -114,5 +114,5 @@ func (r *ComponentRouter) routeReviewEvaluation(ctx context.Context, req *Reques
 			dispute.ProviderID = binding.Owner
 		}
 	}
-	return sendRoutedInvocation(ctx, "review", req, gate, binding.transport, binding.delegatedGateMethods, validate)
+	return r.sendBoundInvocation(ctx, "review", req, gate, binding.transport, binding.servingIdentity, binding.delegatedGateMethods, validate)
 }

@@ -104,11 +104,15 @@ func TestWeftInit_CreatesDirectory(t *testing.T) {
 	if !strings.Contains(output, "Initialized weft project in") {
 		t.Errorf("expected success message, got: %s", output)
 	}
-	if !strings.Contains(output, "No executors detected on PATH.") || strings.Contains(output, "add-executor") {
-		t.Errorf("expected a no-executors hint without an enable command, got: %s", output)
+	for _, want := range []string{"weft docs get --topic multi-executor", "weft projects create --name <name>"} {
+		if !strings.Contains(output, want) {
+			t.Errorf("expected %q in output, got: %s", want, output)
+		}
 	}
-	if !strings.Contains(output, "weft docs get --topic multi-executor") {
-		t.Errorf("expected the multi-executor guide in output, got: %s", output)
+	for _, absent := range []string{"No executors detected on PATH", "Executor detection results", "add-executor"} {
+		if strings.Contains(output, absent) {
+			t.Errorf("default output should omit %q, got: %s", absent, output)
+		}
 	}
 }
 
@@ -475,7 +479,7 @@ func TestInitDevNullIsNotInteractive(t *testing.T) {
 	}
 }
 
-func TestInitDevNullReportsDetectedExecutors(t *testing.T) {
+func TestInitDevNullIsCLIOnlyOutput(t *testing.T) {
 	root := t.TempDir()
 	if out, err := exec.Command("git", "init", root).CombinedOutput(); err != nil {
 		t.Fatalf("git init: %v\n%s", err, out)
@@ -502,14 +506,18 @@ func TestInitDevNullReportsDetectedExecutors(t *testing.T) {
 	if strings.Contains(output, "[y/N]") {
 		t.Errorf("unexpected interactive prompt in output:\n%s", output)
 	}
-	for _, want := range []string{
-		"Detected executors: codex, pi",
-		"ask the user and run: weft init add-executor codex; weft init add-executor pi",
-		"weft docs get --topic multi-executor",
-	} {
+	for _, absent := range []string{"Executor detection results:", "Detected executors:", "add-executor", "weft install"} {
+		if strings.Contains(output, absent) {
+			t.Errorf("non-interactive output should omit %q:\n%s", absent, output)
+		}
+	}
+	for _, want := range []string{"weft docs get --topic multi-executor", "weft projects create --name <name>"} {
 		if !strings.Contains(output, want) {
 			t.Errorf("output missing %q: %q", want, output)
 		}
+	}
+	if !strings.HasSuffix(output, nextCLIAction) {
+		t.Errorf("output must end with the next CLI command %q:\n%s", nextCLIAction, output)
 	}
 }
 
@@ -665,7 +673,7 @@ func TestInit_DetectsExecutors(t *testing.T) {
 		}
 	})
 
-	t.Run("non_interactive_reports_without_enabling", func(t *testing.T) {
+	t.Run("non_interactive_is_cli_only_and_does_not_enable", func(t *testing.T) {
 		cleanup := stubLookPath(t, map[string]string{
 			"codex": "/usr/local/bin/codex",
 			"pi":    "/opt/bin/pi",
@@ -692,22 +700,20 @@ func TestInit_DetectsExecutors(t *testing.T) {
 
 		output := buf.String()
 
-		// Verify detection results are reported.
-		if !strings.Contains(output, "Executor detection results:") {
-			t.Error("expected 'Executor detection results:' in output")
+		// Verify executor detection is not dumped to a CLI-only user.
+		if strings.Contains(output, "Executor detection results:") {
+			t.Error("non-interactive output should omit executor detection")
+		}
+		if strings.Contains(output, "add-executor") {
+			t.Error("non-interactive output should not name add-executor")
 		}
 
-		// Verify JSON output contains the detected executors.
-		if !strings.Contains(output, `"detected": true`) {
-			t.Error("expected detected: true in JSON output")
-		}
-
-		// Verify hint text is present.
-		if !strings.Contains(output, "add-executor") {
-			t.Error("expected add-executor hint in output")
-		}
-		if !strings.Contains(output, "multi-executor") {
+		// Verify the guide pointer and the closing next command are present.
+		if !strings.Contains(output, "weft docs get --topic multi-executor") {
 			t.Error("expected multi-executor docs reference in output")
+		}
+		if !strings.HasSuffix(output, nextCLIAction) {
+			t.Errorf("output must end with the next CLI command %q:\n%s", nextCLIAction, output)
 		}
 
 		// Verify no daemon.yaml was created (non-interactive does not enable).

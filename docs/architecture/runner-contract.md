@@ -275,7 +275,9 @@ redispatch under the existing policy. The unauthenticated classification means
 the engine has no usable provider credential, an operator configuration problem
 that a redispatch without a login repeats. The pi recipe assigns it to a
 provider `401:` or `403:` stream error and to pi's own line-leading refusal on
-stderr to start without a credential (`internal/executor/pi/failure.go`). Only
+stderr to start without a credential (`internal/executor/pi/failure.go`); the
+claude in-process recipe assigns it to a stream `authentication_failed` marker or
+a `401`/`403` `api_error_status` (`internal/executor/claude/failure.go`). Only
 the adapter recipe classifies engine output; the host never parses the retained
 diagnostic text to select the typed terminal outcome.
 

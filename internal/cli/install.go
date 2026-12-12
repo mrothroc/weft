@@ -376,7 +376,7 @@ func syncManagedAssets(
 	ctx := install.AssetContext{
 		Scope:       scope,
 		ProjectRoot: root,
-		WeftVersion: Version,
+		WeftVersion: effectiveVersion(),
 		Merged:      merged,
 		Force:       force && !remove,
 	}

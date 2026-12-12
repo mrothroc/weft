@@ -30,7 +30,7 @@ type deployDeferralFixture struct {
 
 func newDeployDeferralFixture(t *testing.T, findings int, criteria string) deployDeferralFixture {
 	t.Helper()
-	withCleanPushedGitCwd(t)
+	withCleanGitCwd(t)
 	root, err := os.Getwd()
 	if err != nil {
 		t.Fatal(err)
@@ -44,7 +44,7 @@ func newDeployDeferralFixture(t *testing.T, findings int, criteria string) deplo
 	if err := os.WriteFile(filepath.Join(root, file), body, 0600); err != nil {
 		t.Fatal(err)
 	}
-	for _, args := range [][]string{{"add", file}, {"commit", "-m", "review fixture"}, {"push"}} {
+	for _, args := range [][]string{{"add", file}, {"commit", "-m", "review fixture"}, {"branch", "fixture-upstream"}, {"branch", "--set-upstream-to=fixture-upstream"}} {
 		if out, err := exec.Command("git", args...).CombinedOutput(); err != nil {
 			t.Fatalf("git %v: %v: %s", args, err, out)
 		}
@@ -119,10 +119,14 @@ func newDeployDeferralFixture(t *testing.T, findings int, criteria string) deplo
 
 func TestDeployGate_PersistsAcceptedDeferral(t *testing.T) {
 	f := newDeployDeferralFixture(t, 1, "Add TestDeferredBehavior.")
-	if _, err := handleUpdateRelease(f.store)(t.Context(), f.params); err != nil {
+	if _, err := handleUpdateRelease(f.store)(fixtureReviewContext(t, "inactive-fixture"), f.params); err == nil || !strings.Contains(err.Error(), "active review:code provider") {
+		t.Fatalf("inactive provider deferral was not refused: %v", err)
+	}
+	assertDeferralStoreAfterReopen(t, f, "in_progress", 0)
+	if _, err := handleUpdateRelease(f.store)(fixtureReviewContext(t, f.evidence.ID), f.params); err != nil {
 		t.Fatalf("deferral did not deploy: %v", err)
 	}
-	if _, err := handleUpdateRelease(f.store)(t.Context(), f.params); err == nil || !strings.Contains(err.Error(), "current release status") {
+	if _, err := handleUpdateRelease(f.store)(fixtureReviewContext(t, f.evidence.ID), f.params); err == nil || !strings.Contains(err.Error(), "current release status") {
 		t.Fatalf("repeated deploy didn't refuse the current status: %v", err)
 	}
 	assertCommittedDeferral(t, f)
@@ -141,14 +145,19 @@ func TestDeployGate_BurndownDeferralEndToEnd(t *testing.T) {
 	operator := request["operator"]
 	delete(request, "operator")
 	delete(request, "code_review_deferrals")
-	refusal := sendStorageErrAsProtocolError(t, transport, "update", request)
-	ref := regexp.MustCompile(`v1:[^ :]+:1:[a-f0-9]{64}`).FindString(refusal.Message)
+	_, err := sendStorageRequest(t, transport, "update", request, fixtureReviewRuntimeContext(t, f.evidence.ID))
+	if err == nil {
+		t.Fatal("deployment without deferrals succeeded")
+	}
+	ref := regexp.MustCompile(`v1:[^ :]+:1:[a-f0-9]{64}`).FindString(err.Error())
 	if ref == "" {
-		t.Fatalf("gate refusal did not expose a finding reference: %s", refusal.Message)
+		t.Fatalf("gate refusal did not expose a finding reference: %v", err)
 	}
 	request["operator"] = operator
 	request["code_review_deferrals"] = []map[string]string{{"finding": ref, "task_id": f.task, "named_test": "TestDeferredBehavior", "reason": "Track regression in the backlog"}}
-	sendStorage(t, transport, "update", request)
+	if _, err := sendStorageRequest(t, transport, "update", request, fixtureReviewRuntimeContext(t, f.evidence.ID)); err != nil {
+		t.Fatal(err)
+	}
 	assertCommittedDeferral(t, f)
 }
 
@@ -231,7 +240,7 @@ func TestDeployGate_DeferralFailuresAreAtomic(t *testing.T) {
 			if tc.name == "task_lookup_error" {
 				store = deferralTaskReadFailure{store}
 			}
-			_, err := handleUpdateRelease(store)(t.Context(), f.params)
+			_, err := handleUpdateRelease(store)(fixtureReviewContext(t, f.evidence.ID), f.params)
 			if err == nil || !strings.Contains(err.Error(), tc.remedy) {
 				t.Errorf("expected %q refusal, got %v", tc.remedy, err)
 			}
@@ -335,7 +344,7 @@ func TestDeployGate_DeferralVerdictOnOneConsistentState(t *testing.T) {
 				during = write()
 				return nil
 			}}
-			if _, err := handleUpdateRelease(store)(t.Context(), f.params); err != nil {
+			if _, err := handleUpdateRelease(store)(fixtureReviewContext(t, f.evidence.ID), f.params); err != nil {
 				t.Fatalf("deploy on the state it read: %v (competing write: %v)", err, during)
 			}
 			if attempts == 0 {
@@ -355,7 +364,7 @@ func TestDeployGate_DeferralVerdictOnOneConsistentState(t *testing.T) {
 			if change == "task" {
 				wantRemedy = "link an open backlog task"
 			}
-			_, err := handleUpdateRelease(g.store)(t.Context(), g.params)
+			_, err := handleUpdateRelease(g.store)(fixtureReviewContext(t, g.evidence.ID), g.params)
 			if err == nil || !strings.Contains(err.Error(), wantRemedy) {
 				t.Fatalf("deploy did not check the current %s: %v", change, err)
 			}

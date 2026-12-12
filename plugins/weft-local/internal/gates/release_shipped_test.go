@@ -30,22 +30,14 @@ func initRepoAt(t *testing.T, dir string) {
 
 func cleanPushedResolution(t *testing.T) Resolution {
 	t.Helper()
-	remote := t.TempDir()
-	if out, err := exec.Command("git", "init", "--bare", remote).CombinedOutput(); err != nil {
-		t.Fatalf("init bare: %v %s", err, out)
-	}
-
 	local := t.TempDir()
 	initRepoAt(t, local)
-	cmd := exec.Command("git", "remote", "add", "origin", remote)
-	cmd.Dir = local
-	if out, err := cmd.CombinedOutput(); err != nil {
-		t.Fatalf("add remote: %v %s", err, out)
-	}
-	cmd = exec.Command("git", "push", "-u", "origin", "main")
-	cmd.Dir = local
-	if out, err := cmd.CombinedOutput(); err != nil {
-		t.Fatalf("push: %v %s", err, out)
+	for _, args := range [][]string{{"branch", "fixture-upstream"}, {"branch", "--set-upstream-to=fixture-upstream"}} {
+		cmd := exec.Command("git", args...)
+		cmd.Dir = local
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v\n%s", args, err, out)
+		}
 	}
 	return Resolution{
 		Roots:      []string{local},
@@ -188,29 +180,12 @@ func TestReleaseShippedGate_NoUpstreamFlagged(t *testing.T) {
 }
 
 func TestReleaseShippedGate_AheadOfUpstreamFlagged(t *testing.T) {
-	// Build a "remote" repo and a "local" clone, then make a local commit
-	// that hasn't been pushed.
-	remote := t.TempDir()
-	if out, err := exec.Command("git", "init", "--bare", remote).CombinedOutput(); err != nil {
-		t.Fatalf("init bare: %v %s", err, out)
+	local := cleanPushedResolution(t).Roots[0]
+	cmd := exec.Command("git", "commit", "--allow-empty", "-m", "ahead")
+	cmd.Dir = local
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("commit ahead of upstream: %v\n%s", err, out)
 	}
-
-	local := t.TempDir()
-	run := func(dir string, args ...string) {
-		cmd := exec.Command("git", args...)
-		cmd.Dir = dir
-		if out, err := cmd.CombinedOutput(); err != nil {
-			t.Fatalf("git %v: %v\n%s", args, err, out)
-		}
-	}
-	run(local, "init", "--initial-branch=main")
-	run(local, "config", "user.email", "t@t.test")
-	run(local, "config", "user.name", "tester")
-	run(local, "commit", "--allow-empty", "-m", "init")
-	run(local, "remote", "add", "origin", remote)
-	run(local, "push", "-u", "origin", "main")
-	// Now make a local commit that is ahead of origin.
-	run(local, "commit", "--allow-empty", "-m", "ahead")
 
 	g := NewReleaseShippedGate()
 	out := gate.StageOutput{

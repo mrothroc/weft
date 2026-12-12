@@ -3,10 +3,12 @@ package gates
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"path/filepath"
 	"strings"
 	"time"
+	"wefthq.dev/weft/core/plugin/transport"
 	"wefthq.dev/weft/plugins/weft-local/internal/releasecode"
 
 	"wefthq.dev/weft/core/gate"
@@ -116,6 +118,8 @@ type ReleaseDependencyEvidence struct {
 //   - AllowSkipOperator and AllowSkipReason populate the advisory's
 //     description so reviewers see WHO and WHY in the gate output.
 type CodeReviewEvidence struct {
+	ActiveProvider     transport.PluginIdentity
+	ProviderError      string
 	ProjectID          string
 	LatestEvidenceJSON string
 	DeployRoot         string
@@ -398,6 +402,16 @@ func runCodeReviewEvidenceCheck(input ReleaseDeployInput) ([]gate.Violation, []r
 	}
 	if err == nil && (ev.DeployCommit == "" || e.Commit != ev.DeployCommit || e.Root != filepath.Clean(ev.DeployRoot)) {
 		err = fmt.Errorf("review commit/root mismatch")
+	}
+	if err == nil {
+		switch {
+		case ev.ProviderError != "":
+			err = errors.New(ev.ProviderError)
+		case ev.ActiveProvider.PluginID == "" || ev.ActiveProvider.DiscoverySource == "":
+			err = errors.New("host runtime context did not supply an active review:code provider")
+		case e.ID != ev.ActiveProvider.PluginID || e.Source != ev.ActiveProvider.DiscoverySource:
+			err = fmt.Errorf("review provider %q (%s) is not the active review:code provider %q (%s)", e.ID, e.Source, ev.ActiveProvider.PluginID, ev.ActiveProvider.DiscoverySource)
+		}
 	}
 	var out []gate.Violation
 	var drafts []releasecode.DeferralAuditDraft

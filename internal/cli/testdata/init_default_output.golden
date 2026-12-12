@@ -1,0 +1,4 @@
+Initialized weft project in <PROJECT>
+Wrote .weft/.gitignore: weft's databases, credentials and runtime state stay out of Git; commit .weft/.gitignore.
+For optional executor setup, see: weft docs get --topic multi-executor
+Next: weft projects create --name <name>

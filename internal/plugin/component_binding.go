@@ -61,6 +61,7 @@ func (pm *PluginManager) closeDaemonRouting() {
 // ComponentBinding is an immutable admission snapshot. The manager owns ranking;
 // consumers decide how to handle a changed binding.
 type ComponentBinding struct {
+	servingIdentity      ServingPluginIdentity
 	declarationError     string
 	delegatedGateMethods map[string][]string
 	reviewKinds          map[string]string
@@ -99,6 +100,7 @@ func (pm *PluginManager) componentBindingsLocked(components ...string) []Compone
 		b := ComponentBinding{Component: component, Owner: owner, Preferred: preferred[component]}
 		if mp := pm.plugins[owner]; mp != nil && mp.Discovered.Manifest != nil {
 			b.provider, b.transport, b.revision = mp, mp.Transport, mp.bindingRevision
+			b.servingIdentity = ServingIdentityFromDiscovered(mp.Discovered)
 			b.Source, b.Dir, b.TransportKind = mp.Discovered.Source, mp.Discovered.Dir, mp.Discovered.Manifest.Transport
 			b.active = mp.State == StateActive && mp.ActiveComps[component] && mp.Transport != nil
 			if c := componentOf(mp.Discovered.Manifest.Components, component); c != nil {

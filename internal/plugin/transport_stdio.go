@@ -78,6 +78,9 @@ type StdioTransport struct {
 	stderrStream         *diagnosticStream
 	diagnosticQueue      []sanitizedDiagnostic
 	diagnosticDraining   bool
+
+	runtimeContextSupport atomic.Bool
+
 	// onDeadlineWait is an instance-local test barrier on the deadline path only.
 	onDeadlineWait func()
 

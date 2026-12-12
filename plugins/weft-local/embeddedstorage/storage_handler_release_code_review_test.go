@@ -11,6 +11,7 @@ import (
 	"sync"
 	"testing"
 	coreplugin "wefthq.dev/weft/core/plugin"
+	wire "wefthq.dev/weft/core/plugin/transport"
 	"wefthq.dev/weft/internal/plugin"
 	"wefthq.dev/weft/plugins/weft-local/internal/model"
 	"wefthq.dev/weft/plugins/weft-local/internal/releasecode"
@@ -18,10 +19,10 @@ import (
 	"wefthq.dev/weft/plugins/weft-local/internal/storage"
 )
 
-func externalReviewFixture(t *testing.T) (*EmbeddedTransport, storage.Store, string, string, releasecode.Evidence, *plugin.ComponentRouter) {
+func externalReviewFixture(t *testing.T) (*EmbeddedTransport, storage.Store, string, string, releasecode.Evidence, *plugin.PluginManager) {
 	t.Helper()
 	transport, store, project := newTestTransport(t)
-	withCleanPushedGitCwd(t)
+	withCleanGitCwd(t)
 	root, err := os.Getwd()
 	if err != nil {
 		t.Fatal(err)
@@ -34,7 +35,7 @@ func externalReviewFixture(t *testing.T) (*EmbeddedTransport, storage.Store, str
 	if err := os.WriteFile(filepath.Join(root, "file.txt"), content, 0600); err != nil {
 		t.Fatal(err)
 	}
-	for _, args := range [][]string{{"add", "file.txt"}, {"commit", "-m", "review fixture"}, {"push"}} {
+	for _, args := range [][]string{{"add", "file.txt"}, {"commit", "-m", "review fixture"}, {"branch", "fixture-upstream"}, {"branch", "--set-upstream-to=fixture-upstream"}} {
 		cmd := exec.Command("git", append([]string{"-C", root}, args...)...)
 		if out, err := cmd.CombinedOutput(); err != nil {
 			t.Fatalf("git: %v %s", err, out)
@@ -48,11 +49,22 @@ func externalReviewFixture(t *testing.T) (*EmbeddedTransport, storage.Store, str
 	e := releasecode.Evidence{Version: 1, Provider: releasecode.Provider{ID: "external-provider", Source: "installed", Evaluator: "synthetic-external", EvaluatorVersion: "1", PolicyVersion: "1"}, ProjectID: project, ReleaseID: release, Complete: true, Root: root, Commit: head, Declared: []string{"file.txt"}, Files: []releasecode.File{{Path: "file.txt", Bytes: int64(len(content)), SHA256: releasecode.Hash(content), ApplicableChecks: 2, CompletedChecks: 2}}, Guidance: "full fixture"}
 	pm := plugin.NewPluginManager()
 	pm.LoadDiscoveredWithTransport(plugin.DiscoveredPlugin{Source: plugin.SourceBundled, Manifest: &plugin.Manifest{Name: "local-storage", Components: plugin.NewComponentMap(map[string]*plugin.Component{"storage": {Enabled: true}})}}, transport)
+	loadReviewFixtureProvider(pm, "external-provider", plugin.SourceInstalled, "example-a")
 	if _, err := pm.Reconcile(coreplugin.NewConfigSnapshot(nil, nil)); err != nil {
 		t.Fatal(err)
 	}
-	return transport, store, project, release, e, plugin.NewComponentRouter(pm)
+	return transport, store, project, release, e, pm
 }
+func loadReviewFixtureProvider(pm *plugin.PluginManager, id, source, component string) *plugin.EmbeddedTransport {
+	reviewer := plugin.NewEmbeddedTransport()
+	pm.LoadDiscoveredWithTransport(plugin.DiscoveredPlugin{Source: source, Manifest: &plugin.Manifest{
+		Name: id, Components: plugin.NewComponentMap(map[string]*plugin.Component{
+			component: {Enabled: true, Capabilities: []plugin.CapabilityDecl{{Name: "review:code", Trust: "local"}}},
+		}),
+	}}, reviewer)
+	return reviewer
+}
+
 func providerStorageCall(t *testing.T, router *plugin.ComponentRouter, method string, e releasecode.Evidence) (*model.ReviewResult, error) {
 	t.Helper()
 	params, err := json.Marshal(map[string]any{"entity": "review_results", "body": map[string]any{"evidence": e, "verdict": "approved", "findings_json": "[]"}})
@@ -82,7 +94,8 @@ func completeFromMarker(t *testing.T, marker *model.ReviewResult, terminal relea
 	return terminal
 }
 func TestExternalProviderStorageAndGateContract(t *testing.T) {
-	transport, store, _, release, e, router := externalReviewFixture(t)
+	transport, store, _, release, e, pm := externalReviewFixture(t)
+	router := plugin.NewComponentRouter(pm)
 	marker, err := providerStorageCall(t, router, "begin_release_code_review", e)
 	if err != nil {
 		t.Fatal(err)
@@ -98,13 +111,82 @@ func TestExternalProviderStorageAndGateContract(t *testing.T) {
 	if err != nil || saved.ID != "external-provider" {
 		t.Fatalf("admission provenance replaced: %+v/%v", saved, err)
 	}
-	evidence, err := buildReleaseDeployEvidence(context.Background(), store, release, service.ReleaseTransitionIntent{})
+	// Exercise the same storage update handler that invokes the deploy gate.
+	params, err := json.Marshal(plugin.EntityRequest{
+		Entity: "releases", ID: release, Body: map[string]string{"status": "deployed"},
+	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	gate, err := runReleaseShippedGate(context.Background(), evidence)
-	if err != nil || !gate.Passed {
-		t.Fatalf("external provider contract refused: %+v/%v", gate, err)
+	request := &plugin.Request{Type: plugin.TypeRequest, Method: "update", Params: params}
+	_, err = transport.Send(t.Context(), &plugin.Request{
+		Type: plugin.TypeRequest, Component: "storage", Method: "update", Params: params,
+	})
+	if err == nil || !strings.Contains(err.Error(), "host runtime context unavailable") {
+		t.Fatalf("unbound deploy did not refuse valid approval: %v", err)
+	}
+	_, err = transport.Send(t.Context(), &plugin.Request{
+		Type: plugin.TypeRequest, Component: "storage", Method: "update", Params: params,
+		RuntimeContext: json.RawMessage(`{"version":2}`),
+	})
+	if err == nil || !strings.Contains(err.Error(), "runtime_context:") {
+		t.Fatalf("invalid context reached deploy: %v", err)
+	}
+
+	reviewer := loadReviewFixtureProvider(pm, "new-provider", plugin.SourceProject, "example-b")
+	if _, err := pm.Reconcile(coreplugin.NewConfigSnapshot(nil, nil)); err != nil {
+		t.Fatal(err)
+	}
+	_, err = router.RouteStorage(t.Context(), request)
+	if err == nil || !strings.Contains(err.Error(), "active review:code provider") {
+		t.Fatalf("previous approval remained usable: %v", err)
+	}
+	unchanged, err := store.GetRelease(t.Context(), release)
+	if err != nil || unchanged.Status != "in_progress" {
+		t.Fatalf("refused deploy changed release: %+v/%v", unchanged, err)
+	}
+
+	if err := reviewer.RegisterHandler("example-b", "review", func(ctx context.Context, _ json.RawMessage) (json.RawMessage, error) {
+		id, err := releasecode.ActiveProvider(ctx)
+		if err != nil {
+			return nil, err
+		}
+		e.ID = id.PluginID
+		e.Source = id.DiscoverySource
+		writer := service.NewReleaseCodeReviewService(store)
+		marker, err := writer.BeginReleaseCodeReview(ctx, e)
+		if err != nil {
+			return nil, err
+		}
+		attempt, err := releasecode.Decode(marker.EvidenceJSON)
+		if err != nil {
+			return nil, err
+		}
+		e.AttemptID = attempt.AttemptID
+		fresh, err := writer.CompleteReleaseCodeReview(ctx, e, "approved", "[]", "")
+		if err != nil {
+			return nil, err
+		}
+		return json.RawMessage(fresh.EvidenceJSON), nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	fresh, err := router.RouteComponent(t.Context(), "example-b", &plugin.Request{
+		Type: plugin.TypeRequest, Method: "review", Params: json.RawMessage(`{}`),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	current, err := releasecode.Decode(string(fresh.Result))
+	if err != nil || current.Commit != saved.Commit || current.ID != "new-provider" {
+		t.Fatalf("wrong fresh evidence: %+v/%v", current, err)
+	}
+	if _, err := router.RouteStorage(t.Context(), request); err != nil {
+		t.Fatalf("fresh review from active provider refused: %v", err)
+	}
+	deployed, err := store.GetRelease(t.Context(), release)
+	if err != nil || deployed.Status != "deployed" {
+		t.Fatalf("release not deployed: %+v/%v", deployed, err)
 	}
 	// Generic create cannot bypass the scoped protocol.
 	pe := sendStorageErrAsProtocolError(t, transport, "create", plugin.EntityRequest{Entity: "review_results", Body: model.CreateReviewResult{ReleaseID: release, ReviewType: "code", Verdict: "approved", EvidenceJSON: row.EvidenceJSON}})
@@ -113,7 +195,8 @@ func TestExternalProviderStorageAndGateContract(t *testing.T) {
 	}
 }
 func TestReleaseCodeMarkerFinalizeInterleaving(t *testing.T) {
-	_, store, _, release, e, router := externalReviewFixture(t)
+	_, store, _, release, e, pm := externalReviewFixture(t)
+	router := plugin.NewComponentRouter(pm)
 	svc := service.NewReleaseCodeReviewService(store)
 	first, err := providerStorageCall(t, router, "begin_release_code_review", e)
 	if err != nil {
@@ -158,7 +241,7 @@ func TestReleaseCodeMarkerFinalizeInterleaving(t *testing.T) {
 	if _, err := providerStorageCall(t, router, "begin_release_code_review", e); err != nil {
 		t.Fatal(err)
 	}
-	evidence, err := buildReleaseDeployEvidence(context.Background(), store, release, service.ReleaseTransitionIntent{})
+	evidence, err := buildReleaseDeployEvidence(fixtureReviewContext(t, e.ID), store, release, service.ReleaseTransitionIntent{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -185,7 +268,7 @@ func recordApprovedFixture(t *testing.T, store storage.Store, releaseID, sourceS
 		if err := os.WriteFile(file, content, 0600); err != nil {
 			t.Fatal(err)
 		}
-		for _, args := range [][]string{{"add", "contract-fixture.txt"}, {"commit", "-m", "contract fixture"}, {"push"}} {
+		for _, args := range [][]string{{"add", "contract-fixture.txt"}, {"commit", "-m", "contract fixture"}, {"branch", "-f", "fixture-upstream"}} {
 			cmd := exec.Command("git", append([]string{"-C", root}, args...)...)
 			if out, err := cmd.CombinedOutput(); err != nil {
 				t.Fatalf("git: %v %s", err, out)
@@ -213,7 +296,8 @@ func recordApprovedFixture(t *testing.T, store storage.Store, releaseID, sourceS
 }
 
 func TestReleaseCodePublicationRefusesInvalidEvidence(t *testing.T) {
-	_, store, project, release, template, router := externalReviewFixture(t)
+	_, store, project, release, template, pm := externalReviewFixture(t)
+	router := plugin.NewComponentRouter(pm)
 	for _, tc := range []struct {
 		name   string
 		mutate func(*releasecode.Evidence)
@@ -268,7 +352,8 @@ func TestReleaseCodePublicationRefusesInvalidEvidence(t *testing.T) {
 // admission and carries only a scope: work area, the terminal write is refused
 // with the add-repo remedy and the refusal marker stays latest.
 func TestReleaseCodePublicationRefusesScopeOnlyRelease(t *testing.T) {
-	_, store, _, release, e, router := externalReviewFixture(t)
+	_, store, _, release, e, pm := externalReviewFixture(t)
+	router := plugin.NewComponentRouter(pm)
 	marker, err := providerStorageCall(t, router, "begin_release_code_review", e)
 	if err != nil {
 		t.Fatal(err)
@@ -298,7 +383,8 @@ func (s failingReviewStore) WithTx(ctx context.Context, fn func(storage.Store) e
 	return s.Store.WithTx(ctx, func(tx storage.Store) error { return fn(failingReviewStore{tx}) })
 }
 func TestReleaseCodeFinalWriteFailureRetainsMarker(t *testing.T) {
-	_, store, _, release, e, router := externalReviewFixture(t)
+	_, store, _, release, e, pm := externalReviewFixture(t)
+	router := plugin.NewComponentRouter(pm)
 	marker, err := providerStorageCall(t, router, "begin_release_code_review", e)
 	if err != nil {
 		t.Fatal(err)
@@ -326,7 +412,8 @@ func (s failingSnapshotStore) WithTx(ctx context.Context, fn func(storage.Store)
 	return s.Store.WithTx(ctx, func(tx storage.Store) error { return fn(failingSnapshotStore{tx}) })
 }
 func TestReleaseCodeSnapshotFailureRollsBackTerminal(t *testing.T) {
-	_, store, _, release, e, router := externalReviewFixture(t)
+	_, store, _, release, e, pm := externalReviewFixture(t)
+	router := plugin.NewComponentRouter(pm)
 	marker, err := providerStorageCall(t, router, "begin_release_code_review", e)
 	if err != nil {
 		t.Fatal(err)
@@ -368,5 +455,78 @@ func TestReleaseCodeAdmissionFailureReturnsNilRow(t *testing.T) {
 	latest, err := store.GetLatestReviewResult(context.Background(), release, "code")
 	if err != nil || latest != nil {
 		t.Fatalf("failed admission survived rollback: %+v/%v", latest, err)
+	}
+}
+
+func fixtureReviewRuntimeContext(t *testing.T, provider string) json.RawMessage {
+	t.Helper()
+	id := wire.PluginIdentity{PluginID: provider, DiscoverySource: "installed"}
+	snapshot := wire.RuntimeContext{
+		Version:         wire.RuntimeContextVersion,
+		Recipient:       id,
+		ComponentOwners: map[string]wire.PluginIdentity{"example": id},
+		Capabilities: map[string][]wire.CapabilityProvider{
+			"review:code": {{PluginIdentity: id, Component: "example"}},
+		},
+	}
+	raw, err := json.Marshal(snapshot)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return raw
+}
+
+func fixtureReviewContext(t *testing.T, provider string) context.Context {
+	t.Helper()
+	ctx, err := wire.WithRequestRuntimeContext(t.Context(), fixtureReviewRuntimeContext(t, provider))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return ctx
+}
+
+func TestReviewRuntimeContextWinnerInBothLoadOrders(t *testing.T) {
+	for _, reverse := range []bool{false, true} {
+		t.Run(fmt.Sprint("reverse=", reverse), func(t *testing.T) {
+			pm := plugin.NewPluginManager()
+			if reverse {
+				loadReviewFixtureProvider(pm, "z-winner", plugin.SourceProject, "second")
+				loadReviewFixtureProvider(pm, "a-loser", plugin.SourceBundled, "first")
+			} else {
+				loadReviewFixtureProvider(pm, "a-loser", plugin.SourceBundled, "first")
+				loadReviewFixtureProvider(pm, "z-winner", plugin.SourceProject, "second")
+			}
+			probe := plugin.NewEmbeddedTransport()
+			if err := probe.RegisterHandler("probe", "inspect", func(ctx context.Context, _ json.RawMessage) (json.RawMessage, error) {
+				value, err := wire.RuntimeContextFromContext(ctx)
+				if err != nil {
+					return nil, err
+				}
+				return json.Marshal(value)
+			}); err != nil {
+				t.Fatal(err)
+			}
+			pm.LoadDiscoveredWithTransport(plugin.DiscoveredPlugin{Source: plugin.SourceBundled, Manifest: &plugin.Manifest{
+				Name: "probe", Components: plugin.NewComponentMap(map[string]*plugin.Component{"probe": {Enabled: true}}),
+			}}, probe)
+			if _, err := pm.Reconcile(coreplugin.NewConfigSnapshot(nil, nil)); err != nil {
+				t.Fatal(err)
+			}
+			resp, err := plugin.NewComponentRouter(pm).RouteComponent(t.Context(), "probe", &plugin.Request{
+				Method: "inspect", Params: json.RawMessage(`{}`), RuntimeContext: json.RawMessage(`null`),
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			value, err := wire.DecodeRuntimeContext(resp.Result)
+			if err != nil {
+				t.Fatal(err)
+			}
+			providers := value.Capabilities["review:code"]
+			want := wire.CapabilityProvider{PluginIdentity: wire.PluginIdentity{PluginID: "z-winner", DiscoverySource: "project"}, Component: "second"}
+			if len(providers) != 1 || providers[0] != want || len(value.ComponentOwners) != 3 {
+				t.Fatalf("wrong stamp: providers=%+v owners=%+v", providers, value.ComponentOwners)
+			}
+		})
 	}
 }

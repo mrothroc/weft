@@ -5,6 +5,8 @@ import (
 	"fmt"
 	"strconv"
 	"strings"
+
+	coreexecutor "wefthq.dev/weft/core/executor"
 )
 
 // FailureClass is a typed classification of a Claude CLI stream-json failure.
@@ -33,6 +35,10 @@ const streamFailureTokenPrefix = "claude:"
 // modelRejectedErrorMarker is the CLI's machine-readable error value for a model
 // the provider will not serve.
 const modelRejectedErrorMarker = "model_not_found"
+
+// providerAuthErrorMarker is the CLI's machine-readable error value for a
+// rejected provider credential.
+const providerAuthErrorMarker = "authentication_failed"
 
 // StreamFailure is the typed result of classifying a Claude CLI stream-json
 // output stream.
@@ -98,6 +104,28 @@ func (f StreamFailure) OperatorSignal() string {
 		sb.WriteString(": " + f.Message)
 	}
 	return sb.String()
+}
+
+// streamFailureRetention maps a classified claude stream failure to the
+// engine-exit reason and neutral evidence code cliexec.BuildEngineExit records.
+// It is claude's counterpart to pi's streamFailure mapping: a provider
+// credential rejection is ENGINE_UNAUTHENTICATED/provider_auth, a rate limit is
+// ENGINE_RATE_LIMITED/provider_unavailable, and a model rejection — a
+// configuration error with no neutral evidence enum — is ENGINE_CRASH with no
+// code. The human-readable markers stay in the rendered operator signal.
+func streamFailureRetention(f StreamFailure) (reason, code string) {
+	switch f.Class {
+	case FailureClassModelRejected:
+		return coreexecutor.EscalationReasonEngineCrash, ""
+	case FailureClassOtherAPIError:
+		switch {
+		case f.Error == providerAuthErrorMarker || f.APIErrorStatus == 401 || f.APIErrorStatus == 403:
+			return coreexecutor.EngineUnauthenticated, coreexecutor.EvidenceProviderAuth
+		case f.APIErrorStatus == 429:
+			return coreexecutor.EngineRateLimited, coreexecutor.EvidenceProviderUnavailable
+		}
+	}
+	return coreexecutor.EscalationReasonEngineCrash, ""
 }
 
 func describeMarkers(errName string, status int) string {

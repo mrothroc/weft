@@ -10,16 +10,20 @@ import (
 	"strings"
 	"testing"
 	"time"
-	"wefthq.dev/weft/internal/cli"
 	"wefthq.dev/weft/internal/testutil/cliartifact"
 )
+
+// startupVersionTestVersion pins the -X linker version for this test so a plain
+// `go build` (which now falls back to the embedded module version) still
+// exercises the version fast path with a known value.
+const startupVersionTestVersion = "v9.9.9-startup-version-test"
 
 func TestStartupVersionDoesNotMaterialize(t *testing.T) {
 	repo, err := cliartifact.AbsRepositoryPath(".")
 	if err != nil {
 		t.Fatal(err)
 	}
-	binary := buildExecutionCredentialBinary(t, repo, "./cmd/weft")
+	binary := buildExecutionCredentialBinary(t, repo, "./cmd/weft", "-ldflags", "-X wefthq.dev/weft/internal/cli.Version="+startupVersionTestVersion)
 	for _, tc := range []struct {
 		name                                                  string
 		args                                                  []string
@@ -62,7 +66,7 @@ func TestStartupVersionDoesNotMaterialize(t *testing.T) {
 			}
 			before := bootstrapCheckoutManifest(t, project)
 			out := runStartupVersionHost(t, binary, project, env, tc.args...)
-			if out != fmt.Sprintf("weft version %s\n", cli.Version) {
+			if out != fmt.Sprintf("weft version %s\n", startupVersionTestVersion) {
 				t.Errorf("version output: %q", out)
 			}
 			if _, err := os.Lstat(cache); !os.IsNotExist(err) {
