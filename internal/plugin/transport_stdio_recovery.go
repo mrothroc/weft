@@ -10,7 +10,6 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/google/uuid"
 	coretransport "wefthq.dev/weft/core/plugin/transport"
 )
 
@@ -217,12 +216,10 @@ func (rt *RecoverableTransport) send(ctx context.Context, req *Request, delegate
 	defer cancel()
 	// Preflight the ordinary frame before wrapper admission. The child
 	// encodes the negotiated context after its handshake.
-	if req.RequestID == "" {
-		req.RequestID = uuid.NewString()
-	}
 	ordinary := *req
 	ordinary.RuntimeContext = nil
 	data, err := prepareStdioRequest(timeoutCtx, &ordinary)
+	req.RequestID = ordinary.RequestID
 	if req.RuntimeContext != nil {
 		data = nil
 	}

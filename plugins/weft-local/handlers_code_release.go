@@ -11,7 +11,6 @@ import (
 	"path/filepath"
 	"strings"
 	"unicode/utf8"
-	"wefthq.dev/weft/core/plugin/transport"
 	"wefthq.dev/weft/internal/pathutil"
 	"wefthq.dev/weft/internal/provenance"
 	codegate "wefthq.dev/weft/plugins/weft-local/gates/code"
@@ -31,16 +30,9 @@ func (p *Plugin) reviewReleaseCode(ctx context.Context, req codeReviewParams) (H
 	if req.ProjectID == "" || req.ReleaseID == "" {
 		return fail(fmt.Errorf("project_id and release_id must be supplied together"))
 	}
-	active, err := releasecode.ActiveProvider(ctx)
+	active, err := releasecode.ReviewRecipient(ctx)
 	if err != nil {
 		return fail(err)
-	}
-	snapshot, err := transport.RuntimeContextFromContext(ctx)
-	if err != nil {
-		return fail(err)
-	}
-	if snapshot.Recipient != active {
-		return fail(fmt.Errorf("run the release-scoped review with the active review:code provider %q (%s)", active.PluginID, active.DiscoverySource))
 	}
 	rawFiles := coalesceID(req.CodeFiles, req.Files)
 	declared := codefiles.Parse(rawFiles)
