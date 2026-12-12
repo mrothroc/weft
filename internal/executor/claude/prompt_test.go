@@ -224,6 +224,24 @@ func TestGeneratePrompt_LimitsSection(t *testing.T) {
 	}
 }
 
+func TestGeneratePromptRendersRunnerTailOnce(t *testing.T) {
+	quest := &executor.Quest{
+		Task:     executor.TaskIdentity{Title: "One tail", Description: "do the work"},
+		Revision: &executor.RevisionInfo{Attempt: 1, GateName: "inspect", Findings: []executor.GateFinding{{Severity: "error", Message: "repair"}}},
+		Limits:   executor.RunLimits{Deadline: time.Now().Add(42 * time.Minute), RevisionUsed: 1, RevisionLimit: 3},
+	}
+	prompt, err := GeneratePrompt(quest)
+	if err != nil {
+		t.Fatalf("GeneratePrompt: %v", err)
+	}
+	if got := strings.Count(prompt, "## Limits"); got != 1 {
+		t.Errorf("## Limits count = %d, want 1:\n%s", got, prompt)
+	}
+	if got := strings.Count(prompt, "BEGIN REVIEW DATA"); got != 1 {
+		t.Errorf("BEGIN REVIEW DATA count = %d, want 1:\n%s", got, prompt)
+	}
+}
+
 func TestGeneratePrompt_OmitsProviderSectionsWhenNoneRendered(t *testing.T) {
 	quest := &executor.Quest{
 		Task: executor.TaskIdentity{

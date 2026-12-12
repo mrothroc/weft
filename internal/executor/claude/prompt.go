@@ -38,7 +38,7 @@ func GeneratePrompt(quest *executor.Quest) (string, error) {
 	if err := promptTmpl.Execute(&buf, quest); err != nil {
 		return "", err
 	}
-	// Limits render before review feedback so the actionable findings stay last.
-	prompt := cliexec.AppendLimitsData(buf.String(), quest)
-	return cliexec.AppendFeedbackData(prompt, quest), nil
+	// The limits and feedback blocks are one tail, rendered once even when the
+	// caller already supplied it.
+	return cliexec.AppendRunnerData(buf.String(), quest), nil
 }

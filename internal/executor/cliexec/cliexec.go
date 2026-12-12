@@ -366,7 +366,7 @@ func (e *CLIExecutor) buildSpec(workspace string, quest *iexecutor.Quest) (Invoc
 		stdinPayload = e.Prompt
 	}
 
-	prompt = AppendFeedbackData(AppendLimitsData(prompt, quest), quest)
+	prompt = AppendRunnerData(prompt, quest)
 	if e.Prompt != "" {
 		stdinPayload = prompt
 	}

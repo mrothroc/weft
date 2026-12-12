@@ -115,6 +115,7 @@ func BuildQuestPrompt(quest *iexecutor.Quest) string {
 		fmt.Fprintf(&b, "%s\n", quest.AgentGuide)
 	}
 
-	// Limits render before review feedback so the actionable findings stay last.
-	return AppendFeedbackData(AppendLimitsData(b.String(), quest), quest)
+	// The limits and feedback blocks are one tail, rendered once even when the
+	// caller already supplied it.
+	return AppendRunnerData(b.String(), quest)
 }
