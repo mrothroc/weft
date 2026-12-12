@@ -11,9 +11,9 @@ import (
 	"time"
 
 	"github.com/spf13/cobra"
-	public "wefthq.dev/weft/core/plugin/daemonproto"
-	"wefthq.dev/weft/core/executor"
 	"wefthq.dev/weft/core/execproc"
+	"wefthq.dev/weft/core/executor"
+	public "wefthq.dev/weft/core/plugin/daemonproto"
 	"wefthq.dev/weft/core/worker"
 	"wefthq.dev/weft/internal/redaction"
 	"wefthq.dev/weft/internal/worker/runtimepath"
