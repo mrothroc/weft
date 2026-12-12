@@ -12,6 +12,10 @@ import (
 
 func TestPublicWireLiterals(t *testing.T) {
 	for _, p := range [][2]string{
+		{MethodRunContinuationV1, "run_continuation_v1"},
+		{RunContinuationLabel, "weft.run_continuation"},
+		{CapabilityRunContinuation, "daemon:run-continuation-v1"},
+		{ImportParked, "import_parked"},
 		{CapabilityProcessDrainHold, "execution:process-drain-hold-v1"},
 		{CapabilityProcessDrainRecovery, "execution:process-drain-recovery-v1"},
 		{MethodWorkerProcessRecord, "worker_process_record"},

@@ -40,6 +40,7 @@ func DecodeWorkerLeaseParams(raw json.RawMessage) (WorkerLeaseParams, error) {
 // backend; the local plugin never issues one and leaves it empty (omitempty —
 // absent on the wire). It maps to the neutral in-memory TaskToken field below.
 type WorkerLeaseResult struct {
+	ParkedStart         *WorkerParkedStart        `json:"parked_start,omitempty"`
 	ProcessDrainVersion int                       `json:"process_drain_version"`
 	ProcessHost         ProcessHostIdentity       `json:"process_host"`
 	RunContractVersion  int                       `json:"run_contract_version"`
@@ -59,7 +60,13 @@ type WorkerLeaseResult struct {
 
 // ToTaskLease converts the wire lease back to the host's in-memory lease.
 func (l WorkerLeaseResult) ToTaskLease() executor.TaskLease {
+	var start *executor.ParkedStart
+	if l.ParkedStart != nil && l.ParkedStart.Start != nil {
+		copy := *l.ParkedStart.Start
+		start = &copy
+	}
 	return executor.TaskLease{
+		ParkedStart:     start,
 		Run:             l.Run,
 		LeaseToken:      l.LeaseToken,
 		LeaseGeneration: l.LeaseGeneration,
@@ -79,7 +86,13 @@ func (l WorkerLeaseResult) ToTaskLease() executor.TaskLease {
 // form. The task token is intentionally not copied: local mode never issues
 // one, and the token is wire-level only.
 func WorkerLeaseResultFromTaskLease(l *executor.TaskLease) WorkerLeaseResult {
+	var marker *WorkerParkedStart
+	if l.ParkedStart != nil {
+		copy := *l.ParkedStart
+		marker = &WorkerParkedStart{Version: 1, Kind: "parked", Start: &copy}
+	}
 	return WorkerLeaseResult{
+		ParkedStart:        marker,
 		RunContractVersion: WorkerBindingContractVersion(l.Run), Run: l.Run,
 		LeaseToken:      l.LeaseToken,
 		LeaseGeneration: l.LeaseGeneration,
@@ -104,6 +117,15 @@ func DecodeWorkerLease(raw json.RawMessage) (WorkerLeaseResult, error) {
 	if err := jsonstrict.Decode(raw, &p, jsonstrict.WithMaxDepth(jsonstrict.CompatibleMaxDepth), jsonstrict.WithMaxBytes(jsonstrict.OpenMaxBytes)); err != nil {
 		return WorkerLeaseResult{}, ErrorWithKind(CodeInternal, fmt.Sprintf("decode worker_lease result: %v", err), ErrorKindMalformedLease)
 	}
+	var extension struct {
+		ParkedStart json.RawMessage `json:"parked_start"`
+	}
+	if err := json.Unmarshal(raw, &extension); err != nil {
+		return WorkerLeaseResult{}, err
+	}
+	if field := extension.ParkedStart; field != nil && (!exactContinuationObject(field, p.ParkedStart) || p.ValidateContinuation(true) != nil) {
+		return WorkerLeaseResult{}, ErrorWithKind(CodeInternal, "invalid worker lease continuation", ErrorKindMalformedLease)
+	}
 	if (p.LeaseToken == "") != (p.TaskID == "") {
 		field := "lease_token"
 		if p.TaskID == "" {
@@ -120,6 +142,41 @@ func DecodeWorkerLease(raw json.RawMessage) (WorkerLeaseResult, error) {
 		return WorkerLeaseResult{}, ErrorWithKind(CodeInternal, "worker_lease requires run_contract_version 1", ErrorKindMalformedLease)
 	}
 	return p, nil
+}
+
+// WorkerParkedStart is required for every negotiated predecessor. A positive
+// ordinary marker distinguishes plain work from a stripped continuation.
+type WorkerParkedStart struct {
+	Version int                   `json:"version"`
+	Kind    string                `json:"kind"`
+	Start   *executor.ParkedStart `json:"start,omitempty"`
+}
+
+// ValidateContinuation checks selection against the accepted registration.
+// Both grant preparation and acquisition must call it before using the lease.
+func (l WorkerLeaseResult) ValidateContinuation(negotiated bool) error {
+	marker := l.ParkedStart
+	required := negotiated && l.Run.PredecessorRunID != ""
+	if !required && marker == nil {
+		return nil
+	}
+	if required && marker != nil && marker.Version == 1 && l.LeaseToken != "" && l.Run.Placement == "pool" {
+		switch marker.Kind {
+		case "ordinary":
+			if marker.Start == nil {
+				return nil
+			}
+		case "parked":
+			if marker.Start != nil {
+				lease := l.ToTaskLease()
+				lease.CapturePark = true
+				if marker.Start.Validate(lease) == nil {
+					return nil
+				}
+			}
+		}
+	}
+	return ErrorWithKind(CodeInternal, "worker lease continuation selection mismatch", ErrorKindMalformedLease)
 }
 
 func validateWorkerLeaseGrant(raw json.RawMessage, p WorkerLeaseResult) error {
