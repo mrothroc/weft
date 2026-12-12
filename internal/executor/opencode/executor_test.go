@@ -9,6 +9,7 @@ import (
 	"runtime"
 	"strings"
 	"testing"
+	"time"
 
 	"wefthq.dev/weft/internal/executor"
 	"wefthq.dev/weft/internal/executor/executortest"
@@ -103,6 +104,43 @@ cat > "${0%/*}/stdin.txt"
 	}
 	if strings.Contains(string(argsData), "# Task:") || strings.Contains(string(argsData), "Token Forwarding Test") {
 		t.Fatalf("prompt should not appear in argv; args capture: %q", string(argsData))
+	}
+}
+
+// TestExecute_RunnerTailRenderedOnce drives the real in-process adapter: it
+// hands BuildQuestPromptBody to the CLI executor and buildSpec appends the
+// runner tail once. A revision round with a deadline must reach the child with
+// exactly one limits block and one review block.
+func TestExecute_RunnerTailRenderedOnce(t *testing.T) {
+	skipWindows(t)
+
+	dir := t.TempDir()
+	stdinFile := filepath.Join(dir, "stdin.txt")
+	script := writeMockScript(t, dir, "mock-opencode", `#!/bin/sh
+cat > "${0%/*}/stdin.txt"
+`)
+
+	e := NewExecutor(Config{BinaryPath: script, Timeout: executortest.Timeout()})
+	quest := &executor.Quest{
+		Task:     executor.TaskIdentity{ID: "t1", Title: "Pace", Description: "do the work"},
+		Revision: &executor.RevisionInfo{Attempt: 1, GateName: "inspect", Findings: []executor.GateFinding{{Severity: "error", Message: "repair"}}},
+		Limits:   executor.RunLimits{Deadline: time.Now().Add(42 * time.Minute), RevisionUsed: 1, RevisionLimit: 3},
+	}
+	events := runExecute(t, e, "", quest)
+	if _, ok := terminalEvent(events).(executor.CompleteEvent); !ok {
+		t.Fatalf("terminal event = %T, want CompleteEvent", terminalEvent(events))
+	}
+
+	stdinData, err := os.ReadFile(stdinFile)
+	if err != nil {
+		t.Fatalf("reading stdin capture: %v", err)
+	}
+	prompt := string(stdinData)
+	if n := strings.Count(prompt, "## Limits"); n != 1 {
+		t.Errorf("## Limits count = %d, want 1:\n%s", n, prompt)
+	}
+	if n := strings.Count(prompt, "BEGIN REVIEW DATA"); n != 1 {
+		t.Errorf("BEGIN REVIEW DATA count = %d, want 1:\n%s", n, prompt)
 	}
 }
 

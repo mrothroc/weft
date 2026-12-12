@@ -44,19 +44,23 @@ func PrependNamedResultInstruction(description string) string {
 	return namedResultInstruction + "\n" + description
 }
 
-// BuildQuestPrompt renders a Quest as a plain-text markdown prompt
-// for CLI engines that do not use MCP tools (codex, opencode). Domain
+// BuildQuestPromptBody renders the task/context body of a plain-text markdown
+// prompt for CLI engines that do not use MCP tools (codex, opencode). Domain
 // sections arrive pre-rendered via quest.RenderedSections and are spliced
-// immediately after the description section. It is the single shared prompt
-// builder for those adapters — it used to exist as near-identical private
-// copies in internal/executor/codex and internal/executor/opencode
-// (deduplicated as part of the A5 registry unification).
+// immediately after the description section. It is the single shared body
+// builder for those adapters.
+//
+// The runner limits and feedback tail is deliberately NOT part of the body.
+// Adapters that hand their text to the CLI executor (opencode, pi) pass this
+// body: buildSpec owns the single tail append on that path. Callers that send
+// the prompt straight to cliexec.Run (codex) or to a CLI engine that does not
+// use buildSpec use BuildQuestPrompt, which appends the tail once.
 //
 // Claude deliberately does NOT use this: its richer template-based prompt
 // lives in internal/executor/claude (GeneratePrompt), kept adapter-local by
 // design (A4) because Claude's MCP-aware prompt and output parsing are
 // engine-specific.
-func BuildQuestPrompt(quest *iexecutor.Quest) string {
+func BuildQuestPromptBody(quest *iexecutor.Quest) string {
 	var b strings.Builder
 
 	fmt.Fprintf(&b, "# Task: %s\n\n", quest.Task.Title)
@@ -115,7 +119,11 @@ func BuildQuestPrompt(quest *iexecutor.Quest) string {
 		fmt.Fprintf(&b, "%s\n", quest.AgentGuide)
 	}
 
-	// The limits and feedback blocks are one tail, rendered once even when the
-	// caller already supplied it.
-	return AppendRunnerData(b.String(), quest)
+	return b.String()
+}
+
+// BuildQuestPrompt renders a complete CLI engine prompt: BuildQuestPromptBody
+// plus the runner limits and feedback tail, appended exactly once.
+func BuildQuestPrompt(quest *iexecutor.Quest) string {
+	return AppendRunnerData(BuildQuestPromptBody(quest), quest)
 }

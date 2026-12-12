@@ -105,18 +105,18 @@ func TestRenderLimitsDataUsesInjectedClock(t *testing.T) {
 	}
 }
 
-func TestAppendLimitsDataPreservesEmptyAndIdempotent(t *testing.T) {
+func TestAppendLimitsDataPreservesEmptyAndAppendsBlock(t *testing.T) {
 	quest := &iexecutor.Quest{}
 	if got := AppendLimitsData("body", quest); got != "body" {
 		t.Fatalf("no limits changed the prompt: %q", got)
 	}
 	deadline := time.Date(2000, 1, 1, 0, 0, 0, 0, time.UTC)
 	quest = &iexecutor.Quest{Limits: iexecutor.RunLimits{Deadline: deadline}}
-	once := AppendLimitsData("body", quest)
-	if !strings.Contains(once, "This attempt's deadline: 2000-01-01T00:00:00Z") {
-		t.Fatalf("limits block missing: %q", once)
+	got := AppendLimitsData("body", quest)
+	if !strings.Contains(got, "This attempt's deadline: 2000-01-01T00:00:00Z") {
+		t.Fatalf("limits block missing: %q", got)
 	}
-	if twice := AppendLimitsData(once, quest); twice != once {
-		t.Fatalf("append is not idempotent:\n%q\n%q", once, twice)
+	if n := strings.Count(got, "## Limits"); n != 1 {
+		t.Fatalf("## Limits count = %d, want 1: %q", n, got)
 	}
 }

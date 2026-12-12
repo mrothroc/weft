@@ -64,7 +64,9 @@ func (e *sessionExecutor) Execute(ctx context.Context, workspace string, quest *
 	}
 	args := buildArgs(e.cfg.Model)
 	stdin := true
-	prompt := cliexec.BuildQuestPrompt(quest)
+	// buildSpec owns the single runner-tail append on this path, so non-worker
+	// sessions hand it the body only.
+	prompt := cliexec.BuildQuestPromptBody(quest)
 	if e.worker {
 		args = buildWorkerArgs(e.cfg.Model, e.skip)
 		args = args[:len(args)-1]
