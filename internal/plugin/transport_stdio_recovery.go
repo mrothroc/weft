@@ -216,10 +216,10 @@ func (rt *RecoverableTransport) send(ctx context.Context, req *Request, delegate
 	defer cancel()
 	// Preflight the ordinary frame before wrapper admission. The child
 	// encodes the negotiated context after its handshake.
-	ordinary := *req
-	ordinary.RuntimeContext = nil
-	data, err := prepareStdioRequest(timeoutCtx, &ordinary)
-	req.RequestID = ordinary.RequestID
+	runtimeContext := req.RuntimeContext
+	req.RuntimeContext = nil
+	data, err := prepareStdioRequest(timeoutCtx, req)
+	req.RuntimeContext = runtimeContext
 	if req.RuntimeContext != nil {
 		data = nil
 	}
