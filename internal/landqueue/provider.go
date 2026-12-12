@@ -191,7 +191,7 @@ func (s SettlementClient) Settle(ctx context.Context, item Item, admission Admis
 	}
 	call, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
-	response, err := invoke(call, s.Router, "gates", wire.MethodLandSettle, req, func(raw json.RawMessage) (wire.LandSettlementResponse, error) {
+	response, err := invoke(call, s.Router, "storage", wire.MethodLandSettle, req, func(raw json.RawMessage) (wire.LandSettlementResponse, error) {
 		return wire.DecodeLandSettlementResponse(raw, req)
 	})
 	if err != nil {
@@ -201,6 +201,9 @@ func (s SettlementClient) Settle(ctx context.Context, item Item, admission Admis
 }
 
 func settleFailure(ctx context.Context, err error) *Failure {
+	if plugin.IsDaemonRestartRequired(err) {
+		return fail(Stopped, ProviderUnavailable, err.Error(), "restart and resume with the recorded providers")
+	}
 	if ctx.Err() != nil {
 		return fail(Stopped, Interrupted, "", "resume the journal when ready")
 	}
@@ -208,6 +211,10 @@ func settleFailure(ctx context.Context, err error) *Failure {
 	var pe *transport.ProtocolError
 	if errors.As(err, &pe) {
 		f.Detail, f.ProviderCode, f.ProviderReason = pe.Message, pe.Code, pe.ErrorKind()
+		if pe.Code == "METHOD_NOT_FOUND" || pe.Code == transport.ProtocolCodeNotFound && pe.ErrorKind() == wire.ErrorKindMethodNotFound {
+			f.Detail = fmt.Sprintf("active storage provider advertises %s but cannot serve storage/%s: %s", wire.LandSettlementCapability, wire.MethodLandSettle, pe.Message)
+			f.NextStep = "restore a compatible installation of the recorded storage owner and resume the journal"
+		}
 	}
 	return f
 }

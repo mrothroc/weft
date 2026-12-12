@@ -46,6 +46,52 @@ func NewJournal(id string, m Manifest) *Journal {
 	return &Journal{Version: 1, ID: id, Manifest: m, Items: make([]Entry, len(m.Items))}
 }
 
+// LegacyTerminalOutcome identifies legacy journals whose saved results need no
+// provider effects. The caller still checks the recorded Git and gates bindings.
+func (j *Journal) LegacyTerminalOutcome() Outcome {
+	if j.Providers.Storage != "" || j.Providers.Git == "" || j.Providers.Verification == "" || len(j.Items) == 0 {
+		return ""
+	}
+	outcome := AllLanded
+	for _, entry := range j.Items {
+		if !entry.Confirmed || entry.Mismatch || entry.Verifying || !entry.Released || entry.Settlement == nil {
+			return ""
+		}
+		if entry.Settlement.Disposition == "flagged" {
+			outcome = Flagged
+		}
+	}
+	return outcome
+}
+
+// bindProviders permits a legacy journal to acquire a storage binding only before admission.
+func (j *Journal) bindProviders(current Identity) (Outcome, *Failure) {
+	recorded := j.Providers
+	expected := current
+	if recorded.Storage == "" {
+		expected.Storage = ""
+	}
+	if recorded != (Identity{}) && recorded != expected {
+		return Refused, fail(Refused, ProviderUnavailable, "recorded provider binding differs", "resume with the recorded providers")
+	}
+	if outcome := j.LegacyTerminalOutcome(); outcome != "" {
+		return outcome, nil
+	}
+	if recorded.Storage == "" && current.Storage != "" {
+		for _, entry := range j.Items {
+			if entry.Admission.Source != (wire.GitLandSource{}) || entry.Operation != "" ||
+				entry.Prepare != nil || entry.Verification != nil || entry.Verifying ||
+				entry.Write != nil || entry.Receipt != nil || entry.Readback != nil ||
+				entry.Confirmed || entry.Mismatch || entry.Released || entry.Settlement != nil {
+				return Refused, fail(Refused, ProviderUnavailable, "legacy journal has unfinished work without a recorded storage owner",
+					"reconcile the saved admission and landing evidence with the original storage owner")
+			}
+		}
+	}
+	j.Providers = current
+	return "", nil
+}
+
 func Load(dir *os.Root, id, project string) (*Journal, error) {
 	if !validID(id) {
 		return nil, errors.New("invalid queue id")

@@ -16,7 +16,7 @@ import (
 type landSettlement struct{ plugin *weftlocal.Plugin }
 
 func (l landSettlement) register(r *Registry) {
-	r.Register("gates", wire.MethodLandSettle, bridgeHandlerErrors(func(ctx context.Context, raw json.RawMessage) (json.RawMessage, error) {
+	r.Register("storage", wire.MethodLandSettle, bridgeHandlerErrors(func(ctx context.Context, raw json.RawMessage) (json.RawMessage, error) {
 		req, err := wire.DecodeLandSettlementRequest(raw)
 		if err != nil {
 			return nil, err

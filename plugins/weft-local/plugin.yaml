@@ -180,6 +180,11 @@ components:
         label: "Conditional Git target updates and isolated preparation"
   storage:
     enabled: true
+    capabilities:
+      - name: landing:settlement-v1
+        category: execution
+        trust: local
+        label: "Complete or flag the named task after landing"
     config:
       backend: sqlite
   gates:

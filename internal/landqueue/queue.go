@@ -39,6 +39,7 @@ type Verification struct {
 type Identity struct {
 	Git          string `json:"git"`
 	Verification string `json:"verification"`
+	Storage      string `json:"storage,omitempty"`
 }
 
 type Admission struct {
@@ -85,11 +86,10 @@ func (c Coordinator) Run(ctx context.Context, dir *os.Root, j *Journal) Report {
 		r.Finish(Empty, fail(Empty, EmptyQueue, "", "supply at least one result"))
 		return r
 	}
-	if j.Providers != (Identity{}) && j.Providers != c.Identity {
-		r.Finish(Refused, fail(Refused, ProviderUnavailable, "recorded provider binding differs", "resume with the recorded providers"))
+	if outcome, f := j.bindProviders(c.Identity); outcome != "" {
+		r.Finish(outcome, f)
 		return r
 	}
-	j.Providers = c.Identity
 	if index, f := c.admit(ctx, j); f != nil {
 		r.block(index, f, nil, j)
 		return r

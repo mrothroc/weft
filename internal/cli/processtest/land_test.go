@@ -3,9 +3,46 @@
 package processtest
 
 import (
+	"bytes"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
+
+	wire "wefthq.dev/weft/core/plugin/daemonproto"
+	"wefthq.dev/weft/internal/storepaths"
 )
+
+func TestLandCLIRefusesStorageWithoutSettlement(t *testing.T) {
+	f := newLandFixture(t, "static")
+	const name = "land-storage-fixture"
+	provider := newPrecedenceFixture(t, name)
+	binary := filepath.Join(provider.providerDir, name)
+	f.write("home/.weft/plugins/"+name+"/plugin.yaml", "name: "+name+"\nversion: 1.0.0\ntransport: stdio\nbinary: "+binary+
+		"\ncomponents:\n  storage:\n    enabled: true\n", 0600)
+	path := storepaths.ForProjectStore("", f.root).ProjectDB()
+	before, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	report := f.run(3, "refused", "provider-unavailable")
+	if report.Failure == nil || !strings.Contains(report.Failure.Detail, name) ||
+		!strings.Contains(report.Failure.Detail, wire.LandSettlementCapability) ||
+		!strings.Contains(report.Failure.NextStep, wire.LandSettlementCapability) || f.targetOID() != f.initial {
+		t.Fatalf("storage capability refusal did not name the owner or left effects: %+v", report)
+	}
+	after, err := os.ReadFile(path)
+	if err != nil || !bytes.Equal(before, after) {
+		t.Fatalf("bundled gates store changed after refusal: %v", err)
+	}
+	calls, err := os.ReadFile(binary + ".calls")
+	if err != nil || strings.Contains(string(calls), "storage/"+wire.MethodLandAdmit) ||
+		strings.Contains(string(calls), "storage/"+wire.MethodLandSettle) {
+		t.Fatalf("storage calls = %q, error = %v", calls, err)
+	}
+	f.assertClean()
+}
 
 func TestLandCLIRefusesStaticTaskReview(t *testing.T) {
 	f := newLandFixture(t, "static")

@@ -6,6 +6,7 @@ import (
 	"slices"
 	"testing"
 
+	"wefthq.dev/weft/core/plugin/daemonproto"
 	"wefthq.dev/weft/core/plugin/transport"
 )
 
@@ -48,6 +49,8 @@ func TestServerOrderingKeyExtraction(t *testing.T) {
 		{"task alias", "tasks", "update", `{"id":"task"}`, []orderingKey{task}, false},
 		{"conflicting task aliases", "tasks", "update", `{"id":"one","task_id":"two"}`, nil, true},
 		{"generic task storage", "storage", "update", `{"entity":"tasks","id":"task"}`, []orderingKey{task}, false},
+		{"landing settlement", "storage", daemonproto.MethodLandSettle, `{"scope":{"project":"/project"}}`, []orderingKey{{domain: "landing", first: "/project"}}, false},
+		{"retired gates settlement", "gates", daemonproto.MethodLandSettle, `{}`, nil, false},
 		{"unknown gate name", "gates", "evaluate", `{"name":4}`, nil, false},
 		{"unknown method", "daemon", "future_verb", `{}`, nil, true},
 	}
