@@ -13,8 +13,6 @@ import (
 // runtime readers must not join this migration list.
 var deferredRuntimeReaders = map[string]int{
 	"internal/worker/runtimeregistry/runtimeregistry.go:DefaultBaseDir":     1,
-	"internal/worker/runtimeregistry/runtimeregistry.go:New":                1,
-	"internal/worker/runtimeregistry/runtimeregistry.go:GeneratedPaths":     1,
 	"internal/plugin/bundled_cache.go:bundledCacheRoot":                     1,
 	"internal/plugin/bundled_cache.go:bundledDefaultCacheRoot":              2,
 	"internal/plugin/runtime_cache.go:validateBundledRuntimeDestination":    2,
