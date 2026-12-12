@@ -228,7 +228,12 @@ func parkedDecision(t *testing.T) (*decisionFixture, string, *escalation.Escalat
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err = os.Mkdir(filepath.Join(root, ".weft"), 0700); err != nil {
+	return parkedDecisionAt(t, root)
+}
+
+func parkedDecisionAt(t *testing.T, root string) (*decisionFixture, string, *escalation.Escalation) {
+	t.Helper()
+	if err := os.Mkdir(filepath.Join(root, ".weft"), 0700); err != nil {
 		t.Fatal(err)
 	}
 	path := filepath.Join(root, ".weft", "sdlc.db")

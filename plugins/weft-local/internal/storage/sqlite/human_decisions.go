@@ -245,7 +245,7 @@ func (t *txStore) NativeRun(ctx context.Context, id string, answer *escalation.E
 
 func (t *txStore) HasPreparedRun(ctx context.Context, root string) (bool, error) {
 	var exists bool
-	err := t.tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM human_decision_requests WHERE owner_root=? AND prepared_json IS NOT NULL)`, root).Scan(&exists)
+	err := t.tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM human_decision_requests WHERE prepared_json IS NOT NULL AND weft_queue_root_matches(owner_root, ?))`, root).Scan(&exists)
 	return exists, err
 }
 

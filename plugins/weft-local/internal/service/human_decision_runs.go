@@ -174,7 +174,7 @@ func (o RunOwner) project(ctx context.Context, tx storage.Store, e *escalation.E
 		if b != nil {
 			id = key
 			p := b.Intent
-			if p == nil || p.ProjectRoot != o.Root || p.TaskID != e.TaskID || p.PauseID != pause || storage.DecisionFingerprint(p.EventJSON) != b.Fingerprint {
+			if p == nil || p.ProjectRoot != b.Root || p.TaskID != e.TaskID || p.PauseID != pause || storage.DecisionFingerprint(p.EventJSON) != b.Fingerprint {
 				return nil, model.ErrConflict
 			}
 			want, err := escalationoutbox.Record(*p)
@@ -202,7 +202,9 @@ func (o RunOwner) project(ctx context.Context, tx storage.Store, e *escalation.E
 			return nil, err
 		}
 	}
-	if b != nil && (b.Root != o.Root || b.Task != e.TaskID || b.Escalation != "" && b.Escalation != e.ID || b.Intent == nil && b.Fingerprint != sourceHash(e)) {
+	// A pool worker freezes its registration spelling in both records.
+	// Compare that label to the canonical owner only after checking the pair.
+	if b != nil && (storage.QueueSessionRoot(o.Root, b.Root) != o.Root || b.Task != e.TaskID || b.Escalation != "" && b.Escalation != e.ID || b.Intent == nil && b.Fingerprint != sourceHash(e)) {
 		return nil, model.ErrConflict
 	}
 	task, err := tx.GetTask(ctx, e.TaskID)

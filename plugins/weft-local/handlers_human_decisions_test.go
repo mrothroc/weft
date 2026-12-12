@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"os"
 	"path/filepath"
 	"reflect"
 	"strings"
@@ -714,6 +715,67 @@ func TestHumanDecisionRunEvidence(t *testing.T) {
 				if got := f.write(next); got.Answer.Option != "choice_2" {
 					t.Fatal(got)
 				}
+			}
+		})
+	}
+}
+
+// A worker retains its registered root spelling. The answer service
+// is scoped to the resolved directory.
+func TestHumanDecisionWorkerRootAlias(t *testing.T) {
+	for _, interrupted := range []bool{false, true} {
+		name := "resolve"
+		if interrupted {
+			name = "recover"
+		}
+		t.Run(name, func(t *testing.T) {
+			ctx := t.Context()
+			root, err := filepath.EvalSymlinks(t.TempDir())
+			if err != nil {
+				t.Fatal(err)
+			}
+			alias := filepath.Join(t.TempDir(), "worker")
+			if err := os.Symlink(root, alias); err != nil {
+				t.Fatal(err)
+			}
+			f, task, e := parkedDecisionAt(t, alias)
+			svc := f.p.humanDecisions()
+			id := storage.RunRequestID("pause", e.Metadata[storage.EscalationPauseIDKey])
+			if svc.Runs.Root != root {
+				t.Fatalf("owner root %q, want %q", svc.Runs.Root, root)
+			}
+			foreign := svc
+			foreign.Runs.Root = t.TempDir()
+			if _, err := foreign.LookupRun(ctx, f.project, id); !errors.Is(err, model.ErrConflict) {
+				t.Fatalf("foreign owner: %v", err)
+			}
+			before, err := f.p.store.GetTask(ctx, task)
+			if err != nil {
+				t.Fatal(err)
+			}
+			const note = "Proceed after manual inspection"
+			if interrupted {
+				f.dbExec("CREATE TEMP TRIGGER stop_commit BEFORE UPDATE OF resolved_at ON human_decision_requests BEGIN SELECT RAISE(ABORT,'lost local commit'); END")
+				_, err := svc.AnswerLegacy(ctx, e.ID, note)
+				var recovery *service.RecoveryRequired
+				if !errors.As(err, &recovery) {
+					t.Fatalf("expected interrupted settlement: %v", err)
+				}
+				f.dbExec("DROP TRIGGER stop_commit")
+				if pending := f.runs("pending"); len(pending) != 1 || pending[0].ID != id || !pending[0].RecoveryRequired {
+					t.Fatalf("missing prepared answer: %+v", pending)
+				}
+			}
+			got, err := svc.AnswerLegacy(ctx, e.ID, note)
+			if err != nil {
+				t.Fatalf("resolve worker escalation through root alias: %v", err)
+			}
+			if got.ID != e.ID || got.ResolvedAt == nil || got.Answer != note || got.ResolvedBy != "operator" {
+				t.Fatalf("resolution: %+v", got)
+			}
+			after, err := f.p.store.GetTask(ctx, task)
+			if err != nil || !reflect.DeepEqual(before, after) {
+				t.Fatalf("record-only answer changed task: %+v / %v", after, err)
 			}
 		})
 	}
