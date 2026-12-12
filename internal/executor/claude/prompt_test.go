@@ -215,7 +215,7 @@ func TestGeneratePrompt_LimitsSection(t *testing.T) {
 	}
 	for _, want := range []string{
 		"## Limits",
-		"Stage deadline: 2000-01-01T00:00:00Z (about 0 min remaining at prompt time)",
+		"This attempt's deadline: 2000-01-01T00:00:00Z (about 0 min remaining at prompt time; the runner stops this attempt then)",
 		"Revision rounds: 1 used, 2 remaining",
 	} {
 		if !strings.Contains(prompt, want) {

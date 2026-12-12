@@ -25,7 +25,7 @@ func TestQuestWithFeedbackDataCarriesLimits(t *testing.T) {
 	}
 	got := string(wire)
 	for _, want := range []string{
-		"Stage deadline: 2000-01-01T00:00:00Z",
+		"This attempt's deadline: 2000-01-01T00:00:00Z",
 		"Revision rounds: 1 used, 2 remaining",
 	} {
 		if !strings.Contains(got, want) {

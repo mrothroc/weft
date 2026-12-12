@@ -26,7 +26,7 @@ func TestRenderLimitsData(t *testing.T) {
 		{
 			name:  "deadline only",
 			quest: &iexecutor.Quest{Limits: iexecutor.RunLimits{Deadline: deadline}},
-			want:  "## Limits\n- Stage deadline: 2026-12-11T18:30:00Z (about 42 min remaining at prompt time)",
+			want:  "## Limits\n- This attempt's deadline: 2026-12-11T18:30:00Z (about 42 min remaining at prompt time; the runner stops this attempt then)",
 		},
 		{
 			name: "deadline and revision",
@@ -35,7 +35,7 @@ func TestRenderLimitsData(t *testing.T) {
 				Limits:   iexecutor.RunLimits{Deadline: deadline, RevisionUsed: 1, RevisionLimit: 3},
 			},
 			want: "## Limits\n" +
-				"- Stage deadline: 2026-12-11T18:30:00Z (about 42 min remaining at prompt time)\n" +
+				"- This attempt's deadline: 2026-12-11T18:30:00Z (about 42 min remaining at prompt time; the runner stops this attempt then)\n" +
 				"- Revision rounds: 1 used, 2 remaining",
 		},
 		{
@@ -58,7 +58,7 @@ func TestRenderLimitsData(t *testing.T) {
 			quest: &iexecutor.Quest{
 				Limits: iexecutor.RunLimits{Deadline: now.Add(-time.Hour)},
 			},
-			want: "## Limits\n- Stage deadline: 2026-12-11T16:48:00Z (about 0 min remaining at prompt time)",
+			want: "## Limits\n- This attempt's deadline: 2026-12-11T16:48:00Z (about 0 min remaining at prompt time; the runner stops this attempt then)",
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -66,6 +66,21 @@ func TestRenderLimitsData(t *testing.T) {
 				t.Fatalf("renderLimitsData mismatch\nwant:\n%q\ngot:\n%q", tc.want, got)
 			}
 		})
+	}
+}
+
+func TestRenderLimitsDataCallsDeadlineAttemptNotStage(t *testing.T) {
+	now := time.Date(2026, 12, 11, 17, 48, 0, 0, time.UTC)
+	quest := &iexecutor.Quest{Limits: iexecutor.RunLimits{Deadline: now.Add(42 * time.Minute)}}
+	got := renderLimitsData(quest, now)
+	if !strings.Contains(got, "This attempt's deadline:") {
+		t.Fatalf("limits line does not name the attempt: %q", got)
+	}
+	if strings.Contains(strings.ToLower(got), "stage") {
+		t.Fatalf("limits line calls the per-attempt deadline the stage's total time: %q", got)
+	}
+	if !strings.Contains(got, "the runner stops this attempt then") {
+		t.Fatalf("limits line does not say the runner stops this attempt: %q", got)
 	}
 }
 
@@ -90,7 +105,7 @@ func TestAppendLimitsDataPreservesEmptyAndIdempotent(t *testing.T) {
 	deadline := time.Date(2000, 1, 1, 0, 0, 0, 0, time.UTC)
 	quest = &iexecutor.Quest{Limits: iexecutor.RunLimits{Deadline: deadline}}
 	once := AppendLimitsData("body", quest)
-	if !strings.Contains(once, "Stage deadline: 2000-01-01T00:00:00Z") {
+	if !strings.Contains(once, "This attempt's deadline: 2000-01-01T00:00:00Z") {
 		t.Fatalf("limits block missing: %q", once)
 	}
 	if twice := AppendLimitsData(once, quest); twice != once {

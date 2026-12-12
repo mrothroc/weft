@@ -12,14 +12,16 @@ import (
 // it with a fixed instant; production reads the wall clock.
 var limitsNow = time.Now
 
-// RenderLimitsData renders the runner's own execution limits — the stage
+// RenderLimitsData renders the runner's own execution limits — this attempt's
 // deadline and, on a revision round, the rounds used and remaining — as one
 // short prompt section. It returns "" when the quest carries no limit, so a
 // prompt with no limits is byte-identical to one rendered before this section
 // existed. Remaining time is computed at render time and shown in whole
 // minutes, so the output stays stable.
 //
-// This is runner data, not an instruction that changes scope.
+// The deadline is the per-attempt cap the runner armed on this attempt, not the
+// stage's total budget: the runner arms a fresh cap for every attempt, including
+// after a resume. This is runner data, not an instruction that changes scope.
 func RenderLimitsData(quest *iexecutor.Quest) string {
 	return renderLimitsData(quest, limitsNow())
 }
@@ -34,7 +36,7 @@ func renderLimitsData(quest *iexecutor.Quest, now time.Time) string {
 		if remaining < 0 {
 			remaining = 0
 		}
-		lines = append(lines, fmt.Sprintf("- Stage deadline: %s (about %d min remaining at prompt time)", quest.Limits.Deadline.UTC().Format(time.RFC3339), int(remaining/time.Minute)))
+		lines = append(lines, fmt.Sprintf("- This attempt's deadline: %s (about %d min remaining at prompt time; the runner stops this attempt then)", quest.Limits.Deadline.UTC().Format(time.RFC3339), int(remaining/time.Minute)))
 	}
 	if quest.Revision != nil && (quest.Limits.RevisionUsed > 0 || quest.Limits.RevisionLimit > 0) {
 		remaining := quest.Limits.RevisionLimit - quest.Limits.RevisionUsed
