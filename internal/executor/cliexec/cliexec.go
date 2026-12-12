@@ -354,7 +354,10 @@ func (e *CLIExecutor) buildSpec(workspace string, quest *iexecutor.Quest) (Invoc
 		prompt = taskSpecPayload
 	}
 	stdinPayload := taskSpecPayload
-	if e.Stdin && e.Prompt == "" && (quest.Revision != nil || len(quest.ResumeDecisions) > 0) {
+	if e.Stdin && e.Prompt == "" {
+		// Always route the JSON wire through the composition wrapper: it adds
+		// runner limits (Quest.Limits is json:"-") as a rendered section and
+		// preserves the feedback block for revision and resume rounds.
 		wire, _ := json.Marshal(QuestWithFeedbackData(quest))
 		stdinPayload = string(wire)
 	}
@@ -363,7 +366,7 @@ func (e *CLIExecutor) buildSpec(workspace string, quest *iexecutor.Quest) (Invoc
 		stdinPayload = e.Prompt
 	}
 
-	prompt = AppendFeedbackData(prompt, quest)
+	prompt = AppendRunnerData(prompt, quest)
 	if e.Prompt != "" {
 		stdinPayload = prompt
 	}

@@ -80,13 +80,19 @@ cat > "${0%/*}/stdin.$n"
 			for i, step := range []string{"First opaque step.", "Second opaque step."} {
 				n := i + 1
 				args := strings.Split(strings.TrimSuffix(read(fmt.Sprintf("argv.%d", n)), "\x00"), "\x00")
-				want := []string{"--mode", "json", "--", framing + step + "\n\n---\n\n- fixture prompt"}
+				head := []string{"--mode", "json"}
 				if model != "" {
-					want = []string{"--mode", "json", "--model", "fixture:high", "--", framing + step + "\n\n---\n\n- fixture prompt"}
+					head = append(head, "--model", "fixture:high")
 				}
-				if !reflect.DeepEqual(args, want) {
-					t.Errorf("state %d argv=%#v; want %#v", n, args, want)
+				head = append(head, "--")
+				body := framing + step + "\n\n---\n\n- fixture prompt"
+				if len(args) != len(head)+1 {
+					t.Fatalf("state %d argv len=%d; want %d: %#v", n, len(args), len(head)+1, args)
 				}
+				if !reflect.DeepEqual(args[:len(head)], head) {
+					t.Errorf("state %d argv head=%#v; want %#v", n, args[:len(head)], head)
+				}
+				assertLimitsTail(t, n, args[len(head)], body)
 				if got := read(fmt.Sprintf("stdin.%d", n)); got != "" {
 					t.Errorf("state %d stdin=%q; want empty", n, got)
 				}
@@ -95,6 +101,39 @@ cat > "${0%/*}/stdin.$n"
 				}
 			}
 		})
+	}
+}
+
+// assertLimitsTail asserts that prompt is body followed by exactly one
+// runner-limits block, and that the deadline line has the fixed prefix and
+// suffix around a well-formed RFC3339 deadline and a non-negative minute count.
+// The run is capped by the context deadline, so the block is expected here; its
+// absolute deadline and minutes remaining are render-time dependent and are not
+// pinned.
+func assertLimitsTail(t *testing.T, state int, prompt, body string) {
+	t.Helper()
+	tail, ok := strings.CutPrefix(prompt, body+"\n\n## Limits\n- This attempt's deadline: ")
+	if !ok {
+		t.Fatalf("state %d prompt is not the body plus one limits block:\n%q", state, prompt)
+	}
+	deadline, rest, ok := strings.Cut(tail, " (about ")
+	if !ok {
+		t.Fatalf("state %d limits line lacks the minutes prefix:\n%q", state, prompt)
+	}
+	if _, err := time.Parse(time.RFC3339, deadline); err != nil {
+		t.Fatalf("state %d deadline %q is not RFC3339: %v", state, deadline, err)
+	}
+	minutes, ok := strings.CutSuffix(rest, " min remaining at prompt time; the runner stops this attempt then)\n")
+	if !ok || minutes == "" {
+		t.Fatalf("state %d limits line lacks the fixed suffix:\n%q", state, prompt)
+	}
+	for _, r := range minutes {
+		if r < '0' || r > '9' {
+			t.Fatalf("state %d minute count %q is not a non-negative integer", state, minutes)
+		}
+	}
+	if n := strings.Count(prompt, "## Limits"); n != 1 {
+		t.Fatalf("state %d prompt has %d limits blocks; want 1", state, n)
 	}
 }
 

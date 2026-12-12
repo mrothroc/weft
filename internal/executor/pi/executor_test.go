@@ -9,6 +9,7 @@ import (
 	"runtime"
 	"strings"
 	"testing"
+	"time"
 
 	"wefthq.dev/weft/internal/executor"
 	"wefthq.dev/weft/internal/executor/executortest"
@@ -89,6 +90,29 @@ func TestExecutor_JSONModeArgsAndStdinTransport(t *testing.T) {
 	}
 	if !strings.Contains(stdin, "wire the adapter") {
 		t.Errorf("structured prompt missing the task description; got: %s", stdin)
+	}
+}
+
+// TestExecutor_RunnerTailRenderedOnce drives the real in-process adapter: it
+// hands BuildQuestPromptBody to the CLI executor and buildSpec appends the
+// runner tail once. A revision round with a deadline must reach the child with
+// exactly one limits block and one review block.
+func TestExecutor_RunnerTailRenderedOnce(t *testing.T) {
+	binary, _, _, stdinFile := recorder(t)
+	e := NewExecutor(Config{BinaryPath: binary, Timeout: executortest.Timeout()})
+	quest := &executor.Quest{
+		Task:     executor.TaskIdentity{ID: "t1", Title: "Pace", Description: "do the work"},
+		Revision: &executor.RevisionInfo{Attempt: 1, GateName: "inspect", Findings: []executor.GateFinding{{Severity: "error", Message: "repair"}}},
+		Limits:   executor.RunLimits{Deadline: time.Now().Add(42 * time.Minute), RevisionUsed: 1, RevisionLimit: 3},
+	}
+	drain(t, e, "", quest)
+
+	stdin := readFile(t, stdinFile)
+	if n := strings.Count(stdin, "## Limits"); n != 1 {
+		t.Errorf("## Limits count = %d, want 1:\n%s", n, stdin)
+	}
+	if n := strings.Count(stdin, "BEGIN REVIEW DATA"); n != 1 {
+		t.Errorf("BEGIN REVIEW DATA count = %d, want 1:\n%s", n, stdin)
 	}
 }
 
