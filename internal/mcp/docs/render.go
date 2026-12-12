@@ -20,6 +20,30 @@ const (
 var invocationName = regexp.MustCompile(`^[a-z][a-z0-9_-]*$`)
 var shellLiteral = regexp.MustCompile(`^[a-zA-Z0-9_./:@,+-]+$`)
 
+// sourceOnlyMarker matches a whole-line fence of a source-only region. Text
+// between the markers stays in the source file for a repository reader but is
+// stripped before the served body is rendered.
+var sourceOnlyMarker = regexp.MustCompile(`^<!-- /?weft:source-only -->$`)
+
+// stripSourceOnly removes each source-only region together with its markers.
+// It runs before template parsing so a region may hold markup that is not valid
+// template syntax.
+func stripSourceOnly(source string) string {
+	var out strings.Builder
+	inRegion := false
+	for _, line := range strings.SplitAfter(source, "\n") {
+		trimmed := strings.TrimSpace(line)
+		if sourceOnlyMarker.MatchString(trimmed) {
+			inRegion = !strings.HasPrefix(trimmed, "<!-- /")
+			continue
+		}
+		if !inRegion {
+			out.WriteString(line)
+		}
+	}
+	return out.String()
+}
+
 // Render expands invocation markup after source resolution (including live
 // sources and overrides). Malformed markup is an error, never a raw-body fallback.
 // invoke takes tool, action, then pairs of parameter name and MCP value literal.
@@ -29,7 +53,7 @@ func Render(topic, source string, surface Surface) (string, error) {
 	}
 	tmpl, err := template.New(topic).Funcs(template.FuncMap{"invoke": func(tool, action string, params ...string) (string, error) {
 		return renderInvocation(surface, tool, action, params)
-	}}).Option("missingkey=error").Parse(source)
+	}}).Option("missingkey=error").Parse(stripSourceOnly(source))
 	if err != nil {
 		return "", fmt.Errorf("topic %s: %w", topic, err)
 	}
