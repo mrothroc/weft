@@ -62,6 +62,12 @@ func TestMigration_HostStampedV33UpgradesToCurrentPluginVersion(t *testing.T) {
 		t.Fatalf("dropping _rr_v33sim: %v", err)
 	}
 
+	// The simulated v33 database predates human decisions. Remove the
+	// successor table before SQLite rewrites its projects foreign key.
+	if _, err := s1.db.Exec(`DROP TABLE human_decision_requests`); err != nil {
+		t.Fatalf("removing post-v33 human decisions table: %v", err)
+	}
+
 	if _, err := s1.db.Exec(`ALTER TABLE projects RENAME TO _projects_v33sim`); err != nil {
 		t.Fatalf("renaming projects: %v", err)
 	}
