@@ -1,8 +1,9 @@
 // Command cli-test-build-context preserves the actual invoking Go build configuration.
 //
 // When WEFT_PACKAGE_TIMING_OUT is set (make check's `test` target), it also runs
-// `go test` with -json, streams the human-readable output, and records the
-// package-level Elapsed events for check-package-budgets.
+// the Go command unchanged, streams its human-readable output, and records the
+// package-level Elapsed values read off the ordinary `ok`/`FAIL` summary lines
+// for check-package-budgets.
 package main
 
 import (
