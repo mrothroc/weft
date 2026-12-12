@@ -56,6 +56,11 @@ go build -trimpath -o "$scratch/isolation-probe" ./tools/check-runtime-isolation
 # each hit 10 minutes. Revert this override once those packages run under the
 # local default on the hosted runner.
 export GO_TEST_TIMEOUT=30m
+# Pin the budget host class for the public runner. GitHub's hosted runner CPU
+# model varies, so the CI-class budget key must be this explicit label, not a
+# hardware-derived string. The 30m GO_TEST_TIMEOUT above is this class's budget
+# basis (max_gate 1260 s), so test/package-budgets.json checks against it.
+export WEFT_PACKAGE_BUDGET_HOST_CLASS=github-ubuntu-24.04
 make --no-print-directory print-test-timeouts
 tools/check-runtime-isolation/run-isolated "$scratch/homes.noindex/check" make check
 rm -rf -- "$scratch"
