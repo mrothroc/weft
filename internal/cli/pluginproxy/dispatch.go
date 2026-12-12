@@ -8,6 +8,7 @@ import (
 	"io"
 	"strings"
 	"time"
+	"unicode"
 
 	"github.com/google/uuid"
 	"wefthq.dev/weft/internal/app"
@@ -114,7 +115,19 @@ func dispatchRendered(ctx context.Context, bt app.ActiveBundleTool, arguments ma
 		return err
 	}
 	framed := append(append([]byte(nil), result...), '\n')
-	return emitPluginStreams(framed, nil, bt, view, stdout, stderr)
+	actions, _ := bt.Schema["x-weft-deprecated-actions"].(map[string]any)
+	action, _ := arguments["action"].(string)
+	replacement, _ := actions[action].(string)
+	if replacement == "" || strings.IndexFunc(replacement, unicode.IsControl) >= 0 {
+		return emitPluginStreams(framed, nil, bt, view, stdout, stderr)
+	}
+	// Empty writes can fail on a closed descriptor. Keep real renderer
+	// errors authoritative, and make the advisory line best effort.
+	if err := emitPluginStreams(framed, nil, bt, view, stdout, nonemptyStream{stderr}); err != nil {
+		return err
+	}
+	_, _ = fmt.Fprintln(stderr, "Deprecated. Use", replacement)
+	return nil
 }
 
 // refuseNoTransport classifies a dispatch whose route carries no transport.
@@ -222,4 +235,13 @@ func (e commandError) ExitCode() int {
 		return 1
 	}
 	return e.exitCode
+}
+
+type nonemptyStream struct{ io.Writer }
+
+func (w nonemptyStream) Write(data []byte) (int, error) {
+	if len(data) == 0 {
+		return 0, nil
+	}
+	return w.Writer.Write(data)
 }
