@@ -105,7 +105,7 @@ func assertWALOpenAuthority(t *testing.T, authority context.Context, sourcePath 
 		return fired
 	})
 	stop()
-	ctx, join := walOpenContext(request, context.WithTimeout)
+	ctx, join := walOpenContext(context.Background(), request, context.WithTimeout)
 	defer join()
 	if request.Err() == nil || request.Value(sentinel{}) == nil || request.Value(leaseTransactionKey{}) == nil {
 		t.Fatal("fixture lacks polluted request")
@@ -125,6 +125,26 @@ func assertWALOpenAuthority(t *testing.T, authority context.Context, sourcePath 
 	var refused *sqliteguard.MaintenanceError
 	if err := guarded.QueryRowContext(ctx, "SELECT 1").Scan(&probe); !errors.As(err, &refused) {
 		t.Fatalf("WAL context bypassed native owner read guard: %v", err)
+	}
+	// An existing-file open inherits the request's cutoff and cancellation,
+	// while stripping the same owner and lease values as an ordinary open.
+	boundedRequest, cancel := context.WithTimeout(authority, 2*time.Second)
+	boundedCtx, stopWAL := walOpenContext(boundedRequest, boundedRequest, context.WithTimeout)
+	if deadline, _ := boundedCtx.Deadline(); time.Until(deadline) > 2*time.Second {
+		t.Errorf("WAL context exceeded the existing-file deadline: %v", deadline)
+	}
+	if boundedCtx.Value(leaseTransactionKey{}) != nil || sqliteguard.PreparedObservationMatches(boundedCtx, sourcePath) {
+		t.Error("bounded WAL context inherited caller authority")
+	}
+	defer stopWAL()
+	cancel()
+	select {
+	case <-boundedCtx.Done():
+		if !errors.Is(boundedCtx.Err(), context.Canceled) {
+			t.Errorf("bounded WAL did not inherit request cancellation: %v", boundedCtx.Err())
+		}
+	case <-time.After(time.Second):
+		t.Error("bounded WAL did not stop after request cancellation")
 	}
 	close(fired)
 	<-ctx.Done()

@@ -433,10 +433,10 @@ func (e *SchemaVersionMismatchError) Error() string {
 // incompatible store), then attempts in-place migration for known version
 // transitions. An unknown/older version outside the supported migration path
 // yields a SchemaVersionMismatchError.
-func (s *SQLiteStore) initSchema(ctx context.Context, upgraded bool) error {
+func (s *SQLiteStore) initSchema(open schemaMigrationOpen, upgraded bool) error {
 	// Check if _weft_meta table exists.
 	var count int
-	err := s.db.QueryRow(
+	err := s.db.QueryRowContext(open.sqlContext(),
 		`SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name='_weft_meta'`,
 	).Scan(&count)
 	if err != nil {
@@ -444,10 +444,10 @@ func (s *SQLiteStore) initSchema(ctx context.Context, upgraded bool) error {
 	}
 
 	if count == 0 {
-		if err := s.createFreshSchema(); err != nil {
+		if err := s.createFreshSchema(open.sqlContext()); err != nil {
 			return err
 		}
-	} else if err := s.verifySchemaVersion(ctx, upgraded); err != nil {
+	} else if err := s.verifySchemaVersion(open, upgraded); err != nil {
 		return err
 	}
 	if err := s.verifyProcessDrainSchema(); err != nil {
@@ -476,18 +476,18 @@ func (s *SQLiteStore) initSchema(ctx context.Context, upgraded bool) error {
 		// schema transaction. Do not repeat that catalog pass on the same open.
 		return nil
 	}
-	return s.repairDecisionMigrationSchema()
+	return s.repairDecisionMigrationSchema(open.sqlContext())
 }
 
 // createFreshSchema executes the schema DDL and records the version.
-func (s *SQLiteStore) createFreshSchema() error {
-	tx, err := beginStoreTx(context.Background(), s.db, nil)
+func (s *SQLiteStore) createFreshSchema(ctx context.Context) error {
+	tx, err := beginStoreTx(ctx, s.db, nil)
 	if err != nil {
 		return fmt.Errorf("beginning schema transaction: %w", err)
 	}
 	defer func() { _ = tx.Rollback() }()
 
-	if _, err := tx.Exec(schema); err != nil {
+	if _, err := tx.ExecContext(ctx, schema); err != nil {
 		return fmt.Errorf("executing schema DDL: %w", err)
 	}
 

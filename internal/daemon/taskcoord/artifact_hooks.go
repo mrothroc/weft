@@ -85,11 +85,7 @@ func (h ArtifactHooks) Invoke(ctx context.Context, r executor.ArtifactRequest) (
 	if !slices.Contains(c.Handlers, r.Hook.Handler) {
 		return executor.ArtifactAck{}, executor.ArtifactFailure("ARTIFACT_HOOK_UNAVAILABLE", fmt.Errorf("handler unavailable"))
 	}
-	feedback := 0
-	if slices.Contains(c.Extensions, daemonproto.ArtifactFindingsExtension) {
-		feedback = 1
-	}
-	return t.SendArtifact(ctx, r, feedback)
+	return t.SendArtifact(ctx, r, c.ArtifactFeedbackVersion())
 }
 
 // Route calls the selected owner over the adapter's pinned route.

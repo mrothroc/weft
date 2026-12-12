@@ -39,6 +39,9 @@ var treeIDExempt = map[string]map[string]string{
 	"core/process/definition_execution_timeout_test.go": {
 		"999999999999999999999": "over-wide duration input that must be refused",
 	},
+	"core/process/definition_revision_rounds_test.go": {
+		"999999999999999999999": "over-wide revision-round limit that must be refused",
+	},
 	"core/worker/workflow_result_test.go": {
 		"1111111111111111111111111111111111111111": "repeated-digit commit SHA fixture",
 	},

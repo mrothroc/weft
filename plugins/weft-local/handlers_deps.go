@@ -167,27 +167,9 @@ func (p *Plugin) registerTaskDepHandlers() {
 	})
 
 	registerHandler(p, "tasks", "list_escalations", "task_escalation", func(ctx context.Context, req taskDepParams) (HandlerResult, error) {
-		if p.escStore == nil {
-			return listResult([]*escalation.Escalation{}), nil
-		}
-		pending, err := p.escStore.ListPendingEscalations(ctx)
+		pending, err := p.PendingEscalations(ctx, req.TaskID)
 		if err != nil {
 			return HandlerResult{}, fmt.Errorf("listing escalations: %w", err)
-		}
-		if req.TaskID != "" {
-			var filtered []*escalation.Escalation
-			for _, esc := range pending {
-				if esc.TaskID == req.TaskID {
-					filtered = append(filtered, esc)
-				}
-			}
-			if filtered == nil {
-				filtered = []*escalation.Escalation{}
-			}
-			return listResult(filtered), nil
-		}
-		if pending == nil {
-			pending = []*escalation.Escalation{}
 		}
 		return listResult(pending), nil
 	})

@@ -20,8 +20,8 @@ import (
 // (item 4 gating: repair queries are only executed when a rebuild is actually needed).
 // When any constraint is missing, it first repairs malformed rows (transactionally,
 // item 1) then rebuilds the table with all constraints in one transaction.
-func (s *SQLiteStore) migrateTasksLifecycleConstraints() (retErr error) {
-	needed, err := taskLifecycleRebuildNeeded(s.db)
+func (s *SQLiteStore) migrateTasksLifecycleConstraints(ctx context.Context) (retErr error) {
+	needed, err := taskLifecycleRebuildNeeded(ctx, s.db)
 	if err != nil || !needed {
 		return err
 	}
@@ -30,7 +30,6 @@ func (s *SQLiteStore) migrateTasksLifecycleConstraints() (retErr error) {
 	// the pool could land the rebuild on a different connection, where the
 	// DROP below would cascade-delete every child row. Pin one connection for
 	// the pragma and the whole transaction, as migrateSchema does.
-	ctx := context.Background()
 	conn, err := s.db.Conn(ctx)
 	if err != nil {
 		return fmt.Errorf("acquiring lifecycle rebuild connection: %w", err)
@@ -43,7 +42,7 @@ func (s *SQLiteStore) migrateTasksLifecycleConstraints() (retErr error) {
 	// failure: returning the connection to the pool with foreign keys off
 	// would silently weaken integrity for every later caller.
 	defer func() {
-		if _, err := conn.ExecContext(ctx, `PRAGMA foreign_keys=ON`); err != nil && retErr == nil {
+		if _, err := conn.ExecContext(context.WithoutCancel(ctx), `PRAGMA foreign_keys=ON`); err != nil && retErr == nil {
 			retErr = fmt.Errorf("restoring FK enforcement after lifecycle rebuild: %w", err)
 		}
 	}()
@@ -61,9 +60,9 @@ func (s *SQLiteStore) migrateTasksLifecycleConstraints() (retErr error) {
 
 // taskLifecycleRebuildNeeded observes the DDL without upgrading a healthy
 // current store to a write transaction.
-func taskLifecycleRebuildNeeded(q querier) (bool, error) {
+func taskLifecycleRebuildNeeded(ctx context.Context, q querier) (bool, error) {
 	var ddl string
-	if err := q.QueryRowContext(context.Background(), `SELECT sql FROM sqlite_master WHERE type='table' AND name='tasks'`).Scan(&ddl); err != nil {
+	if err := q.QueryRowContext(ctx, `SELECT sql FROM sqlite_master WHERE type='table' AND name='tasks'`).Scan(&ddl); err != nil {
 		return false, fmt.Errorf("reading tasks DDL: %w", err)
 	}
 	hasLifecycleConstraints := strings.Contains(ddl, "status != 'claimed'") &&
@@ -75,7 +74,7 @@ func taskLifecycleRebuildNeeded(q querier) (bool, error) {
 }
 
 func rebuildLegacyTaskSchema(tx *sql.Tx) error {
-	needed, err := taskLifecycleRebuildNeeded(tx)
+	needed, err := taskLifecycleRebuildNeeded(context.Background(), tx)
 	if err != nil || !needed {
 		return err
 	}

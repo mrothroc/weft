@@ -64,6 +64,7 @@ outer request deadline has the canonical encoding described below.
 | `hydrate_task` |
 | `lifecycle_workflow_state` |
 | `list_queue` |
+| `local_pending_escalations` |
 | `pool_task_apply` |
 | `pool_task_cancel` |
 | `pool_task_contract` |

@@ -350,6 +350,45 @@ func (f *RunFinalizer) prepare(ctx context.Context, request Finalization, stop f
 	if err != nil {
 		return nil, nil, nil, frozen, err
 	}
+	var evidence workspaceResultEvidence
+	snapshot := f.SnapshotObservation()
+	observeWorkspace := func(ctx context.Context) {
+		f.mu.Lock()
+		workspace := f.workspace
+		f.mu.Unlock()
+		purpose := resultForNonSuccess
+		if snapshot != nil && snapshot.Status != SnapshotDrainUnproven {
+			purpose = resultForSnapshotFallback
+		}
+		if frozen.Payload.Kind == TerminalReportComplete {
+			purpose = resultPreviouslyCaptured
+		}
+		evidence, _ = captureWorkspaceResultEvidence(ctx, workspace, ProvisionOptsFromLease(f.config.Lease).Lease, purpose)
+	}
+	if frozen.Payload.Kind == TerminalReportEscalate {
+		observationCtx, cancel := context.WithDeadline(context.WithoutCancel(ctx), deadline)
+		if snapshot != nil && snapshot.Ref != nil {
+			evidence.candidate = snapshot.Ref
+		} else {
+			observeWorkspace(observationCtx)
+		}
+		cancel()
+		metadata := frozen.Payload.Event.Metadata
+		if metadata != nil {
+			delete(metadata, "lease_branch")
+			delete(metadata, "lease_head")
+		}
+		if ref := evidence.candidate; ref != nil {
+			if metadata == nil {
+				metadata = make(map[string]string)
+			}
+			metadata["lease_branch"] = ref.Branch
+			if ref.HeadCommit != "" {
+				metadata["lease_head"] = ref.HeadCommit
+			}
+			frozen.Payload.Event.Metadata = metadata
+		}
+	}
 	f.owner.bindFinalization(classification)
 	outcome := PreparedOutcome{Binding: f.owner.Binding(), Reports: []TerminalPayload{frozen.Payload}, Entry: frozen.Entry, Progress: frozen.Progress, NotificationFailure: frozen.NotificationFailure}
 
@@ -364,26 +403,15 @@ func (f *RunFinalizer) prepare(ctx context.Context, request Finalization, stop f
 		ctx = context.WithoutCancel(ctx)
 	}
 	reportCtx, cancel := context.WithDeadline(ctx, deadline)
-	var evidence workspaceResultEvidence
-	snapshot := f.SnapshotObservation()
-	if !providerReported && (snapshot == nil || snapshot.Ref == nil) {
-		f.mu.Lock()
-		workspace := f.workspace
-		f.mu.Unlock()
-		purpose := resultForNonSuccess
-		if snapshot != nil && snapshot.Status != SnapshotDrainUnproven {
-			purpose = resultForSnapshotFallback
-		}
-		if frozen.Payload.Kind == TerminalReportComplete {
-			purpose = resultPreviouslyCaptured
-		}
-		evidence, _ = captureWorkspaceResultEvidence(reportCtx, workspace, ProvisionOptsFromLease(f.config.Lease).Lease, purpose)
+	if frozen.Payload.Kind != TerminalReportEscalate && !providerReported && (snapshot == nil || snapshot.Ref == nil) {
+		observeWorkspace(reportCtx)
 	}
 	reportCtx = context.WithValue(reportCtx, providerReportedCompletionKey{}, providerReported)
 	evidence.snapshot = snapshot
 	reportCtx = withPreparedRunEvent(reportCtx, frozen.Payload, evidence)
 	return reportCtx, delivery, cancel, frozen, nil
 }
+
 func (f *RunFinalizer) deliver(ctx context.Context, request Finalization, progressRefused bool) error {
 	f.mu.Lock()
 	ready := f.preparation

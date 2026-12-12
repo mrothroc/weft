@@ -57,10 +57,7 @@ func validAdhocReceipt(r AdhocEffectReceipt, p AdhocEffectParams) bool {
 		if command.Artifact == nil || r.Artifact == nil || r.ArtifactReason != "" || executor.ValidateArtifactAck(*command.Artifact, *r.Artifact) != nil {
 			return false
 		}
-		if command.ArtifactFeedbackVersion == 0 && r.Artifact.Findings != nil {
-			return false
-		}
-		if command.ArtifactFeedbackVersion == 1 && r.Artifact.Review == "revision_required" && len(r.Artifact.Findings) == 0 {
+		if ValidateArtifactFeedback(command.ArtifactFeedbackVersion, *r.Artifact) != nil {
 			return false
 		}
 	} else if r.Artifact != nil || r.ArtifactReason != "" {

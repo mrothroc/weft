@@ -21,14 +21,12 @@ var ErrClosed = errors.New("lazy store is closed")
 // call re-attempts the open instead of turning a momentary fault into a dead
 // process. Ordinary cohabitation failures follow the same retry rule.
 //
-// This is a mutex, not a sync.Once: Once records the ATTEMPT, not the outcome,
-// so a single transient first failure would spend the Once and leave every
-// later call with the stale error. The mutex also keeps concurrent callers from
-// seeing a store before its success callback finishes.
+// The gate lets a waiting request cancel while serializing the open and success
+// callback. Concurrent callers can only see the fully initialized store.
 //
-// Store operations after resolution run outside the mutex and may race with Close.
+// Store operations after resolution run outside the gate and may race with Close.
 type LazyHandle struct {
-	mu        sync.Mutex
+	gate      chan struct{}
 	open      func(context.Context) (storage.Store, error)
 	onSuccess func(storage.Store)
 	store     storage.Store
@@ -44,7 +42,7 @@ func NewLazyHandle(open func() (storage.Store, error), onSuccess func(storage.St
 
 // NewLazyHandleContext supplies the request to the first opener only.
 func NewLazyHandleContext(open func(context.Context) (storage.Store, error), onSuccess func(storage.Store)) *LazyHandle {
-	return &LazyHandle{open: open, onSuccess: onSuccess}
+	return &LazyHandle{gate: make(chan struct{}, 1), open: open, onSuccess: onSuccess}
 }
 
 // Resolve makes one attempt. Waiting callers may retry after an ordinary failure;
@@ -55,8 +53,10 @@ func (l *LazyHandle) Resolve() (storage.Store, error) {
 
 // ResolveContext uses the same publication, retry and close owner as Resolve.
 func (l *LazyHandle) ResolveContext(ctx context.Context) (storage.Store, error) {
-	l.mu.Lock()
-	defer l.mu.Unlock()
+	if err := l.acquire(ctx); err != nil {
+		return nil, err
+	}
+	defer l.release()
 	return l.resolveLockedContext(ctx)
 }
 
@@ -71,6 +71,9 @@ func (l *LazyHandle) resolveLockedContext(ctx context.Context) (storage.Store, e
 	}
 	if l.fatal != nil {
 		return nil, l.fatal
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
 	}
 	s, err := l.open(ctx)
 	if err != nil {
@@ -101,8 +104,8 @@ func isFatalOpenError(err error) bool {
 // WithUnopened admits offline maintenance before this handle has been opened,
 // and prevents a normal first open until that work releases the handle.
 func (l *LazyHandle) WithUnopened(fn func()) error {
-	l.mu.Lock()
-	defer l.mu.Unlock()
+	_ = l.acquire(context.Background())
+	defer l.release()
 	if l.closed {
 		return ErrClosed
 	}
@@ -113,15 +116,15 @@ func (l *LazyHandle) WithUnopened(fn func()) error {
 	return nil
 }
 
-// Close is safe concurrently with Resolve: both hold the same mutex, and Resolve
+// Close is safe concurrently with Resolve: both hold the same gate, and Resolve
 // holds it across the open and success callback. Close arriving during an open
 // waits for it, then closes the store it produced. If no store was opened (or
 // opening failed), there is nothing to close, but shutdown is still terminal.
 // Every later Resolve returns ErrClosed without opening. A published store is
 // closed once, and closure remains terminal even when the underlying Close fails.
 func (l *LazyHandle) Close() error {
-	l.mu.Lock()
-	defer l.mu.Unlock()
+	_ = l.acquire(context.Background())
+	defer l.release()
 	if l.closed {
 		return nil
 	}
@@ -181,8 +184,10 @@ func IsEmptyReadStore(s storage.Store) bool {
 // ResolveRead re-observes absence for each governed request. Empty and refused
 // views remain request-local; only a real successful open publishes a handle.
 func (l *LazyHandle) ResolveRead(ctx context.Context, path string, policy AbsentReadPolicy) (storage.Store, error) {
-	l.mu.Lock()
-	defer l.mu.Unlock()
+	if err := l.acquire(ctx); err != nil {
+		return nil, err
+	}
+	defer l.release()
 	if l.closed {
 		return nil, ErrClosed
 	}
@@ -190,21 +195,24 @@ func (l *LazyHandle) ResolveRead(ctx context.Context, path string, policy Absent
 		return nil, l.fatal
 	}
 	writeAccess, _ := ctx.Value(writeAccessKey{}).(bool)
-	if writeAccess {
+	if writeAccess || ctx.Err() != nil {
 		return l.resolveLockedContext(ctx)
 	}
 	snapshot, _ := ctx.Value(readSnapshotKey{}).(*readSnapshot)
 	if snapshot != nil {
 		snapshot.mu.Lock()
-		defer snapshot.mu.Unlock()
-		if view, ok := snapshot.views[l]; ok {
+		view, ok := snapshot.views[l]
+		snapshot.mu.Unlock()
+		if ok {
 			return view.store, view.err
 		}
 	}
 	view, cache := l.observeRead(ctx, path, policy)
 
 	if snapshot != nil && cache {
+		snapshot.mu.Lock()
 		snapshot.views[l] = view
+		snapshot.mu.Unlock()
 	}
 	return view.store, view.err
 }
@@ -228,7 +236,7 @@ func (l *LazyHandle) observeRead(ctx context.Context, path string, policy Absent
 	if dirErr != nil && !errors.Is(dirErr, os.ErrNotExist) {
 		return readView{err: dirErr}, false
 	}
-	guard, err := storepaths.ProbeProjectStore(dir, false)
+	guard, err := storepaths.ProbeProjectStoreContext(ctx, dir, false)
 	if err != nil {
 		return readView{err: err}, false
 	}
@@ -272,3 +280,21 @@ func absentStoreView(policy AbsentReadPolicy, refusal *storepaths.ExpectedStoreR
 	}
 	return readView{store: &emptyReadStore{}}
 }
+
+func (l *LazyHandle) acquire(ctx context.Context) error {
+	// An idle gate lets a caller inspect already-published state even when
+	// its context is canceled. A cold resolve checks again before opening.
+	select {
+	case l.gate <- struct{}{}:
+		return nil
+	default:
+	}
+	select {
+	case l.gate <- struct{}{}:
+		return nil
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+}
+
+func (l *LazyHandle) release() { <-l.gate }

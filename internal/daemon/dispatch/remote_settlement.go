@@ -26,6 +26,11 @@ type RemoteSettlementProvider interface {
 func (s *Service) pendingForRedispatch(ctx context.Context, task string) ([]*escalation.Escalation, error) {
 	remote, ok := s.deps.EscalationProvider.(RemoteSettlementProvider)
 	if !ok {
+		if local, ok := s.deps.EscalationProvider.(interface {
+			PendingLocalEscalations(context.Context, string) ([]*escalation.Escalation, error)
+		}); ok {
+			return local.PendingLocalEscalations(ctx, task)
+		}
 		return s.deps.EscalationProvider.ListPendingEscalations(ctx)
 	}
 	rows, err := remote.PendingForTask(ctx, task)

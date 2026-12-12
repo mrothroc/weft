@@ -360,6 +360,9 @@ func (s *emptyReadStore) ListWorkspaceAssignments(ctx context.Context, name stri
 	return []model.WorkspaceAssignment{}, nil
 }
 
+// EmptyEscalationOutbox serves pending reads when the selected SDLC file is absent.
+func EmptyEscalationOutbox() storage.EscalationOutboxStore { return &emptyReadStore{} }
+
 func (s *emptyReadStore) ListPendingEscalations(ctx context.Context, after string, limit int) ([]storage.PendingEscalation, error) {
 	if limit < 1 || limit > 1000 {
 		return nil, fmt.Errorf("pending escalation limit must be 1..1000: %w", model.ErrInvalid)

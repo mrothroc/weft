@@ -233,6 +233,10 @@ components:
         category: execution
         trust: local
         label: "Runner-owned stage artifact publication and revision reads"
+      - name: execution:artifact-finding-identity-v1
+        category: execution
+        trust: local
+        label: "Stable identities on artifact findings"
       - name: review:design-attestation-v1
         category: review
         trust: local

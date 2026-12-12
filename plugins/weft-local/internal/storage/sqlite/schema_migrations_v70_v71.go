@@ -131,8 +131,8 @@ func installDecisionMigrationFences(tx *sql.Tx) error {
 	return err
 }
 
-func (s *SQLiteStore) repairDecisionMigrationSchema() error {
-	tx, err := beginStoreTx(context.Background(), s.db, nil)
+func (s *SQLiteStore) repairDecisionMigrationSchema(ctx context.Context) error {
+	tx, err := beginStoreTx(ctx, s.db, nil)
 	if err != nil {
 		return err
 	}

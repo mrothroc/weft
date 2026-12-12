@@ -10,6 +10,7 @@ internal/storepaths/
 internal/worker/runtimepath/
 plugins/
 plugins/weft-local/
+plugins/weft-local/internal/escalationoutbox/
 plugins/weft-local/internal/storage/sqlite/
 plugins/weft-local/pluginserver/
 internal/daemon/escalation/maintenance_complete_owner_exports_test.go

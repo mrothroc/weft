@@ -93,11 +93,7 @@ func artifactStageExtensions(t *testing.T) {
 }
 
 func artifactFeedbackNegotiation(t *testing.T) {
-	for _, version := range []int{0, 1} {
-		name := "legacy"
-		if version == 1 {
-			name = "typed"
-		}
+	for version, name := range []string{"legacy", "typed", "identified"} {
 		t.Run(name, func(t *testing.T) {
 			t.Setenv("HOME", t.TempDir())
 			t.Setenv("WEFT_BUNDLED_PLUGIN_CACHE", t.TempDir())
@@ -115,8 +111,11 @@ func artifactFeedbackNegotiation(t *testing.T) {
 			p.Intent.Command = raw
 			p.Operation.Kind = "artifact"
 			ack := executor.ArtifactAck{Version: 1, Phase: r.Phase, Binding: r.Binding, OperationKey: r.OperationKey, InputDigest: r.InputDigest, StoredRef: "stored", Revision: "rev", Receipt: "receipt", Review: "revision_required", LifecycleAcknowledged: true, LifecycleSatisfied: true, Feedback: []string{"repair"}}
-			if version == 1 {
+			if version > 0 {
 				ack.Findings = []executor.ArtifactFinding{{Severity: "MEDIUM", Message: "repair"}}
+			}
+			if version == daemonproto.ArtifactFeedbackIdentityVersion {
+				ack.Findings[0].RuleID, ack.Findings[0].TargetAnchor = "missing-proof", "AC9"
 			}
 			receipt := daemonproto.TaskAdhocReceipt{Version: 1, OperationID: p.Operation.ID, BindingID: p.Intent.BindingID, ReservationID: p.Intent.ReservationID, TaskRef: p.Intent.Authority.TaskRef, ActorID: p.Intent.ActorID, StoreID: p.Intent.StoreID, Run: p.Intent.Authority.Run, Kind: "artifact", Digest: p.Operation.Digest, Phase: "active", Artifact: &ack}
 			encoded, err := json.Marshal(receipt)
@@ -128,6 +127,8 @@ func artifactFeedbackNegotiation(t *testing.T) {
 			}
 			if version == 0 {
 				ack.Findings = []executor.ArtifactFinding{{Severity: "MEDIUM", Message: "repair"}}
+			} else if version == 1 {
+				ack.Findings[0].TargetAnchor = "unexpected"
 			} else {
 				ack.Findings = nil
 			}
@@ -143,7 +144,7 @@ func artifactFeedbackNegotiation(t *testing.T) {
 	t.Run("invalid-command", func(t *testing.T) {
 		t.Setenv("HOME", t.TempDir())
 		t.Setenv("WEFT_BUNDLED_PLUGIN_CACHE", t.TempDir())
-		for _, raw := range []string{`{"artifact_feedback_version":1}`, `{"artifact_feedback_version":2}`, `{"unknown":true}`} {
+		for _, raw := range []string{`{"artifact_feedback_version":1}`, `{"artifact_feedback_version":3}`, `{"unknown":true}`} {
 			if _, err := daemonproto.DecodeTaskAdhocCommand(json.RawMessage(raw)); err == nil {
 				t.Fatalf("invalid option accepted: %s", raw)
 			}

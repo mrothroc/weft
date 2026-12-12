@@ -92,6 +92,15 @@ states:
   pool providers. When an attempt does hit its limit, the ad hoc diagnostic's
   `next_step` names the retained result branch and head commit, so committed
   work is recovered from that branch rather than redone.
+- `max_revision_rounds` is an optional positive integer on a work state with
+  declared outputs and an artifact hook. It counts acknowledged revision
+  requests from that stage in the current run. A request at the limit or a
+  second consecutive request with the same identified findings parks the task.
+  The last preserved receipt supplies the question and evidence. The stock
+  design review stage sets five. Both placements use the same rule, and every
+  subsequent admitted rerun still spends a lease-wide revision credit.
+  An execution timeout still applies to each engine attempt, independently
+  of the number of revision requests.
 - `options` is a string map that the adapter validates. Effort is an option, not a
   core field: the codex adapter reads `effort` and passes it as its reasoning-effort
   flag. The pi adapter refuses options and takes the variant in the model string. An

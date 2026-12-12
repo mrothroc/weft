@@ -2,18 +2,22 @@ package sqlite
 
 import (
 	"context"
+	"database/sql"
 
 	"wefthq.dev/weft/internal/sqliteguard"
 )
 
 type OpenOption func(*openOptions)
+
 type openOptions struct {
 	maintenance  bool
 	existingOnly bool
 	project      projectOpenAdmission
+	initialize   func(context.Context, *sql.DB) error
 }
 
-// WithExistingFile requires an existing database and permits ordinary migrations.
+// WithExistingFile requires an existing database. Ordinary migrations use the
+// request context when this option is selected.
 func WithExistingFile() OpenOption { return func(o *openOptions) { o.existingOnly = true } }
 
 // WithDecisionMigrationAccess is reserved for the owner maintenance adapter.
@@ -38,4 +42,10 @@ func (s *SQLiteStore) verifyDecisionMaintenanceOpen() error {
 	}
 	_, err = sqliteguard.NewOwner(s.db, sqliteguard.Config{Control: "decision_migration_control"}).StateOn(context.Background(), tx.Tx)
 	return err
+}
+
+// WithOpenInitializer runs the plugin's cohabitation migrations before the
+// store is published, under the same context as SQLite initialization.
+func WithOpenInitializer(initialize func(context.Context, *sql.DB) error) OpenOption {
+	return func(o *openOptions) { o.initialize = initialize }
 }

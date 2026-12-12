@@ -95,6 +95,13 @@ declared transition as `next_state`. The runner consumes its existing lease-wide
 RevisionBudget before the author rerun. Exhaustion escalates through the same
 RunFinalizer. The author anchor is `needs_design`; both its rerun and
 `implement_design` use that affinity, never the previous review visit's session.
+In the stock workflow, the fifth acknowledged rejection or the second
+consecutive rejection with the same identified findings parks the task before
+the next author visit. With weft-local, the in-run verdict finding can include
+`rule_id` or `category` and a stable `target_anchor` such as an acceptance
+criterion or a document section. The artifact hook forwards these identities
+when feedback v2 is negotiated. Legacy feedback still counts toward the round
+limit. The escalation inbox shows the reviewed design and current findings.
 New content creates a new revision and requires a fresh structural receipt and
 independent verdict. Earlier approval cannot authorize the replacement.
 

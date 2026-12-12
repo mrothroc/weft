@@ -380,7 +380,7 @@ func TestRepairGating_SkipsRepairWhenAllConstraintsPresent(t *testing.T) {
 
 	// A second call to migrateTasksLifecycleConstraints must succeed without
 	// error (and without running any repair queries).
-	if err := s.migrateTasksLifecycleConstraints(); err != nil {
+	if err := s.migrateTasksLifecycleConstraints(t.Context()); err != nil {
 		t.Fatalf("migrateTasksLifecycleConstraints on fresh DB: %v", err)
 	}
 }

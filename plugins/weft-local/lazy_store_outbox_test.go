@@ -3,6 +3,7 @@ package weftlocal
 import (
 	"context"
 	"errors"
+	"os"
 	"path/filepath"
 	"testing"
 
@@ -49,5 +50,30 @@ func TestLazyStoreOutboxRetriesAndUsesResolvedStore(t *testing.T) {
 	}
 	if calls != 2 {
 		t.Fatalf("open calls=%d, want 2", calls)
+	}
+}
+
+func TestLazyOutboxMissingSelectedStoreDoesNotBlockInbox(t *testing.T) {
+	root := t.TempDir()
+	path := filepath.Join(t.TempDir(), "selected.db")
+	l := newLazyStore(path, root, false)
+	defer l.Close()
+	ctx := storeinit.WithReadSnapshot(t.Context())
+
+	if rows, err := l.ListPendingEscalations(ctx, "", 10); err != nil || len(rows) != 0 {
+		t.Fatalf("absent outbox listing = %v, %v", rows, err)
+	}
+	var refusal *ProtocolError
+	if _, err := l.ListProjects(ctx, storage.ProjectFilter{}); !errors.As(err, &refusal) || refusal.Code != "STORE_READ_REFUSED" {
+		t.Fatalf("ordinary read error = %v, want STORE_READ_REFUSED", err)
+	}
+	if err := l.DeliverPendingEscalation(ctx, "pause", func(storage.PendingEscalation) error {
+		t.Error("delivery callback ran without an outbox")
+		return nil
+	}); err == nil {
+		t.Fatal("delivery succeeded without an outbox")
+	}
+	if _, err := os.Stat(path); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("selected store was created or could not be inspected: %v", err)
 	}
 }

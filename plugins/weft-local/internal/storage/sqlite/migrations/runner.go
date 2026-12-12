@@ -35,6 +35,7 @@
 package migrations
 
 import (
+	"context"
 	"database/sql"
 	"fmt"
 	"strings"
@@ -75,7 +76,7 @@ type CohabitationStep struct {
 	// reopens (no host work happened this run). Verify MUST NOT mutate
 	// host-owned schema, _weft_meta, or any column the host migrator
 	// declares as its own.
-	Verify func(db *sql.DB) error
+	Verify func(context.Context, *sql.DB) error
 }
 
 // Steps is the registered list of plugin-owned task-domain cohabitation
@@ -105,25 +106,27 @@ var Steps = []CohabitationStep{
 //
 // Run NEVER modifies host-owned schema or the _weft_meta row. The only
 // rows it writes are its own ledger entries.
-func Run(db *sql.DB) error {
+func Run(db *sql.DB) error { return RunContext(context.Background(), db) }
+
+func RunContext(ctx context.Context, db *sql.DB) error {
 	if db == nil {
 		return fmt.Errorf("plugin migration runner: nil db")
 	}
-	if err := ensureLedger(db); err != nil {
+	if err := ensureLedger(ctx, db); err != nil {
 		return fmt.Errorf("plugin migration runner: ensuring ledger: %w", err)
 	}
 	for _, step := range Steps {
-		applied, err := isStepApplied(db, step.Name)
+		applied, err := isStepApplied(ctx, db, step.Name)
 		if err != nil {
 			return fmt.Errorf("plugin migration runner: probing ledger for %q: %w", step.Name, err)
 		}
 		if applied {
 			continue
 		}
-		if err := step.Verify(db); err != nil {
+		if err := step.Verify(ctx, db); err != nil {
 			return fmt.Errorf("plugin migration runner: step %q failed: %w", step.Name, err)
 		}
-		if err := recordStep(db, step.Name); err != nil {
+		if err := recordStep(ctx, db, step.Name); err != nil {
 			return fmt.Errorf("plugin migration runner: recording step %q: %w", step.Name, err)
 		}
 	}
@@ -133,18 +136,18 @@ func Run(db *sql.DB) error {
 // ensureLedger creates the per-plugin migrations table on first use.
 // The table name is constant (folded from PluginName at build time);
 // the SQL is therefore safe from injection.
-func ensureLedger(db *sql.DB) error {
+func ensureLedger(ctx context.Context, db *sql.DB) error {
 	stmt := `CREATE TABLE IF NOT EXISTS ` + ledgerTable + ` (
 		name        TEXT PRIMARY KEY,
 		applied_at  TEXT NOT NULL
 	)`
-	_, err := db.Exec(stmt)
+	_, err := db.ExecContext(ctx, stmt)
 	return err
 }
 
-func isStepApplied(db *sql.DB, name string) (bool, error) {
+func isStepApplied(ctx context.Context, db *sql.DB, name string) (bool, error) {
 	var count int
-	err := db.QueryRow(
+	err := db.QueryRowContext(ctx,
 		`SELECT COUNT(*) FROM `+ledgerTable+` WHERE name = ?`,
 		name,
 	).Scan(&count)
@@ -154,13 +157,13 @@ func isStepApplied(db *sql.DB, name string) (bool, error) {
 	return count > 0, nil
 }
 
-func recordStep(db *sql.DB, name string) error {
+func recordStep(ctx context.Context, db *sql.DB, name string) error {
 	// core/timefmt.Format is the single source of the canonical fixed-width UTC
 	// layout: unlike time.RFC3339Nano it always emits nine fractional digits, so
 	// the ledger's string-sorted applied_at column (ORDER BY applied_at, name)
 	// never mixes variable-width spellings. The `name` key disambiguates genuine
 	// ties; fixed width keeps the primary sort key sound.
-	_, err := db.Exec(
+	_, err := db.ExecContext(ctx,
 		`INSERT INTO `+ledgerTable+` (name, applied_at) VALUES (?, ?)`,
 		name,
 		timefmt.Format(time.Now()),
@@ -181,9 +184,9 @@ func recordStep(db *sql.DB, name string) error {
 // the host's copy can be deleted. Until then this verifier is the
 // canary that proves the host's runner did its job before the plugin
 // records ownership.
-func verifyTaskLifecycleInvariants(db *sql.DB) error {
+func verifyTaskLifecycleInvariants(ctx context.Context, db *sql.DB) error {
 	var ddl string
-	err := db.QueryRow(
+	err := db.QueryRowContext(ctx,
 		`SELECT sql FROM sqlite_master WHERE type='table' AND name='tasks'`,
 	).Scan(&ddl)
 	if err != nil {
@@ -218,7 +221,7 @@ func verifyTaskLifecycleInvariants(db *sql.DB) error {
 // Like verifyTaskLifecycleInvariants, this verifier reads sqlite_master
 // only — it doesn't CREATE INDEX. The host's migrator owns creation;
 // a later change will shift that ownership to the plugin.
-func verifyTaskDomainIndexes(db *sql.DB) error {
+func verifyTaskDomainIndexes(ctx context.Context, db *sql.DB) error {
 	required := []string{
 		"idx_tasks_epic",
 		"idx_tasks_journey",
@@ -227,7 +230,7 @@ func verifyTaskDomainIndexes(db *sql.DB) error {
 	}
 	for _, name := range required {
 		var count int
-		err := db.QueryRow(
+		err := db.QueryRowContext(ctx,
 			`SELECT COUNT(*) FROM sqlite_master WHERE type='index' AND name=?`,
 			name,
 		).Scan(&count)

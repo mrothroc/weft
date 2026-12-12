@@ -3,6 +3,7 @@ package storeinit
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"fmt"
 	"os"
@@ -99,20 +100,18 @@ func OpenSQLiteContext(ctx context.Context, dbPath, projectRoot string, exportEn
 		}
 		return checkLegacyStore(ctx, dbPath, guard)
 	}))
+	options = append(options, sqlite.WithOpenInitializer(func(ctx context.Context, db *sql.DB) error {
+		if err := pluginmigrations.RunContext(ctx, db); err != nil {
+			return fmt.Errorf("plugin cohabitation migrations: %w", err)
+		}
+		return nil
+	}))
 	s, err := sqlite.NewWithContext(ctx, dbPath, projectRoot, exportEnabled, options...)
 	if err != nil {
 		return nil, err
 	}
 	if held != nil {
 		admission.transferred = true
-	}
-	if s.DecisionMaintenanceHandle() {
-		return s, nil
-	}
-	if err := pluginmigrations.Run(s.DB()); err != nil {
-		// The migration failure remains primary; cleanup of the unpublished pool is best effort.
-		_ = s.Close()
-		return nil, fmt.Errorf("plugin cohabitation migrations: %w", err)
 	}
 	return s, nil
 }

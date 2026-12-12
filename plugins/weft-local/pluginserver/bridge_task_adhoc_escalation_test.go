@@ -1,14 +1,21 @@
 package pluginserver
 
 import (
+	"context"
+	"database/sql"
 	"encoding/json"
+	"path/filepath"
 	"reflect"
 	"strings"
 	"testing"
+	"time"
 	"wefthq.dev/weft/core/plugin/daemonproto"
+	weftlocal "wefthq.dev/weft/plugins/weft-local"
 
 	"wefthq.dev/weft/core/executor"
+	daemonesc "wefthq.dev/weft/internal/daemon/escalation"
 	"wefthq.dev/weft/internal/daemon/taskcoord"
+	"wefthq.dev/weft/plugins/weft-local/internal/storage"
 )
 
 // Invoke the actual host reporter, adapter, daemon handler, policy transaction
@@ -65,6 +72,23 @@ func TestAdhocReporterEscalationPreservesStructuredEvent(t *testing.T) {
 			}
 			if row.Status != "escalated" {
 				t.Fatalf("escalation changed report category: %s", row.Status)
+			}
+			p, err := weftlocal.New(filepath.Join(f.root, ".weft", "sdlc.db"), weftlocal.WithProjectRoot(f.root))
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() {
+				if err := p.Close(); err != nil {
+					t.Error(err)
+				}
+			})
+			listing, err := p.HandleRequest(ctx, "tasks", json.RawMessage(`{"action":"list_escalations"}`))
+			if err != nil {
+				t.Fatal(err)
+			}
+			var inbox struct{ Data []struct{ Question string } }
+			if err := json.Unmarshal(listing, &inbox); err != nil || len(inbox.Data) != 1 || inbox.Data[0].Question != event.Question {
+				t.Fatalf("escalated task pending inbox = %s (%v)", listing, err)
 			}
 			if f.count(t, "adhoc_task_guards") != 1 {
 				t.Fatal("escalation prematurely released exclusive task guard")
@@ -171,5 +195,161 @@ func TestAdhocSessionResumeEscalationMessageContract(t *testing.T) {
 				t.Fatal("terminal payload validation released task guard")
 			}
 		})
+	}
+}
+
+func TestAdhocEscalationAtomicityAndReplay(t *testing.T) {
+	for _, fail := range []bool{true, false} {
+		name := "replay"
+		if fail {
+			name = "rollback"
+		}
+		t.Run(name, func(t *testing.T) {
+			f := newCoordFixture(t)
+			ctx := t.Context()
+			f.enqueue(t)
+			f.reserve(t)
+			if err := f.adapter.Activate(ctx); err != nil {
+				t.Fatal(err)
+			}
+			before, err := f.store.GetTask(ctx, f.task)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if fail {
+				_, err := f.store.DB().ExecContext(ctx, `CREATE TRIGGER fixture_pause_failure BEFORE INSERT ON pending_escalations
+                    WHEN (SELECT status FROM tasks WHERE id=NEW.task_id)='escalated'
+                    BEGIN SELECT RAISE(ABORT, 'fixture fault after task park'); END`)
+				if err != nil {
+					t.Fatal(err)
+				}
+			}
+			event := executor.EscalationEvent{TaskID: f.task, Reason: "fixture", Question: "Proceed?"}
+			request, err := f.adapter.Request("escalate", daemonproto.TaskAdhocCommand{Message: event.Reason, Event: &event})
+			if err != nil {
+				t.Fatal(err)
+			}
+			issued := f.issue(t, request)
+			raw, err := json.Marshal(issued)
+			if err != nil {
+				t.Fatal(err)
+			}
+			apply := func() daemonproto.AdhocEffectResult {
+				t.Helper()
+				response, err := f.adapter.Call(ctx, daemonproto.MethodTaskAdhocApply, raw)
+				if err != nil {
+					t.Fatal(err)
+				}
+				result, err := daemonproto.DecodeAdhocEffectResult(response, issued)
+				if err != nil {
+					t.Fatal(err)
+				}
+				return result
+			}
+			first := apply()
+			after, err := f.store.GetTask(ctx, f.task)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var status string
+			if err := f.store.DB().QueryRowContext(ctx, "SELECT status FROM task_queue WHERE task_id=?", f.task).Scan(&status); err != nil || status != "pending" {
+				t.Fatalf("pool row status = %q, err = %v", status, err)
+			}
+			if fail {
+				if first.Receipt.Phase != "refused" || after.Status != before.Status || after.ClaimedBy != before.ClaimedBy ||
+					!after.UpdatedAt.Equal(before.UpdatedAt) || f.count(t, "pending_escalations") != 0 {
+					t.Fatalf("partial pause: receipt=%+v task=%+v", first.Receipt, after)
+				}
+				return
+			}
+			if first.Receipt.Phase != "closing" || after.Status != "escalated" {
+				t.Fatalf("pause failed: receipt=%+v task=%+v", first.Receipt, after)
+			}
+			dbPath := filepath.Join(f.root, ".weft", "sdlc.db")
+			assertInboxWriterContention(t, f.root, dbPath, f.store, f.task)
+			read := func() []*daemonesc.Escalation {
+				t.Helper()
+				p, err := weftlocal.New(dbPath, weftlocal.WithProjectRoot(f.root))
+				if err != nil {
+					t.Fatal(err)
+				}
+				t.Cleanup(func() {
+					if err := p.Close(); err != nil {
+						t.Error(err)
+					}
+				})
+				registry := NewRegistry()
+				RegisterPluginHandlers(registry, p)
+				params, err := json.Marshal(daemonproto.LocalPendingEscalationsParams{TaskID: f.task})
+				if err != nil {
+					t.Fatal(err)
+				}
+				result, err := registry.HandleRequest(ctx, "inbox-recovery", "daemon", daemonproto.MethodLocalPendingEscalations, params)
+				if err != nil {
+					t.Fatal(err)
+				}
+				var rows []*daemonesc.Escalation
+				if err := json.Unmarshal(result, &rows); err != nil {
+					t.Fatal(err)
+				}
+				return rows
+			}
+			original := read()
+			replay := apply()
+			listed := read()
+			if !replay.Historical || !reflect.DeepEqual(first.Receipt, replay.Receipt) ||
+				len(original) != 1 || len(listed) != 1 || original[0].ID != listed[0].ID || f.count(t, "pending_escalations") != 1 {
+				t.Fatalf("replay changed pending decisions: first=%+v replay=%+v original=%+v listed=%+v", first, replay, original, listed)
+			}
+		})
+	}
+}
+
+func assertInboxWriterContention(t *testing.T, root, path string, warm storage.Store, task string) {
+	t.Helper()
+	db, err := sql.Open("sqlite", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := db.Close(); err != nil {
+			t.Error(err)
+		}
+	})
+	writer, err := db.BeginTx(t.Context(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = writer.Rollback() })
+	if _, err := writer.ExecContext(t.Context(), "UPDATE tasks SET id=id WHERE 0"); err != nil {
+		t.Fatal(err)
+	}
+	for _, options := range [][]weftlocal.Option{nil, {weftlocal.WithStore(warm)}} {
+		p, err := weftlocal.New(path, append(options, weftlocal.WithProjectRoot(root))...)
+		if err != nil {
+			t.Fatal(err)
+		}
+		// A warm injected store is owned by the outer fixture.
+		if len(options) == 0 {
+			t.Cleanup(func() {
+				if err := p.Close(); err != nil {
+					t.Error(err)
+				}
+			})
+		}
+		ctx, cancel := context.WithTimeout(t.Context(), 100*time.Millisecond)
+		start := time.Now()
+		_, err = p.PendingEscalations(ctx, task)
+		cancel()
+		if err == nil || time.Since(start) > time.Second {
+			t.Fatalf("contended inbox read took %v, err=%v", time.Since(start), err)
+		}
+	}
+	if err := writer.Rollback(); err != nil {
+		t.Fatal(err)
+	}
+	var outstanding int
+	if err := db.QueryRowContext(t.Context(), "SELECT count(*) FROM pending_escalations WHERE consumed_at IS NULL").Scan(&outstanding); err != nil || outstanding != 1 {
+		t.Fatalf("outstanding intents=%d, err=%v", outstanding, err)
 	}
 }

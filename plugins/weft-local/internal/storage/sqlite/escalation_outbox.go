@@ -3,6 +3,7 @@ package sqlite
 import (
 	"context"
 	"database/sql"
+	"database/sql/driver"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -101,16 +102,12 @@ func (s *SQLiteStore) DeliverPendingEscalation(ctx context.Context, pauseID stri
 	if pauseID == "" || deliver == nil {
 		return fmt.Errorf("delivery requires identity and callback: %w", model.ErrInvalid)
 	}
-	tx, err := beginStoreTx(ctx, s.db, nil)
+	tx, release, err := s.reserveEscalationDelivery(ctx, pauseID)
 	if err != nil {
 		return err
 	}
+	defer release()
 	defer func() { _ = tx.Rollback() }()
-	// FIRST statement must write, even if it matches no row. Reading first
-	// permits a foreign WAL commit to make our later upgrade fail with 517.
-	if _, err = tx.ExecContext(ctx, `UPDATE pending_escalations SET pause_id=pause_id WHERE pause_id=? AND consumed_at IS NULL`, pauseID); err != nil {
-		return err
-	}
 	var consumed sql.NullString
 	if err = tx.QueryRowContext(ctx, `SELECT consumed_at FROM pending_escalations WHERE pause_id=?`, pauseID).Scan(&consumed); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
@@ -140,4 +137,55 @@ func (s *SQLiteStore) DeliverPendingEscalation(ctx context.Context, pauseID stri
 		return model.ErrConflict
 	}
 	return tx.Commit()
+}
+
+// reserveEscalationDelivery keeps the first statement a write and only retries
+// lock contention before any external delivery can have occurred.
+func (s *SQLiteStore) reserveEscalationDelivery(ctx context.Context, pauseID string) (*storeTx, func(), error) {
+	const reserve = `UPDATE pending_escalations SET pause_id=pause_id WHERE pause_id=? AND consumed_at IS NULL`
+	conn, err := s.db.Conn(ctx)
+	if err != nil {
+		return nil, nil, err
+	}
+	release := func() { _ = conn.Close() }
+	if _, bounded := ctx.Deadline(); bounded {
+		var previous int
+		if err := conn.QueryRowContext(ctx, "PRAGMA busy_timeout").Scan(&previous); err != nil {
+			release()
+			return nil, nil, err
+		}
+		if _, err := conn.ExecContext(ctx, "PRAGMA busy_timeout=0"); err != nil {
+			_ = conn.Raw(func(any) error { return driver.ErrBadConn })
+			release()
+			return nil, nil, err
+		}
+		release = func() {
+			if _, err := conn.ExecContext(context.WithoutCancel(ctx), fmt.Sprintf("PRAGMA busy_timeout=%d", previous)); err != nil {
+				_ = conn.Raw(func(any) error { return driver.ErrBadConn })
+			}
+			_ = conn.Close()
+		}
+	}
+
+	for {
+		tx, err := BeginConnTx(ctx, conn, nil)
+		if err == nil {
+			if _, err = tx.ExecContext(ctx, reserve, pauseID); err == nil {
+				return tx, release, nil
+			}
+			_ = tx.Rollback()
+		}
+		if _, bounded := ctx.Deadline(); !bounded || !IsRetryableBusy(err) {
+			release()
+			return nil, nil, err
+		}
+		timer := time.NewTimer(10 * time.Millisecond)
+		select {
+		case <-ctx.Done():
+			timer.Stop()
+			release()
+			return nil, nil, ctx.Err()
+		case <-timer.C:
+		}
+	}
 }
