@@ -357,7 +357,7 @@ const (
 
 var runIDPattern = regexp.MustCompile(`^` + runIDField + `$`)
 var commitPattern = regexp.MustCompile(`^(?:` + commitField + `)$`)
-var terminalLine = regexp.MustCompile(`^outcome=(completed|range_completed|gate_refused|refused|infrastructure_error|escalated|unassigned|failed|execution_timeout|engine_rate_limited|engine_unauthenticated|lease_lost|recovery_required|delivery_unconfirmed|interrupted) exit_code=([0-9]+) run="(` + runIDField + `|)" placement=adhoc provider_terminal=([a-z_]+) report_kind="([a-z_]*)"(?: |$)`)
+var terminalLine = regexp.MustCompile(`^outcome=(completed|range_completed|gate_refused|refused|infrastructure_error|escalated|unassigned|failed|environment_problem|execution_timeout|engine_rate_limited|engine_unauthenticated|lease_lost|recovery_required|delivery_unconfirmed|interrupted) exit_code=([0-9]+) run="(` + runIDField + `|)" placement=adhoc provider_terminal=([a-z_]+) report_kind="([a-z_]*)"(?: |$)`)
 var resultLine = regexp.MustCompile(`^result=(validated|partial) repository=("(?:[^"\\]|\\.)*") ref="(refs/heads/[A-Za-z0-9._/-]+)" base="(` + commitField + `)" head="(` + commitField + `)"$`)
 
 func terminalEvidence(output, repo string, exit int) (string, string, *resultRef, bool) {
