@@ -1,0 +1,60 @@
+package provider_test
+
+import (
+	"os"
+	"testing"
+
+	hd "wefthq.dev/weft/sdlc-contract/humandecision"
+)
+
+// Literal observations exercise the import boundary. Provider tests must
+// instead perform each operation against the real provider.
+type fixture struct{}
+
+func (fixture) Observe(t hd.ConformanceT, s hd.Scenario) hd.Observation {
+	const conflict = "CONFLICT/decision_answer_conflict"
+	const bad = "INVALID_PARAMS"
+	switch s.ID {
+	case "version":
+		return hd.Observation{Codes: []string{"FAILED_PRECONDITION"}, Version: 1, PendingCount: 1}
+	case "create":
+		return hd.Observation{State: "pending", Keys: []string{"first", "second"}, Identified: true, Attributed: true, Timestamped: true}
+	case "invalid":
+		return hd.Observation{Codes: []string{bad, bad, bad, bad, bad, bad}}
+	case "scoped-list":
+		return hd.Observation{Keys: []string{"project", "run"}, Ordered: true}
+	case "bad-answer":
+		return hd.Observation{Codes: []string{"NOT_FOUND", bad, bad, bad}, Unchanged: true}
+	case "wait-answer":
+		key := s.Options[1].Key
+		if os.Getenv("BROKEN_CASE") == "wait-answer" {
+			key = s.Options[0].Key
+		}
+		return hd.Observation{State: "answered", Option: "second", Note: s.Note, DecidedBy: "human", AwaitState: "answered", AwaitOption: key, Identified: true, Attributed: true, Timestamped: true, SameReceipt: true, Linked: true}
+	case "wait-timeout":
+		return hd.Observation{State: "pending", Timeouts: []bool{true, true}, Codes: []string{"cancelled"}, Unchanged: true}
+	case "replay":
+		return hd.Observation{SameReceipt: true, AuditCount: 1, KnowledgeCount: 1}
+	case "conflict":
+		return hd.Observation{Codes: []string{conflict, conflict}, Unchanged: true, KnowledgeCount: 1}
+	case "race":
+		return hd.Observation{State: "answered", Codes: []string{"OK", conflict}, AuditCount: 1, KnowledgeCount: 1, SameReceipt: true}
+	case "cancel":
+		return hd.Observation{State: "cancelled", AwaitState: "cancelled", SameReceipt: true, Codes: []string{conflict, conflict}}
+	case "knowledge":
+		return hd.Observation{Linked: true, Option: "second", KnowledgeCount: 1}
+	case "run":
+		return hd.Observation{State: "answered", Identified: true, SameReceipt: true, RedirectCount: 1, AuditCount: 1, KnowledgeCount: 1}
+	case "protected-run":
+		return hd.Observation{Codes: []string{"FAILED_PRECONDITION", "refused"}, Unchanged: true}
+	case "legacy":
+		return hd.Observation{State: "answered", Attributed: true, Unchanged: true, Codes: []string{conflict}}
+	case "interrupted":
+		return hd.Observation{State: "answered", Codes: []string{"refused"}, Unchanged: true, AuditCount: 1, KnowledgeCount: 1}
+	default:
+		t.Fatalf("unknown scenario %s", s.ID)
+		return hd.Observation{}
+	}
+}
+
+func TestProvider(t *testing.T) { hd.RunConformance(t, fixture{}) }
