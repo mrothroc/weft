@@ -60,6 +60,7 @@ type Store struct {
 	administrativeScope   *continuityScopeProof // administrative callback lifetime only
 	closeOnce             sync.Once
 	closeError            error
+	testRecoveryCensus    *recoveryCensusProbe
 }
 
 // Open requires the production admission opener to have initialized marker 2.

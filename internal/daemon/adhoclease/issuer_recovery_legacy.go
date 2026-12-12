@@ -88,12 +88,16 @@ var (
 	recoveryBootTime     = procidentity.BootTime
 )
 
-func captureRecoveryCensus(ctx context.Context) (recoveryCensus, error) {
-	table, err := captureRecoveryTable(ctx)
+func captureRecoveryCensus(ctx context.Context, fixture *recoveryCensusProbe) (recoveryCensus, error) {
+	readTable, readBoot := captureRecoveryTable, recoveryBootTime
+	if fixture != nil {
+		readTable, readBoot = fixture.table, fixture.boot
+	}
+	table, err := readTable(ctx)
 	if err != nil {
 		return recoveryCensus{}, err
 	}
-	boot, err := recoveryBootTime()
+	boot, err := readBoot()
 	if err != nil || boot.IsZero() {
 		boot = time.Time{}
 	}
@@ -103,7 +107,7 @@ func captureRecoveryCensus(ctx context.Context) (recoveryCensus, error) {
 // proveBindingSettleable judges the owner and drain gates on one fresh census, so
 // both see the same view. Each settlement effect proves them again.
 func (s *Store) proveBindingSettleable(ctx context.Context, g Grant, binding string, req BindingRecoveryRequest) (RecoveryObservation, error) {
-	census, err := captureRecoveryCensus(ctx)
+	census, err := captureRecoveryCensus(ctx, s.testRecoveryCensus)
 	if err != nil {
 		return RecoveryObservation{}, ErrBindingOwnerUnproven
 	}
