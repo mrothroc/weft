@@ -13,7 +13,7 @@ import (
 func TestPlainProcessObservationPrecedesChildOutput(t *testing.T) {
 	cause := errors.New("untrusted observation")
 	observation := &execproc.ProcessObservationError{Reason: "PROCESS_DRAIN_UNCONFIRMED", Err: cause}
-	events := NewClaudeCodeExecutor(Config{}).eventsFromResult("task", execproc.Result{Class: execproc.ExitError, ExitCode: -1, Err: observation, Stdout: "All tests pass. Implementation complete.", Stderr: "untrusted stderr"})
+	events := NewClaudeCodeExecutor(Config{}).eventsFromResult("task", execproc.Result{Class: execproc.ExitError, ExitCode: -1, Err: observation, Stdout: "All tests pass. Implementation complete.", Stderr: "untrusted stderr"}, StreamFailure{})
 	if len(events) != 1 {
 		t.Fatalf("child output overrode evidence failure: %+v", events)
 	}

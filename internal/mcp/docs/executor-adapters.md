@@ -183,7 +183,10 @@ saved ID and run this from the source checkout used for dispatch:
 weft run inspect --run-id "$run_id" --root "$PWD"
 ```
 
-Inspection returns the retained diagnostic as JSON when one exists. Runs that
+Inspection returns the retained diagnostic as JSON when one exists. A nonzero
+engine exit whose adapter classifies it retains an engine-exit diagnostic: pi's
+provider `401`/`403`/`429` stream errors and claude's classified stream failures
+are the built-in examples. Runs that
 end before the engine exits nonzero — a start failure, a timeout or a
 cancellation — retain no engine-exit diagnostic; so do gate refusals and
 workspace failures. For structured dispatch
