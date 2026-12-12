@@ -30,7 +30,7 @@ FIELDS = {
 # changes and keep the read-only query independent of those recipe bodies.
 SUPPORTED_RECIPES = {
     "check-full": "6d67c553b77faee52564facbb814b54bd9c24a2d97de23378c108d0bf47e1622",
-    "test": "d679fb6ac1aee90f86a38f2448185642becd8caedda5dc0074411e6d0be13659",
+    "test": "0bed3479136ce86f6b16bf3d093e17451a66b80ea2126b724e36bd38f53789b4",
     "test-integration": "828a25314a8028de2f7a0c64a00f0cf1b8fb55002bcbbb579180bf1cdb2b0558",
     "check-modules": "e3d242a190fc308d28cf8d669a96a0639a2d3210eaa7ccfd823ac04bba87801a",
     ROOT_TEST: "e52dcfc74230659424df9458633233bd081a1ec8e4372b4ec843b3c582781234",
@@ -352,7 +352,15 @@ def build_workload(root, env):
     if not nested:
         raise Refusal("empty nested workspace inventory")
 
-    work = {"target " + name: {"target": name} for name in graph if name not in SETUP}
+    # A gate that consumes the test run (its Make prerequisites include `test`)
+    # cannot be projected onto the split: the timing it reads is produced by a
+    # whole-tree test leg, and the split replaces that leg with the per-shard
+    # root test. The split therefore omits such a gate; the plain and full
+    # checks still run it. This is the same reason the `test` work itself is
+    # projected through ROOT_TEST rather than assigned as an ordinary target.
+    test_consumers = {name for name, rule in graph.items() if "test" in rule.normal}
+    work = {"target " + name: {"target": name} for name in graph
+            if name not in SETUP and name not in test_consumers}
 
     def record_packages(target, context, module, packages):
         ids = []

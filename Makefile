@@ -699,13 +699,37 @@ test_parallel_command = go run ./tools/cli-test-build-context -- test -timeout=$
 ROOT_TEST_FLAGS := -count=1
 
 # Keep package limits explicit for each test runner.
-GO_TEST_TIMEOUT ?= 10m
+# GO_TEST_TIMEOUT_DEFAULT is the per-package timeout the budgets in
+# test/package-budgets.json are derived from. It is separate from the effective
+# GO_TEST_TIMEOUT because a runner may raise that to buy headroom (CI sets it to
+# 30m); widening the safety timeout must not silently widen a recorded budget.
+GO_TEST_TIMEOUT_DEFAULT ?= 10m
+GO_TEST_TIMEOUT ?= $(GO_TEST_TIMEOUT_DEFAULT)
 SERIAL_TEST_TIMEOUT ?= 15m
 CANARY_GO_TEST_TIMEOUT ?= 60s
+
+# CHECK_PACKAGE_BUDGET_FILE is where make check's `test` leg records the
+# per-package `go test -json` Elapsed events that check-package-budgets reads.
+# It lives under the gitignored build output (dist/), never the operator's HOME
+# and never a committed path.
+CHECK_PACKAGE_BUDGET_FILE ?= $(CURDIR)/dist/test-package-budgets.jsonl
 
 .PHONY: print-test-timeouts
 print-test-timeouts:
 	@printf '{"default":"%s","serial":"%s","canary":"%s"}\n' "$(GO_TEST_TIMEOUT)" "$(SERIAL_TEST_TIMEOUT)" "$(CANARY_GO_TEST_TIMEOUT)"
+
+# check-package-budgets enforces the heavy-package budgets in
+# test/package-budgets.json. `test` is an EXPLICIT prerequisite so the timing
+# file cannot be read before it exists. The `test` target exports the capture
+# path and clears any stale file before its legs run, so the timings always come
+# from this run (never a leftover from an earlier one).
+# A recorded package omitted by a path-filtered check is reported as skipped.
+.PHONY: check-package-budgets check-package-budgets-selftest
+check-package-budgets: test
+	@go run ./tools/check-package-budgets --ledger test/package-budgets.json --timings $(CHECK_PACKAGE_BUDGET_FILE)
+
+check-package-budgets-selftest:
+	go test -timeout=$(GO_TEST_TIMEOUT) -count=1 ./tools/check-package-budgets
 
 test_serial_command = go run ./tools/e2e-test run -timeout="$(SERIAL_TEST_TIMEOUT)" -count=1 -p=1 -parallel=1 $(1) $(2)
 
@@ -732,8 +756,18 @@ test-ah-source-snapshot:
 # from cache on a tree where that build failed. Measured on the gate host
 # (2026-11-21), a fully uncached make check took 3512 s against 3575 s cached,
 # so opting out was free. TestGateTestInvocationsAreUncached pins this.
+#
+# The `test` target itself exports the package-timing capture path and removes
+# any stale timing file before its legs run. A `test` reached through any other
+# prerequisite order (a bare `make test`, `make test check-package-budgets`, or
+# -j) therefore still records this run's timings; a run that captures nothing
+# leaves no file, which check-package-budgets reads as could-not-evaluate,
+# never as a pass. Do not fold this into test_parallel_command: check-shard
+# pins that template byte-for-byte.
 test: stage-bundled-binary
-	@$(call test_run_legs,\
+	@export WEFT_PACKAGE_TIMING_OUT="$(CHECK_PACKAGE_BUDGET_FILE)"; \
+	rm -f "$(CHECK_PACKAGE_BUDGET_FILE)"; \
+	$(call test_run_legs,\
 		$(call test_parallel_packages,$(ROOT_TEST_FLAGS)$(check_skip_flag),$(check_default_packages)),\
 		$(check_serial_exclusions)$(call test_serial_command,$(strip $(check_skip_flag)$(if $(check_default_packages), $$serial_excludes)),$(TIMING_SENSITIVE_PKGS)))
 
@@ -1719,6 +1753,8 @@ CHECK_IMPL_GATES := \
 	publication-cut-selftest \
 	lint-absolute-symlinks \
 	lint-absolute-symlinks-selftest \
+	check-package-budgets \
+	check-package-budgets-selftest \
 	test \
 	test-integration \
 	check-modules \

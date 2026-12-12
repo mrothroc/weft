@@ -1,0 +1,222 @@
+{
+  "comment": [
+    "Wall-time budgets for the heavy non-e2e Go test packages, enforced PER HOST",
+    "CLASS: an entry applies only on the host_class it was measured on, and a",
+    "package recorded for another class is reported unbudgeted on this one.",
+    "The maintainer classes m5 and m4 derive their budgets from the 10m default",
+    "(600 s): max_alone_wall_seconds 300 and max_gate_wall_seconds 420 (50%/70% of",
+    "600 s). Their entries carry an alone baseline measured with the entry's",
+    "measurement_command and a gate baseline from exclusive make check jobs, and",
+    "cite every job id in evidence. Alone baselines are audited ONLY on the pinned",
+    "maintainer classes; CI entries have measured_alone null. GOMAXPROCS is the",
+    "host's logical CPU count; gate_gomaxprocs is the limiter's value during the",
+    "gate jobs (m4: 16 logical CPUs, limiter GOMAXPROCS=7).",
+    "An entry whose measured_gate_wall_seconds exceeds its max_gate_wall_seconds is",
+    "a recorded overrun: it must set over_budget and name a remediation string",
+    "(neutral prose naming the work, never a work-item ID), and its budget is",
+    "never raised to hide it. The gate reports such a package by name with the",
+    "remediation text, including when its go test Action is fail.",
+    "internal/cli on m4 is over budget: it hit the 10m timeout in all four gate",
+    "jobs (601.097 s max); the entry records the remediation in neutral prose.",
+    "The CI class github-ubuntu-24.04 runs under ci-check's GO_TEST_TIMEOUT=30m",
+    "(1800 s; class ceiling 70% = 1260 s). Its max_gate_wall_seconds is MEASURED,",
+    "not 70% of 30m: max_gate = ceil(highest measured gate wall x 1.25 / 10) x 10,",
+    "capped at 70% of the class timeout. The checker recomputes it from the",
+    "per-run measurements and refuses a mismatch or an over-ceiling budget. A",
+    "re-measure follows the same rule. CI entries omit GOMAXPROCS (the runner's",
+    "CPU count is not a stable hardware string); the checker prints runtime.NumCPU().",
+    "The explicit WEFT_PACKAGE_BUDGET_HOST_CLASS label (exported by ci-check) is",
+    "the only way to select the CI class; a runtime-derived class matches entries",
+    "by exact identity only.",
+    "m4 gate jobs: 20261212T020400-73846-lane-tpc-4359-gate-main-1 (main",
+    "670b3a98e), 20261212T020402-74067-lane-tpc-4359-gate-b-1 (branch 855e2e8),",
+    "20261212T020404-74238-lane-tpc-4359-gate-main-2 (main),",
+    "20261212T020406-74377-lane-tpc-4359-gate-b-2 (branch). m4 alone jobs:",
+    "20261211T203803-31401-lane-tpc-6581-ac2 (internal/cli 394/352/364,",
+    "pluginserver 237/242), 20261211T234659-80761-lane-tpc-6581-ac2b",
+    "(internal/cli 357/340/340, pluginserver 230/226), and",
+    "20261212T010514-31317-lane-tpc-4359-m4gate (dispatch 225,",
+    "check-runtime-isolation 49).",
+    "Observed public-runner gate walls, run/attempt/head = seconds:",
+    "  internal/cli: 48821342316/1/eae1378=593.554 (FAIL, timeout case),",
+    "    48821342316/2/eae1378=555.996, 48809898871/1/c3ed9a1=398.482",
+    "    -> highest 593.554, max_gate 750",
+    "  plugins/weft-local/pluginserver: 48821342316/1=419.296,",
+    "    48821342316/2=489.689, 48809898871/1=232.861",
+    "    -> highest 489.689, max_gate 620",
+    "  internal/daemon/dispatch: 48821342316/1=193.150,",
+    "    48821342316/2=261.498, 48809898871/1=166.441",
+    "    -> highest 261.498, max_gate 330",
+    "  tools/check-runtime-isolation: 48821342316/1=104.416, 48821342316/2=88.650",
+    "    -> highest 104.416, max_gate 140"
+  ],
+  "entries": [
+    {
+      "package": "plugins/weft-local/pluginserver",
+      "host_class": "m5",
+      "timeout_seconds": 600,
+      "measured_alone_wall_seconds": 320.3,
+      "measured_gate_wall_seconds": null,
+      "max_alone_wall_seconds": 300,
+      "max_gate_wall_seconds": 420,
+      "GOMAXPROCS": 18,
+      "measurement_command": "go test -count=1 -json ./plugins/weft-local/pluginserver"
+    },
+    {
+      "package": "tools/check-runtime-isolation",
+      "host_class": "m5",
+      "timeout_seconds": 600,
+      "measured_alone_wall_seconds": 117.5,
+      "measured_gate_wall_seconds": null,
+      "max_alone_wall_seconds": 300,
+      "max_gate_wall_seconds": 420,
+      "GOMAXPROCS": 18,
+      "measurement_command": "go test -count=1 -json ./tools/check-runtime-isolation"
+    },
+    {
+      "package": "internal/daemon/dispatch",
+      "host_class": "m5",
+      "timeout_seconds": 600,
+      "measured_alone_wall_seconds": 388.9,
+      "measured_gate_wall_seconds": null,
+      "max_alone_wall_seconds": 300,
+      "max_gate_wall_seconds": 420,
+      "GOMAXPROCS": 18,
+      "measurement_command": "go test -count=1 -json ./internal/daemon/dispatch"
+    },
+    {
+      "package": "internal/cli",
+      "host_class": "m4",
+      "timeout_seconds": 600,
+      "measured_alone_wall_seconds": 364,
+      "measured_gate_wall_seconds": 601.097,
+      "max_alone_wall_seconds": 300,
+      "max_gate_wall_seconds": 420,
+      "GOMAXPROCS": 16,
+      "gate_gomaxprocs": 7,
+      "measurement_command": "go test -count=1 -json ./internal/cli",
+      "over_budget": true,
+      "timed_out": true,
+      "remediation": "internal/cli test package exceeds the gate budget and times out under make check; the fix is the backlog work to cut internal/cli test cost below the budget (needs design). Do not raise the budget.",
+      "evidence": [
+        "gate 20261212T020400-73846-lane-tpc-4359-gate-main-1 (main 670b3a98e): 600.714 (FAIL, timed out)",
+        "gate 20261212T020402-74067-lane-tpc-4359-gate-b-1 (branch 855e2e8): 601.097 (FAIL, timed out)",
+        "gate 20261212T020404-74238-lane-tpc-4359-gate-main-2 (main): 600.735 (FAIL, timed out)",
+        "gate 20261212T020406-74377-lane-tpc-4359-gate-b-2 (branch): 600.716 (FAIL, timed out)",
+        "alone 20261211T203803-31401-lane-tpc-6581-ac2: 394/352/364 (median 364)",
+        "alone 20261211T234659-80761-lane-tpc-6581-ac2b: 357/340/340 (median 340)"
+      ]
+    },
+    {
+      "package": "plugins/weft-local/pluginserver",
+      "host_class": "m4",
+      "timeout_seconds": 600,
+      "measured_alone_wall_seconds": 242,
+      "measured_gate_wall_seconds": 384.900,
+      "max_alone_wall_seconds": 300,
+      "max_gate_wall_seconds": 420,
+      "GOMAXPROCS": 16,
+      "gate_gomaxprocs": 7,
+      "measurement_command": "go test -count=1 -json ./plugins/weft-local/pluginserver",
+      "evidence": [
+        "gate 20261212T020400-73846-lane-tpc-4359-gate-main-1: 319.556",
+        "gate 20261212T020402-74067-lane-tpc-4359-gate-b-1: 369.484",
+        "gate 20261212T020404-74238-lane-tpc-4359-gate-main-2: 323.085",
+        "gate 20261212T020406-74377-lane-tpc-4359-gate-b-2: 384.900",
+        "alone 20261211T203803-31401-lane-tpc-6581-ac2: 237/242",
+        "alone 20261211T234659-80761-lane-tpc-6581-ac2b: 230/226"
+      ]
+    },
+    {
+      "package": "internal/daemon/dispatch",
+      "host_class": "m4",
+      "timeout_seconds": 600,
+      "measured_alone_wall_seconds": 225,
+      "measured_gate_wall_seconds": 376.951,
+      "max_alone_wall_seconds": 300,
+      "max_gate_wall_seconds": 420,
+      "GOMAXPROCS": 16,
+      "gate_gomaxprocs": 7,
+      "measurement_command": "go test -count=1 -json ./internal/daemon/dispatch",
+      "evidence": [
+        "gate 20261212T020400-73846-lane-tpc-4359-gate-main-1: 350.216",
+        "gate 20261212T020402-74067-lane-tpc-4359-gate-b-1: 351.354",
+        "gate 20261212T020404-74238-lane-tpc-4359-gate-main-2: 353.686",
+        "gate 20261212T020406-74377-lane-tpc-4359-gate-b-2: 376.951",
+        "alone 20261212T010514-31317-lane-tpc-4359-m4gate: 225"
+      ]
+    },
+    {
+      "package": "tools/check-runtime-isolation",
+      "host_class": "m4",
+      "timeout_seconds": 600,
+      "measured_alone_wall_seconds": 49,
+      "measured_gate_wall_seconds": 146.369,
+      "max_alone_wall_seconds": 300,
+      "max_gate_wall_seconds": 420,
+      "GOMAXPROCS": 16,
+      "gate_gomaxprocs": 7,
+      "measurement_command": "go test -count=1 -json ./tools/check-runtime-isolation",
+      "evidence": [
+        "gate 20261212T020402-74067-lane-tpc-4359-gate-b-1: 146.369",
+        "gate 20261212T020406-74377-lane-tpc-4359-gate-b-2: 145.392 (not selected in the main runs)",
+        "alone 20261212T010514-31317-lane-tpc-4359-m4gate: 49"
+      ]
+    },
+    {
+      "package": "internal/cli",
+      "host_class": "github-ubuntu-24.04",
+      "timeout_seconds": 1800,
+      "measured_alone_wall_seconds": null,
+      "measured_gate_wall_seconds": 593.554,
+      "max_alone_wall_seconds": 900,
+      "max_gate_wall_seconds": 750,
+      "measurements": [
+        {"run": "48821342316", "attempt": 1, "head": "eae1378", "gate_wall_seconds": 593.554},
+        {"run": "48821342316", "attempt": 2, "head": "eae1378", "gate_wall_seconds": 555.996},
+        {"run": "48809898871", "attempt": 1, "head": "c3ed9a1", "gate_wall_seconds": 398.482}
+      ]
+    },
+    {
+      "package": "plugins/weft-local/pluginserver",
+      "host_class": "github-ubuntu-24.04",
+      "timeout_seconds": 1800,
+      "measured_alone_wall_seconds": null,
+      "measured_gate_wall_seconds": 489.689,
+      "max_alone_wall_seconds": 900,
+      "max_gate_wall_seconds": 620,
+      "measurements": [
+        {"run": "48821342316", "attempt": 1, "head": "eae1378", "gate_wall_seconds": 419.296},
+        {"run": "48821342316", "attempt": 2, "head": "eae1378", "gate_wall_seconds": 489.689},
+        {"run": "48809898871", "attempt": 1, "head": "c3ed9a1", "gate_wall_seconds": 232.861}
+      ]
+    },
+    {
+      "package": "tools/check-runtime-isolation",
+      "host_class": "github-ubuntu-24.04",
+      "timeout_seconds": 1800,
+      "measured_alone_wall_seconds": null,
+      "measured_gate_wall_seconds": 104.416,
+      "max_alone_wall_seconds": 900,
+      "max_gate_wall_seconds": 140,
+      "measurements": [
+        {"run": "48821342316", "attempt": 1, "head": "eae1378", "gate_wall_seconds": 104.416},
+        {"run": "48821342316", "attempt": 2, "head": "eae1378", "gate_wall_seconds": 88.650}
+      ]
+    },
+    {
+      "package": "internal/daemon/dispatch",
+      "host_class": "github-ubuntu-24.04",
+      "timeout_seconds": 1800,
+      "measured_alone_wall_seconds": null,
+      "measured_gate_wall_seconds": 261.498,
+      "max_alone_wall_seconds": 900,
+      "max_gate_wall_seconds": 330,
+      "measurements": [
+        {"run": "48821342316", "attempt": 1, "head": "eae1378", "gate_wall_seconds": 193.150},
+        {"run": "48821342316", "attempt": 2, "head": "eae1378", "gate_wall_seconds": 261.498},
+        {"run": "48809898871", "attempt": 1, "head": "c3ed9a1", "gate_wall_seconds": 166.441}
+      ]
+    }
+  ]
+}
