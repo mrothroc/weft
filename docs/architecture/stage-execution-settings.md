@@ -403,6 +403,13 @@ escaped data block on every CLI engine path. Before this existed, the revision w
 written to the lease and never rendered, so engines retried blind. Do not add a second
 rendering path for a new engine; route it through the encoder.
 
+Runner-owned limits travel the same paths: the absolute stage deadline (with time
+remaining at render) and the revision rounds used and remaining reach every engine
+prompt through `internal/executor/cliexec`'s sibling renderer `RenderLimitsData`
+(`AppendLimitsData` on text prompts; a rendered section on the JSON wire, because the
+field is not serialized). It reads the runner's own context deadline and lease revision
+budget, so no prompt recomputes the configured timeout.
+
 ## Known limits
 
 - Resume settings do not classify a failure. Only an adapter's typed resume

@@ -95,6 +95,17 @@ func EngineFactoryFromRegistry(registry *iexecutor.ExecutorRegistry) worker.Engi
 				return ch, nil
 			}
 
+			// Runner-owned limits reach the prompt from the runner's own state:
+			// the attempt deadline already armed on ctx, and the lease-wide
+			// revision rounds. Never re-derive the timeout here.
+			if deadline, ok := ctx.Deadline(); ok {
+				quest.Limits.Deadline = deadline
+			}
+			if quest.Revision != nil {
+				quest.Limits.RevisionUsed = quest.Revision.Attempt
+				quest.Limits.RevisionLimit = max(0, lease.Contract.RevisionBudget)
+			}
+
 			managedGit, managedErr := executor.ResolveManagedWorkspaceGit(ctx, workDir)
 			if managedErr != nil {
 				return nil, managedErr

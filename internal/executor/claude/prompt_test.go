@@ -3,6 +3,7 @@ package claude
 import (
 	"strings"
 	"testing"
+	"time"
 
 	"wefthq.dev/weft/core/knowledge"
 	"wefthq.dev/weft/internal/executor"
@@ -190,6 +191,36 @@ func TestGeneratePrompt_TrailingNewlines(t *testing.T) {
 	}
 	if got != guide {
 		t.Fatalf("guide prompt mismatch\nwant:\n%q\ngot:\n%q", guide, got)
+	}
+}
+
+func TestGeneratePrompt_LimitsSection(t *testing.T) {
+	// A passed deadline is deterministic: it renders 0 remaining regardless of
+	// the wall clock, while the revision line comes from the quest.
+	deadline := time.Date(2000, 1, 1, 0, 0, 0, 0, time.UTC)
+	quest := &executor.Quest{
+		Task: executor.TaskIdentity{
+			Title:       "Limits",
+			Description: "pace the work",
+			Status:      "in_progress",
+			Priority:    "high",
+		},
+		Revision: &executor.RevisionInfo{Attempt: 1, GateName: "inspect"},
+		Limits:   executor.RunLimits{Deadline: deadline, RevisionUsed: 1, RevisionLimit: 3},
+	}
+
+	prompt, err := GeneratePrompt(quest)
+	if err != nil {
+		t.Fatalf("GeneratePrompt: %v", err)
+	}
+	for _, want := range []string{
+		"## Limits",
+		"Stage deadline: 2000-01-01T00:00:00Z (about 0 min remaining at prompt time)",
+		"Revision rounds: 1 used, 2 remaining",
+	} {
+		if !strings.Contains(prompt, want) {
+			t.Errorf("prompt missing %q:\n%s", want, prompt)
+		}
 	}
 }
 

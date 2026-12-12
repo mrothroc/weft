@@ -1,6 +1,8 @@
 package executor
 
 import (
+	"time"
+
 	coreexec "wefthq.dev/weft/core/executor"
 	"wefthq.dev/weft/core/knowledge"
 )
@@ -19,12 +21,32 @@ type Quest struct {
 	Revision         *RevisionInfo             `json:"revision,omitempty"`
 	ResumeDecisions  []coreexec.ResumeDecision `json:"resume_decisions,omitempty"`
 
+	// Limits carries the runner's own execution limits into the engine prompt:
+	// the attempt deadline armed on the execution context and the lease-wide
+	// revision rounds. It is json:"-" so a plugin-supplied task spec can neither
+	// supply nor forge it; only host composition populates it, after decoding the
+	// spec.
+	Limits RunLimits `json:"-"`
+
 	// Credentials carries sensitive material that adapters forward to the
 	// spawned process via env vars. The struct is marked json:"-" so it is
 	// never persisted to checkpoints, logged via the JSON marshaller, or
 	// surfaced in any Quest dump. Each adapter must opt-in to using
 	// fields here at exec.Command time.
 	Credentials Credentials `json:"-"`
+}
+
+// RunLimits is the runner's own view of the limits an engine attempt runs
+// under. It is prompt data, not instructions that change scope, and it is never
+// serialized.
+type RunLimits struct {
+	// Deadline is the absolute deadline the runner armed for this attempt, taken
+	// from the execution context. The zero value means the attempt is uncapped.
+	Deadline time.Time
+	// RevisionUsed and RevisionLimit are the lease-wide revision rounds already
+	// consumed and the effective allowed limit.
+	RevisionUsed  int
+	RevisionLimit int
 }
 
 // Credentials carries sensitive task-scoped material plumbed from the

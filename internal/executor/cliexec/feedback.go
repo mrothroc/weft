@@ -3,6 +3,7 @@ package cliexec
 import (
 	"encoding/json"
 	"fmt"
+	"slices"
 	"strings"
 
 	coreexec "wefthq.dev/weft/core/executor"
@@ -37,13 +38,20 @@ func AppendFeedbackData(prompt string, quest *iexecutor.Quest) string {
 }
 
 // QuestWithFeedbackData preserves the structured executor protocol while adding
-// the same readable data block to its existing rendered-context field. The
-// input and its section slice are never modified.
+// the readable limits and feedback blocks to its existing rendered-context
+// field, because Quest.Limits and Quest.Credentials are json:"-" and cannot
+// travel on the wire themselves. Limits render before feedback so the
+// actionable review data stays last. The input and its section slice are never
+// modified.
 func QuestWithFeedbackData(quest *iexecutor.Quest) *iexecutor.Quest {
 	copy := *quest
-	block := RenderFeedbackData(quest)
-	if block != "" && (len(quest.RenderedSections) == 0 || quest.RenderedSections[len(quest.RenderedSections)-1] != block) {
-		copy.RenderedSections = append(append([]string(nil), quest.RenderedSections...), block)
+	sections := append([]string(nil), quest.RenderedSections...)
+	if limits := RenderLimitsData(quest); limits != "" && !slices.Contains(sections, limits) {
+		sections = append(sections, limits)
 	}
+	if block := RenderFeedbackData(quest); block != "" && !slices.Contains(sections, block) {
+		sections = append(sections, block)
+	}
+	copy.RenderedSections = sections
 	return &copy
 }

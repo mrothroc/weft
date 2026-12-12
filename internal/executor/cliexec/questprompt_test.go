@@ -3,6 +3,7 @@ package cliexec
 import (
 	"strings"
 	"testing"
+	"time"
 
 	"wefthq.dev/weft/core/knowledge"
 	iexecutor "wefthq.dev/weft/internal/executor"
@@ -118,6 +119,32 @@ func TestBuildQuestPrompt_RenderedSectionByteParity(t *testing.T) {
 		"## Status\n- **Current**: in_progress\n- **Priority**: high\n\n"
 	if got != want {
 		t.Fatalf("prompt mismatch\nwant:\n%q\ngot:\n%q", want, got)
+	}
+}
+
+func TestBuildQuestPrompt_LimitsSection(t *testing.T) {
+	// A passed deadline stays deterministic; the revision line is quest data.
+	deadline := time.Date(2000, 1, 1, 0, 0, 0, 0, time.UTC)
+	quest := &iexecutor.Quest{
+		Task: iexecutor.TaskIdentity{
+			Title:       "Limits",
+			Description: "pace the work",
+			Status:      "in_progress",
+			Priority:    "high",
+		},
+		Revision: &iexecutor.RevisionInfo{Attempt: 1, GateName: "inspect"},
+		Limits:   iexecutor.RunLimits{Deadline: deadline, RevisionUsed: 1, RevisionLimit: 3},
+	}
+
+	prompt := BuildQuestPrompt(quest)
+	for _, want := range []string{
+		"## Limits",
+		"Stage deadline: 2000-01-01T00:00:00Z (about 0 min remaining at prompt time)",
+		"Revision rounds: 1 used, 2 remaining",
+	} {
+		if !strings.Contains(prompt, want) {
+			t.Errorf("prompt missing %q:\n%s", want, prompt)
+		}
 	}
 }
 
