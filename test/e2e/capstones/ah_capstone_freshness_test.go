@@ -1,6 +1,7 @@
 package capstones
 
 import (
+	"context"
 	"debug/buildinfo"
 	"os"
 	"path/filepath"
@@ -97,17 +98,23 @@ func ahFreshness(t *testing.T, h ahHost) {
 		if e2eutil.HashString(e2eutil.ReadTestFile(t, binary)) != e2eutil.HashString(e2eutil.ReadTestFile(t, h.binary)) {
 			t.Fatal("replacement bytes differ")
 		}
-		deadline := time.Now().Add(40 * time.Second)
+		// Observe admission on the original session. The cache lifetime is
+		// envelope evidence, never a shutdown signal or a retry deadline.
+		wait, stop := context.WithTimeout(m.ctx, 40*time.Second)
+		defer stop()
+		poll := time.NewTicker(250 * time.Millisecond)
+		defer poll.Stop()
 		for {
 			r := m.docs(t, "get", "platform-overview")
 			if r.bad {
 				ahRefusal(t, r, m, "stale", "binary_rebuilt_after_start")
 				break
 			}
-			if time.Now().After(deadline) {
-				t.Fatal("rebuilt-after-boot: expected daemon_stale refusal")
+			select {
+			case <-wait.Done():
+				t.Fatalf("rebuilt-after-boot: expected daemon_stale refusal: %v (last admission %v)", wait.Err(), r.fresh)
+			case <-poll.C:
 			}
-			time.Sleep(250 * time.Millisecond)
 		}
 	})
 	t.Run("c_unverifiable_source", func(t *testing.T) {
