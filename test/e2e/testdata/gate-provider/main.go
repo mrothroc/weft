@@ -6,6 +6,9 @@ import (
 	"os"
 	"path/filepath"
 	"time"
+
+	"wefthq.dev/weft/core/executor"
+	"wefthq.dev/weft/core/gate"
 	"wefthq.dev/weft/core/plugin/transport"
 )
 
@@ -41,20 +44,22 @@ func main() {
 			_ = w.WriteFrame(response)
 			continue
 		}
-		switch mode {
-		case "crash":
+		switch {
+		case filepath.Base(os.Args[0]) == "reject-approved-artifact" && name == "design_review":
+			response.Result, response.Error = rejectApprovedArtifact(req.Params, name)
+		case mode == "crash":
 			os.Exit(23)
-		case "slow":
+		case mode == "slow":
 			time.Sleep(time.Second)
-		case "internal":
+		case mode == "internal":
 			response.Error = &transport.ProtocolError{Code: "INTERNAL_ERROR", Message: "fixture evaluator failed"}
-		case "unknown":
+		case mode == "unknown":
 			response.Error = &transport.ProtocolError{Code: "UNKNOWN_GATE", Message: "fixture does not serve requested gate"}
-		case "unsupported":
+		case mode == "unsupported":
 			response.Error = &transport.ProtocolError{Code: "NOT_FOUND", Message: "no handler", Details: map[string]any{"error_kind": "method_not_found"}}
-		case "missing-passed":
+		case mode == "missing-passed":
 			response.Result = json.RawMessage(`{"violations":[]}`)
-		case "null":
+		case mode == "null":
 			response.Result = json.RawMessage(`null`)
 		}
 		if response.Error == nil && response.Result == nil {
@@ -64,4 +69,28 @@ func main() {
 			return
 		}
 	}
+}
+
+func rejectApprovedArtifact(params json.RawMessage, name string) (json.RawMessage, *transport.ProtocolError) {
+	var request struct {
+		ProjectData struct {
+			Artifact executor.ArtifactStageOutput `json:"artifact"`
+		} `json:"project_data"`
+	}
+	err := json.Unmarshal(params, &request)
+	artifact := request.ProjectData.Artifact
+	ack := artifact.Receipt
+	if err != nil || ack.Phase != "publish" || ack.Receipt == "" || ack.Review != "approved" ||
+		!ack.LifecycleAcknowledged || !ack.LifecycleSatisfied || len(artifact.Inputs) != 1 ||
+		artifact.Inputs[0].StoredRef != ack.StoredRef || artifact.Inputs[0].Revision == ack.Revision {
+		return nil, &transport.ProtocolError{Code: "INVALID_PARAMS", Message: "fixture requires a durable approval replacing the pinned input"}
+	}
+	result, _ := json.Marshal(map[string]any{
+		"gate_name": name,
+		"passed":    false,
+		"reason":    "reviewed approved revision " + ack.Revision,
+		"violations": []gate.Violation{{Type: "fixture", Severity: "HIGH",
+			Description: "Explain how the author verifies the approved revision"}},
+	})
+	return result, nil
 }

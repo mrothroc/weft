@@ -455,6 +455,7 @@ func (w *WorkflowRunner) evaluateGateSequence(
 	gateNames []string,
 	attempt int,
 	progressPct int,
+	inputSuperseded bool,
 ) (gateSequenceResult, error) {
 	if err := w.observeGateEdge(ctx, def, lease, gateFrom, gateTo, gateNames); err != nil {
 		return gateSequenceResult{}, err
@@ -518,7 +519,7 @@ func (w *WorkflowRunner) evaluateGateSequence(
 		}
 
 		// A verdict cannot advance the workflow until its audit is acknowledged.
-		if err := w.recordWorkflowGateEvaluation(ctx, lease, gateFrom, gateTo, gn, attempt, result, input.WorkspaceSnapshot); err != nil {
+		if err := w.applyWorkflowGateVerdict(ctx, lease, gateFrom, gateTo, gn, attempt, result, input.WorkspaceSnapshot, inputSuperseded); err != nil {
 			return gateSequenceResult{}, err
 		}
 
@@ -566,13 +567,29 @@ func (w *WorkflowRunner) evaluateGateSequence(
 }
 
 func (w *WorkflowRunner) recordWorkflowGateEvaluation(ctx context.Context, lease *executor.TaskLease, from, to, gn string, attempt int, result *gate.RunResult, snapshot *executor.WorkspaceGateSnapshot) error {
+	return w.applyWorkflowGateVerdict(ctx, lease, from, to, gn, attempt, result, snapshot, false)
+}
+
+func (w *WorkflowRunner) applyWorkflowGateVerdict(ctx context.Context, lease *executor.TaskLease, from, to, gn string, attempt int, result *gate.RunResult, snapshot *executor.WorkspaceGateSnapshot, inputSuperseded bool) error {
 	record := evaluationRecord(lease, from, to, gn, attempt)
 	record.ApplyVerdict(result)
+	stop := inputSuperseded && record.Outcome == executor.GateEvaluationOutcomeRejected && len(w.dispute.request.Disputes) == 0
+	if stop {
+		record.PolicyAction = "fail"
+	}
 	if err := w.recordEvaluation(ctx, record, nil); err != nil {
 		return err
 	}
 	if w.completion != nil {
 		w.completion.recordGateEvidence(snapshot, result)
+	}
+	if stop {
+		reason := fmt.Sprintf("GATE_REJECTED: gate %q rejected %q->%q after artifact approval", gn, from, to)
+		return w.finalizer.Finalize(ctx, executor.Finalization{
+			Payload:            executor.TerminalPayload{Kind: executor.TerminalReportFail, Reason: reason},
+			AcceptedResult:     &executor.HandledRunError{Reason: reason},
+			CleanupErrorsFatal: true,
+		})
 	}
 	return nil
 }
@@ -740,7 +757,8 @@ func (w *WorkflowRunner) runWorkStage(
 			}
 		}
 
-		gateResult, err := w.evaluateGateSequence(ctx, lease, workspace, def, workState, gateFrom, gateTo, gateNames, attempt, progressPct)
+		inputSuperseded := approvalSupersededInput(def.States[workState], workState, gateFrom, output)
+		gateResult, err := w.evaluateGateSequence(ctx, lease, workspace, def, workState, gateFrom, gateTo, gateNames, attempt, progressPct, inputSuperseded)
 		if err != nil {
 			return false, "", false, err
 		}
@@ -779,6 +797,30 @@ func (w *WorkflowRunner) runWorkStage(
 			"limit", w.revisionBudget.Limit(),
 		)
 	}
+}
+
+// A direct gate can refuse continuation after a completed approval has already
+// replaced the visit's pinned revision. Retrying the visit would reuse that pin.
+func approvalSupersededInput(state process.State, workState, gateFrom string, output gate.StageOutput) bool {
+	if workState != gateFrom || state.ArtifactHook == nil || len(state.Outputs) == 0 ||
+		state.Execution == nil || state.Execution.IndependentOf == "" {
+		return false
+	}
+	data, ok := output.Data.(executor.ArtifactStageOutput)
+	// Only a fresh publication carries the hook. A satisfied plan carries an
+	// inherited receipt and has not published in the current visit.
+	if !ok || data.Hook.Handler == "" || len(data.Inputs) != 1 {
+		return false
+	}
+	ack := data.Receipt
+	if ack.Phase != "publish" || ack.Binding.Stage != workState || ack.Binding.Visit == 0 ||
+		ack.Review != "approved" || !ack.LifecycleAcknowledged || !ack.LifecycleSatisfied ||
+		ack.Receipt == "" || ack.StoredRef == "" || ack.Revision == "" {
+		return false
+	}
+	input := data.Inputs[0]
+	return input.Binding.Stage == state.Execution.IndependentOf && input.StoredRef == ack.StoredRef &&
+		input.Revision != "" && input.Revision != ack.Revision
 }
 
 // escalateGateViolations ends the lease for human-decision violations, including

@@ -5,6 +5,7 @@ package adhocorch
 import (
 	"errors"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -55,9 +56,7 @@ const aoProcessYAML = e2eutil.OrchestrationWorkflow
 //
 // allow_unresolved tolerates the ABSENCE of a declaration — the check is still
 // evaluated, finds no callable route, and the binding's policy turns that into a
-// refusal. This is the only production path that reports gate_refused: a
-// declared deterministic gate that returns findings rewinds the work state and
-// consumes the revision budget instead. The binding sits on
+// refusal. The binding sits on
 // design_ready -> design_resume so the refusal fires right after the independent
 // review stage, keeping the scenario cheap.
 func aoRefusalYAML() string {
@@ -70,6 +69,38 @@ func aoRefusalYAML() string {
 			"    on_unavailable: fail\n"+
 			"    auto: true\n", 1)
 	return strings.Replace(withBinding, "gates:\n", "gates:\n  fixture_ao_unroutable: {}\n", 1)
+}
+
+func aoEvaluatedRefusalYAML() string {
+	withBinding := strings.Replace(aoProcessYAML, "gate_bindings:\n",
+		"gate_bindings:\n"+
+			"  - transition: {from: design_ready, to: design_resume}\n"+
+			"    gate: design_review\n"+
+			"    auto: true\n", 1)
+	return strings.Replace(withBinding, "gates:\n", "gates:\n  design_review: {}\n", 1)
+}
+
+func aoInstallRejectingReview(t *testing.T, f aoFixture) {
+	t.Helper()
+	dir := filepath.Join(f.root, ".weft", "plugins", "ao-review")
+	const binary = "reject-approved-artifact"
+	aoWrite(t, filepath.Join(dir, "plugin.yaml"), `name: ao-review
+version: 0.1.0
+transport: stdio
+binary: reject-approved-artifact
+components:
+  review:
+    enabled: true
+    handles_gate_types: [design_review]
+    config:
+      review_kind_by_type:
+        design_review: [change]
+`, 0600)
+	build := exec.CommandContext(t.Context(), "go", "build", "-o", filepath.Join(dir, binary), "./test/e2e/testdata/gate-provider")
+	build.Dir = e2eutil.FindRepoRoot()
+	if out, err := build.CombinedOutput(); err != nil {
+		t.Fatalf("build review fixture: %v\n%s", err, out)
+	}
 }
 
 // aoDaemonYAML declares both engines the fixture uses. Only built-in adapters are
