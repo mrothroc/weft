@@ -26,6 +26,7 @@ func TestExternalModuleConformance(t *testing.T) {
 		} else if formatted, err := format.Source(data); err != nil || string(formatted) != string(data) {
 			t.Fatalf("external fixture needs formatting: %v", err)
 		}
+		// #nosec G703 -- dir is this test's t.TempDir() and name is one of the fixed fixture names above.
 		if err := os.WriteFile(filepath.Join(dir, name), data, 0600); err != nil {
 			t.Fatal(err)
 		}
