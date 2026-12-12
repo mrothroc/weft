@@ -25,6 +25,16 @@ func TestFirstUseDocsCLI(t *testing.T) {
 // verification.commands example in the first-use-recipes topic.
 const firstUseVerificationHeading = "### Declare a repository verification command"
 
+// firstUseJourneyHeading and firstUseCompletionHeading are the stable pointers
+// into the served first-use topic. The CLI journey and its acceptance block
+// live inside section 1 now that MCP registration and dispatch follow the
+// verified task, so select them by heading instead of by section number.
+// Other surfaces point users at these headings; keep them stable.
+const (
+	firstUseJourneyHeading    = "### Give the work a home"
+	firstUseCompletionHeading = "### Do, verify, and complete the work"
+)
+
 func TestFirstUseDocsVerification(t *testing.T) {
 	dir := t.TempDir()
 	run := firstUseCLI(t, dir)
@@ -63,11 +73,7 @@ func firstUseCLI(t *testing.T, dir string) func(...string) string {
 func runFirstUseJourney(t *testing.T, dir string, run func(...string) string) {
 	t.Helper()
 	doc := run("docs", "get", "--topic", "first-use")
-	_, tail, found := strings.Cut(doc, "\n## 2. ")
-	steps, _, ended := strings.Cut(tail, "\n## 4. ")
-	if !found || !ended {
-		t.Fatal("could not locate sections 2 and 3 of the served first-use topic")
-	}
+	steps := firstUseSection(t, doc, firstUseJourneyHeading)
 	var commands [][]string
 	var actions []string
 	fenced := false
@@ -97,11 +103,8 @@ func runFirstUseJourney(t *testing.T, dir string, run func(...string) string) {
 		t.Errorf("documented commands = %q, want %q", actions, want)
 	}
 
-	_, taskSection, found := strings.Cut(steps, "\n## 3. ")
-	if !found {
-		t.Fatal("could not locate section 3 of the served first-use topic")
-	}
-	acceptance := firstUseDocFence(t, taskSection, "bash")
+	completion := firstUseSection(t, steps, firstUseCompletionHeading)
+	acceptance := firstUseDocFence(t, completion, "bash")
 	var projectID, taskID string
 	for i, args := range commands {
 		action := actions[i]
@@ -137,6 +140,19 @@ func runFirstUseJourney(t *testing.T, dir string, run func(...string) string) {
 			t.Log("documented tasks get returned completed")
 		}
 	}
+}
+
+// firstUseSection returns a level-3 heading plus the text up to the next
+// level-2 heading. It fails loudly when the heading is missing rather than
+// silently selecting the wrong section by number.
+func firstUseSection(t *testing.T, doc, heading string) string {
+	t.Helper()
+	_, section, found := strings.Cut(doc, "\n"+heading+"\n")
+	if !found {
+		t.Fatalf("served first-use topic has no %q heading", heading)
+	}
+	section, _, _ = strings.Cut(section, "\n## ")
+	return heading + "\n" + section
 }
 
 func firstUseDocFence(t *testing.T, doc, language string) string {

@@ -1,8 +1,10 @@
 # Your first enforced workflow check
 
+<!-- weft:source-only -->
 > Reading the repository source? Run `weft docs get --topic first-workflow`
 > for copyable CLI commands, or request that topic through MCP for tool calls.
 > The source below contains invocation templates.
+<!-- /weft:source-only -->
 
 This exercise gives a managed worker a tiny Go task and makes its build gate
 catch a deliberate error before completion. Use a new disposable repository,
