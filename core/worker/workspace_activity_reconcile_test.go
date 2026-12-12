@@ -113,7 +113,8 @@ func testLiveWorkspaceReaders(t *testing.T, readers ...string) {
 func runLiveWorkspaceReader(t *testing.T, reader, fault string) {
 	t.Helper()
 	f := newTrustWorkspace(t, true)
-	if reader == "workflow_gate" {
+	switch reader {
+	case "workflow_gate":
 		f.lease.Workflow.ProcessYAML = `process: {name: activity}
 initial: working
 states:
@@ -129,7 +130,7 @@ gates: {observation: {}}
 gate_bindings:
  - {transition: {from: checking, to: delivered}, gate: observation, auto: true}
 `
-	} else if reader == "flat_gate" {
+	case "flat_gate":
 		f.lease.Workflow = nil
 		f.lease.Contract.GateNames = []string{"observation"}
 	}
@@ -153,7 +154,18 @@ gate_bindings:
 		}
 	})
 	_, scoped := scopeRunWorkspace(provider, h)
-	defer scoped.closeObservation()
+	defer func() {
+		// A reconciled transient failure leaves nothing outstanding; the refusing
+		// controls keep their recording refusal (the injected deadline or the
+		// quarantine) until close reports it.
+		err := scoped.closeObservation()
+		if fault == "transient" && err != nil {
+			t.Errorf("close observation after reconciled transient failure: %v", err)
+		}
+		if fault != "transient" && err == nil {
+			t.Errorf("close observation after refused %s failure reported no recording refusal", fault)
+		}
+	}()
 	recorder := scoped.provider.(*workspacerecordfake.Provider)
 	var ws *executor.Workspace
 	var initial, accepted time.Time
