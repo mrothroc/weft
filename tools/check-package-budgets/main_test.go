@@ -655,3 +655,117 @@ func lineValue(text, pattern string) (string, error) {
 	}
 	return strings.TrimSpace(match[1]), nil
 }
+
+const dispatchImport = "wefthq.dev/weft/internal/daemon/dispatch"
+
+func requestedMarker(pkg string) string {
+	return fmt.Sprintf(`{"Action":"requested","Package":%q}`, pkg) + "\n"
+}
+
+// TestRequestedWithWallUnderBudgetOK proves the strict requested path still
+// performs the ordinary budget comparison when a wall record exists.
+func TestRequestedWithWallUnderBudgetOK(t *testing.T) {
+	timings := requestedMarker(dispatchImport) + dispatchTiming
+	code, stdout, stderr := runFixture(t, "m5", m5DispatchLedger, timings)
+	if code != 0 {
+		t.Fatalf("exit=%d want 0; stdout=%q stderr=%q", code, stdout, stderr)
+	}
+	if !strings.Contains(stdout, "OK internal/daemon/dispatch") {
+		t.Fatalf("requested package with wall not budgeted: %q", stdout)
+	}
+}
+
+// TestRequestedWithWallOverBudgetFails proves a requested package with a wall
+// record over budget fails as before.
+func TestRequestedWithWallOverBudgetFails(t *testing.T) {
+	over := fmt.Sprintf(`{"Action":"pass","Package":%q,"Elapsed":421.5}`, dispatchImport) + "\n"
+	code, stdout, stderr := runFixture(t, "m5", m5DispatchLedger, requestedMarker(dispatchImport)+over)
+	if code != 1 {
+		t.Fatalf("exit=%d want 1; stdout=%q stderr=%q", code, stdout, stderr)
+	}
+	if !strings.Contains(stdout, "421.5") {
+		t.Fatalf("over-budget wall not reported: %q", stdout)
+	}
+}
+
+// TestRequestedWithoutWallFailsByName is the core anti-skip rule: a package the
+// shim was asked to test but that produced no wall record is a failure named,
+// never a skip or a pass.
+func TestRequestedWithoutWallFailsByName(t *testing.T) {
+	code, stdout, stderr := runFixture(t, "m5", m5DispatchLedger, requestedMarker(dispatchImport))
+	if code != 1 {
+		t.Fatalf("exit=%d want 1 (failure, not a skip); stdout=%q stderr=%q", code, stdout, stderr)
+	}
+	if !strings.Contains(stdout, "FAIL internal/daemon/dispatch") || !strings.Contains(stdout, "ran but produced no wall measurement") {
+		t.Fatalf("requested-but-no-wall not reported by name: %q", stdout)
+	}
+	if strings.Contains(stdout, "SKIP") {
+		t.Fatalf("requested-but-no-wall treated as skip: %q", stdout)
+	}
+}
+
+// TestRequestedTruncatedTimeoutFailsByName is the same rule for a killed or
+// truncated package: requested with no terminal record at all.
+func TestRequestedTruncatedTimeoutFailsByName(t *testing.T) {
+	code, stdout, stderr := runFixture(t, "m5", m5DispatchLedger, requestedMarker(dispatchImport))
+	if code != 1 {
+		t.Fatalf("exit=%d want 1; stdout=%q stderr=%q", code, stdout, stderr)
+	}
+	if !strings.Contains(stdout, "FAIL internal/daemon/dispatch") {
+		t.Fatalf("truncated requested package not named: %q", stdout)
+	}
+}
+
+// TestRequestedBuildFailedFailsByName proves a requested package whose build
+// failed (a fail record with no wall) is reported with its reason.
+func TestRequestedBuildFailedFailsByName(t *testing.T) {
+	record := fmt.Sprintf(`{"Action":"fail","Package":%q,"Reason":"build failed"}`, dispatchImport) + "\n"
+	code, stdout, stderr := runFixture(t, "m5", m5DispatchLedger, requestedMarker(dispatchImport)+record)
+	if code != 1 {
+		t.Fatalf("exit=%d want 1; stdout=%q stderr=%q", code, stdout, stderr)
+	}
+	if !strings.Contains(stdout, "FAIL internal/daemon/dispatch") || !strings.Contains(stdout, "build failed") {
+		t.Fatalf("build-failed reason missing: %q", stdout)
+	}
+}
+
+// TestRequestedCachedFailsByName proves a requested cached pass carries no wall
+// measurement and is therefore a failure, never a 0 s pass.
+func TestRequestedCachedFailsByName(t *testing.T) {
+	record := fmt.Sprintf(`{"Action":"pass","Package":%q,"Cached":true}`, dispatchImport) + "\n"
+	code, stdout, stderr := runFixture(t, "m5", m5DispatchLedger, requestedMarker(dispatchImport)+record)
+	if code != 1 {
+		t.Fatalf("exit=%d want 1; stdout=%q stderr=%q", code, stdout, stderr)
+	}
+	if !strings.Contains(stdout, "FAIL internal/daemon/dispatch") || !strings.Contains(stdout, "cached") {
+		t.Fatalf("cached requested package not reported as a failure: %q", stdout)
+	}
+}
+
+// TestRequestedNoTestFilesIsLedgerError proves a budgeted package that `go
+// test` reports as having no test files is a ledger error, not a skip: the
+// ledger claims it should be tested.
+func TestRequestedNoTestFilesIsLedgerError(t *testing.T) {
+	record := fmt.Sprintf(`{"Action":"notest","Package":%q}`, dispatchImport) + "\n"
+	code, stdout, stderr := runFixture(t, "m5", m5DispatchLedger, requestedMarker(dispatchImport)+record)
+	if code != 2 {
+		t.Fatalf("exit=%d want 2 (ledger error); stdout=%q stderr=%q", code, stdout, stderr)
+	}
+	combined := stdout + stderr
+	if !strings.Contains(combined, "internal/daemon/dispatch") || !strings.Contains(combined, "no test files") {
+		t.Fatalf("ledger error not named: stdout=%q stderr=%q", stdout, stderr)
+	}
+}
+
+// TestRecordedButNotRequestedSkips proves a wall record for a package the shim
+// was not asked to run is a path-filtered skip, even in requested-strict mode.
+func TestRecordedButNotRequestedSkips(t *testing.T) {
+	timings := requestedMarker("wefthq.dev/weft/internal/cli") + dispatchTiming
+	code, stdout, stderr := runFixture(t, "m5", m5DispatchLedger, timings)
+	if code != 0 {
+		t.Fatalf("exit=%d want 0; stdout=%q stderr=%q", code, stdout, stderr)
+	}
+	if !strings.Contains(stdout, "SKIP internal/daemon/dispatch") {
+		t.Fatalf("unrequested recorded package not skipped: %q", stdout)
+	}
+}

@@ -48,15 +48,26 @@
 //
 // # Inputs and exit codes
 //
-// The caller passes the ledger and the timing file the `test` target wrote (a
-// `go test -json` package-event subset under the build output). Following the
-// internal/scripts convention: exit 0 is a pass, exit 1 is a genuine finding (a
-// recorded package over its gate budget), and exit 2 is could-not-evaluate (a
-// missing/empty/malformed ledger or timing file, derivation drift, or a
-// duplicate or incomplete entry). A recorded package absent from the timing file
-// was skipped by a path-filtered check; it is reported by name. The timing file
-// is append-only (the parallel and serial legs both write it), and a package
-// recorded more than once is enforced at its largest Elapsed.
+// The caller passes the ledger and the timing file the `test` target wrote: a
+// JSON-lines ledger of requested markers and package summary outcomes under the
+// build output. Following the internal/scripts convention: exit 0 is a pass,
+// exit 1 is a genuine finding, and exit 2 is could-not-evaluate (a
+// missing/empty/malformed ledger or timing file, derivation drift, a duplicate
+// or incomplete entry, or a budgeted package `go test` reports as having no
+// test files).
+//
+// # Requested versus recorded
+//
+// The capture shim records a `requested` marker for every explicit package it
+// was asked to test. A budgeted package that was not requested was path-filtered
+// out and is reported SKIP. A budgeted package that WAS requested but produced
+// no wall measurement (build/setup failure, a truncated or timed-out run, a
+// cached result) is a FAILURE named with its reason, never a skip and never a
+// pass. A budgeted package `go test` reports as having no test files is a
+// ledger error: the ledger claims it should have tests. The timing file is
+// append-only (the parallel and serial legs both write it), and a package
+// recorded more than once is enforced at its largest Elapsed. An older timing
+// file with no requested markers keeps the pre-existing skip semantics.
 package main
 
 import (
@@ -125,12 +136,16 @@ type measurement struct {
 	GateWallSeconds float64 `json:"gate_wall_seconds"`
 }
 
-// event is the package-level subset of a `go test -json` record.
+// event is one line of the package timing ledger the capture tool writes:
+// requested markers, wall-bearing pass/fail outcomes, and non-wall terminal
+// records (cached, build/setup failure, notest). Elapsed is a pointer so a
+// record without a wall never reads as 0 s.
 type event struct {
-	Action  string  `json:"Action"`
-	Package string  `json:"Package"`
-	Test    string  `json:"Test"`
-	Elapsed float64 `json:"Elapsed"`
+	Action  string   `json:"Action"`
+	Package string   `json:"Package"`
+	Elapsed *float64 `json:"Elapsed,omitempty"`
+	Cached  bool     `json:"Cached,omitempty"`
+	Reason  string   `json:"Reason,omitempty"`
 }
 
 func main() {
@@ -143,7 +158,7 @@ func run(args []string, stdout, stderr io.Writer) int {
 	flags := flag.NewFlagSet(program, flag.ContinueOnError)
 	flags.SetOutput(stderr)
 	ledgerPath := flags.String("ledger", "", "path to test/package-budgets.json")
-	timingsPath := flags.String("timings", "", "path to the go test -json timing file make check wrote")
+	timingsPath := flags.String("timings", "", "path to the package timing file make check wrote")
 	if err := flags.Parse(args); err != nil {
 		return 2
 	}
@@ -180,32 +195,64 @@ func run(args []string, stdout, stderr io.Writer) int {
 	}
 
 	findings := 0
+	ledgerErrors := 0
+	// Strict accounting is active as soon as the capture recorded a requested
+	// set: absence of a wall then means the package ran but produced none, not
+	// that it was path-filtered out. Older timing files without requested
+	// markers keep the pre-existing skip semantics.
+	strict := len(timings.requested) > 0
 	for _, pkg := range packages {
 		e, ok := byKey[[2]string{pkg, class}]
 		if !ok {
 			fmt.Fprintf(stdout, "UNBUDGETED %s on %s\n", pkg, class)
 			continue
 		}
-		result, ok := findTiming(timings, pkg)
-		if !ok || result.Action == "skip" {
+		if memberOf(timings.notest, pkg) {
+			fmt.Fprintf(stdout, "FAIL %s: ledger error: budgeted package has no test files\n", pkg)
+			ledgerErrors++
+			continue
+		}
+		if strict && !memberOf(timings.requested, pkg) {
 			fmt.Fprintf(stdout, "SKIP %s: did not run in this check (path-filtered out)\n", pkg)
 			continue
 		}
-		if result.Elapsed > float64(*e.MaxGateWallSeconds) {
-			detail := ""
-			if strings.TrimSpace(e.Remediation) != "" {
-				detail = " (over budget; remediation: " + e.Remediation + ")"
+		if result, ok := findTiming(timings.wall, pkg); ok {
+			if *result.Elapsed > float64(*e.MaxGateWallSeconds) {
+				detail := ""
+				if strings.TrimSpace(e.Remediation) != "" {
+					detail = " (over budget; remediation: " + e.Remediation + ")"
+				}
+				fmt.Fprintf(stdout, "FAIL %s: gate wall %gs exceeds max_gate_wall_seconds=%ds%s\n",
+					pkg, *result.Elapsed, *e.MaxGateWallSeconds, detail)
+				findings++
+				continue
 			}
-			fmt.Fprintf(stdout, "FAIL %s: gate wall %gs exceeds max_gate_wall_seconds=%ds%s\n",
-				pkg, result.Elapsed, *e.MaxGateWallSeconds, detail)
-			findings++
+			fmt.Fprintf(stdout, "OK %s: gate wall %gs <= max_gate_wall_seconds=%ds\n",
+				pkg, *result.Elapsed, *e.MaxGateWallSeconds)
 			continue
 		}
-		fmt.Fprintf(stdout, "OK %s: gate wall %gs <= max_gate_wall_seconds=%ds\n",
-			pkg, result.Elapsed, *e.MaxGateWallSeconds)
+		if !strict {
+			fmt.Fprintf(stdout, "SKIP %s: did not run in this check (path-filtered out)\n", pkg)
+			continue
+		}
+		reason := "ran but produced no wall measurement"
+		if record, ok := findTiming(timings.noWall, pkg); ok {
+			switch {
+			case record.Reason != "":
+				reason += ": " + record.Reason
+			case record.Cached:
+				reason += ": cached"
+			}
+		}
+		fmt.Fprintf(stdout, "FAIL %s: %s\n", pkg, reason)
+		findings++
+	}
+	if ledgerErrors > 0 {
+		fmt.Fprintf(stderr, "%s: %d budgeted package(s) have no test files\n", program, ledgerErrors)
+		return 2
 	}
 	if findings > 0 {
-		fmt.Fprintf(stderr, "%s: %d recorded package(s) exceeded their gate budget\n", program, findings)
+		fmt.Fprintf(stderr, "%s: %d recorded package(s) failed their gate check\n", program, findings)
 		return 1
 	}
 	return 0
@@ -352,19 +399,36 @@ func readLedger(path string) (ledger, error) {
 	return l, nil
 }
 
-// readTimings parses the package-level `go test -json` records. A nonblank line
-// that is not a JSON object is refused: the capture tool writes only well-formed
-// records, so an unparsable line is a corrupt input rather than test output.
-// When a package appears more than once (a rerun, or the same package in both
-// legs), the LARGEST Elapsed is kept, so the budget is enforced against the
-// worst observed cost and a later cheap record cannot lower it.
-func readTimings(path string) (map[string]event, error) {
+// timingData is the parsed package timing ledger. requested is the set the
+// shim was asked to test; wall holds the largest Elapsed per package; noWall
+// holds terminal records with no measurement (cached, build/setup failure) and
+// notest marks packages `go test` reported as having no test files.
+type timingData struct {
+	requested map[string]bool
+	notest    map[string]bool
+	wall      map[string]event
+	noWall    map[string]event
+}
+
+// readTimings parses the package timing records. A nonblank line that is not a
+// JSON object is refused: the capture tool writes only well-formed records, so
+// an unparsable line is a corrupt input rather than test output. When a package
+// appears more than once (a rerun, or the same package in both legs), the
+// LARGEST Elapsed is kept, so the budget is enforced against the worst observed
+// cost and a later cheap record cannot lower it.
+func readTimings(path string) (timingData, error) {
 	f, err := os.Open(path)
 	if err != nil {
-		return nil, fmt.Errorf("read timing file %s: %w", path, err)
+		return timingData{}, fmt.Errorf("read timing file %s: %w", path, err)
 	}
 	defer f.Close()
-	events := map[string]event{}
+	data := timingData{
+		requested: map[string]bool{},
+		notest:    map[string]bool{},
+		wall:      map[string]event{},
+		noWall:    map[string]event{},
+	}
+	count := 0
 	scanner := bufio.NewScanner(f)
 	scanner.Buffer(make([]byte, 0, 64*1024), 8*1024*1024)
 	for scanner.Scan() {
@@ -374,42 +438,76 @@ func readTimings(path string) (map[string]event, error) {
 		}
 		var ev event
 		if err := json.Unmarshal([]byte(line), &ev); err != nil {
-			return nil, fmt.Errorf("timing file %s has a non-JSON line: %w", path, err)
+			return timingData{}, fmt.Errorf("timing file %s has a non-JSON line: %w", path, err)
 		}
-		if ev.Test != "" {
+		if ev.Package == "" {
 			continue
 		}
-		if ev.Action != "pass" && ev.Action != "fail" && ev.Action != "skip" {
-			continue
-		}
-		// Keep a real terminal result over a skip, and the largest elapsed seen.
-		// The capture file is append-only across both legs and any rerun, so MAX
-		// (not last) is what keeps the enforced cost from being lowered.
-		previous, ok := events[ev.Package]
-		if !ok || (previous.Action == "skip" && ev.Action != "skip") || ev.Elapsed > previous.Elapsed {
-			events[ev.Package] = ev
+		switch ev.Action {
+		case "requested":
+			data.requested[ev.Package] = true
+			count++
+		case "notest":
+			data.notest[ev.Package] = true
+			count++
+		case "pass", "fail":
+			count++
+			if ev.Elapsed != nil {
+				// Keep the largest wall seen; the capture file is append-only
+				// across both legs and any rerun.
+				previous, ok := data.wall[ev.Package]
+				if !ok || *previous.Elapsed < *ev.Elapsed {
+					data.wall[ev.Package] = ev
+				}
+			} else if previous, ok := data.noWall[ev.Package]; !ok || (previous.Reason == "" && ev.Reason != "") {
+				data.noWall[ev.Package] = ev
+			}
+		case "skip":
+			count++
 		}
 	}
 	if err := scanner.Err(); err != nil {
-		return nil, fmt.Errorf("read timing file %s: %w", path, err)
+		return timingData{}, fmt.Errorf("read timing file %s: %w", path, err)
 	}
-	if len(events) == 0 {
-		return nil, fmt.Errorf("timing file %s is empty", path)
+	if count == 0 {
+		return timingData{}, fmt.Errorf("timing file %s is empty", path)
 	}
-	return events, nil
+	return data, nil
+}
+
+// matchesLedger matches a Go import path to a repo-relative ledger path: exact,
+// or the import path ends with "/" + the ledger path.
+func matchesLedger(name, ledgerPackage string) bool {
+	if name == ledgerPackage {
+		return true
+	}
+	return strings.HasSuffix(name, "/"+strings.Trim(ledgerPackage, "/"))
 }
 
 // findTiming matches a repo-relative ledger path to the Go import path the test
-// runner reported: the event package ends with "/" + the ledger path.
+// runner reported.
 func findTiming(events map[string]event, ledgerPackage string) (event, bool) {
 	if ev, ok := events[ledgerPackage]; ok {
 		return ev, true
 	}
-	suffix := "/" + strings.Trim(ledgerPackage, "/")
 	for name, ev := range events {
-		if strings.HasSuffix(name, suffix) {
+		if matchesLedger(name, ledgerPackage) {
 			return ev, true
 		}
 	}
 	return event{}, false
+}
+
+// memberOf reports whether the ledger package is named by set, using the same
+// import-path suffix matching as findTiming.
+func memberOf(set map[string]bool, ledgerPackage string) bool {
+	if set[ledgerPackage] {
+		return true
+	}
+	for name := range set {
+		if matchesLedger(name, ledgerPackage) {
+			return true
+		}
+	}
+	return false
 }

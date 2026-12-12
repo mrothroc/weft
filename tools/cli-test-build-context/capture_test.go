@@ -47,7 +47,7 @@ func captureArgs(t *testing.T, args []string) ([]string, string) {
 // changing output volume and timing for short-deadline tests; the capture reads
 // package walls off ordinary output lines instead.
 func TestCapturePassesArgsUnchanged(t *testing.T) {
-	in := []string{"test", "-count=1", "-timeout=10m", "./pkg/..."}
+	in := []string{"test", "-count=1", "-timeout=10m", "wefthq.dev/weft/pkg"}
 	got, _ := captureArgs(t, in)
 	if len(got) != len(in) {
 		t.Fatalf("capture changed go test argv: got %v, want %v", got, in)
@@ -234,5 +234,236 @@ func TestConcurrentTimingWritersDoNotInterleave(t *testing.T) {
 	}
 	if seen != writers*lines {
 		t.Fatalf("recorded %d lines, want %d", seen, writers*lines)
+	}
+}
+
+// timingRecord is one decoded ledger line. Elapsed is a pointer so a record
+// that carries no wall measurement is distinguishable from one that measured
+// 0 s, and Cached/Reason cover the non-wall summary forms.
+type timingRecord struct {
+	Action  string   `json:"Action"`
+	Package string   `json:"Package"`
+	Elapsed *float64 `json:"Elapsed"`
+	Cached  bool     `json:"Cached"`
+	Reason  string   `json:"Reason"`
+}
+
+func decodeTiming(t *testing.T, raw string) []timingRecord {
+	t.Helper()
+	var records []timingRecord
+	for _, line := range strings.Split(strings.TrimSpace(raw), "\n") {
+		if line == "" {
+			continue
+		}
+		var rec timingRecord
+		if err := json.Unmarshal([]byte(line), &rec); err != nil {
+			t.Fatalf("record %q is not JSON: %v", line, err)
+		}
+		records = append(records, rec)
+	}
+	return records
+}
+
+// streamRecords runs one `go test` output stream through the capture and
+// returns the decoded timing records plus the rendered human output.
+func streamRecords(t *testing.T, stream string) ([]timingRecord, string) {
+	t.Helper()
+	var timing, out bytes.Buffer
+	if err := streamTimings(strings.NewReader(stream), &timing, &out); err != nil {
+		t.Fatal(err)
+	}
+	return decodeTiming(t, timing.String()), out.String()
+}
+
+// TestPackageTimingOKWall covers the ordinary `ok  \tpkg\t1.234s` summary.
+func TestPackageTimingOKWall(t *testing.T) {
+	records, _ := streamRecords(t, "ok  \texample.com/m/pkg\t1.234s\n")
+	if len(records) != 1 {
+		t.Fatalf("recorded %d records, want 1: %+v", len(records), records)
+	}
+	rec := records[0]
+	if rec.Action != "pass" || rec.Package != "example.com/m/pkg" || rec.Elapsed == nil || *rec.Elapsed != 1.234 {
+		t.Fatalf("ok wall record wrong: %+v", rec)
+	}
+}
+
+// TestPackageTimingOKCached covers `ok  \tpkg\t(cached)`: a pass with no wall
+// measurement, never a 0 s wall.
+func TestPackageTimingOKCached(t *testing.T) {
+	records, _ := streamRecords(t, "ok  \texample.com/m/pkg\t(cached)\n")
+	if len(records) != 1 {
+		t.Fatalf("recorded %d records, want 1: %+v", len(records), records)
+	}
+	rec := records[0]
+	if rec.Action != "pass" || rec.Package != "example.com/m/pkg" || !rec.Cached || rec.Elapsed != nil {
+		t.Fatalf("cached record wrong: %+v", rec)
+	}
+}
+
+// TestPackageTimingOKNoTestsToRun covers the `[no tests to run]` suffix.
+func TestPackageTimingOKNoTestsToRun(t *testing.T) {
+	records, _ := streamRecords(t, "ok  \texample.com/m/pkg\t1.2s [no tests to run]\n")
+	if len(records) != 1 {
+		t.Fatalf("recorded %d records, want 1: %+v", len(records), records)
+	}
+	rec := records[0]
+	if rec.Action != "pass" || rec.Elapsed == nil || *rec.Elapsed != 1.2 {
+		t.Fatalf("no-tests-to-run record wrong: %+v", rec)
+	}
+}
+
+// TestPackageTimingOKCoverage covers the coverage suffix, alone and combined
+// with `[no tests to run]`; the suffix is ignored and the wall is recorded.
+func TestPackageTimingOKCoverage(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		stream string
+	}{
+		{"coverage-only", "ok  \texample.com/m/pkg\t1.2s\tcoverage: 80.0% of statements\n"},
+		{"coverage-and-no-tests", "ok  \texample.com/m/pkg\t1.3s\tcoverage: 0.0% of statements [no tests to run]\n"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			records, _ := streamRecords(t, tc.stream)
+			if len(records) != 1 {
+				t.Fatalf("recorded %d records, want 1: %+v", len(records), records)
+			}
+			rec := records[0]
+			if rec.Action != "pass" || rec.Package != "example.com/m/pkg" || rec.Elapsed == nil {
+				t.Fatalf("coverage record wrong: %+v", rec)
+			}
+		})
+	}
+}
+
+// TestPackageTimingNoTestFiles covers `?   \tpkg\t[no test files]`: recorded as
+// the distinct "notest" action, so the checker can make a budgeted package in
+// this state a ledger error instead of a skip.
+func TestPackageTimingNoTestFiles(t *testing.T) {
+	records, _ := streamRecords(t, "?   \texample.com/m/pkg\t[no test files]\n")
+	if len(records) != 1 {
+		t.Fatalf("recorded %d records, want 1: %+v", len(records), records)
+	}
+	rec := records[0]
+	if rec.Action != "notest" || rec.Package != "example.com/m/pkg" || rec.Elapsed != nil {
+		t.Fatalf("no-test-files record wrong: %+v", rec)
+	}
+}
+
+// TestPackageTimingBuildFailed covers `FAIL\tpkg [build failed]`: a fail with no
+// wall measurement and a reason.
+func TestPackageTimingBuildFailed(t *testing.T) {
+	records, _ := streamRecords(t, "FAIL\texample.com/m/pkg [build failed]\n")
+	if len(records) != 1 {
+		t.Fatalf("recorded %d records, want 1: %+v", len(records), records)
+	}
+	rec := records[0]
+	if rec.Action != "fail" || rec.Package != "example.com/m/pkg" || rec.Elapsed != nil || rec.Reason != "build failed" {
+		t.Fatalf("build-failed record wrong: %+v", rec)
+	}
+}
+
+// TestPackageTimingSetupFailed covers `FAIL\tpkg [setup failed]`.
+func TestPackageTimingSetupFailed(t *testing.T) {
+	records, _ := streamRecords(t, "FAIL\texample.com/m/pkg [setup failed]\n")
+	if len(records) != 1 {
+		t.Fatalf("recorded %d records, want 1: %+v", len(records), records)
+	}
+	rec := records[0]
+	if rec.Action != "fail" || rec.Elapsed != nil || rec.Reason != "setup failed" {
+		t.Fatalf("setup-failed record wrong: %+v", rec)
+	}
+}
+
+// TestPackageTimingTimeoutWithWall covers a timeout's `FAIL\tpkg\t600.714s`:
+// a fail with its wall. The preceding panic line produces no record.
+func TestPackageTimingTimeoutWithWall(t *testing.T) {
+	stream := "panic: test timed out after 10m0s\n" +
+		"FAIL\texample.com/m/pkg\t600.714s\nFAIL\n"
+	records, _ := streamRecords(t, stream)
+	if len(records) != 1 {
+		t.Fatalf("recorded %d records, want 1: %+v", len(records), records)
+	}
+	rec := records[0]
+	if rec.Action != "fail" || rec.Elapsed == nil || *rec.Elapsed != 600.714 {
+		t.Fatalf("timeout record wrong: %+v", rec)
+	}
+}
+
+// TestPackageTimingTimeoutTruncatedNoRecord pins that a panic line without the
+// wall line produces no shim record; the checker's requested-set accounting is
+// what turns that into a fail by name.
+func TestPackageTimingTimeoutTruncatedNoRecord(t *testing.T) {
+	records, _ := streamRecords(t, "panic: test timed out after 10m0s\n")
+	if len(records) != 0 {
+		t.Fatalf("truncated panic produced records: %+v", records)
+	}
+}
+
+// TestPackageTimingNonSummariesIgnored proves lines that merely resemble a
+// summary (indented test output, `--- FAIL:`, bare PASS/FAIL) are passed
+// through but not recorded.
+func TestPackageTimingNonSummariesIgnored(t *testing.T) {
+	stream := strings.Join([]string{
+		"    ok  \texample.com/m/indented\t1s",
+		"--- FAIL: TestX (0.00s)",
+		"PASS",
+		"FAIL",
+		"=== RUN   TestX",
+		"# example.com/m/bad",
+	}, "\n") + "\n"
+	records, out := streamRecords(t, stream)
+	if len(records) != 0 {
+		t.Fatalf("non-summaries produced records: %+v", records)
+	}
+	if !strings.Contains(out, "    ok  \texample.com/m/indented\t1s") {
+		t.Fatalf("non-summary output was not rendered: %q", out)
+	}
+}
+
+// TestCaptureRecordsRequestedPackages proves the shim writes one requested
+// marker per explicit package operand before the Go command runs.
+func TestCaptureRecordsRequestedPackages(t *testing.T) {
+	oldRun := runGoCommand
+	defer func() { runGoCommand = oldRun }()
+	runGoCommand = func([]string) int { return 0 }
+
+	path := filepath.Join(t.TempDir(), "test-package-budgets.jsonl")
+	args := []string{"test", "-count=1", "-timeout=10m", "example.com/m/a", "example.com/m/b"}
+	if code := runCapturedTo(path, args, io.Discard); code != 0 {
+		t.Fatalf("runCapturedTo = %d, want 0", code)
+	}
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	seen := map[string]bool{}
+	for _, rec := range decodeTiming(t, string(raw)) {
+		if rec.Action == "requested" {
+			seen[rec.Package] = true
+		}
+	}
+	for _, pkg := range []string{"example.com/m/a", "example.com/m/b"} {
+		if !seen[pkg] {
+			t.Fatalf("missing requested marker for %s: %s", pkg, raw)
+		}
+	}
+}
+
+// TestCaptureRefusesPackagePatterns documents the explicit-list requirement:
+// the capture path always receives a resolved package list, so a pattern is
+// refused before any Go command runs rather than silently producing no
+// requested set.
+func TestCaptureRefusesPackagePatterns(t *testing.T) {
+	oldRun := runGoCommand
+	defer func() { runGoCommand = oldRun }()
+	ran := false
+	runGoCommand = func([]string) int { ran = true; return 0 }
+
+	path := filepath.Join(t.TempDir(), "test-package-budgets.jsonl")
+	if code := runCapturedTo(path, []string{"test", "./..."}, io.Discard); code != 2 {
+		t.Fatalf("pattern operand: exit=%d, want 2", code)
+	}
+	if ran {
+		t.Fatal("ran the Go command despite a package pattern")
 	}
 }
