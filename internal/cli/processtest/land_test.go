@@ -11,20 +11,13 @@ import (
 
 	wire "wefthq.dev/weft/core/plugin/daemonproto"
 	"wefthq.dev/weft/internal/storepaths"
-	"wefthq.dev/weft/internal/testutil/cliartifact"
 )
 
 func TestLandCLIRefusesStorageWithoutSettlement(t *testing.T) {
 	f := newLandFixture(t, "static")
 	const name = "land-storage-fixture"
-	binary := filepath.Join(f.dir, name)
-	source := strings.Replace(precedenceFixtureSource, `case "request":`,
-		"case \"request\":\n record(fmt.Sprintf(\"%s/%s\",m[\"component\"],m[\"method\"]))", 1)
-	f.write("storage-fixture.go", source, 0600)
-	build := cliartifact.OwnedGoCommand(t, t.Context(), "build", "-o", binary, filepath.Join(f.dir, "storage-fixture.go"))
-	if out, err := cliartifact.RunSharedCompile(t.Context(), build); err != nil {
-		t.Fatalf("build storage fixture: %v\n%s", err, out)
-	}
+	provider := newPrecedenceFixture(t, name)
+	binary := filepath.Join(provider.providerDir, name)
 	f.write("home/.weft/plugins/"+name+"/plugin.yaml", "name: "+name+"\nversion: 1.0.0\ntransport: stdio\nbinary: "+binary+
 		"\ncomponents:\n  storage:\n    enabled: true\n", 0600)
 	path := storepaths.ForProjectStore("", f.root).ProjectDB()
