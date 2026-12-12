@@ -80,10 +80,17 @@ func NewWorkerToolWithDeps(registry *executor.ExecutorRegistry, deps DaemonToolD
 	return t
 }
 
+// newWorkerToolRuntimeRegistry opens the invocation-captured runtime registry
+// for the worker tool's roster read. Overridable so tests can observe the exact
+// registry the tool builds without touching the real ~/.weft.
+var newWorkerToolRuntimeRegistry = func(inputs runtimepath.Inputs) (*runtimeregistry.Registry, error) {
+	return runtimeregistry.NewWithInputs(inputs)
+}
+
 // defaultRuntimeRegistryEntries opens the invocation-captured runtime registry
 // and returns its recorded entries.
 func defaultRuntimeRegistryEntries(inputs runtimepath.Inputs) ([]runtimeregistry.Entry, error) {
-	reg, err := runtimeregistry.NewWithInputs(inputs)
+	reg, err := newWorkerToolRuntimeRegistry(inputs)
 	if err != nil {
 		return nil, fmt.Errorf("open worker runtime registry: %w", err)
 	}

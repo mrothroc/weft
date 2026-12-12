@@ -66,6 +66,13 @@ func (b *pluginWorkerBackend) setProcessSettlementObserver(f func(daemonproto.Wo
 	b.processSettlement = f
 }
 
+// newRuntimeRegistryForProcessDrain opens the invocation-captured runtime
+// registry for process-drain markers. Overridable so tests can observe the
+// exact registry the observer builds without touching the real ~/.weft.
+var newRuntimeRegistryForProcessDrain = func(inputs runtimepath.Inputs) (*runtimeregistry.Registry, error) {
+	return runtimeregistry.NewWithInputs(inputs)
+}
+
 func installWorkerProcessDrainObserver(source executor.TaskSource, id, root string, inputs runtimepath.Inputs) func() {
 	receiver, ok := source.(interface {
 		setProcessSettlementObserver(func(daemonproto.WorkerProcessDrainStatus))
@@ -73,7 +80,7 @@ func installWorkerProcessDrainObserver(source executor.TaskSource, id, root stri
 	if !ok {
 		return func() {}
 	}
-	reg, err := runtimeregistry.NewWithInputs(inputs)
+	reg, err := newRuntimeRegistryForProcessDrain(inputs)
 	if err != nil {
 		slog.Warn("process-drain marker unavailable")
 		return func() {}

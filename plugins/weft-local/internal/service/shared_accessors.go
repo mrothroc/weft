@@ -38,7 +38,7 @@ type TaskSharedHandlerCollaborators struct {
 func (s *TaskService) SharedHandlerCollaborators() TaskSharedHandlerCollaborators {
 	c := TaskSharedHandlerCollaborators{
 		ImplementationEntryCheck: func(ctx context.Context, task *model.Task) error {
-			return s.checkImplementationEntry(ctx, task, model.TaskStatusInProgress, taskMutationPolicy{}, func() error { return nil })
+			return s.checkImplementationEntry(ctx, task, model.TaskStatusInProgress, taskMutationPolicy{}, nil, func() error { return nil })
 		},
 		Tasks:                s.deps.CRUD.Store,
 		Lifecycle:            s.deps.Lifecycle.LifecycleStore,

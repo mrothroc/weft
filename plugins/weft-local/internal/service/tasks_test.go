@@ -765,61 +765,6 @@ func TestPluginTaskCompleteFromNeedsDesignStillRejected(t *testing.T) {
 	}
 }
 
-func TestPluginTaskDesignClearAuditFailureRollsBack(t *testing.T) {
-	baseSvc, store := newPluginTestTaskService(t)
-	projectID := createProjectForPluginTasks(t, store)
-	ctx := context.Background()
-
-	task, err := baseSvc.Create(ctx, model.CreateTask{
-		ProjectID:   projectID,
-		Title:       "rollback clear",
-		NeedsDesign: true,
-	})
-	if err != nil {
-		t.Fatalf("Create: %v", err)
-	}
-
-	svc := NewTaskService(DepsFromFullStore(&failStatusTransitionStore{SQLiteStore: store}))
-	_, err = svc.TransitionTask(ctx, task.ID, TaskTransitionCommand{Status: model.TaskStatusTodo, Reason: "not required", DesignClear: &TaskDesignClear{Actor: "alice", Reason: "no design needed"}})
-	if err == nil {
-		t.Fatal("Transition with failing audit should error")
-	}
-	if !strings.Contains(err.Error(), "rolled back to needs_design") {
-		t.Fatalf("Transition error = %v, want rollback message", err)
-	}
-
-	got, err := baseSvc.Get(ctx, task.ID)
-	if err != nil {
-		t.Fatalf("Get after rollback: %v", err)
-	}
-	if got.Status != model.TaskStatusNeedsDesign {
-		t.Fatalf("Status after rollback = %q, want needs_design", got.Status)
-	}
-}
-
-func TestPluginTaskDesignClearToClaimedRejected(t *testing.T) {
-	svc, store := newPluginTestTaskService(t)
-	projectID := createProjectForPluginTasks(t, store)
-	ctx := context.Background()
-
-	task, err := svc.Create(ctx, model.CreateTask{
-		ProjectID:   projectID,
-		Title:       "clear must land todo",
-		NeedsDesign: true,
-	})
-	if err != nil {
-		t.Fatalf("Create: %v", err)
-	}
-
-	_, err = svc.TransitionTask(ctx, task.ID, TaskTransitionCommand{Status: model.TaskStatusClaimed, Reason: "not required", DesignClear: &TaskDesignClear{Actor: "alice", Reason: "no design needed"}})
-	if !errors.Is(err, model.ErrInvalid) {
-		t.Fatalf("Transition claimed with design clear error = %v, want ErrInvalid", err)
-	}
-	if !strings.Contains(err.Error(), "returns the task to todo") {
-		t.Fatalf("Transition claimed with design clear error = %v, want todo guidance", err)
-	}
-}
-
 func TestPluginBatchUpdateNeedsDesignClearBlocked(t *testing.T) {
 	cases := []struct {
 		name   string

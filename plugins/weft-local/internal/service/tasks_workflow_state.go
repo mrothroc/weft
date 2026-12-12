@@ -111,7 +111,7 @@ func (s *TaskService) EnterWorkflowState(ctx context.Context, id, actor, from, s
 		}
 	}
 	if !allowed {
-		err := s.checkImplementationEntry(ctx, current, intent, taskMutationPolicy{}, func() error {
+		err := s.checkImplementationEntry(ctx, current, intent, taskMutationPolicy{}, nil, func() error {
 			return fmt.Errorf("workflow state %q intends %q from status %q out of order: %w", state, intent, current.Status, model.ErrInvalid)
 		})
 		return fmt.Errorf("workflow state %q out of order: %w", state, err)
