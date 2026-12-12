@@ -64,6 +64,22 @@ func (s *Store) bootstrapAdhocAuthority(ctx context.Context, layout runtimepath.
 				}
 				return nil, out, probeErr
 			}
+		} else if administrative {
+			// Keep the zero-wait reader attached across the completed-state
+			// handoff. Otherwise the creator's last WAL close can take an
+			// exclusive lock between classification and the next probe.
+			err = adhoclease.WithEnrollmentReader(ctx, cfg, func(eligible bool) error {
+				provision = eligible
+				if eligible {
+					return nil
+				}
+				var e error
+				store, out, e = s.bootstrapAdhocAuthorityHeld(ctx, layout, inputs, administrative, rotate)
+				return e
+			})
+			if err != nil || !provision {
+				return store, out, err
+			}
 		} else {
 			if !administrative {
 				if e := adhoclease.PrepareExistingIssuerProvenance(ctx, cfg); e != nil {

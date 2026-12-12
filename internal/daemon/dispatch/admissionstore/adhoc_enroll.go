@@ -101,6 +101,9 @@ func (s *Store) bootstrapAdhocAuthorityHeld(ctx context.Context, layout runtimep
 				return nil, out, e
 			}
 			defer func() { err = errors.Join(err, attached.Close()) }()
+			if s.beforeEnrollmentClose != nil {
+				defer s.beforeEnrollmentClose(attached)
+			}
 			current, e = os.Lstat(s.path)
 			if e != nil || !os.SameFile(identity, current) {
 				return nil, out, daemonproto.AdhocReferenceFailure("adhoc_reference_journal_rollback")
@@ -117,6 +120,9 @@ func (s *Store) bootstrapAdhocAuthorityHeld(ctx context.Context, layout runtimep
 	identity, err := os.Lstat(s.path)
 	if err != nil {
 		return nil, out, err
+	}
+	if s.beforeEnrollmentProbe != nil {
+		s.beforeEnrollmentProbe()
 	}
 	cfg, err := s.adhocConfigMode(ctx, layout, inputs, true, true)
 	if err != nil && !rotate && ctx.Err() == nil && adhocBootstrapCandidate(err) {
