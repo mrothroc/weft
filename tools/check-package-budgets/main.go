@@ -42,8 +42,9 @@
 // over-ceiling entry, so a hand-copied budget cannot drift from the numbers.
 // A recorded measurement that exceeds its budget is the truth, not an error:
 // the ledger keeps it and the entry must set over_budget and name a
-// remediation_task, which the gate prints when it reports the package by name
-// (including when the package's go test Action is fail).
+// remediation (neutral prose, never a work-item ID), which the gate prints when
+// it reports the package by name (including when the package's go test Action
+// is fail).
 //
 // # Inputs and exit codes
 //
@@ -95,8 +96,9 @@ type ledger struct {
 // entry records gate measurements, omits GOMAXPROCS, and leaves measured_alone
 // null (alone baselines are audited only on the pinned maintainer classes). An
 // entry whose measured gate exceeds its budget is a recorded overrun: it must
-// set over_budget and name a remediation_task, so a known overrun cannot be
-// recorded silently or hidden behind a raised budget.
+// set over_budget and name a remediation (neutral prose describing the work,
+// never a work-item ID), so a known overrun cannot be recorded silently or
+// hidden behind a raised budget.
 type entry struct {
 	Package                  string        `json:"package"`
 	HostClass                string        `json:"host_class"`
@@ -112,7 +114,7 @@ type entry struct {
 	Evidence                 []string      `json:"evidence"`
 	OverBudget               bool          `json:"over_budget"`
 	TimedOut                 bool          `json:"timed_out"`
-	RemediationTask          string        `json:"remediation_task"`
+	Remediation              string        `json:"remediation"`
 }
 
 // measurement is one public-runner gate observation behind a measured CI budget.
@@ -191,8 +193,8 @@ func run(args []string, stdout, stderr io.Writer) int {
 		}
 		if result.Elapsed > float64(*e.MaxGateWallSeconds) {
 			detail := ""
-			if strings.TrimSpace(e.RemediationTask) != "" {
-				detail = " (over budget; remediation_task=" + e.RemediationTask + ")"
+			if strings.TrimSpace(e.Remediation) != "" {
+				detail = " (over budget; remediation: " + e.Remediation + ")"
 			}
 			fmt.Fprintf(stdout, "FAIL %s: gate wall %gs exceeds max_gate_wall_seconds=%ds%s\n",
 				pkg, result.Elapsed, *e.MaxGateWallSeconds, detail)
@@ -330,13 +332,13 @@ func readLedger(path string) (ledger, error) {
 				return ledger{}, fmt.Errorf("%s (%s on %s): measured gate %g exceeds budget %d but over_budget is not set",
 					where, e.Package, e.HostClass, *e.MeasuredGateWallSeconds, *e.MaxGateWallSeconds)
 			}
-			if strings.TrimSpace(e.RemediationTask) == "" {
-				return ledger{}, fmt.Errorf("%s (%s on %s): over budget (%g > %d) but no remediation_task",
+			if strings.TrimSpace(e.Remediation) == "" {
+				return ledger{}, fmt.Errorf("%s (%s on %s): over budget (%g > %d) but no remediation",
 					where, e.Package, e.HostClass, *e.MeasuredGateWallSeconds, *e.MaxGateWallSeconds)
 			}
 		}
-		if e.OverBudget && strings.TrimSpace(e.RemediationTask) == "" {
-			return ledger{}, fmt.Errorf("%s (%s on %s): over_budget set but no remediation_task", where, e.Package, e.HostClass)
+		if e.OverBudget && strings.TrimSpace(e.Remediation) == "" {
+			return ledger{}, fmt.Errorf("%s (%s on %s): over_budget set but no remediation", where, e.Package, e.HostClass)
 		}
 		if strings.TrimSpace(e.MeasurementCommand) == "" && len(e.Measurements) == 0 && len(e.Evidence) == 0 {
 			return ledger{}, fmt.Errorf("%s (%s on %s): missing measurement_command, measurements or evidence", where, e.Package, e.HostClass)

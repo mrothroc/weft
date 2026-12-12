@@ -435,9 +435,12 @@ func TestDuplicateTimingTakesMax(t *testing.T) {
 	}
 }
 
+// m4RemediationFixture is a synthetic, non-ID remediation string.
+const m4RemediationFixture = "cut internal/cli test cost before raising the budget"
+
 // m4InternalCLILedger is the committed over-budget m4 entry as a fixture: the
 // package timed out at 601.097 s against its 420 s budget, and the entry names
-// the remediation task that must appear in the gate's report.
+// the remediation text that must appear in the gate's report.
 const m4InternalCLILedger = `{
   "comment": ["m4 over budget"],
   "entries": [
@@ -454,7 +457,7 @@ const m4InternalCLILedger = `{
       "measurement_command": "go test -count=1 -json ./internal/cli",
       "over_budget": true,
       "timed_out": true,
-      "remediation_task": "7252717807908310753",
+      "remediation": "` + m4RemediationFixture + `",
       "evidence": ["gate job fixture: 601.097 (FAIL, timed out)"]
     }
   ]
@@ -462,14 +465,14 @@ const m4InternalCLILedger = `{
 
 // TestOverBudgetM4ReportedWithRemediation proves a recorded overrun is not
 // hidden: an m4 internal/cli fail at 601 s produces a failure naming the
-// package, its cost, and the remediation task.
+// package, its cost, and the remediation text.
 func TestOverBudgetM4ReportedWithRemediation(t *testing.T) {
 	timings := `{"Action":"fail","Package":"wefthq.dev/weft/internal/cli","Elapsed":601}` + "\n"
 	code, stdout, stderr := runFixture(t, "m4", m4InternalCLILedger, timings)
 	if code != 1 {
 		t.Fatalf("exit=%d want 1 stderr=%q stdout=%q", code, stderr, stdout)
 	}
-	for _, want := range []string{"internal/cli", "601", "7252717807908310753"} {
+	for _, want := range []string{"internal/cli", "601", m4RemediationFixture} {
 		if !strings.Contains(stdout, want) {
 			t.Fatalf("over-budget report missing %q: %q", want, stdout)
 		}
@@ -478,7 +481,7 @@ func TestOverBudgetM4ReportedWithRemediation(t *testing.T) {
 
 // TestOverBudgetWithoutRemediationRefused proves a known overrun cannot be
 // recorded silently: an entry whose measured gate exceeds its budget must name
-// a remediation_task.
+// a remediation string.
 func TestOverBudgetWithoutRemediationRefused(t *testing.T) {
 	ledger := `{
   "comment": ["x"],
@@ -491,8 +494,8 @@ func TestOverBudgetWithoutRemediationRefused(t *testing.T) {
 	if code != 2 {
 		t.Fatalf("exit=%d want 2 stderr=%q", code, stderr)
 	}
-	if !strings.Contains(stderr, "remediation_task") {
-		t.Fatalf("refusal did not name the missing remediation_task: %q", stderr)
+	if !strings.Contains(stderr, "remediation") {
+		t.Fatalf("refusal did not name the missing remediation: %q", stderr)
 	}
 }
 
@@ -618,8 +621,8 @@ func TestCommittedLedgerBasesMatchSources(t *testing.T) {
 			if len(e.Evidence) == 0 {
 				t.Errorf("m4 entry %s must cite the vmq jobs in evidence", e.Package)
 			}
-			if e.MeasuredGateWallSeconds != nil && *e.MeasuredGateWallSeconds > float64(*e.MaxGateWallSeconds) && e.RemediationTask == "" {
-				t.Errorf("m4 over-budget entry %s must name a remediation_task", e.Package)
+			if e.MeasuredGateWallSeconds != nil && *e.MeasuredGateWallSeconds > float64(*e.MaxGateWallSeconds) && e.Remediation == "" {
+				t.Errorf("m4 over-budget entry %s must name a remediation", e.Package)
 			}
 		default:
 			t.Errorf("unexpected host class %q", e.HostClass)
