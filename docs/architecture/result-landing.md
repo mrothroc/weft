@@ -87,6 +87,13 @@ verification and write receipts, confirmation, disposition and cleanup
 state. Use atomic replacement and sync for durable progress and
 `pathutil.OpenOrCreateRootFile` with the existing process-lock primitive.
 Serialize active queues per canonical target in this coordinator scope.
+The journal pins the storage installation that admitted the queue alongside
+the Git and gates installations. Resume compares the recorded bindings before
+reusing admission or making provider calls. A legacy journal without a storage
+identity can acquire one before admission and preparation. A fully settled and
+released legacy queue can report its saved dispositions after the Git and gates
+identity checks. Unfinished admitted or effectful legacy work requires
+reconciliation with the original storage provider.
 The journal records integration facts and does not become an execution log
 or a task store. Git compare-and-swap protects the target across independent
 coordinators. The local lock and hold only coordinate invocations sharing
@@ -144,8 +151,9 @@ the second item and a refusal with no landed prefix.
 
 ## Decision 3 — Git host and CI capability contracts
 
-Declare versioned `git-host:land-v1` and `landing:policy-v1` component
-capabilities in the plugin manifest. Release II adds `ci:land-watch-v1`.
+Declare versioned `git-host:land-v1`, `landing:verification-v1` and
+`landing:settlement-v1` on the `git_host`, `gates` and `storage` components
+respectively. Release II adds `ci:land-watch-v1`.
 The reference Git declaration is covered by the
 [protocol-only component amendment](#amendment-protocol-only-git-host-component).
 The host pins the selected active component bindings for the command,
@@ -251,29 +259,25 @@ service. No such provider implementation is specified here.
 
 ### Release I policy and gate methods
 
-```text
-landing.run_evidence({scope, run_id, attempt})
-  -> {scope, run_id, attempt, receipt_ref, source, execution_ref, owner_subject?}
-landing.admit({scope, item_key, source, run_evidence?, owner_input,
-               review_ref})
-  -> {scope, item_key, admission_ref, engine_evidence_ref,
-      review_evidence_ref, owner_subject?}
-landing.verification_plan({scope, admission_ref, prepared_candidate})
-  -> {scope, candidate_oid, candidate_tree_oid, policy_digest,
-      calls:[{gate_name, evidence_json}]}
-gates.evaluate({gate_name, evidence_json})
-  -> {gate_name, passed, not_applicable?, evaluation_skipped?, reason, violations}
-landing.settle({scope, item_key, operation_id, admission_ref, integration_receipt,
-                target_readback, verification:{candidate, policy_digest, results},
-                engine_evidence_ref, review_evidence_ref})
-  -> {scope, item_key, operation_id, disposition: applied | flagged | skipped,
-      audit_ref?, reason?, next_step?, owner_details?}
-```
+| Component and wire method | Request | Result |
+| --- | --- | --- |
+| `storage/landing.admit` | Scope, item key, source, run evidence, review reference, optional owner input | Admission disposition, evidence references, optional admitted subject |
+| `storage/land_settle` | Scope, item key, operation ID, source, applied commit OID, verified tree OID, optional policy digest and owner input | `applied`, `flagged` or `skipped` with echoed scope, item and operation, optional task, audit and diagnostic fields |
+| `gates/land_verification_receipt` | Scope, source, pinned target OID, evaluated source-run gate evidence | Acceptance or refusal detail |
+| `gates/land_verification_plan` | Prepared candidate, workflow selection and fallback, gate inventory | Operation ID, candidate and tree OIDs, policy digest and gate name |
+| `gates/evaluate` | Plan's gate name and landing evidence carrying the same prepared request and policy digest | Evaluated gate verdict |
+| `gates/land_verification_status` | Same prepared verification request | Operation ID and drain status |
 
-The read-only evidence method is for a provider-owned placement. The host
-reads host-owned terminal evidence through its existing store owners.
-`landing.admit` and `landing.verification_plan` cover admission and
-verification planning.
+The host reads host-owned terminal evidence through its existing store owners.
+The proposed `landing.run_evidence` read is for a provider-owned placement.
+Admission and settlement use one pinned storage binding. The host checks that
+its active owner declares `landing:settlement-v1` before beginning provider
+work. Missing capability refuses with `provider-unavailable`. If the selected
+provider advertises settlement but its executable cannot serve the method, the
+queue reports `provider-unavailable` and retains the confirmed write for
+reconciliation. Weft-local's old `gates/land_settle` route returns
+`FORBIDDEN` with `settlement_storage_owner_required`.
+
 Before preparing a rebase, the host sends evaluated gate evidence from the
 same confirmed completion to the pinned gates owner via
 `land_verification_receipt`. Weft-local reads the policy from the commit at the
@@ -285,14 +289,11 @@ and target OID in the detail.
 An absent target declaration or a tier-one workflow verification block on the
 target has no source-receipt requirement. The queue rechecks admission if the
 target head changes before preparation, including after a preceding item lands.
-`landing.settle` is the same owner binding's post-landing call. It
-delegates to existing provider operations described in Decision 6. The
-host never decodes a task ID, status or review verdict. The raw
+`storage/land_settle` delegates to the existing provider operations described
+in Decision 6. The host forwards opaque task and policy data. The raw
 `owner_input` and any `owner_subject` belong to the provider schema.
 Use the existing `internal/plugin/gates_evaluate.go` caller for gate evaluation.
-The gate DTO above sketches the relevant fields of the existing contract.
-Release I's hold and journal are host coordinator operations and add no
-plugin methods.
+Release I's hold and journal are host coordinator operations.
 
 ### Release II CI methods and stack preparation
 
@@ -593,6 +594,10 @@ inputs from the candidate and capture the digest of the resolved
 definition, command policy and gate identity. Supply the rebased target
 OID as the comparison base. A policy-changing result is reviewed at its
 original submitted head and the effective candidate policy is recorded.
+Planning, evaluation and status share the pinned gates installation and
+verifier record. The plan reserves one operation under its record lock.
+Evaluation consumes that reservation after rechecking the digest. Status
+uses the same lock to confirm drain or close an unentered reservation.
 For green, require an actual evaluated pass with the direct subprocess
 outcome from the existing process runner. Inapplicable, skipped and
 environment-only approvals supply no pass. Check the worktree identity,
@@ -694,7 +699,8 @@ to the admission. No selection from branch names, PR text or task titles.
 A nonexistent or foreign nominated task refuses admission. A task omitted
 by the result has the explicit `no task named` disposition after landing.
 
-Only after confirmed tree equality call `landing.settle`. Weft-local
+Only after confirmed tree equality call `storage/land_settle` on the
+installation that admitted the task. Weft-local
 routes through the same provider service used by `tasks complete`,
 `TaskService.CompleteTo`, its shared completion handler and lifecycle
 compare-and-swap. A legitimately claimable unclaimed task can first take

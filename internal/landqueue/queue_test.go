@@ -151,6 +151,6 @@ func (g *queueGit) Release(_ context.Context, r wire.GitLandReleaseRequest) (wir
 type queueGreen struct{}
 
 func (queueGreen) Verify(context.Context, wire.GitLandPrepareResponse) (Verification, *Failure) {
-	return Verification{Passed: true, Drained: true, Digest: "green"}, nil
+	return Verification{Passed: true, Drained: true, Digest: strings.Repeat("a", 64)}, nil
 }
 func (queueGreen) Drained(context.Context, wire.GitLandPrepareResponse) bool { return true }

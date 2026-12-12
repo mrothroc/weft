@@ -121,9 +121,9 @@ func runLand(cmd *cobra.Command, inputs runtimepath.Inputs) (resultErr error) {
 			return landError(cmd, id, landqueue.Stopped, landqueue.JournalUnavailable, err, "inspect the recorded queue")
 		}
 	}
-	coordinator, closeProviders, err := app.OpenLandRuntime(j.Manifest)
+	coordinator, closeProviders, err := app.OpenLandRuntime(j)
 	if err != nil {
-		return landError(cmd, id, landqueue.Refused, landqueue.ProviderUnavailable, err, "configure the active storage owner and the recorded Git and verification providers")
+		return landError(cmd, id, landqueue.Refused, landqueue.ProviderUnavailable, err, "configure the active storage owner with "+wire.LandSettlementCapability+" and the recorded Git and verification providers")
 	}
 	defer func() { resultErr = joinLandError(resultErr, closeProviders()) }()
 	coordinator.Ports.CheckHold = landqueue.NewHoldStore(dir).Check

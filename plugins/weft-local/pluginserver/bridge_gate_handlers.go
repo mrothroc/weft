@@ -9,6 +9,7 @@ import (
 	"wefthq.dev/weft/core/gate"
 	"wefthq.dev/weft/core/jsonstrict"
 	coreplugin "wefthq.dev/weft/core/plugin"
+	wire "wefthq.dev/weft/core/plugin/daemonproto"
 	"wefthq.dev/weft/core/plugin/transport"
 	weftlocal "wefthq.dev/weft/plugins/weft-local"
 	"wefthq.dev/weft/plugins/weft-local/internal/gatecatalog"
@@ -125,8 +126,13 @@ func RegisterGateHandlers(r *Registry, p *weftlocal.Plugin) []string {
 	registry := GateRegistry(p)
 	land := landVerification{plugin: p}
 	land.register(r)
-	settlement := landSettlement{plugin: p}
-	settlement.register(r)
+	r.Register("gates", wire.MethodLandSettle, func(context.Context, json.RawMessage) (json.RawMessage, error) {
+		return nil, &transport.ProtocolError{
+			Code:    transport.ProtocolCodeForbidden,
+			Message: "landing settlement requires the active storage owner",
+			Details: map[string]any{wire.ErrorKindDetailKey: "settlement_storage_owner_required"},
+		}
+	})
 	r.Register("gates", "evaluate", gatesEvaluateHandler(registry, land))
 	r.Register("gates", "workspace_root_contract", func(context.Context, json.RawMessage) (json.RawMessage, error) {
 		return json.RawMessage(`{"version":1,"supported":true}`), nil
