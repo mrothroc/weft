@@ -1,0 +1,7 @@
+module example.org/decision-provider
+
+go 1.27.0
+
+require wefthq.dev/weft/sdlc-contract v0.0.0
+
+replace wefthq.dev/weft/sdlc-contract => {{ROOT}}
