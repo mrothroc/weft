@@ -4,6 +4,9 @@ import (
 	"context"
 	"encoding/json"
 	"io"
+	"os"
+	"path/filepath"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -166,7 +169,10 @@ func (e *schedulerRecordingCLI) Execute(ctx context.Context, dir string, q *iexe
 	e.prompts = append(e.prompts, prompt)
 	e.mu.Unlock()
 	e.bridge.mark("engine")
-	return (&cliexec.CLIExecutor{Binary: e.binary, Stdin: true, Prompt: prompt, Timeout: 10 * time.Second, StdoutTransform: e.stdoutTransform}).Execute(ctx, dir, q)
+	// buildSpec owns the single runner-tail append on this path, so the fixture
+	// passes the body, as production opencode and pi do. e.prompts keeps the full
+	// prompt the engine receives, so its Contains assertions stay meaningful.
+	return (&cliexec.CLIExecutor{Binary: e.binary, Stdin: true, Prompt: cliexec.BuildQuestPromptBody(q), Timeout: 10 * time.Second, StdoutTransform: e.stdoutTransform}).Execute(ctx, dir, q)
 }
 func schedulerExecutionRunner(t *testing.T, b *schedulerExecutionBridge, engine executor.RuntimeEngine, gates executor.GateRunnerIface, root string) *worker.RunOnceExecutor {
 	t.Helper()
@@ -191,6 +197,40 @@ func schedulerCLIEngine(t *testing.T, b *schedulerExecutionBridge, script string
 	}
 	return engine, e
 }
+
+// TestSchedulerRecordingCLIPromptCarriesOneRunnerTail guards the fixture itself.
+// Production opencode and pi pass BuildQuestPromptBody and let buildSpec append
+// the runner tail once, so the recording CLI must do the same. The fake child
+// captures its own stdin, so the assertion is on what the engine actually
+// receives, not on the fixture's recorded copy.
+func TestSchedulerRecordingCLIPromptCarriesOneRunnerTail(t *testing.T) {
+	dir := t.TempDir()
+	binary := filepath.Join(dir, "engine")
+	executortest.WriteFakeEngine(t, binary, "#!/bin/sh\ncat > \"${0%/*}/child-stdin\"\nprintf 'previous engine output'\n")
+	record := &schedulerRecordingCLI{binary: binary, bridge: &schedulerExecutionBridge{}}
+	quest := &iexecutor.Quest{
+		Task:     iexecutor.TaskIdentity{ID: "fixture", Title: "Fixture", Description: "do the work"},
+		Revision: &iexecutor.RevisionInfo{Attempt: 1, GateName: "inspect", Findings: []iexecutor.GateFinding{{Severity: "error", Message: "repair"}}},
+		Limits:   iexecutor.RunLimits{Deadline: time.Now().Add(42 * time.Minute), RevisionUsed: 1, RevisionLimit: 3},
+	}
+	ch, err := record.Execute(t.Context(), dir, quest)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for range ch {
+	}
+	stdin, err := os.ReadFile(filepath.Join(dir, "child-stdin"))
+	if err != nil {
+		t.Fatalf("reading child stdin: %v", err)
+	}
+	if n := strings.Count(string(stdin), "## Limits"); n != 1 {
+		t.Fatalf("child stdin carries %d limits blocks; want 1:\n%s", n, stdin)
+	}
+	if n := strings.Count(string(stdin), "BEGIN REVIEW DATA"); n > 1 {
+		t.Fatalf("child stdin carries %d review blocks; want at most 1:\n%s", n, stdin)
+	}
+}
+
 func schedulerRunLease(ctx context.Context, r *worker.RunOnceExecutor, b *schedulerExecutionBridge, lease daemonproto.WorkerLeaseResult) (worker.RunObservation, error) {
 	return r.RunOnce(ctx, worker.RunInput{Lease: lease.ToTaskLease(), Authority: b, RenewalCadence: 100 * time.Millisecond, NextSequence: 1, ResultExpectation: "observational"})
 }
