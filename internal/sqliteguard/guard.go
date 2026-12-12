@@ -219,7 +219,14 @@ func (c *connection) query(ctx context.Context, q string, execute func() (driver
 	own := c.b.enabled.Load() && !c.inTransaction && ctx.Value(ownerReadKey{}) != true && readStatement(q)
 	finish := func() error { return nil }
 	if own {
-		if _, err := c.raw.ExecContext(ctx, "BEGIN", nil); err != nil {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		// A driver interrupt just before BEGIN steps can report cancellation
+		// despite opening a transaction. Keep this deferred BEGIN (no lock
+		// acquisition) paired with cleanup. The fence and data reads still
+		// use the caller's context and roll back on cancellation.
+		if _, err := c.raw.ExecContext(context.WithoutCancel(ctx), "BEGIN", nil); err != nil {
 			return nil, err
 		}
 		c.inTransaction = true
