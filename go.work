@@ -10,6 +10,6 @@ use (
 
 // Resolve the pinned versions locally when Go loads the workspace graph.
 replace (
-	wefthq.dev/weft/core v0.3.6 => ./core
+	wefthq.dev/weft/core v0.3.7 => ./core
 	wefthq.dev/weft/sdlc-contract v0.3.2 => ./sdlc-contract
 )

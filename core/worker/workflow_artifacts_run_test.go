@@ -6,6 +6,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -35,7 +36,7 @@ func (s *artifactRunState) Apply(_ context.Context, _ uint64, m executor.RunStat
 	s.s.Revision++
 	switch m.Kind {
 	case "begin_visit":
-		s.s.StageVisits = append(s.s.StageVisits, executor.RunStateVisit{Number: uint64(len(s.s.StageVisits) + 1), Stage: m.Stage, Status: "in_flight"})
+		s.s.StageVisits = append(s.s.StageVisits, executor.RunStateVisit{Number: uint64(len(s.s.StageVisits) + 1), Stage: m.Stage, ActorRef: m.ActorRef, Status: "in_flight"})
 	case "complete_visit":
 		v := &s.s.StageVisits[len(s.s.StageVisits)-1]
 		v.Status = "complete"
@@ -202,5 +203,225 @@ transitions:
 	}
 	if len(backend.completeCalls) != 0 {
 		t.Fatal("completed after refused loop-back")
+	}
+}
+
+func TestApprovalSupersededInput(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		change func(*executor.ArtifactStageOutput, *process.State, *string)
+	}{
+		{name: "direct"},
+		{name: "look-ahead", change: func(_ *executor.ArtifactStageOutput, _ *process.State, from *string) { *from = "bridge" }},
+		{name: "no-declaration", change: func(_ *executor.ArtifactStageOutput, s *process.State, _ *string) { s.ArtifactHook = nil }},
+		{name: "no-output", change: func(_ *executor.ArtifactStageOutput, s *process.State, _ *string) { s.Outputs = nil }},
+		{name: "ordinary-stage", change: func(_ *executor.ArtifactStageOutput, s *process.State, _ *string) { s.Execution = nil }},
+		{name: "inherited", change: func(d *executor.ArtifactStageOutput, _ *process.State, _ *string) { d.Hook = process.ArtifactHook{} }},
+		{name: "read", change: func(d *executor.ArtifactStageOutput, _ *process.State, _ *string) { d.Receipt.Phase = "read" }},
+		{name: "earlier-stage", change: func(d *executor.ArtifactStageOutput, _ *process.State, _ *string) { d.Receipt.Binding.Stage = "source" }},
+		{name: "no-visit", change: func(d *executor.ArtifactStageOutput, _ *process.State, _ *string) { d.Receipt.Binding.Visit = 0 }},
+		{name: "pending", change: func(d *executor.ArtifactStageOutput, _ *process.State, _ *string) { d.Receipt.Review = "pending" }},
+		{name: "unacknowledged", change: func(d *executor.ArtifactStageOutput, _ *process.State, _ *string) {
+			d.Receipt.LifecycleAcknowledged = false
+		}},
+		{name: "unsatisfied", change: func(d *executor.ArtifactStageOutput, _ *process.State, _ *string) {
+			d.Receipt.LifecycleSatisfied = false
+		}},
+		{name: "no-receipt", change: func(d *executor.ArtifactStageOutput, _ *process.State, _ *string) { d.Receipt.Receipt = "" }},
+		{name: "no-input", change: func(d *executor.ArtifactStageOutput, _ *process.State, _ *string) { d.Inputs = nil }},
+		{name: "multiple-inputs", change: func(d *executor.ArtifactStageOutput, _ *process.State, _ *string) {
+			d.Inputs = append(d.Inputs, d.Inputs[0])
+		}},
+		{name: "wrong-anchor", change: func(d *executor.ArtifactStageOutput, _ *process.State, _ *string) {
+			d.Inputs[0].Binding.Stage = "other"
+		}},
+		{name: "different-reference", change: func(d *executor.ArtifactStageOutput, _ *process.State, _ *string) { d.Inputs[0].StoredRef = "other" }},
+		{name: "same-revision", change: func(d *executor.ArtifactStageOutput, _ *process.State, _ *string) {
+			d.Inputs[0].Revision = d.Receipt.Revision
+		}},
+		{name: "empty-revision", change: func(d *executor.ArtifactStageOutput, _ *process.State, _ *string) { d.Inputs[0].Revision = "" }},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			hook := process.ArtifactHook{Handler: "opaque"}
+			state := process.State{
+				ArtifactHook: &hook, Outputs: []process.OutputArtifact{{Name: "result"}},
+				Execution: &process.ExecutionSettings{IndependentOf: "source"},
+			}
+			data := executor.ArtifactStageOutput{
+				Hook: hook,
+				Inputs: []executor.ArtifactInput{{
+					Binding: executor.ArtifactBinding{Stage: "source"}, StoredRef: "ref", Revision: "prior",
+				}},
+				Receipt: executor.ArtifactAck{
+					Binding: executor.ArtifactBinding{Stage: "inspect", Visit: 2},
+					Phase:   "publish", Review: "approved", Receipt: "receipt", StoredRef: "ref", Revision: "current",
+					LifecycleAcknowledged: true, LifecycleSatisfied: true,
+				},
+			}
+			from := "inspect"
+			if tc.change != nil {
+				tc.change(&data, &state, &from)
+			}
+			if got, want := approvalSupersededInput(state, "inspect", from, gate.StageOutput{Data: data}), tc.change == nil; got != want {
+				t.Errorf("approval superseded input = %v, want %v", got, want)
+			}
+		})
+	}
+}
+
+func TestSupersededApprovalGateVerdict(t *testing.T) {
+	refused := errors.New("fixture delivery refused")
+	for _, placement := range []string{"adhoc", "pool"} {
+		for _, tc := range []struct {
+			name, policy                             string
+			writes                                   []string
+			superseded                               bool
+			pass, dispute, auditRefused, failRefused bool
+		}{
+			{name: "rejected", superseded: true, policy: "fail", writes: []string{"record", "fail"}},
+			{name: "passed", superseded: true, pass: true, policy: "none", writes: []string{"record"}},
+			{name: "ordinary", policy: "none", writes: []string{"record"}},
+			{name: "disputed", superseded: true, dispute: true, policy: "escalate", writes: []string{"record"}},
+			{name: "audit-refused", superseded: true, auditRefused: true, writes: []string{"record"}},
+			{name: "terminal-refused", superseded: true, failRefused: true, policy: "fail", writes: []string{"record", "fail"}},
+		} {
+			t.Run(placement+"/"+tc.name, func(t *testing.T) {
+				backend := &auditRecoveryBackend{}
+				if tc.auditRefused {
+					backend.writeErr = refused
+				}
+				if tc.failRefused {
+					backend.failErr = refused
+				}
+				lease := &executor.TaskLease{TaskID: "fixture", LeaseToken: "token", LeaseGeneration: "generation", Run: executor.RunBinding{Placement: placement}}
+				runner := &WorkflowRunner{reporter: backend}
+				runner.finalizer = runner.newFinalizer(t.Context(), lease)
+				if tc.dispute {
+					runner.dispute.source = executor.GateEvaluationRecord{FromState: "inspect", ToState: "next", GateName: "check"}
+					runner.dispute.request.Disputes = []executor.GateDispute{{}}
+				}
+				result := &gate.RunResult{Accepted: true}
+				result.Merge(gate.GateResult{GateName: "check", Passed: tc.pass})
+				err := runner.applyWorkflowGateVerdict(t.Context(), lease, "inspect", "next", "check", 0, result, nil, tc.superseded)
+				if !slices.Equal(backend.order, tc.writes) {
+					t.Fatalf("effects = %v, want %v: %v", backend.order, tc.writes, err)
+				}
+				if tc.policy != "" && (len(backend.records) != 1 || backend.records[0].PolicyAction != tc.policy) {
+					t.Fatalf("expected one audit with policy %s, got %+v", tc.policy, backend.records)
+				}
+				switch {
+				case tc.auditRefused:
+					var recovery *executor.GateEvaluationRecoveryError
+					if !errors.As(err, &recovery) || !errors.Is(err, refused) {
+						t.Fatalf("expected audit recovery, got %v", err)
+					}
+				case tc.failRefused:
+					var terminal *executor.TerminalReportError
+					if !errors.As(err, &terminal) || !errors.Is(err, refused) {
+						t.Fatalf("expected terminal delivery refusal, got %v", err)
+					}
+				case tc.policy == "fail":
+					var handled *executor.HandledRunError
+					if !errors.As(err, &handled) || !strings.HasPrefix(handled.Reason, "GATE_REJECTED:") {
+						t.Fatalf("expected handled rejection, got %v", err)
+					}
+				case err != nil:
+					t.Fatalf("expected ordinary disposition, got %v", err)
+				}
+			})
+		}
+	}
+}
+
+type pinnedApprovalFixture struct {
+	artifactHookFixture
+	input executor.ArtifactInput
+}
+
+func (f *pinnedApprovalFixture) PlanArtifactStage(context.Context, process.State, executor.ArtifactBinding, executor.RunState) (executor.ArtifactStagePlan, error) {
+	return executor.ArtifactStagePlan{Mode: "execute", Inputs: []executor.ArtifactInput{f.input}}, nil
+}
+
+func (f *pinnedApprovalFixture) Invoke(ctx context.Context, request executor.ArtifactRequest) (executor.ArtifactAck, error) {
+	ack, err := f.artifactHookFixture.Invoke(ctx, request)
+	if request.Phase == "publish" && err == nil {
+		ack.Review = "approved"
+	}
+	return ack, err
+}
+
+type artifactRunIdentity struct{}
+
+func (artifactRunIdentity) ResolveStageIdentity(context.Context, executor.RunStateContext, string, executor.AffinitySession) (StageIdentity, error) {
+	return StageIdentity{Principal: "fixture-inspector", PortabilityScope: "fixture-inspector-scope"}, nil
+}
+
+func TestApprovalWithoutSupersessionAllowsRetry(t *testing.T) {
+	if !executor.ArtifactPlatformSupported {
+		t.Skip("collector support is limited to Linux and Darwin")
+	}
+	const raw = `process: {name: opaque}
+initial: source
+states:
+ - name: source
+   executor_action: compose
+   execution: {session_affinity: source}
+ - name: inspect
+   executor_action: inspect
+   execution: {independent_of: source}
+   outputs: [{name: opaque, path: .weft/artifacts/output.md}]
+   artifact_hook: {version: 1, handler: opaque}
+ - {name: done, terminal: true, terminal_kind: success}
+transitions:
+ - {from: source, to: [inspect]}
+ - {from: inspect, to: [done]}
+gate_bindings:
+ - transition: {from: inspect, to: done}
+   gate: check
+`
+	for _, tc := range []struct{ name, ref, rev string }{
+		{name: "same-revision", ref: "opaque-ref", rev: "rev-1"},
+		{name: "unrelated-reference", ref: "source-ref", rev: "rev-0"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			run := executor.RunBinding{RunID: "opaque-run", Attempt: 1, DispatchedAt: time.Now().UTC(),
+				Placement: "pool", Lease: executor.LeaseRef{Token: "token", Generation: "generation"}}
+			lease := &executor.TaskLease{Run: run, TaskID: "task", TaskSpec: json.RawMessage(`{"task":{"title":"opaque"}}`),
+				ExecutionID: "fixture", LeaseToken: "token", LeaseGeneration: "generation", RequiredEngine: "fixture",
+				Workflow: &executor.WorkflowSpec{ProcessYAML: raw, StartState: "inspect"},
+				Contract: executor.TaskContract{RevisionBudget: 1, ExecutionSettingsVersion: 1,
+					ExecutorDefaults: executor.ExecutionSettingsSnapshot{"fixture": {Adapter: "codex", Model: "fixture"}}}}
+			state := &artifactRunState{
+				c: executor.RunStateContext{Run: run, ExecutionID: "fixture", AuthorRef: "fixture",
+					Subject: executor.RunStateSubject{TaskRef: "task"}, Workflow: executor.RunStateWorkflow{SHA256: "sha"}},
+				s: executor.RunState{AffinitySessions: map[string]executor.AffinitySession{
+					"source": {Engine: "fixture", SessionID: "source-session", Principal: "fixture"},
+				}},
+			}
+			hooks := &pinnedApprovalFixture{input: executor.ArtifactInput{
+				Binding: executor.ArtifactBinding{Stage: "source"}, StoredRef: tc.ref, Revision: tc.rev,
+			}}
+			backend := &wfMockBackend{}
+			returned := false
+			engine := &artifactRunEngine{write: true, returned: &returned}
+			gates := &wfMockGateRunner{fn: func(context.Context, []string, gate.StageOutput) (*gate.RunResult, error) {
+				result := &gate.RunResult{Accepted: true}
+				result.Merge(gate.GateResult{GateName: "check", Passed: engine.calls == 2})
+				return result, nil
+			}}
+			runner := NewWorkflowRunner(backend, func(string) (executor.RuntimeEngine, error) { return engine, nil },
+				&wfMockProvisioner{rootDir: t.TempDir()}, gates)
+			runner.runStates, runner.artifactHooks, runner.executionSettingsVersion = state, hooks, 1
+			runner.stageIdentityResolver = artifactRunIdentity{}
+			if err := runner.RunWorkflow(t.Context(), lease); err != nil {
+				t.Fatalf("ordinary retry cannot reach completion: %v", err)
+			}
+			if engine.calls != 2 || hooks.published != 2 || len(backend.completeCalls) != 1 ||
+				len(backend.auditRecords) != 2 || backend.auditRecords[0].Outcome != "rejected" ||
+				backend.auditRecords[1].Outcome != "passed" {
+				t.Fatalf("expected rejection then approval: launches=%d publishes=%d completes=%d audits=%+v",
+					engine.calls, hooks.published, len(backend.completeCalls), backend.auditRecords)
+			}
+		})
 	}
 }
