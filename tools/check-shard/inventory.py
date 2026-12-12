@@ -30,7 +30,7 @@ FIELDS = {
 # changes and keep the read-only query independent of those recipe bodies.
 SUPPORTED_RECIPES = {
     "check-full": "6d67c553b77faee52564facbb814b54bd9c24a2d97de23378c108d0bf47e1622",
-    "test": "ca583ab4f0e515fa413b3e50049f8391064f17d1d476e8e7db721e017531b87b",
+    "test": "0bed3479136ce86f6b16bf3d093e17451a66b80ea2126b724e36bd38f53789b4",
     "test-integration": "828a25314a8028de2f7a0c64a00f0cf1b8fb55002bcbbb579180bf1cdb2b0558",
     "check-modules": "e3d242a190fc308d28cf8d669a96a0639a2d3210eaa7ccfd823ac04bba87801a",
     ROOT_TEST: "e52dcfc74230659424df9458633233bd081a1ec8e4372b4ec843b3c582781234",

@@ -4,6 +4,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 )
@@ -264,5 +265,27 @@ test "$WEFT_PACKAGE_TIMING_OUT" = "$EXPECT_TIMING"
 	}
 	if _, err := os.Stat(timing); !os.IsNotExist(err) {
 		t.Errorf("stale timing file survived a test run (stat err = %v):\n%s", err, out)
+	}
+}
+
+// TestNoTargetSpecificVariables keeps the Makefile free of target-specific
+// variable assignments. The check-shard inventory parser reads GNU Make's
+// `make -p` database and cannot model them: GNU Make 4.x prints a
+// target-specific assignment in the # Files section in a shape the parser
+// records as a rule without the "Phony target" marker (or splits the real
+// rule), so rule_for refuses a reachable gate such as `test`. This machine's
+// GNU Make 3.81 hides the defect, which is why the CI-only failure was
+// invisible locally. Set such a value inside the recipe's shell instead.
+func TestNoTargetSpecificVariables(t *testing.T) {
+	data, err := os.ReadFile("../../Makefile")
+	if err != nil {
+		t.Fatal(err)
+	}
+	// ^<target>: [export ]<NAME> :=/+=/?=/=
+	targetVariable := regexp.MustCompile(`(?m)^[A-Za-z0-9_.%/-]+:[ \t]+(export[ \t]+)?[A-Za-z_][A-Za-z0-9_]*[ \t]*[:+?]?=`)
+	for i, line := range strings.Split(string(data), "\n") {
+		if targetVariable.MatchString(line) {
+			t.Errorf("Makefile:%d carries a target-specific variable assignment the check-shard `make -p` parser cannot model (GNU Make 4.x):\n  %s\nSet the value inside the recipe's shell instead.", i+1, line)
+		}
 	}
 }

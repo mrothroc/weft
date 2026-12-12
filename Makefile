@@ -764,10 +764,10 @@ test-ah-source-snapshot:
 # leaves no file, which check-package-budgets reads as could-not-evaluate,
 # never as a pass. Do not fold this into test_parallel_command: check-shard
 # pins that template byte-for-byte.
-test: export WEFT_PACKAGE_TIMING_OUT := $(CHECK_PACKAGE_BUDGET_FILE)
 test: stage-bundled-binary
-	@rm -f "$(CHECK_PACKAGE_BUDGET_FILE)"
-	@$(call test_run_legs,\
+	@export WEFT_PACKAGE_TIMING_OUT="$(CHECK_PACKAGE_BUDGET_FILE)"; \
+	rm -f "$(CHECK_PACKAGE_BUDGET_FILE)"; \
+	$(call test_run_legs,\
 		$(call test_parallel_packages,$(ROOT_TEST_FLAGS)$(check_skip_flag),$(check_default_packages)),\
 		$(check_serial_exclusions)$(call test_serial_command,$(strip $(check_skip_flag)$(if $(check_default_packages), $$serial_excludes)),$(TIMING_SENSITIVE_PKGS)))
 
