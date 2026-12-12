@@ -92,3 +92,21 @@ func TestDecisionAwaitInvalidEnvelopeIsGlobal(t *testing.T) {
 		}
 	}
 }
+
+func TestDecisionAwaitDirectOrdering(t *testing.T) {
+	for _, tc := range []struct {
+		component, method, raw string
+		observer               bool
+	}{
+		{"decisions", "await", `{"request_id":"r.opaque"}`, true},
+		{"decisions", "answer", `{"request_id":"r.opaque","option":"choice_1","decided_by":"human"}`, false},
+		{"tasks", "resolve_escalation", `{"escalation_id":"legacy","answer":"text"}`, false},
+		{"tools", "handle", `{"tool":"tasks","arguments":{"action":"resolve_escalation","id":"legacy","answer":"text"}}`, false},
+	} {
+		req := transport.Request{Component: tc.component, Method: tc.method, Params: json.RawMessage(tc.raw)}
+		got := requestOrders[key(tc.component, tc.method)](req)
+		if got.observer != tc.observer || got.settlement == tc.observer || got.global == tc.observer {
+			t.Fatalf("%+v: %+v", tc, got)
+		}
+	}
+}

@@ -2,7 +2,11 @@
   "$schema": "http://json-schema.org/draft-07/schema#",
   "$id": "https://wefthq.dev/schemas/weft-local/tasks.json",
   "title": "Tasks Tool",
-  "description": "Manage tasks and task dependencies. For the default SDLC process, complete from claimed or in_progress with agent_id matching claimed_by. Custom processes complete owned work onto a legal success terminal; multiple candidates require target_status. Supply a nonblank summary. If work is unclaimed, claim first; read back with get and list_status_history when completion may already have succeeded. Same-terminal retries by the recorded completing actor are read-only; a different terminal is refused.",
+  "x-weft-deprecated-actions": {
+    "list_escalations": "weft decisions list --view requests --subject-kind run --all-projects",
+    "resolve_escalation": "weft decisions answer --request-id <request_id> --option record --note <answer> --decided-by human (find the ID with decisions list --view requests)"
+  },
+  "description": "Manage tasks and task dependencies. Deprecated list_escalations and resolve_escalation use decisions list and answer. For the default SDLC process, complete from claimed or in_progress with agent_id matching claimed_by. Custom processes complete owned work onto a legal success terminal; multiple candidates require target_status. Supply a nonblank summary. If work is unclaimed, claim first; read back with get and list_status_history when completion may already have succeeded. Same-terminal retries by the recorded completing actor are read-only; a different terminal is refused.",
   "type": "object",
   "required": [
     "action"

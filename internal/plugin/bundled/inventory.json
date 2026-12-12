@@ -87,8 +87,8 @@
     },
     {
       "path": "staged/weft-local/plugin.yaml",
-      "size_bytes": 23908,
-      "sha256": "f775ef713ddbdea9d5a02cab0a6081da21a58a0d728912b5b91313adf01aa8d7"
+      "size_bytes": 24496,
+      "sha256": "05c96d86b04932ecd3dd7c481b98c957164f63dbe56bf4ccf3546290b49efb3a"
     },
     {
       "path": "staged/weft-local/schemas/code.json",
@@ -97,8 +97,8 @@
     },
     {
       "path": "staged/weft-local/schemas/decisions.json",
-      "size_bytes": 9222,
-      "sha256": "2aa77ff94d0dacee4e213e02369002e8ec684a1cb89f9dc54fd0efe4d6b4656b"
+      "size_bytes": 9395,
+      "sha256": "11bf5fc2ff236be31044880367f4170ccd0a9b463c0681a68a7ef13b52a5761a"
     },
     {
       "path": "staged/weft-local/schemas/designs.json",
@@ -152,8 +152,8 @@
     },
     {
       "path": "staged/weft-local/schemas/tasks.json",
-      "size_bytes": 35432,
-      "sha256": "3a833a57df91e1e0a74db12f043cd41466875d632a93fbeb05d54eefeb728001"
+      "size_bytes": 35826,
+      "sha256": "6f0a893f2dee6490fe7f0cbeb991e29f04744eaabbba8aa86a260fca3d8ccc14"
     },
     {
       "path": "staged/weft-local/skills/doc-currency.md",
@@ -196,5 +196,5 @@
       "sha256": "9ad8a31521f05b9161e5f6ec1c78897cc686ca3329fec381a0a15a51385b76da"
     }
   ],
-  "aggregate_size_bytes": 441296
+  "aggregate_size_bytes": 442451
 }

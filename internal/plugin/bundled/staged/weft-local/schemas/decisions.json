@@ -2,7 +2,7 @@
   "$schema": "http://json-schema.org/draft-07/schema#",
   "$id": "https://wefthq.dev/schemas/weft-local/decisions.json",
   "title": "Decisions Tool",
-  "description": "Record and search knowledge decisions or ask and settle project questions.",
+  "description": "Record and search knowledge decisions or ask project questions and settle project and run requests.",
   "type": "object",
   "required": [
     "action"
@@ -94,8 +94,13 @@
           "type": "string",
           "description": "Subject of the question",
           "enum": [
-            "project"
+            "project",
+            "run"
           ]
+        },
+        "task_id": {
+          "type": "string",
+          "description": "Restrict requests to a task (implies run)"
         },
         "contract_version": {
           "type": "integer",
