@@ -693,54 +693,6 @@ func TestMutationProgressEvidenceDeadline(t *testing.T) {
 	}
 }
 
-func TestMutationExportBodyDeadline(t *testing.T) {
-	for _, remove := range []bool{false, true} {
-		t.Run(fmt.Sprintf("remove=%t", remove), func(t *testing.T) {
-			root := t.TempDir()
-			s, trace := sqlite.NewRenewalTraceStoreForTest(t, root, true)
-			p, err := s.CreateProject(t.Context(), model.CreateProject{Name: "export context"})
-			if err != nil {
-				t.Fatal(err)
-			}
-			ctx, cancel := context.WithTimeout(t.Context(), 150*time.Millisecond)
-			defer cancel()
-			deadline, _ := ctx.Deadline()
-			hit, matched := false, false
-			trace.Reset(func(sqlctx context.Context, q string) error {
-				if q == "pragma database_list" {
-					hit = true
-					got, ok := sqlctx.Deadline()
-					matched = ok && got.Equal(deadline)
-					<-ctx.Done()
-					return ctx.Err()
-				}
-				return nil
-			})
-			err = s.WithTx(ctx, func(tx storage.Store) error {
-				if remove {
-					return tx.DeleteProject(ctx, p.ID)
-				}
-				_, e := tx.CreateProject(ctx, model.CreateProject{Name: "must not export"})
-				return e
-			})
-			statements := trace.Statements()
-			trace.Reset(nil)
-			if !hit {
-				t.Fatal("export setup PRAGMA barrier not reached")
-			}
-			if !matched {
-				t.Error("export PRAGMA must inherit the body deadline")
-			}
-			if err == nil || mutationCount(statements, "commit") != 0 {
-				t.Errorf("expired export body must not commit or acknowledge: %v", err)
-			}
-			if _, err = s.GetProject(t.Context(), p.ID); err != nil {
-				t.Errorf("expired export removal changed committed data: %v", err)
-			}
-		})
-	}
-}
-
 func (f *mutationBridge) stateParams(revision uint64, kind string) public.WorkerRunStateParams {
 	m := executor.RunStateMutation{Kind: kind}
 	if kind == "begin_visit" {

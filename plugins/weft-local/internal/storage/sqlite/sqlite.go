@@ -120,6 +120,17 @@ func NewWithContext(request context.Context, dbPath, projectRoot string, exportE
 		operationCtx = openDeadlineContext{request}
 	}
 	deadline, bounded := operationCtx.Deadline()
+	// A native busy wait can finish after the deadline but before the
+	// request timer runs. Use the same cutoff for errors and publication.
+	openErr := func() error {
+		if err := operationCtx.Err(); err != nil {
+			return err
+		}
+		if bounded && !time.Now().Before(deadline) {
+			return context.DeadlineExceeded
+		}
+		return nil
+	}
 	guard, err := admitSQLiteProjectOpen(operationCtx, dbPath, !opts.maintenance && !opts.existingOnly, opts.project)
 	if err != nil {
 		return nil, err
@@ -163,8 +174,8 @@ func NewWithContext(request context.Context, dbPath, projectRoot string, exportE
 	defer func() {
 		if store == nil {
 			_ = db.Close() // Initialization failed before publication.
-			if operationCtx.Err() != nil {
-				err = operationCtx.Err()
+			if expired := openErr(); expired != nil {
+				err = expired
 			}
 		}
 	}()
@@ -289,7 +300,7 @@ func NewWithContext(request context.Context, dbPath, projectRoot string, exportE
 			return nil, err
 		}
 	}
-	if err := operationCtx.Err(); err != nil {
+	if err := openErr(); err != nil {
 		return nil, err
 	}
 	return s, nil
@@ -480,7 +491,7 @@ func (s *SQLiteStore) WithTx(ctx context.Context, fn func(storage.Store) error) 
 	return s.withTx(ctx, txWrite, fn)
 }
 
-func (s *SQLiteStore) withTx(ctx context.Context, kind txKind, fn func(storage.Store) error) error {
+func (s *SQLiteStore) withTx(ctx context.Context, kind txKind, fn func(storage.Store) error) (result error) {
 	attempt := mutationAttemptFromContext(ctx)
 	if attempt != nil {
 		attempt.begins++
@@ -495,8 +506,14 @@ func (s *SQLiteStore) withTx(ctx context.Context, kind txKind, fn func(storage.S
 	if attempt != nil {
 		attempt.begun = true
 	}
+	var canceledBeforeCommit bool
 	defer func() {
 		rollbackErr := tx.Rollback()
+		// If database/sql already took ownership of rollback, retain its
+		// ErrTxDone alongside cancellation without waiting for it to finish.
+		if canceledBeforeCommit && rollbackErr != nil {
+			result = errors.Join(result, rollbackErr)
+		}
 		if attempt != nil {
 			attempt.rollbackSeen, attempt.rollbackErr = true, rollbackErr
 		}
@@ -517,7 +534,14 @@ func (s *SQLiteStore) withTx(ctx context.Context, kind txKind, fn func(storage.S
 		}
 		return err
 	}
-	if err := fn(txs); err != nil {
+	err = fn(txs)
+	if err == nil {
+		// The parent can be done while sql.Tx.Commit still sees a live child.
+		// Check it before recording commit entry, even for best-effort bodies.
+		err = ctx.Err()
+		canceledBeforeCommit = err != nil
+	}
+	if err != nil {
 		if attempt != nil {
 			attempt.cause = err
 		}
