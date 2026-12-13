@@ -105,13 +105,16 @@ separate design. For larger work, use `needs_design=true` and follow
 ### Do, verify, and complete the work
 
 The implementing agent claims the task, moves it to `in_progress`, and records
-its approach:
+its approach immediately. Completion requires the move to `in_progress`, and
+your claim expires after 30 minutes without progress:
 
 ```
 {{invoke "tasks" "claim" "task_id" "\"<task-id>\"" "agent_id" "\"first-use-agent\""}}
 {{invoke "tasks" "update" "id" "\"<task-id>\"" "status" "\"in_progress\""}}
-{{invoke "tasks" "log_progress" "task_id" "\"<task-id>\"" "agent_id" "\"first-use-agent\"" "percentage" "5" "notes" "\"Writing the project purpose, then checking the acceptance command.\""}}
+{{invoke "tasks" "log_progress" "task_id" "\"<task-id>\"" "agent_id" "\"first-use-agent\"" "percentage" "0" "notes" "\"Writing the project purpose, then checking the acceptance command.\""}}
 ```
+
+Continue logging progress as work advances.
 
 Make the change, then execute the acceptance command in the repository. For the
 practice task, write `First useful result` into `PURPOSE.md`, then run:

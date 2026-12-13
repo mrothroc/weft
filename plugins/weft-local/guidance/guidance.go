@@ -43,6 +43,7 @@ func codeCmd(action string, params ...string) string { return mcp.ToolCmd("code"
 // ClaimGuidance creates pattern guidance after a task is claimed.
 func ClaimGuidance(taskID, taskName, agentID string) mcp.PatternGuidance {
 	actions := []mcp.ActionStep{
+		mcp.Step(taskCmd("update", "task_id="+taskID, "status=in_progress"), "Move the task to in_progress before completion"),
 		mcp.Step(taskCmd("log_progress", "task_id="+taskID, "agent_id="+agentID, "percentage=0", "notes=\"<describe your approach>\""), "Log initial progress immediately to prevent claim timeout"),
 		mcp.Step(taskCmd("log_progress", "task_id="+taskID, "agent_id="+agentID, "percentage=<progress>"), "Continue logging progress as work advances"),
 	}
@@ -52,7 +53,7 @@ func ClaimGuidance(taskID, taskName, agentID string) mcp.PatternGuidance {
 		TotalSteps:       len(actions),
 		RequiredActions:  actions,
 		Guidance: fmt.Sprintf(
-			"Task '%s' claimed. Log progress immediately describing your approach — "+
+			"Task '%s' claimed. Move it to in_progress, then immediately log your approach at 0%% — "+
 				"your claim expires if no progress is logged within 30 minutes. "+
 				"Continue logging progress as work advances."+claimOwnership,
 			taskName),

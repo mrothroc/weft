@@ -52,12 +52,18 @@ Weft account or hosted service is needed.
      --acceptance-criteria "test -s PURPOSE.md && grep -q 'First useful result' PURPOSE.md"
    weft tasks claim --task-id <task-id> --agent-id first-use-agent
    weft tasks update --id <task-id> --status in_progress
+   weft tasks log_progress --task-id <task-id> --agent-id first-use-agent --percentage 0 \
+     --notes 'Writing the project purpose, then checking the acceptance command.'
+   # Continue logging progress as work advances.
    echo 'First useful result' > PURPOSE.md
    test -s PURPOSE.md && grep -q 'First useful result' PURPOSE.md && echo 'acceptance passed'
    weft tasks complete --task-id <task-id> --agent-id first-use-agent \
      --summary 'PURPOSE.md added; the acceptance command exited 0.'
    weft tasks list_status_history --task-id <task-id>
    ```
+
+   Completion requires the move to `in_progress`. Log your approach immediately
+   because your claim expires after 30 minutes without progress.
 
    The history lists `todo` → `claimed`, `claimed` → `in_progress` and
    `in_progress` → `completed`, newest first; the completion row carries your
@@ -549,6 +555,9 @@ weft releases list --project-id <id>
 weft tasks create --project-id <id> --name "Implement login" --priority high
 weft tasks list --project-id <id>
 weft tasks claim --task-id <id> --agent-id <your-agent-id>
+weft tasks update --id <id> --status in_progress
+weft tasks log_progress --task-id <id> --agent-id <your-agent-id> --percentage 0 --notes "<describe your approach>"
+# Continue logging progress as work advances.
 # Implement and run the acceptance checks before completing:
 weft tasks complete --task-id <id> --agent-id <your-agent-id> --summary "<actual verification evidence>"
 

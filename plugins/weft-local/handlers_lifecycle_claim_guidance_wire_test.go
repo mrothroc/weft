@@ -6,7 +6,7 @@ import (
 )
 
 // TestTaskLifecycleClaimGuidanceWire pins what a claimant is told to do after a
-// successful claim. The claimant does not own completion: delegated work reports
+// successful claim. For delegated work the claimant reports
 // readiness and evidence to the coordinator, who verifies and completes the task.
 // A `tasks action=complete` step in the claim guidance tells the claimant the
 // opposite, so this test refuses one.
@@ -32,6 +32,14 @@ func TestTaskLifecycleClaimGuidanceWire(t *testing.T) {
 			g := livePatternGuidance(t, raw)
 			if len(g.RequiredActions) == 0 {
 				t.Fatal("claim guidance requires no action at all")
+			}
+			if !tc.needsDesign {
+				if len(g.RequiredActions) != 3 || g.TotalSteps != 3 ||
+					g.RequiredActions[0].Command != "tasks action=update task_id="+id+" status=in_progress" ||
+					!strings.HasPrefix(g.RequiredActions[1].Command, "tasks action=log_progress task_id="+id+" agent_id=executor percentage=0 notes=") ||
+					!strings.Contains(g.RequiredActions[2].Command, "percentage=<progress>") {
+					t.Errorf("want in_progress, initial approach and ongoing progress, got %+v", g)
+				}
 			}
 			for _, action := range g.RequiredActions {
 				parts := strings.Fields(action.Command)
