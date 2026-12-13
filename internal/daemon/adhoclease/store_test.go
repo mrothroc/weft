@@ -14,6 +14,7 @@ import (
 	"wefthq.dev/weft/core/executor"
 	"wefthq.dev/weft/internal/daemon/adhoclease"
 	"wefthq.dev/weft/internal/daemon/dispatch/admissionstore"
+	"wefthq.dev/weft/internal/sqliteguard/sqliteguardtest"
 	"wefthq.dev/weft/internal/testutil/adhoclegacy"
 	"wefthq.dev/weft/internal/worker/runtimepath"
 )
@@ -47,6 +48,9 @@ func newUnopenedFixture(t *testing.T, legacy ...bool) *fixture {
 	if len(legacy) > 0 && legacy[0] {
 		adhoclegacy.CreateJournal(t, path)
 	}
+	// A loaded runner can spend the production 5s bound on the fixture's cold
+	// WAL switch or COMMIT; the test already granted a budget, so use it.
+	sqliteguardtest.SetStoreBudgetFromDeadline(t)
 	journal := admissionstore.New(path)
 	record, _, err := journal.Resolve(t.Context(), admissionstore.Candidate{Scope: "host", Kind: "enqueue", Key: "key", Digest: "digest", Placement: "adhoc", FrozenRequest: []byte(`{"prompt":"fixture"}`)}, func() string { return "fixture-run" })
 	if err != nil {

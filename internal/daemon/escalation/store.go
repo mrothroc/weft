@@ -144,8 +144,9 @@ func openStore(ctx context.Context, dbPath, busy string) (*Store, error) {
 
 	boundary.BeginInitialization()
 	// Reserve the native source before a journal-mode change. Warm pools keep
-	// their mode without a repeated assignment.
-	walCtx, cancelWAL := context.WithTimeout(ctx, 5*time.Second)
+	// their mode without a repeated assignment. sqliteguard.StoreBudget may
+	// replace the 5s production bound in a test binary only.
+	walCtx, cancelWAL := context.WithTimeout(ctx, sqliteguard.StoreBudget(5*time.Second))
 	var mode string
 	err = db.QueryRowContext(walCtx, "PRAGMA journal_mode").Scan(&mode)
 	if err == nil && mode != "wal" && mode != "memory" {

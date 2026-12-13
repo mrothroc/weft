@@ -56,18 +56,18 @@ func (g *StaticGate) EvaluateComplete(ctx context.Context, input CodeInput) (*Ev
 		if err != nil {
 			return result, fmt.Errorf("incomplete static scan: %w", err)
 		}
-		result.Findings = append(result.Findings, checkFileIntegrity(f)...)
+		result.Findings = append(result.Findings, withFile(checkFileIntegrity(f), f.Path)...)
 		report.record(fileIntegrity, "")
-		result.Findings = append(result.Findings, findings...)
+		result.Findings = append(result.Findings, withFile(findings, f.Path)...)
 		for _, check := range checks {
 			report.record(check.id, "")
 		}
 		if companionCheck {
-			result.Findings = append(result.Findings, checkTesting(f, roster)...)
+			result.Findings = append(result.Findings, withFile(checkTesting(f, roster), f.Path)...)
 			report.record(companionTestPresence, "")
 		}
 		if parsed != nil {
-			result.Findings = append(result.Findings, checkBestPractices(f, fset, parsed)...)
+			result.Findings = append(result.Findings, withFile(checkBestPractices(f, fset, parsed), f.Path)...)
 			report.record(goSyntaxAndLength, "")
 		}
 		result.Completed = append(result.Completed, applicable)
@@ -78,6 +78,20 @@ func (g *StaticGate) EvaluateComplete(ctx context.Context, input CodeInput) (*Ev
 	result.Complete = true
 	result.CheckResults = report.results()
 	return result, nil
+}
+
+// withFile gives every finding produced for one file the file's roster path
+// where the check did not already set one. It only touches File: messages,
+// severities, recommendations and the per-file check accounting are unchanged.
+// EvaluateComplete owns scoped attribution; Check (the unscoped diagnostic
+// path) is deliberately untouched.
+func withFile(findings []gate.Finding, path string) []gate.Finding {
+	for i := range findings {
+		if findings[i].File == "" {
+			findings[i].File = path
+		}
+	}
+	return findings
 }
 
 // WouldVetoScoped reports whether any finding carries a severity that would

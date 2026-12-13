@@ -3,6 +3,7 @@ package worker
 import (
 	"context"
 	"fmt"
+	"slices"
 
 	"wefthq.dev/weft/core/executor"
 	"wefthq.dev/weft/core/process"
@@ -86,7 +87,11 @@ func workerGateScope(ctx context.Context, def *process.ProcessDefinition, start,
 			break
 		} // Preserve the runtime's existing route refusal.
 		if !work[current] {
-			scope.Bindings = append(scope.Bindings, bindingOccurrences(def, current, next, true)...)
+			indexes, err := automaticBindings(def, current, next, plan)
+			if err != nil {
+				return scope, err
+			}
+			scope.Bindings = append(scope.Bindings, indexes...)
 		}
 		current = next
 	}
@@ -95,12 +100,15 @@ func workerGateScope(ctx context.Context, def *process.ProcessDefinition, start,
 
 // ValidateWorkerGateContext is shared by dispatch preflight and execution load.
 func ValidateWorkerGateContext(ctx context.Context, def *process.ProcessDefinition, start, target string, mode executor.ExecutionMode, plan *WorkflowRangePlan, validator GateContextValidator) error {
-	if validator == nil {
+	if validator == nil && !hasBindingOptions(def) {
 		return nil
-	} // Legacy core embedders have no provider declarations.
+	}
 	scope, err := workerGateScope(ctx, def, start, target, mode, plan)
 	if err != nil {
 		return err
+	}
+	if validator == nil {
+		return process.ValidateGateContext(def, nil, scope)
 	}
 	validate, err := validator.ObserveGateContext(ctx, def, scope)
 	if err != nil {
@@ -130,7 +138,7 @@ func (w *WorkflowRunner) observeGateScope(ctx context.Context, def *process.Proc
 		return err
 	}
 	if w.gateContextValidator == nil {
-		return nil
+		return process.ValidateGateContext(def, nil, scope)
 	}
 	if w.gateContextObserved == nil {
 		w.gateContextObserved = map[int]bool{}
@@ -161,7 +169,7 @@ func (w *WorkflowRunner) observeGateScope(ctx context.Context, def *process.Proc
 	return nil
 }
 func (w *WorkflowRunner) observeWorkerGateContext(ctx context.Context, def *process.ProcessDefinition, start, target string, mode executor.ExecutionMode) error {
-	if w.gateContextValidator == nil {
+	if w.gateContextValidator == nil && !hasBindingOptions(def) {
 		return nil
 	}
 	scope, err := workerGateScope(ctx, def, start, target, mode, w.rangePlan)
@@ -170,19 +178,59 @@ func (w *WorkflowRunner) observeWorkerGateContext(ctx context.Context, def *proc
 	}
 	return w.observeGateScope(ctx, def, scope)
 }
-func (w *WorkflowRunner) observeGateEdge(ctx context.Context, def *process.ProcessDefinition, lease *executor.TaskLease, from, to string, names []string) error {
-	scope := process.GateContextScope{Worker: true, Source: def.Name}
+func hasBindingOptions(def *process.ProcessDefinition) bool {
+	return def != nil && slices.ContainsFunc(def.GateBindings, func(b process.GateBinding) bool { return len(b.Options) > 0 })
+}
+
+// Full runs historically stop at the first automatic gate. Refuse a
+// configured occurrence that would otherwise silently go unevaluated.
+func automaticBindings(def *process.ProcessDefinition, from, to string, plan *WorkflowRangePlan) ([]int, error) {
+	indexes := bindingOccurrences(def, from, to, true)
+	for pos, i := range indexes {
+		if plan == nil && pos > 0 && len(def.GateBindings[i].Options) > 0 {
+			return nil, fmt.Errorf("gate_bindings[%d] %q on %q -> %q is shadowed by the first automatic binding", i, def.GateBindings[i].Gate, from, to)
+		}
+	}
+	return indexes, nil
+}
+
+type gateSequencePlan struct {
+	state    string
+	bindings []WorkflowGateBinding
+}
+
+func (p *gateSequencePlan) configured() bool {
+	return p != nil && slices.ContainsFunc(p.bindings, func(b WorkflowGateBinding) bool { return len(b.Options) > 0 })
+}
+func (p *gateSequencePlan) names() []string {
+	if p == nil {
+		return nil
+	}
+	names := make([]string, len(p.bindings))
+	for i, b := range p.bindings {
+		names[i] = b.Gate
+	}
+	return names
+}
+
+func (w *WorkflowRunner) observeGateEdge(ctx context.Context, def *process.ProcessDefinition, lease *executor.TaskLease, state string, indexes []int, names []string) (*gateSequencePlan, error) {
+	if len(indexes) != len(names) {
+		return nil, fmt.Errorf("workflow gate sequence does not match the selected edge")
+	}
+	scope := process.GateContextScope{Worker: true, Source: def.Name, Bindings: indexes}
 	if lease.Workflow != nil {
 		scope.Start = lease.Workflow.StartState
 		scope.Target = w.rangeTarget(lease.Workflow.TargetState)
 	}
-	for _, i := range bindingOccurrences(def, from, to, false) {
-		for _, name := range names {
-			if def.GateBindings[i].Gate == name {
-				scope.Bindings = append(scope.Bindings, i)
-				break
-			}
+	plan := &gateSequencePlan{state: state}
+	seen := map[string]bool{}
+	for pos, i := range indexes {
+		b := def.GateBindings[i]
+		if b.Gate != names[pos] || seen[b.Gate] {
+			return nil, fmt.Errorf("gate_bindings[%d] does not uniquely match %q", i, names[pos])
 		}
+		seen[b.Gate] = true
+		plan.bindings = append(plan.bindings, WorkflowGateBinding{Index: i, From: b.From, To: b.To, Gate: b.Gate, Options: slices.Clone(b.Options)})
 	}
-	return w.observeGateScope(ctx, def, scope)
+	return plan, w.observeGateScope(ctx, def, scope)
 }

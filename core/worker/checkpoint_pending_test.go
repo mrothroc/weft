@@ -21,7 +21,7 @@ func TestWorkflowCheckpointSaveMarksRecoveryPending(t *testing.T) {
 	lease := terminalLease()
 	ws := &executor.Workspace{RootDir: t.TempDir()}
 	ctx := context.Background()
-	runner.saveWorkflowCheckpoint(ctx, lease, ws, nil, gate.StageOutput{Data: "evidence"}, 0, []string{"verification"})
+	runner.saveWorkflowCheckpoint(ctx, lease, ws, nil, gate.StageOutput{Data: "evidence"}, 0, &gateSequencePlan{bindings: []WorkflowGateBinding{{Gate: "verification"}}})
 	if cp, err := store.LoadCheckpoint(ctx, lease.TaskID); err != nil || cp == nil {
 		t.Fatalf("checkpoint missing: %v", err)
 	}
