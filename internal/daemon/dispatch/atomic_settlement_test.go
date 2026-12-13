@@ -15,10 +15,14 @@ import (
 	"wefthq.dev/weft/core/plugin/daemonproto"
 	"wefthq.dev/weft/internal/daemon/dispatch/admissionstore"
 	"wefthq.dev/weft/internal/daemon/escalation"
+	"wefthq.dev/weft/internal/sqliteguard/sqliteguardtest"
 )
 
 func atomicServiceFixture(t *testing.T) (*Service, admissionstore.Record, *escalation.Store, *escalation.Escalation) {
 	t.Helper()
+	// A loaded runner can spend the production 5s bound on the fixture's cold
+	// WAL switch; the test already granted a budget, so use it.
+	sqliteguardtest.SetStoreBudgetFromDeadline(t)
 	root := t.TempDir()
 	path := filepath.Join(root, "daemon.db")
 	es, err := escalation.NewStore(path)
