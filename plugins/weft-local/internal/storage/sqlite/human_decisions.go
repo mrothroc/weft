@@ -111,8 +111,8 @@ func (t *txStore) RunDatabase(ctx context.Context) (string, error) {
 // The delivered question and choices are materialized only on preparation.
 func (t *txStore) bindHumanPause(ctx context.Context, task *model.Task, p *storage.PendingEscalation) error {
 	_, err := t.tx.ExecContext(ctx, `INSERT INTO human_decision_requests
- (request_id,project_id,subject_kind,question,options_json,requested_by,created_at,owner_root,source_id,task_id,parked_at,source_fingerprint)
- VALUES(?,?,'run','','[]','runner',?,?,?,?,?,?)`, storage.RunRequestID("pause", p.PauseID), task.ProjectID, timefmt.Format(p.CreatedAt), p.ProjectRoot, p.PauseID, p.TaskID, timefmt.Format(task.UpdatedAt), storage.DecisionFingerprint(p.EventJSON))
+ (request_id,project_id,subject_kind,question,options_json,requested_by,created_at,owner_root,source_id,task_id,run_id,parked_at,source_fingerprint)
+ VALUES(?,?,'run','','[]','runner',?,?,?,?,json_extract(?, '$.metadata.run_id'),?,?)`, storage.RunRequestID("pause", p.PauseID), task.ProjectID, timefmt.Format(p.CreatedAt), p.ProjectRoot, p.PauseID, p.TaskID, string(p.EventJSON), timefmt.Format(task.UpdatedAt), storage.DecisionFingerprint(p.EventJSON))
 	return err
 }
 
@@ -120,7 +120,7 @@ func (t *txStore) RunBinding(ctx context.Context, id string) (*storage.RunBindin
 	var b storage.RunBinding
 	var state string
 	err := t.tx.QueryRowContext(ctx, `SELECT state,owner_root,source_id,task_id,project_id,coalesce(run_id,''),coalesce(parked_at,''),source_fingerprint,coalesce(escalation_id,''),coalesce(prepared_json,''),coalesce(resolved_at,'')
- FROM human_decision_requests WHERE request_id=? AND subject_kind='run'`, id).Scan(&state, &b.Root, &b.Source, &b.Task, &b.Project, &b.Run, &b.Parked, &b.Fingerprint, &b.Escalation, &b.Prepared, &b.Resolved)
+ FROM human_decision_requests WHERE request_id=? AND subject_kind='run'`, id).Scan(&state, &b.Root, &b.Source, &b.Task, &b.Project, &b.RunID, &b.Parked, &b.Fingerprint, &b.Escalation, &b.Prepared, &b.Resolved)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, nil
 	}
@@ -139,7 +139,7 @@ func (t *txStore) RunBinding(ctx context.Context, id string) (*storage.RunBindin
 		if err != nil {
 			return nil, err
 		}
-		r.TaskID, r.RunID, r.EscalationID = b.Task, b.Run, b.Escalation
+		r.TaskID, r.RunID, r.EscalationID = b.Task, b.RunID, b.Escalation
 		b.Receipt = &r
 	}
 	return &b, nil

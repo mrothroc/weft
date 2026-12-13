@@ -34,9 +34,9 @@ func RunRequestID(kind, id string) string {
 func DecisionFingerprint(raw []byte) string { return fmt.Sprintf("%x", sha256.Sum256(raw)) }
 
 type RunBinding struct {
-	Root, Source, Task, Project, Run, Parked, Fingerprint, Escalation, Prepared, Resolved string
-	Intent                                                                                *PendingEscalation
-	Receipt                                                                               *model.HumanDecisionRequest
+	Root, Source, Task, Project, RunID, Parked, Fingerprint, Escalation, Prepared, Resolved string
+	Intent                                                                                  *PendingEscalation
+	Receipt                                                                                 *model.HumanDecisionRequest
 }
 type RunDecisionTx interface {
 	HasPreparedRun(context.Context, string) (bool, error)

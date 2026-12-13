@@ -212,7 +212,12 @@ func (o RunOwner) project(ctx context.Context, tx storage.Store, e *escalation.E
 		return nil, err
 	}
 	if b == nil {
-		b = &storage.RunBinding{Root: o.Root, Source: id, Task: e.TaskID, Project: task.ProjectID, Fingerprint: sourceHash(e)}
+		b = new(storage.RunBinding)
+		b.Root = o.Root
+		b.Source = id
+		b.Task = e.TaskID
+		b.Project = task.ProjectID
+		b.Fingerprint = sourceHash(e)
 	}
 	if b.Project != task.ProjectID {
 		return nil, model.ErrConflict
@@ -223,8 +228,8 @@ func (o RunOwner) project(ctx context.Context, tx storage.Store, e *escalation.E
 	if b.Intent != nil {
 		v.PauseID = b.Source
 		v.Metadata = maps.Clone(e.Metadata)
-		r.RunID = e.Metadata["run_id"]
-		v.RunID = r.RunID
+		r.RunID = b.RunID
+		v.RunID = b.RunID
 	}
 	switch {
 	case b.Receipt != nil:
@@ -562,6 +567,16 @@ func (s HumanDecisions) answerRun(ctx context.Context, alias string, a model.Dec
 		d, e = o.find(ctx, tx, rows, a.RequestID, alias)
 		return e
 	})
+	// An absent or canonically-elsewhere SDLC store holds no run binding, so
+	// the legacy escalation resolves through the daemon store alone.
+	var absent *storeinit.AbsentReadRefusal
+	if errors.As(err, &absent) {
+		err = model.ErrNotFound
+	}
+	var selection *storepaths.ExpectedStoreRefusal
+	if errors.As(err, &selection) {
+		err = model.ErrNotFound
+	}
 	if errors.Is(err, model.ErrNotFound) && alias != "" && !o.Native {
 		// An unrelated --db must never turn a bound producer into an orphan
 		// and bypass its prepared answer in the canonical owner.
