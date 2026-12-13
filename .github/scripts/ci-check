@@ -51,7 +51,7 @@ make build
 proof_a=0; proof_b=0
 GOMAXPROCS=2 go test -count=100 -v -run '^TestExistingStoreConcurrentInitializationWaitsForWriter$' ./plugins/weft-local/internal/storage/sqlite > "$scratch/proof-a.txt" 2>&1 || proof_a=$?
 go test -count=100 -v -run '^TestExistingStoreConcurrentInitializationWaitsForWriter$' ./plugins/weft-local/internal/storage/sqlite > "$scratch/proof-b.txt" 2>&1 || proof_b=$?
-for f in proof-a proof-b; do printf 'ci-check: %s PASS=%s FAIL=%s\n' "$f" "$(grep -c '^--- PASS: TestExistingStoreConcurrentInitializationWaitsForWriter ' "$scratch/$f.txt")" "$(grep -c '^--- FAIL: TestExistingStoreConcurrentInitializationWaitsForWriter ' "$scratch/$f.txt")"; grep -E '^(ok|FAIL)\s' "$scratch/$f.txt"; grep -E '_test.go:[0-9]+:' "$scratch/$f.txt" | head -20; done
+for f in proof-a proof-b; do printf 'ci-check: %s PASS=%s FAIL=%s\n' "$f" "$(grep -c '^--- PASS: TestExistingStoreConcurrentInitializationWaitsForWriter ' "$scratch/$f.txt")" "$(grep -c '^--- FAIL: TestExistingStoreConcurrentInitializationWaitsForWriter ' "$scratch/$f.txt")"; grep -E '^(ok|FAIL)\s' "$scratch/$f.txt" || true; { grep -E '_test.go:[0-9]+:' "$scratch/$f.txt" || true; } | head -20; done
 printf 'ci-check: proof exit GOMAXPROCS=2:%s default:%s\n' "$proof_a" "$proof_b"
 exit $(( proof_a | proof_b ))
 # Prime the checker probe's build and module caches before its offline build.
