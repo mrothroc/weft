@@ -163,18 +163,18 @@ func (o RunOwner) project(ctx context.Context, tx storage.Store, e *escalation.E
 		kind = "native"
 	}
 	id := storage.RunRequestID(kind, e.ID)
-	var b *storage.RunBinding
+	var bound *storage.RunBinding
 	var err error
 	if pause := e.Metadata[storage.EscalationPauseIDKey]; pause != "" && !o.Native {
 		key := storage.RunRequestID("pause", pause)
-		b, err = port.RunBinding(ctx, key)
+		bound, err = port.RunBinding(ctx, key)
 		if err != nil {
 			return nil, err
 		}
-		if b != nil {
+		if bound != nil {
 			id = key
-			p := b.Intent
-			if p == nil || p.ProjectRoot != b.Root || p.TaskID != e.TaskID || p.PauseID != pause || storage.DecisionFingerprint(p.EventJSON) != b.Fingerprint {
+			p := bound.Intent
+			if p == nil || p.ProjectRoot != bound.Root || p.TaskID != e.TaskID || p.PauseID != pause || storage.DecisionFingerprint(p.EventJSON) != bound.Fingerprint {
 				return nil, model.ErrConflict
 			}
 			want, err := escalationoutbox.Record(*p)
@@ -187,7 +187,7 @@ func (o RunOwner) project(ctx context.Context, tx storage.Store, e *escalation.E
 			}
 		}
 	}
-	if b == nil {
+	if bound == nil {
 		if !o.Native {
 			path, err := port.RunDatabase(ctx)
 			if err != nil {
@@ -197,27 +197,23 @@ func (o RunOwner) project(ctx context.Context, tx storage.Store, e *escalation.E
 				return nil, model.ErrNotFound
 			}
 		}
-		b, err = port.RunBinding(ctx, id)
+		bound, err = port.RunBinding(ctx, id)
 		if err != nil {
 			return nil, err
 		}
 	}
 	// A pool worker freezes its registration spelling in both records.
 	// Compare that label to the canonical owner only after checking the pair.
-	if b != nil && (storage.QueueSessionRoot(o.Root, b.Root) != o.Root || b.Task != e.TaskID || b.Escalation != "" && b.Escalation != e.ID || b.Intent == nil && b.Fingerprint != sourceHash(e)) {
+	if bound != nil && (storage.QueueSessionRoot(o.Root, bound.Root) != o.Root || bound.Task != e.TaskID || bound.Escalation != "" && bound.Escalation != e.ID || bound.Intent == nil && bound.Fingerprint != sourceHash(e)) {
 		return nil, model.ErrConflict
 	}
 	task, err := tx.GetTask(ctx, e.TaskID)
 	if err != nil {
 		return nil, err
 	}
+	b := bound
 	if b == nil {
-		b = new(storage.RunBinding)
-		b.Root = o.Root
-		b.Source = id
-		b.Task = e.TaskID
-		b.Project = task.ProjectID
-		b.Fingerprint = sourceHash(e)
+		b = &storage.RunBinding{Root: o.Root, Source: id, Task: e.TaskID, Project: task.ProjectID, Fingerprint: sourceHash(e)}
 	}
 	if b.Project != task.ProjectID {
 		return nil, model.ErrConflict
@@ -228,8 +224,9 @@ func (o RunOwner) project(ctx context.Context, tx storage.Store, e *escalation.E
 	if b.Intent != nil {
 		v.PauseID = b.Source
 		v.Metadata = maps.Clone(e.Metadata)
-		r.RunID = b.RunID
-		v.RunID = b.RunID
+		// Only a stored binding carries an intent, so bound is non-nil here.
+		r.RunID = bound.RunID
+		v.RunID = bound.RunID
 	}
 	switch {
 	case b.Receipt != nil:
