@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"maps"
 	"sync/atomic"
 	"time"
 
@@ -28,6 +29,7 @@ import (
 type pluginWorkerBackend struct {
 	drainPolicy       executor.ProcessDrainPolicy
 	workspaceWorkerID atomic.Pointer[string]
+	continuation      atomic.Bool
 	processSettlement func(daemonproto.WorkerProcessDrainStatus)
 	router            *plugin.ComponentRouter
 	routeFn           func(context.Context, string, any, any) error
@@ -45,6 +47,19 @@ func NewPluginWorkerBackend(router *plugin.ComponentRouter) (worker.TaskLeaser, 
 
 func (b *pluginWorkerBackend) Register(ctx context.Context, identity coreworker.WorkerIdentity) (coreworker.RegisterResponse, error) {
 	var out coreworker.RegisterResponse
+	identity.Labels = maps.Clone(identity.Labels)
+	enabled := false
+	if b.router != nil && identity.Labels[daemonproto.RunContinuationLabel] == "v1" && identity.Labels[daemonproto.ExternalEffectWorkspaceKindLabel] == daemonproto.ExternalEffectWorkspaceManaged {
+		for _, capability := range b.router.Binding("daemon").Capabilities {
+			if capability.Name == daemonproto.CapabilityRunContinuation {
+				enabled = true
+				break
+			}
+		}
+	}
+	if !enabled {
+		delete(identity.Labels, daemonproto.RunContinuationLabel)
+	}
 	if err := b.route(ctx, hostproto.MethodWorkerRegister, hostproto.WorkerRegisterParams{Identity: identity}, &out); err != nil {
 		if daemonproto.WorkerRegistrationBusy(err) {
 			// The provider asked for a retry. The loop classifies the typed
@@ -56,6 +71,7 @@ func (b *pluginWorkerBackend) Register(ctx context.Context, identity coreworker.
 	if out.Accepted {
 		id := identity.WorkerID
 		b.workspaceWorkerID.Store(&id)
+		b.continuation.Store(enabled)
 	}
 	return out, nil
 }
@@ -108,10 +124,15 @@ func (b *pluginWorkerBackend) LeaseTask(ctx context.Context) (*executor.TaskLeas
 		}
 		return nil, err
 	}
+	enabled := b.continuation.Load()
+	if err := out.ValidateContinuation(enabled); err != nil {
+		return nil, err
+	}
 	if out.LeaseToken == "" && out.TaskID == "" {
 		return nil, executor.ErrNoTasks
 	}
 	lease := out.ToTaskLease()
+	lease.CapturePark = enabled
 	return &lease, nil
 }
 

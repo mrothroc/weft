@@ -314,6 +314,7 @@ func TestWireStructKeySetsArePinned(t *testing.T) {
 	assertKeys(t, daemonproto.WorkerEscalateParams{ProcessDrain: &daemonproto.ProcessDrain{}, WorkerExecutionBinding: daemonproto.WorkerExecutionBinding{RunContractVersion: 2, Run: &executor.RunBinding{}, ExecutionID: "run", Lease: &executor.LeaseRef{Token: "token"}}}, []string{"run_contract_version", "run_binding", "execution_id", "lease", "lease_token", "event", "process_drain"})
 	assertKeys(t, WorkerGateEvaluationParams{WorkerExecutionBinding: daemonproto.WorkerExecutionBinding{RunContractVersion: 2, Run: &executor.RunBinding{}, ExecutionID: "run", Lease: &executor.LeaseRef{Token: "token"}}}, []string{"run_contract_version", "run_binding", "execution_id", "lease", "record"})
 	assertKeys(t, daemonproto.WorkerLeaseResult{
+		ParkedStart:         &daemonproto.WorkerParkedStart{Version: 1, Kind: "ordinary"},
 		ProcessDrainVersion: 1,
 		ExecutionID:         "run", LeaseToken: "tok", LeaseGeneration: "1",
 		TaskID:          "task",
@@ -325,7 +326,7 @@ func TestWireStructKeySetsArePinned(t *testing.T) {
 		TaskToken:       "task-token",
 	}, []string{
 		"execution_id", "lease_generation", "lease_token", "task_id", "task_spec", "contract", "lease_timeout",
-		"required_engine", "workflow", "decision_context", "task_token", "run_contract_version", "run_binding", "process_drain_version", "process_host",
+		"required_engine", "workflow", "decision_context", "task_token", "parked_start", "run_contract_version", "run_binding", "process_drain_version", "process_host",
 	})
 
 	// Scheduler literal and key pins live with their public declarations.

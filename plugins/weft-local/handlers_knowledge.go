@@ -12,6 +12,7 @@ import (
 // --- Decision handlers ---
 
 func (p *Plugin) registerDecisionHandlers() {
+	p.registerHumanDecisionHandlers()
 	type decisionParams struct {
 		Action       string     `json:"action"`
 		ID           string     `json:"id,omitempty"`
@@ -29,7 +30,13 @@ func (p *Plugin) registerDecisionHandlers() {
 		Offset       int        `json:"offset,omitempty"`
 	}
 
-	registerHandler(p, "decisions", "list", "decision", func(ctx context.Context, req scopedReadParams) (HandlerResult, error) {
+	registerHandler(p, "decisions", "list", "decision", func(ctx context.Context, req decisionListParams) (HandlerResult, error) {
+		if req.View.Value == "requests" {
+			return p.listHumanDecisions(ctx, req)
+		}
+		if req.View.or("records") != "records" || req.Subject.Present || req.State.Present || req.Version.Present {
+			return HandlerResult{}, invalidParams("request filters require view=requests")
+		}
 		resolved, scopeErr := p.resolveReadScope(ctx, req.ProjectID, req.AllProjects)
 		if scopeErr != nil {
 			return HandlerResult{}, scopeErr

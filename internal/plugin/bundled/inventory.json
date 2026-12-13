@@ -97,8 +97,8 @@
     },
     {
       "path": "staged/weft-local/schemas/decisions.json",
-      "size_bytes": 4572,
-      "sha256": "117642f07e4affb1b8627d625362b0923a0caa78c69ad2abf972bc619a88aca9"
+      "size_bytes": 9222,
+      "sha256": "2aa77ff94d0dacee4e213e02369002e8ec684a1cb89f9dc54fd0efe4d6b4656b"
     },
     {
       "path": "staged/weft-local/schemas/designs.json",
@@ -196,5 +196,5 @@
       "sha256": "9ad8a31521f05b9161e5f6ec1c78897cc686ca3329fec381a0a15a51385b76da"
     }
   ],
-  "aggregate_size_bytes": 436646
+  "aggregate_size_bytes": 441296
 }

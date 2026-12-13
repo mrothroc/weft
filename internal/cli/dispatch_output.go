@@ -377,6 +377,10 @@ func renderConfirmedEngineFailure(out io.Writer, events []executor.EventReceipt)
 		if json.Unmarshal(receipt.Event.Payload, &terminal) != nil || terminal.Kind != executor.TerminalReportFail {
 			continue
 		}
+		if problem, ok := executor.EnvironmentProblemFromReason(terminal.Reason); ok && terminal.Diagnostic != nil &&
+			terminal.Diagnostic.Reason == executor.EnvironmentProblemCode+"/"+problem.Kind && terminal.Diagnostic.Message == problem.Detail {
+			return dispatchWriteText(out, fmt.Sprintf("environment_problem kind=%q detail=%q\n", problem.Kind, problem.Detail))
+		}
 		if diagnostic := terminal.Diagnostic; diagnostic != nil && executor.IsEngineExitReason(diagnostic.Reason) {
 			return dispatchWriteText(out, fmt.Sprintf("engine_failure reason=%q stderr_tail=%q stderr_truncated=%t\n", diagnostic.Reason, diagnostic.Message, diagnostic.MessageTruncated))
 		}

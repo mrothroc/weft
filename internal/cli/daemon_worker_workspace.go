@@ -319,6 +319,11 @@ func declaredWorkerWorkspaceIdentity(identity coreworker.WorkerIdentity, kind wo
 	for key, value := range identity.Labels {
 		labels[key] = value
 	}
+	delete(labels, public.RunContinuationLabel)
+	if _, ok := p.(executor.ManagedStartProvisioner); ok && kind == workspaceManaged && !executor.RequiresFleetPublication(p) {
+		// Local candidate only. Registration also requires the selected provider.
+		labels[public.RunContinuationLabel] = "v1"
+	}
 	labels[public.ExternalEffectWorkspaceKindLabel] = kind.String()
 	delete(labels, public.ExternalEffectRuntimeLocatorLabel)
 	if managed, ok := p.(interface{ ManagedWorktreeBase() string }); kind == workspaceManaged && ok {

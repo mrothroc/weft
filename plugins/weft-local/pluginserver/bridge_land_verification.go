@@ -98,8 +98,13 @@ func (l landVerification) plan(ctx context.Context, req wire.LandVerificationReq
 	}
 	var data []byte
 	var definition *process.ProcessDefinition
+	source := "provider fallback"
 	if file != nil {
 		data, definition = file.Data, file.Definition
+		source = ".weft/process.yaml"
+		if rel, relErr := filepath.Rel(p.VerificationRoot, file.Path); relErr == nil {
+			source = filepath.ToSlash(rel)
+		}
 		if req.Workflow != "" && req.Workflow != "true" && req.Workflow != "false" && req.Workflow != definition.Name {
 			return plan, policy, errors.New("configured workflow conflicts with the prepared project workflow")
 		}
@@ -136,7 +141,7 @@ func (l landVerification) plan(ctx context.Context, req wire.LandVerificationReq
 				TreeOID: p.CandidateTreeOID, Digest: fmt.Sprintf("%x", digest.Sum(nil)), Gate: binding.Gate}, policy, nil
 		}
 	}
-	return plan, policy, errors.New("the active workflow has no verification binding")
+	return plan, policy, fmt.Errorf("workflow %q (%s) has no %s gate binding; commit a .weft/process.yaml whose workflow binds the %q gate, or install a patterns provider that publishes a %q workflow with one", definition.Name, source, gatecatalog.Verification, gatecatalog.Verification, "default")
 }
 
 func (l landVerification) checkCandidate(ctx context.Context, p wire.GitLandPrepareResponse) error {

@@ -69,7 +69,7 @@ func DecodeWorkerRunStateParams(raw json.RawMessage) (WorkerRunStateParams, erro
 		if _, present := fields[field]; !present {
 			continue
 		}
-		allowed := p.Operation == "load" && field == "run_id" || p.Operation == "lookup" && field == "scope" || p.Operation == "apply" && (field == "expected_revision" || field == "mutation" || field == "digest")
+		allowed := p.Operation == ImportParked && field == "digest" || p.Operation == "load" && field == "run_id" || p.Operation == "lookup" && field == "scope" || p.Operation == "apply" && (field == "expected_revision" || field == "mutation" || field == "digest")
 		if !allowed {
 			return p, Error(CodeInvalidParams, "worker_run_state field belongs to another operation")
 		}
@@ -82,6 +82,8 @@ func DecodeWorkerRunStateParams(raw json.RawMessage) (WorkerRunStateParams, erro
 		valid = p.RunID == p.Run.RunID && p.Scope == nil && p.ExpectedRevision == nil && p.Mutation == nil && p.Digest == ""
 	case "lookup":
 		valid = p.RunID == "" && p.Scope != nil && p.ExpectedRevision == nil && p.Mutation == nil && p.Digest == ""
+	case ImportParked:
+		valid = p.Run.PredecessorRunID != "" && ValidLifecycleDigest(p.Digest) && exactContinuationObject(raw, p)
 	case "apply":
 		valid = p.RunID == "" && p.Scope == nil && p.ExpectedRevision != nil && *p.ExpectedRevision < math.MaxUint64 && p.Mutation != nil && p.Digest == executor.RunStateMutationDigest(*p.ExpectedRevision, *p.Mutation)
 		if valid {
@@ -147,6 +149,10 @@ func DecodeWorkerRunStateResult(raw json.RawMessage, p WorkerRunStateParams) (Wo
 		}
 	case "lookup":
 		if r.States == nil {
+			return r, bad
+		}
+	case ImportParked:
+		if p.Version != 1 || p.Run.PredecessorRunID == "" || !ValidLifecycleDigest(p.Digest) || r.RunContractVersion != p.RunContractVersion || !exactContinuationObject(raw, r) || r.Receipt == nil || r.Receipt.RunID != p.Run.RunID || r.Receipt.Revision != 1 || r.Receipt.Digest != p.Digest {
 			return r, bad
 		}
 	case "apply":

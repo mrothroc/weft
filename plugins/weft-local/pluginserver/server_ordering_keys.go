@@ -17,8 +17,10 @@ type orderingKey struct {
 }
 
 type requestOrder struct {
-	global bool
-	keys   []orderingKey
+	global     bool
+	observer   bool // passive decision read, holds no resources between polls
+	settlement bool // globally ordered except against passive observers
+	keys       []orderingKey
 }
 
 type orderExtractor func(transport.Request) requestOrder
@@ -87,7 +89,7 @@ var requestOrders = func() map[handlerKey]orderExtractor {
 	add("knowledge", globalOrder, "decide", "get", "search", "relate", "context", "history")
 	add("code", globalOrder, "review", "status")
 	add("doc-regions", globalOrder, "list", "verify", "sync")
-	add("tools", globalOrder, "handle")
+	add("tools", decisionToolOrder, "handle")
 	add("storage", keylessOrder, daemonproto.MethodLandAdmit)
 	// Post-landing task completion serializes per canonical project.
 	add("storage", byNested("scope", "landing", "project"), daemonproto.MethodLandSettle)
@@ -311,6 +313,46 @@ func storageOrder(req transport.Request) requestOrder {
 		case "task_progress", "work_logs", "status_transitions":
 			return makeOrder(p, p.nested("body", "task_id").key("task", "task_id"))
 		}
+	}
+	return globalOrder(req)
+}
+
+// All unknown or ambiguous invocations keep tools.handle's global barrier.
+// Only the existing generic route serves these actions before publication.
+func decisionToolOrder(req transport.Request) requestOrder {
+	var envelope struct {
+		Tool      string          `json:"tool"`
+		Arguments json.RawMessage `json:"arguments"`
+	}
+	if jsonstrict.Decode(req.Params, &envelope) != nil || envelope.Tool != "decisions" {
+		return globalOrder(req)
+	}
+	var call struct {
+		Action  string          `json:"action"`
+		ID      string          `json:"request_id"`
+		Version json.RawMessage `json:"contract_version"`
+		Timeout json.RawMessage `json:"timeout_seconds"`
+		Option  json.RawMessage `json:"option"`
+		Role    json.RawMessage `json:"decided_by"`
+		Note    json.RawMessage `json:"note"`
+	}
+	if jsonstrict.Decode(envelope.Arguments, &call) != nil || strings.TrimSpace(call.ID) == "" || call.Version != nil && string(call.Version) != "1" {
+		return globalOrder(req)
+	}
+	if call.Action == "await" && call.Option == nil && call.Role == nil && call.Note == nil {
+		var seconds *int
+		if call.Timeout != nil && (json.Unmarshal(call.Timeout, &seconds) != nil || seconds == nil || *seconds < 0 || *seconds > 20) {
+			return globalOrder(req)
+		}
+		return requestOrder{observer: true}
+	}
+	var note, option, role string
+	if call.Timeout != nil || call.Note != nil && (string(call.Note) == "null" || json.Unmarshal(call.Note, &note) != nil) {
+		return globalOrder(req)
+	}
+	if call.Action == "cancel" && call.Option == nil && call.Role == nil ||
+		call.Action == "answer" && json.Unmarshal(call.Role, &role) == nil && role == "human" && json.Unmarshal(call.Option, &option) == nil && strings.TrimSpace(option) != "" {
+		return requestOrder{global: true, settlement: true}
 	}
 	return globalOrder(req)
 }
