@@ -2,8 +2,10 @@ package sqlite
 
 import (
 	"context"
+	"encoding/json"
 	"strings"
 	"testing"
+	"wefthq.dev/weft/core/executor"
 )
 
 // TestCheckpoint_LegacyTitleCaseViolationCompat pins the persisted-data
@@ -116,5 +118,22 @@ func TestCheckpoint_LegacyTitleCaseViolationCompat(t *testing.T) {
 	rv := reloaded.PassedGates[0].Violations[0]
 	if rv.Type != "completeness" || rv.Description != "missing section" || rv.Severity != "HIGH" {
 		t.Fatalf("canonical violation did not survive reload: %+v", rv)
+	}
+}
+
+func TestCheckpointBindingOutputRoundTrip(t *testing.T) {
+	store := NewSQLiteCheckpointStore(newTestStore(t).DB())
+	raw := json.RawMessage(`{"root":"/ws","task_id":"task","completion_evidence":{"version":2,"evaluated_pass":false,"state":"a","bindings":[{"index":0,"from":"a","to":"b","gate":"probe","options":{"value":1},"input_hash":"fixture"}]}}`)
+	cp := executor.BuildGateCheckpoint(executor.GateCheckpointParams{TaskID: "task", LeaseToken: "lease", WorkspacePath: "/ws", GateNames: []string{"probe"}, StageOutputData: raw})
+	if err := store.SaveCheckpoint(t.Context(), cp); err != nil {
+		t.Fatal(err)
+	}
+	got, err := store.LoadCheckpoint(t.Context(), "task")
+	if err != nil || got == nil || string(got.StageOutput) != string(raw) {
+		t.Fatalf("load: %+v %v", got, err)
+	}
+	list, err := store.ListCheckpoints(t.Context())
+	if err != nil || len(list) != 1 || string(list[0].StageOutput) != string(raw) {
+		t.Fatalf("list: %+v %v", list, err)
 	}
 }

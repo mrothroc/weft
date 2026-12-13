@@ -184,15 +184,16 @@ func TestCatalogWorkflowEvidence(t *testing.T) {
 		var fields map[string]json.RawMessage
 		_ = json.Unmarshal(raw, &fields)
 		var declaration struct {
-			Supported *bool  `json:"supported"`
-			Reason    string `json:"reason"`
+			Conditional bool   `json:"binding_validation"`
+			Supported   *bool  `json:"supported"`
+			Reason      string `json:"reason"`
 		}
 		if err := json.Unmarshal(fields["worker_context"], &declaration); err != nil || declaration.Supported == nil {
 			t.Errorf("catalog gate %s lacks explicit worker_context: %s", entry.Name, raw)
 			continue
 		}
 		unsupported := entry.Name == gatecatalog.ScriptRunner || entry.Name == gatecatalog.StochasticEvidence || entry.Name == gatecatalog.PlanStructure || entry.Name == gatecatalog.DesignCompleteness
-		if *declaration.Supported == unsupported || (unsupported && strings.TrimSpace(declaration.Reason) == "") {
+		if declaration.Conditional != (entry.Name == gatecatalog.ScriptRunner) || *declaration.Supported == unsupported || (unsupported && strings.TrimSpace(declaration.Reason) == "") {
 			t.Errorf("wrong worker disposition for %s", entry.Name)
 		}
 	}
@@ -206,7 +207,7 @@ func TestCatalogWorkflowEvidence(t *testing.T) {
 			err := validateGateEvidence(entry.Name, raw)
 			switch entry.Name {
 			case gatecatalog.ScriptRunner:
-				if err == nil || !strings.Contains(err.Error(), "direct-invocation only") || !strings.Contains(err.Error(), "worker supplies no script_path") {
+				if err == nil || !strings.Contains(err.Error(), "provide script_path on the binding") || !strings.Contains(err.Error(), "worker supplies no script_path") {
 					t.Fatalf("want explicit worker binding refusal, got %v", err)
 				}
 			case gatecatalog.DocsCurrent, gatecatalog.Verification, gatecatalog.AcceptanceCheck, gatecatalog.PlanStructure, gatecatalog.DesignCompleteness, gatecatalog.StochasticEvidence:

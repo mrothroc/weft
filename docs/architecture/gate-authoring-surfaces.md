@@ -127,7 +127,16 @@ compatibility with the standard `WorkflowGateInput` shape, not that a handler is
 available or that its evaluation will pass. Catalog documentation and the bundled
 manifest are generated from the same per-gate declaration.
 
-Omitting `worker_context` has a defined legacy behavior: input compatibility is
+A catalog owner can declare `supported: false` with a reason and
+`binding_validation: true`. Its bare binding still fails. For a configured
+occurrence the selected owner must affirm `gates.validate_binding` at local
+dispatch, worker load and typed evaluation, including replay. Static membership
+checks never call it. Core carries extra binding members as opaque JSON.
+Only the selected index, edge, gate and options enter the evaluation input
+and its hash. Checkpoints preserve the original ordered sequence for recovery.
+Missing opt-in or a failed validation cannot be waived.
+
+For bindings without options, omitting `worker_context` has a defined legacy behavior: input compatibility is
 unspecified, so this check makes no early compatibility refusal. The ordinary
 evidence validators, handler errors and fail-closed runtime policy still apply.
 Omission is never converted into `supported: true` and never causes fallback to
@@ -208,7 +217,11 @@ Design decisions that matter to an author:
 - The per-gate evidence text in `--help` is plugin data, and the e2e derives its
   expectations from the generated manifest. Do not hand-copy those sentences into
   a test.
-- `script_runner` needs `WEFT_GATE_SCRIPT_ROOT`, which is in
+- weft-local's `script_runner` accepts `script_path` and optional literal `args`
+  on a binding. It rejects `protocol` and other unknown fields. Validation
+  checks executable access without launching the script. Launch repeats the
+  check and passes the admitted root as `WEFT_GATE_WORKSPACE`.
+  `script_runner` needs `WEFT_GATE_SCRIPT_ROOT`, which is in
   `internal/plugin.PluginEnvAllowlist`; before it was added the gate was disabled
   everywhere under enforce mode. Every path component from that root down to the
   script must be a non-symlink owned by the running user or root and not group-

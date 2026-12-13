@@ -133,6 +133,7 @@ func RegisterGateHandlers(r *Registry, p *weftlocal.Plugin) []string {
 			Details: map[string]any{wire.ErrorKindDetailKey: "settlement_storage_owner_required"},
 		}
 	})
+	r.Register("gates", "validate_binding", gatesValidateBindingHandler(registry))
 	r.Register("gates", "evaluate", gatesEvaluateHandler(registry, land))
 	r.Register("gates", "workspace_root_contract", func(context.Context, json.RawMessage) (json.RawMessage, error) {
 		return json.RawMessage(`{"version":1,"supported":true}`), nil

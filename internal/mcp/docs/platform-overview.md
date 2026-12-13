@@ -74,7 +74,7 @@ The weft-local direct gate protocol advertises:
 | `design_completeness` | deterministic | Check design document completeness. | Structural completeness only, not design approval; each required section must contain at least 10 characters. Worker context supplies no design sections. |
 | `docs_current` | deterministic | Verify every registered generated Markdown region. | Accepts standard WorkflowGateInput context; {} uses the plugin project root. A supplied root must be a nonblank absolute existing directory admitted by the review-root allowlist (project root, review_roots, or linked worktree), or an exact host-attested ephemeral lease root verified through the separate live host channel. Evidence cannot mint an attestation. Attestations expire with lease authority and are invalidated by settlement, loss, abort or worker death; retained directories confer no authority. Unattested outside roots are refused; deliberately configured review_roots remain available for standalone checks. Admission permits generator execution in that workspace. Non-managed verdicts remain standalone checks. Does not establish currency of unregistered prose. |
 | `stochastic_evidence` | stochastic | Require a non-empty evidence value. | Checks only for a non-empty evidence string; does not invoke an LLM or verify the evidence claim. Workflow context carries no evidence string and produces a missing_evidence finding. |
-| `script_runner` | deterministic | Execute a confined script through the direct gate protocol. | Accepts and ignores standard WorkflowGateInput fields. Direct-invocation only: requires script_path; the worker supplies no script_path and is refused as malformed evidence. Requires WEFT_GATE_SCRIPT_ROOT. stdout must contain only JSON Lines findings; diagnostics go to stderr; the previous runner discarded stdout. |
+| `script_runner` | deterministic | Execute a confined script with direct evidence or a validated workflow binding. | Requires WEFT_GATE_SCRIPT_ROOT and script_path, with optional args. Bound scripts receive WEFT_GATE_WORKSPACE and may also emit severity and message per line. stdout must contain only JSON Lines findings; diagnostics go to stderr; the previous runner discarded stdout. |
 
 Worker input compatibility (not a guarantee of PASS):
 
@@ -84,7 +84,7 @@ Worker input compatibility (not a guarantee of PASS):
 - `design_completeness`: refused on selected worker-path bindings: requires the canonical six document sections with substantive content; worker context supplies no sections.
 - `docs_current`: supports standard worker context.
 - `stochastic_evidence`: refused on selected worker-path bindings: requires a nonblank evidence string; worker context has no defined source.
-- `script_runner`: refused on selected worker-path bindings: requires caller-supplied script_path; worker context supplies none.
+- `script_runner` requires a validated binding with `script_path` and optional `args`. A bare binding is refused.
 <!-- /weft:generated id=runtime-gates-overview -->
 
 For managed runs the host provides a validated workspace snapshot with the

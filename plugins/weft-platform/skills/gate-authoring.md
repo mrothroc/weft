@@ -60,7 +60,7 @@ The bundled local plugin exposes these protocol gates:
 | `design_completeness` | deterministic | Check design document completeness. |
 | `docs_current` | deterministic | Verify every registered generated Markdown region. |
 | `stochastic_evidence` | stochastic | Require a non-empty evidence value. |
-| `script_runner` | deterministic | Execute a confined script through the direct gate protocol. |
+| `script_runner` | deterministic | Execute a confined script with direct evidence or a validated workflow binding. |
 
 
 Worker input compatibility (not a guarantee of PASS):
@@ -71,7 +71,7 @@ Worker input compatibility (not a guarantee of PASS):
 - `design_completeness`: refused on selected worker-path bindings: requires the canonical six document sections with substantive content; worker context supplies no sections.
 - `docs_current`: supports standard worker context.
 - `stochastic_evidence`: refused on selected worker-path bindings: requires a nonblank evidence string; worker context has no defined source.
-- `script_runner`: refused on selected worker-path bindings: requires caller-supplied script_path; worker context supplies none.
+- `script_runner` requires a validated binding with `script_path` and optional `args`. A bare binding is refused.
 `script_runner` output contract: stdout must contain only JSON Lines findings; diagnostics go to stderr; the previous runner discarded stdout.
 <!-- /weft:generated id=runtime-gates-skill -->
 
@@ -109,8 +109,8 @@ passing verdict. Use `auto: true` for enforcement.
 
 ## Script runner protocol
 
-`script_runner` is invoked directly through the `gates.evaluate` component
-with evidence JSON shaped as follows:
+For a standalone weft-local `script_runner` check, send the following evidence
+to `gates.evaluate`.
 
 ```json
 {
@@ -120,8 +120,9 @@ with evidence JSON shaped as follows:
 ```
 
 Set `WEFT_GATE_SCRIPT_ROOT` before starting weft. Relative paths resolve below
-that root, and absolute or symlinked paths must resolve inside it. The script
-must exist and be executable. An unset root fails closed.
+that root. Absolute paths must stay inside it. Only the configured root itself
+may be a symlink. The script must exist and be executable. An unset root
+fails closed.
 
 Stdout is strict JSON Lines. Every non-empty line requires `type` or `code`, a
 non-empty `description`, and one of `CRITICAL|HIGH|MEDIUM|LOW|INFO` in
@@ -139,6 +140,75 @@ Compatibility: stdout that is not JSON Lines makes the gate fail closed with
 `script_output_invalid`. Existing scripts printing diagnostics to stdout must
 move them to stderr or emit finding JSONL. The generated script contract
 sentence above also appears in the error text.
+
+### Gate a transition with a CLI reviewer
+
+With weft-local, merge these entries into the active workflow. Use the names
+of your own states. Keep other required gates on the transition.
+
+```yaml
+gates:
+  script_runner: {}
+gate_bindings:
+  - transition: {from: in_progress, to: verified}
+    gate: script_runner
+    auto: true
+    script_path: checks/review-python
+    args: ["--select", "F"]
+    on_unavailable: escalate
+```
+
+`args` is an optional list of literal strings. There is no shell expansion.
+Unknown options, including `protocol`, are refused. On a full run, place the
+script first among automatic gates on a non-work edge. The dispatch client
+and executing worker both validate the binding before running the stage.
+
+Install Python 3 and Ruff on the trusted PATH of each host. Save this adapter
+as `checks/review-python` under an operator-controlled `WEFT_GATE_SCRIPT_ROOT`
+outside the checkout. Set the script and private directories to mode `0700`.
+Export the root before starting the dispatch client, MCP, daemon or worker.
+The script runs from its installation directory and receives the admitted
+workspace in `WEFT_GATE_WORKSPACE`. Only expose trusted scripts that safely
+handle workflow arguments and untrusted project files.
+
+```python
+#!/usr/bin/env python3
+import json
+import os
+import subprocess
+import sys
+
+# Only these policies are exposed to workflow authors.
+if sys.argv[1:] not in ([], ["--select", "F"]):
+    sys.exit("unsupported review arguments")
+cmd = ["ruff", "check", "--isolated", "--no-cache", "--output-format", "json"]
+result = subprocess.run(cmd + sys.argv[1:] + ["."],
+                        cwd=os.environ["WEFT_GATE_WORKSPACE"],
+                        stdout=subprocess.PIPE, check=False)
+if result.returncode not in (0, 1):
+    sys.exit("review command failed")
+rows = json.loads(result.stdout)
+if not isinstance(rows, list) or bool(rows) != (result.returncode == 1):
+    sys.exit("inconsistent review result")
+messages = []
+for row in rows:
+    if not isinstance(row, dict) or not isinstance(row.get("message"), str) or not row["message"].strip():
+        sys.exit("invalid review finding")
+    messages.append(row["message"])
+for message in messages:
+    print(json.dumps({"severity": "HIGH", "message": message}))
+```
+
+A bound script can use the full format above or print one JSON object per
+line with exactly `severity` and `message`, such as
+`{"severity":"HIGH","message":"Undefined name x"}`. Each message becomes a
+`script_finding` violation and rejects this attempt. A clean review prints
+nothing and exits zero. Invalid reviewer output fails the adapter.
+
+Check `weft workflow show`. Try fresh tasks with
+`weft tasks dispatch "$TASK" --placement adhoc --executor "$ENGINE"` and
+`weft tasks dispatch "$OTHER_TASK" --placement pool`. Inspect
+`tasks list_gate_evaluations` for the selected transition.
 
 ## Scoring
 

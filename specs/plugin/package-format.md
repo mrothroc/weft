@@ -447,7 +447,16 @@ The gates component may declare `worker_context` on a gate entry alongside
 nonblank string reason. Explicit null or malformed objects refuse manifest
 loading. Use `{supported: true}` for a gate accepting standard worker input.
 
-Omission preserves legacy evaluation with unspecified input compatibility:
+Optional boolean `binding_validation: true` requires `supported: false` and
+allows the selected catalog owner to accept a configured occurrence. The
+host sends `gates.validate_binding` with `{"gate_name":"inspect","options":{"level":1}}`.
+Validate without executing the gate or writing state. Return
+`{"gate_name":"inspect","valid":true}` or `INVALID_PARAMS`. Missing support,
+a malformed reply or a different name refuses execution. During evaluation
+`evidence_json` includes `binding` with zero-based `index`, `from`, `to`, `gate`
+and the same `options` object. Bare bindings retain the declared refusal.
+
+For unconfigured gates, omission preserves legacy input compatibility:
 there is no early compatibility refusal, no inferred support and no fallback
 evaluator. Existing evidence validation and fail-closed runtime errors remain.
 The selected gates owner's declaration applies only to worker evaluations of

@@ -532,6 +532,9 @@
         "supported"
       ],
       "properties": {
+        "binding_validation": {
+          "type": "boolean"
+        },
         "supported": {
           "type": "boolean"
         },
@@ -540,6 +543,13 @@
         }
       },
       "allOf": [
+        {
+          "if": {
+            "required": ["binding_validation"],
+            "properties": {"binding_validation": {"const": true}}
+          },
+          "then": {"properties": {"supported": {"const": false}}}
+        },
         {
           "if": {
             "properties": {

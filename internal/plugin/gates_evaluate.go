@@ -71,6 +71,41 @@ type GateEvaluation struct {
 	Raw    json.RawMessage
 }
 
+// ValidateGateBinding asks the selected catalog owner to validate one
+// occurrence. No evaluation credential or lease-root proof is delegated.
+func ValidateGateBinding(ctx context.Context, router *ComponentRouter, name string, options json.RawMessage) error {
+	unavailable := errors.New("gates.validate_binding unavailable")
+	params, err := json.Marshal(struct {
+		Name    string          `json:"gate_name"`
+		Options json.RawMessage `json:"options"`
+	}{name, options})
+	if err != nil || strings.TrimSpace(name) == "" {
+		return errors.New("invalid gate binding")
+	}
+	resp, err := router.RouteComponent(ctx, "gates", &Request{Type: TypeRequest, Component: "gates", Method: "validate_binding", Params: params, RequestID: uuid.NewString()})
+	if err == nil && resp != nil && resp.Error != nil {
+		err = resp.Error
+	}
+	if err != nil {
+		if IsDaemonRestartRequired(err) || errors.Is(err, executor.ErrLeaseLost) {
+			return err
+		}
+		var pe *ProtocolError
+		if errors.As(err, &pe) && pe.Code == transport.ProtocolCodeInvalid && pe.Message != "" && len(pe.Message) <= 1024 {
+			return errors.New(pe.Message)
+		}
+		return unavailable
+	}
+	var reply struct {
+		GateName string `json:"gate_name"`
+		Valid    bool   `json:"valid"`
+	}
+	if resp == nil || jsonstrict.Decode(resp.Result, &reply) != nil || reply.GateName != name || !reply.Valid {
+		return unavailable
+	}
+	return nil
+}
+
 // EvaluateGatesComponent evaluates catalog evidence through the active gates
 // owner. Protocol framing/validation belong here alongside review.evaluate.
 func EvaluateGatesComponent(ctx context.Context, router *ComponentRouter, name string, evidence json.RawMessage, reader ...transport.GateCredentialReader) (*coreresult.Result, error) {
