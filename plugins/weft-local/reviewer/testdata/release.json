@@ -1,0 +1,43 @@
+{
+  "version": 1,
+  "input_id": "161833e79f5f6d0bc1e315e13e28881706d303c61b6a55a4275d20911ecaf47f",
+  "project_id": "demo",
+  "release_id": "release-a",
+  "base_ref": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+  "head_commit": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+  "root": "/project",
+  "roster": {
+    "task_ids": [
+      "t1"
+    ],
+    "files": [
+      {
+        "path": "a.go",
+        "status": "M",
+        "bytes": 0,
+        "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+      }
+    ]
+  },
+  "guidance": "Check bounds",
+  "focus": "all",
+  "reviewer": {
+    "id": "reader",
+    "trust_kind": "external",
+    "owner": {
+      "plugin_id": "host-plugin",
+      "discovery_source": "bundled",
+      "component": "gates"
+    },
+    "provider": {
+      "plugin_id": "command",
+      "discovery_source": "user",
+      "component": "check"
+    },
+    "adapter_version": "1",
+    "config_sha256": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+    "reviewer_id": "observer",
+    "model": "model-b"
+  },
+  "policy_sha256": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd"
+}

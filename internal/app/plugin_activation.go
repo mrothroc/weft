@@ -1,6 +1,7 @@
 package app
 
 import (
+	"errors"
 	"log/slog"
 
 	coreplugin "wefthq.dev/weft/core/plugin"
@@ -63,6 +64,9 @@ func activateByManifest(pm *plugin.PluginManager, cfg coreplugin.ConfigSnapshot,
 		return nil
 	}
 	if _, err := pm.Reconcile(cfg); err != nil {
+		if errors.Is(err, plugin.ErrCapabilityConflict) && reg != nil {
+			return errors.Join(err, reg.ReplaceNamespace("manifest", nil))
+		}
 		return err
 	}
 	return registerManifestCapabilitiesByOwnership(pm, reg)
@@ -79,7 +83,10 @@ func registerManifestCapabilitiesByOwnership(pm *plugin.PluginManager, reg *capa
 	if pm == nil || reg == nil {
 		return nil
 	}
-	contributions, ready := pm.ManifestCapabilityContributions()
+	contributions, ready, err := pm.ManifestCapabilitySnapshot()
+	if err != nil {
+		return errors.Join(err, reg.ReplaceNamespace("manifest", nil))
+	}
 	if !ready {
 		return nil
 	}

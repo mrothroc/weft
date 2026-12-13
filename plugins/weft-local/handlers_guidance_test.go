@@ -221,7 +221,14 @@ func TestLiveGuidance_TaskLifecycleResponses(t *testing.T) {
 		"agent_id": "agent-a",
 	})
 	claimGuidance := requireGuidanceContains(t, claimRaw, "Task 'Lifecycle Task' claimed", "claim expires")
-	requireGuidanceAction(t, claimGuidance, "tasks action=log_progress task_id="+taskID)
+	requireGuidanceAction(t, claimGuidance, "tasks action=update task_id="+taskID+" status=in_progress")
+	requireGuidanceAction(t, claimGuidance, "tasks action=log_progress task_id="+taskID+" agent_id=agent-a percentage=0")
+
+	liveCall(t, p, "tasks", map[string]any{"action": "update", "task_id": taskID, "status": "in_progress"})
+	liveCall(t, p, "tasks", map[string]any{
+		"action": "log_progress", "task_id": taskID, "agent_id": "agent-a",
+		"percentage": 0, "notes": "Check the task against its acceptance criteria.",
+	})
 
 	progressRaw := liveCall(t, p, "tasks", map[string]any{
 		"action":     "log_progress",
@@ -245,7 +252,6 @@ func TestLiveGuidance_TaskLifecycleResponses(t *testing.T) {
 		t.Fatalf("100%% progress TotalSteps = %d, want 1", progress100Guidance.TotalSteps)
 	}
 
-	liveCall(t, p, "tasks", map[string]any{"action": "update", "task_id": taskID, "status": "in_progress"})
 	completeRaw := liveCall(t, p, "tasks", map[string]any{
 		"action":   "complete",
 		"task_id":  taskID,

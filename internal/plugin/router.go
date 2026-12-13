@@ -71,6 +71,21 @@ func (r *ComponentRouter) ComponentForCapability(capabilityName string) (string,
 	r.mu.RLock()
 	defer r.mu.RUnlock()
 
+	pm := r.manager
+	pm.mu.Lock()
+	snapshot, ready, conflict := pm.runtimeContext, pm.publicationOwnershipReady, pm.capabilityErr
+	pm.mu.Unlock()
+	if conflict != nil {
+		return "", false
+	}
+	if ready && snapshot != nil {
+		providers := snapshot.providers[capabilityName]
+		if len(providers) == 0 {
+			return "", false
+		}
+		return providers[0].Component, true
+	}
+	// Legacy managers and ordinary activation warnings lack an admitted snapshot.
 	var best capability.Capability
 	found := false
 	for _, mp := range r.manager.ActivePlugins() {

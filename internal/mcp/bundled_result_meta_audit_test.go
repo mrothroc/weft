@@ -48,6 +48,8 @@ func classifyResponseFixture(path string) (string, error) {
 		return "gate expectations", nil
 	case "internal/gates/plan/testdata/cross_repo_corpus/01_trivial.json", "internal/gates/plan/testdata/cross_repo_corpus/02_typical.json", "internal/gates/plan/testdata/cross_repo_corpus/03_high_fan_out.json", "internal/gates/plan/testdata/cross_repo_corpus/04_missing_acceptance.json", "internal/gates/plan/testdata/cross_repo_corpus/05_circular_dep.json", "internal/gates/plan/testdata/cross_repo_corpus/06_no_wiring.json", "internal/gates/plan/testdata/cross_repo_corpus/07_complex_mixed.json":
 		return "input", nil
+	case "reviewer/testdata/release.json", "reviewer/testdata/run.json":
+		return "reviewer wire contract", nil
 	default:
 		return "", fmt.Errorf("unclassified fixture: %s", path)
 	}
