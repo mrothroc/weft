@@ -147,15 +147,23 @@ fleet-control client and there is no `weft c2` command. Full matrix:
 - When documenting plugin behavior, verify the code in the repository that owns it and name the owning plugin in the document.
 - **`weft code review`:** relative `--code-files` need an absolute `--root`; review
   related files together; a timeout, a stale-root refusal, or `NEEDS_REVISION` with zero
-  findings from an exhausted budget is no verdict:
+  findings from an exhausted budget is no verdict. A provider can truncate the escaped
+  prompt diff without saying so, and its task reviews refuse stacked branches:
   [code-review-invocation.md](docs/architecture/code-review-invocation.md).
+- **A PR that changes `core/` or `sdlc-contract/` ships the next unpublished version,
+  tagged on its reviewed head; tags never move:**
+  [maintainer-guide.md § modules](docs/maintainer-guide.md#the-core-and-sdlc-contract-modules).
+- **On Linux, SQLite `busy_timeout` ends early under load**; never raise a timeout to cure an early
+  `SQLITE_BUSY`: [sqlite-busy-waits-on-linux.md](docs/architecture/sqlite-busy-waits-on-linux.md).
 - **Attribute a result to the binary, not the checkout** (`weft --version`); `make
   build` alone leaves the installed binary behind, and every MCP response carries a
   `daemon_freshness` block: [host-binary-staleness.md](docs/architecture/host-binary-staleness.md).
 - **Deploy from the repo checkout via the CLI, never MCP**; never `force=true`;
   cancelled tasks do not block. The local gate needs a complete release-scoped review at
   the deploy commit and accepts APPROVED or a NEEDS_REVISION with audited deferrals. Each review
-  round can surface new findings, so deciding when to stop is an operator decision:
+  round can surface new findings, so deciding when to stop is an operator decision.
+  Hold merges to `main` until the transition succeeds: the gate refuses a deploy checkout
+  that is behind `main`:
   [maintainer-guide.md § Deploying](docs/maintainer-guide.md#deploying-a-release).
 - **Several branches in flight: integrate, verify once, merge, then confirm `main`'s
   tree equals the verified tree**; stacked branches after a squash merge, and why parallel

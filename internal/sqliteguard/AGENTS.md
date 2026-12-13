@@ -19,6 +19,9 @@ and the host-side journal in
   inside a write uses the caller's connection or transaction. In an owner that
   serializes writes on one connection, asking for a second writer from inside a
   write is a self-deadlock.
+- **On Linux, `busy_timeout` under load ends early.** An early `SQLITE_BUSY` there is
+  not proof of contention, and a longer timeout does not cure it:
+  [sqlite-busy-waits-on-linux.md](../../docs/architecture/sqlite-busy-waits-on-linux.md).
 - **Metadata sessions grant nothing.** They fence each operation and replay by
   plan, phase and epoch; they carry no domain effect, activation or retirement
   authority. `OwnerReadContext` bypasses read fences only, never write triggers.

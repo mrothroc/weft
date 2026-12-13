@@ -65,7 +65,12 @@ refused unless `--base-ref` is supplied, so neither detached case passes silentl
 An installed review provider applies its own checks as well, and its refusal names its
 reason (for example a root diverged from the default branch). With such a provider, a
 push in the middle of a multi-call review makes every later call refuse, so hold pushes
-to a branch until its review calls have finished.
+to a branch until its review calls have finished. One provider also refuses a branch
+whose upstream is missing, including one still tracking a branch deleted after its
+merge. Point the upstream at the branch the change merges into
+(`git branch --set-upstream-to=origin/main` for a branch cut from `main`): ahead and
+not behind is the honest state. Never unset the upstream to get past the refusal; on
+weft-local that turns the check into a warning instead of a comparison.
 
 A refusal is not a verdict. Fix the root and run the call again.
 
@@ -181,6 +186,14 @@ Weft-local records this task review with its static evaluator. Landing refuses
 static reviews, even when they report an approved verdict. The review result
 ID identifies the stored review for inspection.
 
+An installed agentic provider can apply a stricter task-review shape. One such
+provider requires `--code-files` to equal the complete committed changed-path roster
+measured from the default branch, and refuses `--base-ref` on task reviews. A branch
+stacked on an unmerged branch therefore cannot be reviewed on its own: its roster
+includes the base branch's files. Review and merge stacked changes in order, rebasing
+each onto `main` after the one below it lands. Plan splits so that each piece is
+reviewable against `main` when its turn comes.
+
 ## Reviewing code that has already merged: pass `--base-ref`
 
 A release-scoped review at deploy time usually runs on `main` after every PR has
@@ -213,6 +226,21 @@ files so each batch's diff fits:
 git diff <base> HEAD -- <files...> | wc -c
 ```
 
+⚠️ **The raw size understates what the bound sees.** On that provider the bound applies
+to the rendered prompt diff, which is XML-escaped. Escaping `&`, `<`, `>` and quotes grew
+one Go-heavy patch by about 24 per cent, so a patch of 126,846 raw bytes rendered to
+157,635 and lost its tail. The provider later added an omission rule. When the raw
+patch exceeds its threshold, it drops large generated `testdata/**.json` patches from
+the prompt and lists them as omitted, but code is never dropped. That rule is also
+measured on the raw size. A patch just under the threshold is therefore neither
+omitted nor whole: it is truncated, and nothing in the verdict says so. Git orders the
+patch by path, so a large generated file early in that order spends the budget before
+the code is reached. Measure the escaped size of the patch in git order. Keep each
+review's code well under the bound (raw code under about 100 KB left margin in
+practice), and split by theme when it is not. If a review turns out to have been
+truncated, find where the escaped patch crossed the bound. Then have every hunk after
+that point read independently before the change merges, and record the read.
+
 ## Grouping files
 
 For every provider, **review a change's related files together in one call**, including changed callers
@@ -225,7 +253,10 @@ splitting an empty-diff review only multiplies the cost.
 
 ⛔ **A timeout, a transport error or a stream that ends with no events is not a
 verdict.** Record it and investigate or retry; never count an incomplete evaluation as a
-pass, and do not read a transport error as proof that the scope is too large.
+pass, and do not read a transport error as proof that the scope is too large. An
+untyped tool error is the same: one returned five minutes in, after the provider had
+delivered its tool calls, came back APPROVED on a single unchanged retry. Retry once
+unchanged, and investigate if it fails again rather than looping.
 
 ⚠️ **An exhausted exploration budget can come back as `NEEDS_REVISION` with zero
 findings.** An agentic provider that runs out of iterations may submit that outcome

@@ -10,6 +10,9 @@ and [timestamp-encoding.md](../../../../../docs/architecture/timestamp-encoding.
   upgrade test through the production opener:
   [maintainer-guide.md § Verification traps](../../../../../docs/maintainer-guide.md#verification-traps).
 - **Fixtures copy tables by named columns, never `SELECT *`**; the same section says why.
+- **On Linux, a `busy_timeout` wait under load can return `SQLITE_BUSY` early.** Reproduce
+  store-open and lock failures on Linux, and never raise a timeout to cure one:
+  [sqlite-busy-waits-on-linux.md](../../../../../docs/architecture/sqlite-busy-waits-on-linux.md).
 - **`WithTx` is the write transaction: it takes the writer before the callback runs.** A deferred
   transaction that reads and then writes fails with `SQLITE_BUSY_SNAPSHOT` when another process
   commits in between, and `busy_timeout` does not retry that. Callers outside this package never
