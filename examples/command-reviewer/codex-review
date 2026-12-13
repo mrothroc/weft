@@ -1,0 +1,16 @@
+#!/bin/sh
+# Example operator-supplied reviewer for the reviewer-v1 protocol.
+#
+# The plugin invokes this script with the V1 request on stdin and any configured
+# literal args. It must print exactly one V1 response on stdout; diagnostics go
+# to stderr. This example hands the request to an operator-configured CLI, named
+# by COMMAND_REVIEWER_CLI. Replace that with your own read-only reviewer
+# invocation (for example Codex) and translate its output to a V1 response.
+set -eu
+
+if [ -z "${COMMAND_REVIEWER_CLI:-}" ]; then
+  echo "codex-review: set COMMAND_REVIEWER_CLI to the reviewer binary" >&2
+  exit 2
+fi
+
+exec "$COMMAND_REVIEWER_CLI" "$@"

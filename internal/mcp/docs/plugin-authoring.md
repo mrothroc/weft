@@ -223,6 +223,34 @@ Use `core/plugin/transport` as the shared wire implementation so the host and
 plugin cannot drift. See `{{invoke "docs" "get" "topic" "plugin-environment-and-transport"}}` for environment, handshake, heartbeat,
 restart, and credential rules.
 
+## Example: an operator-configured command reviewer
+
+A user-installed plugin that advertises `review:reviewer-v1` with
+`composable: true` participates in the composable review chain. The
+`examples/command-reviewer/` directory is a complete, tested provider: run
+normally it serves the standard stdio protocol; run with
+`--once --script NAME -- args...` it performs exactly one review by validating
+the V1 request, running the confined script `NAME` with the request on stdin,
+validating the script's single V1 response, and printing it. Both the executable
+and the script are confined to `WEFT_GATE_SCRIPT_ROOT`; the executable lives at
+`<root>/<discovery_source>/<plugin_id>/<component>` and the script directory is
+the working directory. Install it on each executing machine:
+
+```sh
+P="$HOME/.weft/plugins/command-reviewer"
+export WEFT_GATE_SCRIPT_ROOT="$P/bin"
+mkdir -p "$P/bin/user/command-reviewer"
+go build -o "$P/bin/user/command-reviewer/command_review" ./examples/command-reviewer
+install -m 0700 ./examples/command-reviewer/codex-review "$P/bin/codex-review"
+```
+
+`codex-review` is the operator's wire-up: it reads the V1 request from stdin
+and execs the reviewer CLI named by `COMMAND_REVIEWER_CLI`, emitting that CLI's
+single V1 response. Replace it with your own read-only reviewer invocation (for
+example Codex) and translate its output to the V1 contract. The bundled
+`reviewer` package is the one codec for both ends; prose, silence, a missing
+response, or an `input_id` that does not echo the request can never pass.
+
 ## Test locally
 
 1. Put the source in the standard Go layout shown above.
