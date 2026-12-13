@@ -243,6 +243,14 @@ func (w *WorkflowRunner) runWorkflow(ctx context.Context, lease *executor.TaskLe
 			return err
 		}
 	}
+	if lease.ParkedStart != nil {
+		if w.rangePlan != nil || !w.managedWorkspace {
+			return executor.ErrContinuityBindingMismatch
+		}
+		if err := lease.ParkedStart.Validate(*lease); err != nil {
+			return err
+		}
+	}
 	if err := w.admitWorkflowRange(ctx, lease); err != nil {
 		return err
 	}
@@ -295,6 +303,11 @@ func (w *WorkflowRunner) runWorkflow(ctx context.Context, lease *executor.TaskLe
 	if mode == executor.ExecutionStaged && lease.Workflow.ProcessYAML == "" {
 		if err := w.checkStageModels(ctx, lease, def); err != nil {
 			return err
+		}
+	}
+	if lease.ParkedStart != nil {
+		if err := w.admitParked(ctx, lease, workspace, def, current, mode); err != nil {
+			return &executor.RunStateRecoveryError{Err: err}
 		}
 	}
 	if err := w.observeWorkerGateContext(ctx, def, current, target, mode); err != nil {

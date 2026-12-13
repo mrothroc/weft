@@ -69,6 +69,9 @@ type ResumeDecision struct {
 
 // TaskLease represents an exclusive lease on a task assigned to a worker.
 type TaskLease struct {
+	// CapturePark and ParkedStart come from trusted placement composition only.
+	CapturePark bool         `json:"-"`
+	ParkedStart *ParkedStart `json:"-"`
 	// Run is supplied by admission and acquisition, never resolved by a runner.
 	// Its Lease must equal this lease's LeaseToken and LeaseGeneration.
 	// Zero is an unresolved legacy value and cannot enter the run-once seam.
@@ -470,6 +473,11 @@ func (r *RunnerRuntime) Run(ctx context.Context) (runErr error) {
 				return err
 			}
 
+			var problem *EnvironmentProblemError
+			if errors.As(err, &problem) && problem != nil {
+				r.transition(StateFailed)
+				return r.finalizer.FinalizeEnvironmentProblem(ctx, problem.Problem, false)
+			}
 			var escalation *EscalationError
 			if errors.As(err, &escalation) && escalation != nil {
 				return r.escalateForHumanReview(ctx, EscalationReasonHumanReviewRequest, escalation.Question, escalation.Options, nil)
@@ -515,6 +523,10 @@ func (r *RunnerRuntime) Run(ctx context.Context) (runErr error) {
 			if err != nil {
 				if loss := r.finalizer.Check(ctx, nil); loss != nil {
 					return loss
+				}
+				if errors.As(err, &problem) && problem != nil {
+					r.transition(StateFailed)
+					return r.finalizer.FinalizeEnvironmentProblem(ctx, problem.Problem, false)
 				}
 				if errors.As(err, &escalation) && escalation != nil {
 					return r.escalateForHumanReview(ctx, EscalationReasonHumanReviewRequest, escalation.Question, escalation.Options, nil)
