@@ -6,6 +6,7 @@ import (
 	"errors"
 	"io"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -149,6 +150,89 @@ func TestInboxColdSDLC(t *testing.T) {
 	}
 	defer closeInboxFixture(t, opened)
 	sqliteguardtest.RequirePragmas(t, opened.db, map[string]int{"busy_timeout": 5000, "foreign_keys": 1})
+}
+
+// TestInboxOpenInitializationContentionIsBusy proves a contended initializing
+// BEGIN IMMEDIATE during an inbox-budgeted open stays a typed busy refusal.
+// A foreign WAL writer holds the SDLC write lock, so reads succeed and the open
+// reaches the initializing BEGIN, but the writer reservation cannot be taken.
+// The sqliteguard retry then exhausts the inbox budget and reports a wrapped
+// context.DeadlineExceeded; NewWithContext must classify that as
+// *escalation.DecisionInboxBusyError, not a plain error.
+func TestInboxOpenInitializationContentionIsBusy(t *testing.T) {
+	s := newTestStore(t)
+	if err := s.Close(); err != nil {
+		t.Fatal(err)
+	}
+	writer, err := sql.Open("sqlite", s.dbPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer closeInboxFixture(t, writer)
+	writer.SetMaxOpenConns(1) // BEGIN and the write must share one connection.
+	if _, err = writer.Exec("BEGIN IMMEDIATE"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = writer.Exec("UPDATE _weft_meta SET value=value WHERE key='schema_version'"); err != nil {
+		t.Fatal(err)
+	}
+	active := true
+	defer func() {
+		if active {
+			if _, err := writer.Exec("ROLLBACK"); err != nil {
+				t.Error(err)
+			}
+		}
+	}()
+	parent, stop := context.WithTimeout(t.Context(), 500*time.Millisecond)
+	defer stop()
+	ctx, cancel := escalation.WithInboxBudget(parent)
+	defer cancel()
+	// Count the initializing BEGIN attempts without replacing them: returning
+	// nil lets the real BEGIN IMMEDIATE run against the held writer lock.
+	var attempts atomic.Int32
+	restore := sqliteguard.SetInitializationBeginHookForTest(func() error {
+		attempts.Add(1)
+		return nil
+	})
+	t.Cleanup(restore)
+	opened, err := NewWithContext(ctx, s.dbPath, s.projectRoot, false)
+	var busy *escalation.DecisionInboxBusyError
+	if opened != nil || !errors.As(err, &busy) || busy.Store != inboxSDLC || busy.RemainingBudgetMS < 0 || parent.Err() != nil {
+		t.Fatalf("contended initialization open: %v, parent %v", err, parent.Err())
+	}
+	// A busy refusal that never reached the initializing BEGIN would prove
+	// nothing about the retry path; require the operation in the error chain.
+	if attempts.Load() == 0 {
+		t.Fatalf("open never attempted the initializing BEGIN")
+	}
+	if !chainMentions(err, "initializing BEGIN IMMEDIATE") {
+		t.Fatalf("open did not reach the initializing BEGIN: %v", err)
+	}
+	if _, err = writer.Exec("ROLLBACK"); err != nil {
+		t.Fatal(err)
+	}
+	active = false
+	retry, done := escalation.WithInboxBudget(t.Context())
+	defer done()
+	opened, err = NewWithContext(retry, s.dbPath, s.projectRoot, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer closeInboxFixture(t, opened)
+	sqliteguardtest.RequirePragmas(t, opened.db, map[string]int{"busy_timeout": 5000, "foreign_keys": 1})
+}
+
+// chainMentions reports whether any error in err's unwrap chain carries want in
+// its message. DecisionInboxBusyError hides its cause from Error(), so a caller
+// proving an operation was reached must walk Unwrap rather than match err.Error().
+func chainMentions(err error, want string) bool {
+	for e := err; e != nil; e = errors.Unwrap(e) {
+		if strings.Contains(e.Error(), want) {
+			return true
+		}
+	}
+	return false
 }
 
 type inboxLockedQuery struct {
