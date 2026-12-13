@@ -457,7 +457,8 @@ func (w *WorkflowRunner) evaluateGateSequence(
 	progressPct int,
 	inputSuperseded bool,
 ) (gateSequenceResult, error) {
-	if err := w.observeGateEdge(ctx, def, lease, gateFrom, gateTo, gateNames); err != nil {
+	plan, err := w.observeGateEdge(ctx, def, lease, workState, bindingOccurrences(def, gateFrom, gateTo, false), gateNames)
+	if err != nil {
 		return gateSequenceResult{}, err
 	}
 	// Evaluate gates in YAML order. Cheap deterministic gates should be
@@ -467,14 +468,15 @@ func (w *WorkflowRunner) evaluateGateSequence(
 	if err != nil {
 		return gateSequenceResult{}, err
 	}
-	gateOutput := gate.StageOutput{Data: input}
+
 	var allViolations []gate.Violation
 	var allAnnotations []any
 	var passedGateResults []gate.GateResult
 	allPassed := true
 	var rejectedGate string
 
-	for _, gn := range gateNames {
+	for pos, gn := range gateNames {
+		gateOutput := gate.StageOutput{Data: input.forBinding(plan.bindings[pos])}
 		slog.Info("evaluating gate",
 			"task_id", lease.TaskID,
 			"gate", gn,
@@ -483,7 +485,7 @@ func (w *WorkflowRunner) evaluateGateSequence(
 			"attempt", attempt+1,
 		)
 		gateCtx := w.dispute.gateContext(ctx, gateFrom, gateTo, gn)
-		result, gateErr := w.retryWorkflowGate(gateCtx, workState, gn, gateOutput, lease, workspace, passedGateResults, attempt, progressPct, gateNames)
+		result, gateErr := w.retryWorkflowGate(gateCtx, workState, gn, gateOutput, lease, workspace, passedGateResults, attempt, progressPct, plan)
 		var blocked *executor.GateInvocationBlockedError
 		if errors.As(gateErr, &blocked) {
 			return gateSequenceResult{}, w.handleBlockedGate(ctx, lease, workspace, workState, gateFrom, gateTo, attempt, blocked)
@@ -550,7 +552,7 @@ func (w *WorkflowRunner) evaluateGateSequence(
 				passedGateResults = append(passedGateResults, gr)
 			}
 		}
-		w.saveWorkflowCheckpoint(ctx, lease, workspace, passedGateResults, gateOutput, attempt, gateNames)
+		w.saveWorkflowCheckpoint(ctx, lease, workspace, passedGateResults, gateOutput, attempt, plan)
 	}
 
 	if allPassed && w.completion != nil {

@@ -34,7 +34,7 @@ func TestWorkflowSnapshotCheckpointAndAttemptArtifact(t *testing.T) {
 		if err != nil || !input.WorkspaceManaged || input.WorkspaceSnapshot == nil || input.Artifact != artifact {
 			t.Fatalf("attempt envelope: %+v %v", input, err)
 		}
-		runner.saveWorkflowCheckpoint(t.Context(), f.lease, ws, nil, gate.StageOutput{Data: input}, 0, []string{"observation"})
+		runner.saveWorkflowCheckpoint(t.Context(), f.lease, ws, nil, gate.StageOutput{Data: input}, 0, &gateSequencePlan{bindings: []WorkflowGateBinding{{Gate: "observation"}}})
 		checkpoint := store.get(f.lease.TaskID)
 		if checkpoint == nil {
 			t.Fatal("checkpoint was not saved")

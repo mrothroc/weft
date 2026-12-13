@@ -1,20 +1,33 @@
 package worker
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"log/slog"
+	"strings"
 
 	"wefthq.dev/weft/core/executor"
 	"wefthq.dev/weft/core/gate"
+	"wefthq.dev/weft/core/jsonstrict"
 )
 
-const completionCheckpointVersion = 1
+const (
+	completionCheckpointVersion = 1
+	bindingCheckpointVersion    = 2
+)
+
+type checkpointBinding struct {
+	WorkflowGateBinding
+	InputHash string `json:"input_hash"`
+}
 
 type completionCheckpoint struct {
-	Version       int   `json:"version"`
-	EvaluatedPass *bool `json:"evaluated_pass"`
+	State         string              `json:"state,omitempty"`
+	Bindings      []checkpointBinding `json:"bindings,omitempty"`
+	Version       int                 `json:"version"`
+	EvaluatedPass *bool               `json:"evaluated_pass"`
 }
 
 type workflowCheckpointOutput struct {
@@ -22,35 +35,122 @@ type workflowCheckpointOutput struct {
 	CompletionEvidence completionCheckpoint `json:"completion_evidence"`
 }
 
-// restoreCompletionCheckpoint separates checkpoint metadata from the gate
-// invocation input. Preserve the artifact's raw bytes because invocation
-// identity hashes the original serialized gate input.
-func restoreCompletionCheckpoint(cp *executor.GateCheckpoint) (protected, evaluatedPass bool, input json.RawMessage, err error) {
+// The saved base always retains the original workspace and raw artifact.
+// Only the evaluator receives a rebased root after rehydration.
+type restoredCompletion struct {
+	protected, evaluatedPass bool
+	raw                      json.RawMessage
+	state                    string
+	sequence                 map[string]checkpointBinding
+	inputs                   map[string]json.RawMessage
+	artifact                 json.RawMessage
+}
+
+func restoreCompletionCheckpoint(cp *executor.GateCheckpoint) (restoredCompletion, error) {
+	invalid := func() (restoredCompletion, error) {
+		return restoredCompletion{}, &executor.RunStateRecoveryError{Err: errors.New("workflow checkpoint cannot establish completion evidence")}
+	}
 	var saved struct {
 		WorkflowGateInput
-		Artifact           json.RawMessage `json:"artifact"`
-		CompletionEvidence json.RawMessage `json:"completion_evidence"`
+		Artifact json.RawMessage `json:"artifact"`
+		Evidence json.RawMessage `json:"completion_evidence"`
 	}
 	if err := json.Unmarshal(cp.StageOutput, &saved); err != nil {
-		return false, false, cp.StageOutput, nil // historical flat stage output
+		if bytes.Contains(cp.StageOutput, []byte(`"completion_evidence"`)) {
+			return invalid()
+		}
+		return restoredCompletion{raw: cp.StageOutput}, nil
 	}
 	workflow := saved.Root != "" && saved.TaskID == cp.TaskID
-	if !workflow && saved.CompletionEvidence == nil {
-		return false, false, cp.StageOutput, nil
+	if !workflow && saved.Evidence == nil && saved.Binding == nil {
+		return restoredCompletion{raw: cp.StageOutput}, nil
 	}
 	var evidence completionCheckpoint
-	if !workflow || json.Unmarshal(saved.CompletionEvidence, &evidence) != nil ||
-		evidence.Version != completionCheckpointVersion || evidence.EvaluatedPass == nil {
-		return false, false, nil, &executor.RunStateRecoveryError{Err: errors.New("workflow checkpoint cannot establish completion evidence")}
+	if !workflow || saved.Binding != nil || json.Unmarshal(saved.Evidence, &evidence) != nil || evidence.EvaluatedPass == nil {
+		return invalid()
 	}
 	if saved.Artifact != nil {
 		saved.WorkflowGateInput.Artifact = saved.Artifact
 	}
 	raw, err := json.Marshal(saved.WorkflowGateInput)
 	if err != nil {
-		return false, false, nil, &executor.RunStateRecoveryError{Err: err}
+		return invalid()
 	}
-	return true, *evidence.EvaluatedPass, raw, nil
+	out := restoredCompletion{protected: true, evaluatedPass: *evidence.EvaluatedPass, raw: raw}
+	if evidence.Version == completionCheckpointVersion && evidence.Bindings == nil && evidence.State == "" {
+		return out, nil
+	}
+	if evidence.Version != bindingCheckpointVersion || strings.TrimSpace(evidence.State) == "" || len(evidence.Bindings) != len(cp.GateNames) || len(cp.PassedGates) > len(cp.GateNames) {
+		return invalid()
+	}
+	if jsonstrict.Validate(cp.StageOutput, jsonstrict.WithMaxBytes(len(cp.StageOutput)), jsonstrict.WithMaxDepth(jsonstrict.CompatibleMaxDepth)) != nil ||
+		jsonstrict.Decode(saved.Evidence, &evidence, jsonstrict.WithMaxBytes(len(saved.Evidence))) != nil {
+		return invalid()
+	}
+	out.artifact = saved.Artifact
+	out.state = evidence.State
+	out.sequence = map[string]checkpointBinding{}
+	out.inputs = map[string]json.RawMessage{}
+	configured := false
+	last := -1
+	// An omitted index must not decode as occurrence zero.
+	var fields struct {
+		Bindings []struct {
+			Index *int `json:"index"`
+		} `json:"bindings"`
+	}
+	if json.Unmarshal(saved.Evidence, &fields) != nil {
+		return invalid()
+	}
+	for i, b := range evidence.Bindings {
+		first := evidence.Bindings[0]
+		if fields.Bindings[i].Index == nil || b.Index <= last || b.Gate != cp.GateNames[i] ||
+			strings.TrimSpace(b.Gate) == "" || out.inputs[b.Gate] != nil ||
+			strings.TrimSpace(b.From) == "" || strings.TrimSpace(b.To) == "" ||
+			b.From != first.From || b.To != first.To {
+			return invalid()
+		}
+		last = b.Index
+		if i < len(cp.PassedGates) && (!cp.PassedGates[i].PermitsAdvance() || cp.PassedGates[i].GateName != b.Gate) {
+			return invalid()
+		}
+		if len(b.Options) > 0 {
+			var obj map[string]json.RawMessage
+			if json.Unmarshal(b.Options, &obj) != nil || len(obj) == 0 {
+				return invalid()
+			}
+			configured = true
+		}
+		data, err := json.Marshal(saved.WorkflowGateInput.forBinding(b.WorkflowGateBinding))
+		if err != nil || executor.GateInputHash(data) != b.InputHash {
+			return invalid()
+		}
+		out.inputs[b.Gate] = data
+		out.sequence[b.Gate] = b
+	}
+	if !configured {
+		return invalid()
+	}
+	return out, nil
+}
+
+// A new sibling needs a verified sequence anchor. A pending evaluation
+// must itself match, even when another member is a valid anchor.
+func (r restoredCompletion) verified(cp *executor.GateCheckpoint, scope, runID string) bool {
+	anchor := false
+	for _, inv := range cp.Invocations {
+		b, ok := r.sequence[inv.GateName]
+		match := ok && runID != "" && inv.ExplicitRunID == runID && inv.State == r.state &&
+			inv.InputHash == b.InputHash &&
+			inv.InvocationID == executor.GateInvocationID(scope, cp.TaskID, r.state, b.Gate, b.InputHash, runID)
+		if inv.Status == executor.GateInvocationPending || inv.Status == executor.GateInvocationRunning {
+			if !match || len(cp.PassedGates) >= len(cp.GateNames) || cp.GateNames[len(cp.PassedGates)] != inv.GateName {
+				return false
+			}
+		}
+		anchor = anchor || match
+	}
+	return anchor
 }
 
 // SetCheckpointStore attaches an optional CheckpointStore to the WorkflowRunner.
@@ -62,7 +162,7 @@ func (w *WorkflowRunner) SetCheckpointStore(store executor.CheckpointStore) {
 
 // saveWorkflowCheckpoint persists the current gate pipeline state for a workflow stage.
 // passedGates contains the results of gates that have passed so far.
-// gateNames is the full ordered list of gates being evaluated at this stage.
+// plan contains the full ordered list of gates being evaluated at this stage.
 // Errors are logged but not propagated — checkpointing is best-effort. The
 // result is consulted only where identity must be persisted before dispatch.
 func (w *WorkflowRunner) saveWorkflowCheckpoint(
@@ -72,7 +172,7 @@ func (w *WorkflowRunner) saveWorkflowCheckpoint(
 	passedGates []gate.GateResult,
 	output gate.StageOutput,
 	retryCount int,
-	gateNames []string,
+	plan *gateSequencePlan,
 ) bool {
 	if w.checkpointStore == nil || executor.LeaseLossFromContext(ctx) != nil {
 		return false
@@ -103,13 +203,25 @@ func (w *WorkflowRunner) saveWorkflowCheckpoint(
 
 	invocations := w.invocations.Pending()
 	checkpointOutput := output.Data
-	if input, ok := output.Data.(WorkflowGateInput); ok && w.completion != nil {
-		checkpointOutput = workflowCheckpointOutput{
-			WorkflowGateInput: input,
-			CompletionEvidence: completionCheckpoint{
-				Version: completionCheckpointVersion, EvaluatedPass: new(w.completion.evaluatedPass),
-			},
+	input, ok := output.Data.(WorkflowGateInput)
+	if plan.configured() && (!ok || w.completion == nil) {
+		return false
+	}
+	if ok && w.completion != nil {
+		input.Binding = nil
+		evidence := completionCheckpoint{Version: completionCheckpointVersion, EvaluatedPass: new(w.completion.evaluatedPass)}
+		if plan.configured() {
+			evidence.Version = bindingCheckpointVersion
+			evidence.State = plan.state
+			for _, b := range plan.bindings {
+				raw := executor.MarshalStageOutputData(lease.TaskID, input.forBinding(b))
+				if len(raw) == 0 {
+					return false
+				}
+				evidence.Bindings = append(evidence.Bindings, checkpointBinding{WorkflowGateBinding: b, InputHash: executor.GateInputHash(raw)})
+			}
 		}
+		checkpointOutput = workflowCheckpointOutput{WorkflowGateInput: input, CompletionEvidence: evidence}
 	}
 	checkpoint := executor.BuildGateCheckpoint(executor.GateCheckpointParams{
 		TaskID:          lease.TaskID,
@@ -123,9 +235,12 @@ func (w *WorkflowRunner) saveWorkflowCheckpoint(
 		PassedGates:     passedGates,
 		StageOutputData: checkpointOutput,
 		RetryCount:      retryCount,
-		GateNames:       gateNames,
+		GateNames:       plan.names(),
 		Invocations:     invocations,
 	})
+	if plan.configured() && len(checkpoint.StageOutput) == 0 {
+		return false
+	}
 	if !executor.SaveWorkspaceCheckpointMetered(ctx, w.checkpointStore, checkpoint, w.workspaceRecovery) {
 		return false
 	}
