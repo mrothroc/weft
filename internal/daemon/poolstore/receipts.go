@@ -399,7 +399,7 @@ func (s *Store) EscalationForPause(ctx context.Context, task, pause string) (str
 	if err != nil {
 		return "", err
 	}
-	defer inbox.Close()
+	defer func() { _ = inbox.Close() }()
 	// A concurrent answer can precede terminal settlement. Look at history,
 	// rejecting a second occurrence even when it names a different task.
 	rows, err := inbox.ListAllEscalations(ctx)
