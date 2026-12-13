@@ -2,6 +2,7 @@ package sqliteguard
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"sync/atomic"
 	"testing"
@@ -51,6 +52,7 @@ func (b *Boundary) initializationRetryDeadline() (time.Time, bool) {
 // context.DeadlineExceeded so errors.Is still holds.
 func (c *connection) beginImmediate(ctx context.Context) error {
 	deadline, retry := c.b.initializationRetryDeadline()
+	var lastBusy error
 	for {
 		err := c.attemptBeginImmediate(ctx)
 		if err == nil {
@@ -59,15 +61,16 @@ func (c *connection) beginImmediate(ctx context.Context) error {
 		if !retry || !IsContention(err) {
 			return MapError(err)
 		}
+		lastBusy = err
 		if !time.Now().Before(deadline) {
-			return initializationDeadlineError()
+			return initializationDeadlineError(lastBusy)
 		}
 		wait := initializationRetryBackoff
 		if remaining := time.Until(deadline); remaining < wait {
 			wait = remaining
 		}
 		if wait <= 0 {
-			return initializationDeadlineError()
+			return initializationDeadlineError(lastBusy)
 		}
 		time.Sleep(wait)
 	}
@@ -89,10 +92,16 @@ func (c *connection) attemptBeginImmediate(ctx context.Context) error {
 	return err
 }
 
-// initializationDeadlineError wraps the deadline so errors.Is works while the
-// message still names the operation that could not acquire the writer.
-func initializationDeadlineError() error {
-	return fmt.Errorf("initializing BEGIN IMMEDIATE: %w", context.DeadlineExceeded)
+// initializationDeadlineError reports that the initializing BEGIN IMMEDIATE
+// exhausted the caller's deadline while SQLite kept reporting contention. It
+// carries both the deadline and the last native SQLITE_BUSY: errors.Is still
+// reports context.DeadlineExceeded, and IsContention sees the contention that
+// was actually observed, so an acquisition caller classifies the refusal as
+// busy rather than as a pristine expiry. The retry loop only reaches this point
+// after IsContention was true, so no caller may use the joined busy to re-arm
+// another wait past the deadline.
+func initializationDeadlineError(lastBusy error) error {
+	return fmt.Errorf("initializing BEGIN IMMEDIATE: %w", errors.Join(context.DeadlineExceeded, lastBusy))
 }
 
 // initializationBeginHook, when installed by a test binary, runs before each
