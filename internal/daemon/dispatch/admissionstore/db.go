@@ -75,7 +75,7 @@ func (s *Store) open(ctx context.Context, create bool) (*sql.DB, error) {
 	// Existing shared attachments retain their owner-selected journal mode.
 	// Do not perform an autocommit mode change before the writer fence.
 	if create && fresh {
-		bounded, cancel := context.WithTimeout(ctx, 5*time.Second)
+		bounded, cancel := context.WithTimeout(ctx, sqliteguard.StoreBudget(5*time.Second))
 		defer cancel()
 		if err := sqliteguard.WithSourceWAL(bounded, db, func(ctx context.Context, c *sql.Conn) error {
 			return escalation.CheckMaintenanceWriter(sqliteguard.OwnerReadContext(ctx), c)
@@ -166,7 +166,7 @@ func immediateOn(ctx context.Context, db *sql.DB, fn func(*sql.Conn) error) (err
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	commitCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), immediateCommitBudget)
+	commitCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), sqliteguard.StoreBudget(immediateCommitBudget))
 	defer cancel()
 	commitIssued = true
 	if err := immediateCommit(commitCtx, conn); err != nil {
@@ -178,6 +178,7 @@ func immediateOn(ctx context.Context, db *sql.DB, fn func(*sql.Conn) error) (err
 
 // immediateCommitBudget bounds a COMMIT that runs after the commit point,
 // detached from the caller's cancellation. It covers a WAL append and fsync.
+// sqliteguard.StoreBudget may replace it in a test binary only.
 const immediateCommitBudget = 5 * time.Second
 
 // defaultJournalBusyTimeoutMillis is the production SQLite busy wait in
