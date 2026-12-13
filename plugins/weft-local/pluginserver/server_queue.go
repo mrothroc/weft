@@ -126,8 +126,12 @@ func (q *requestQueue) startReady(s *serveSession, pending []*queuedRequest, act
 		}
 	}
 
+	observers := 0
 	blocked := make(map[orderingKey]bool)
 	for r := range active {
+		if r.order.observer {
+			observers++
+		}
 		if r.order.global {
 			for _, waiting := range pending {
 				waiting.noteWait("global_barrier")
@@ -143,7 +147,20 @@ func (q *requestQueue) startReady(s *serveSession, pending []*queuedRequest, act
 		if s.intake.Err() != nil {
 			break
 		}
-		if r.order.global && (index != 0 || len(active) != 0 || r.refusing) {
+		// Reserve one handler slot for a writer. As with deadline refusals,
+		// the waiting slot remains owned until the response is acknowledged.
+		if r.order.observer && observers >= maxConcurrentRequests-1 && !r.refusing {
+			r.refusing = true
+			r.stop()
+			go q.run(r, func() {
+				_ = s.send(s.output, protocolErrorResponse(r.id, "RESOURCE_EXHAUSTED", "too many concurrent decision waits"))
+			})
+		}
+		blockers := len(active)
+		if r.order.settlement {
+			blockers -= observers
+		}
+		if r.order.global && (index != 0 || blockers != 0 || r.refusing) {
 			for _, waiting := range pending[index:] {
 				waiting.noteWait("global_barrier")
 			}
@@ -173,6 +190,9 @@ func (q *requestQueue) startReady(s *serveSession, pending []*queuedRequest, act
 		// context again before calling a handler.
 		r.stop()
 		active[r] = struct{}{}
+		if r.order.observer {
+			observers++
+		}
 		pending = slices.Delete(pending, index, index+1)
 		q.release()
 		go q.run(r, r.run)

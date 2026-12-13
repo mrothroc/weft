@@ -2,7 +2,7 @@
   "$schema": "http://json-schema.org/draft-07/schema#",
   "$id": "https://wefthq.dev/schemas/weft-local/decisions.json",
   "title": "Decisions Tool",
-  "description": "Record and search project decisions. Implemented as decision-related actions of the knowledge tool.",
+  "description": "Record and search knowledge decisions or ask and settle project questions.",
   "type": "object",
   "required": [
     "action"
@@ -15,7 +15,11 @@
         "list",
         "get",
         "create",
-        "search"
+        "search",
+        "request",
+        "await",
+        "answer",
+        "cancel"
       ]
     }
   },
@@ -67,6 +71,37 @@
         "all_projects": {
           "type": "boolean",
           "description": "Explicitly read across all projects instead of workspace scope"
+        },
+        "view": {
+          "type": "string",
+          "description": "List knowledge records (default) or human decision requests",
+          "enum": [
+            "records",
+            "requests"
+          ]
+        },
+        "state": {
+          "type": "string",
+          "description": "Request state (default pending)",
+          "enum": [
+            "pending",
+            "answered",
+            "cancelled",
+            "all"
+          ]
+        },
+        "subject_kind": {
+          "type": "string",
+          "description": "Subject of the question",
+          "enum": [
+            "project"
+          ]
+        },
+        "contract_version": {
+          "type": "integer",
+          "description": "Human decision contract version",
+          "minimum": 1,
+          "maximum": 1
         }
       },
       "required": [
@@ -184,6 +219,164 @@
       "required": [
         "action",
         "query"
+      ]
+    },
+    {
+      "properties": {
+        "action": {
+          "const": "request"
+        },
+        "contract_version": {
+          "type": "integer",
+          "description": "Human decision contract version",
+          "minimum": 1,
+          "maximum": 1
+        },
+        "project_id": {
+          "type": "string",
+          "description": "Project ID"
+        },
+        "question": {
+          "type": "string",
+          "description": "Question for the operator"
+        },
+        "subject_kind": {
+          "type": "string",
+          "description": "Subject of the question",
+          "enum": [
+            "project"
+          ]
+        },
+        "options": {
+          "type": "array",
+          "description": "Ordered choices with distinct stable keys",
+          "minItems": 1,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "key": {
+                "type": "string",
+                "description": "Case-sensitive option key",
+                "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$"
+              },
+              "label": {
+                "type": "string",
+                "description": "Option label"
+              }
+            },
+            "required": [
+              "key",
+              "label"
+            ]
+          }
+        }
+      },
+      "required": [
+        "action",
+        "project_id",
+        "question",
+        "options"
+      ]
+    },
+    {
+      "properties": {
+        "action": {
+          "const": "await"
+        },
+        "contract_version": {
+          "type": "integer",
+          "description": "Human decision contract version",
+          "minimum": 1,
+          "maximum": 1
+        },
+        "request_id": {
+          "type": "string",
+          "description": "Decision request ID",
+          "x-weft-cli-aliases": [
+            "id"
+          ]
+        },
+        "timeout_seconds": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 20,
+          "default": 10,
+          "description": "Wait bound in seconds, zero polls once"
+        }
+      },
+      "required": [
+        "action",
+        "request_id"
+      ]
+    },
+    {
+      "properties": {
+        "action": {
+          "const": "answer"
+        },
+        "contract_version": {
+          "type": "integer",
+          "description": "Human decision contract version",
+          "minimum": 1,
+          "maximum": 1
+        },
+        "request_id": {
+          "type": "string",
+          "description": "Decision request ID",
+          "x-weft-cli-aliases": [
+            "id"
+          ]
+        },
+        "option": {
+          "type": "string",
+          "description": "Exact key of the chosen option"
+        },
+        "note": {
+          "type": "string",
+          "description": "Reason for the decision"
+        },
+        "decided_by": {
+          "type": "string",
+          "description": "Only human answers are accepted",
+          "enum": [
+            "human"
+          ]
+        }
+      },
+      "required": [
+        "action",
+        "request_id",
+        "option",
+        "decided_by"
+      ]
+    },
+    {
+      "properties": {
+        "action": {
+          "const": "cancel"
+        },
+        "contract_version": {
+          "type": "integer",
+          "description": "Human decision contract version",
+          "minimum": 1,
+          "maximum": 1
+        },
+        "request_id": {
+          "type": "string",
+          "description": "Decision request ID",
+          "x-weft-cli-aliases": [
+            "id"
+          ]
+        },
+        "note": {
+          "type": "string",
+          "description": "Reason for the decision"
+        }
+      },
+      "required": [
+        "action",
+        "request_id"
       ]
     }
   ],
