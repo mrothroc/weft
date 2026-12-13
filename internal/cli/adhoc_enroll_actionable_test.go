@@ -14,6 +14,7 @@ import (
 
 	"wefthq.dev/weft/internal/daemon/adhoclease"
 	"wefthq.dev/weft/internal/daemon/dispatch/admissionstore"
+	"wefthq.dev/weft/internal/sqliteguard/sqliteguardtest"
 	"wefthq.dev/weft/internal/worker/runtimepath"
 )
 
@@ -46,6 +47,7 @@ func TestAdhocEnrollActionableRecovery(t *testing.T) {
 		{"inconsistent", "inconsistent witness", "", false, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			sqliteguardtest.SetStoreBudgetFromDeadline(t)
 			f := newEnrollmentFixture(t)
 			root, engine, _, _, deps := cliWorkflowFixture(t)
 			f.root = root
