@@ -221,6 +221,13 @@ func NewWithContext(request context.Context, dbPath, projectRoot string, exportE
 	}
 
 	boundary.BeginInitialization()
+	if bounded {
+		// Bound the initializing BEGIN IMMEDIATE retry so a native busy wait
+		// that a Go preemption signal cuts short cannot surface SQLITE_BUSY
+		// before the caller's deadline. Cleared once initialization ends.
+		boundary.SetInitializationDeadline(deadline)
+		defer boundary.ClearInitializationDeadline()
+	}
 	if err := setInitBusyTimeout(); err != nil {
 		return nil, err
 	}
