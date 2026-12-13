@@ -56,7 +56,7 @@ func (s *SQLiteStore) verifySchemaVersion(open schemaMigrationOpen, upgraded boo
 		}
 	}
 	// DIAGNOSTIC: do not merge
-	return diagStepDB("verifySchemaVersion.verifyOwnerSchemas", s.db, s.verifyOwnerSchemas())
+	return diagStepDB("verifySchemaVersion.verifyOwnerSchemas", s.db, s.diagVerifyOwnerSchemas())
 }
 
 // weftLocalTaskStatusLogColumns are the columns this weft lineage writes to

@@ -3,21 +3,25 @@ package sqlite
 // DIAGNOSTIC: do not merge.
 //
 // This file instruments the existing-store open path: on GitHub Linux CI
-// runners, a second opener with a 50 ms
-// deadline intermittently returns raw "database is locked (5) (SQLITE_BUSY)"
-// before the deadline instead of context.DeadlineExceeded. The hypothesis is a
-// deferred read->write upgrade on the single pooled connection (SQLite returns
-// SQLITE_BUSY immediately, without invoking the busy handler, when a
-// transaction that has already read tries to upgrade to a write lock). This
-// helper names the exact failing step and reads the connection's transaction
-// state (sqlite3_txn_state / sqlite3_get_autocommit) through the modernc
-// driver's connection so CI logs prove or refute that. It changes no behavior
-// beyond the error text. This branch is diagnostic-only and is never merged.
+// runners, a second opener with a short deadline returns raw "database is
+// locked (5) (SQLITE_BUSY)" before the deadline instead of
+// context.DeadlineExceeded. The helpers here name the exact failing step and
+// report the connection's SQLite transaction state (sqlite3_txn_state /
+// sqlite3_get_autocommit) so CI logs identify the statement. It changes no
+// behavior beyond the error text. This branch is diagnostic-only and is never
+// merged.
 //
-// The transaction state is obtained by reaching the modernc.org/sqlite driver
-// connection from (*sql.Conn).Raw and reading its unexported db (uintptr) and
-// tls (*libc.TLS) fields with reflect+unsafe, then calling the exported
-// modernc.org/sqlite/lib wrappers Xsqlite3_txn_state / Xsqlite3_get_autocommit.
+// Transaction state: (*sql.Conn).Raw yields the outermost driver connection.
+// For this store that is not the modernc.org/sqlite conn directly: sqliteguard
+// wraps it in an unexported *sqliteguard.connection that embeds driver.Conn.
+// diagDriverDBHandle therefore walks the wrapper chain, unwrapping embedded
+// driver-connection fields, until it reaches the modernc conn whose unexported
+// fields are db (uintptr) and tls (*libc.TLS). Those two field names are
+// defined in a GOOS-independent file in modernc.org/sqlite v1.45.0, so the same
+// lookup works on darwin, linux/amd64 and linux/arm64. The module cache could
+// not be opened for inspection in this environment, but the field names were
+// confirmed by reflection on darwin and the wrapper is GOOS-independent, which
+// was the real reason the first probe reported "fields absent" everywhere.
 // The probe is fully guarded: any panic or missing field degrades to an
 // "unavailable" label instead of affecting the opener.
 
@@ -26,12 +30,21 @@ import (
 	"database/sql"
 	"fmt"
 	"reflect"
+	"strings"
 	"time"
 	"unsafe"
 
 	"modernc.org/libc"
 	sqlite3 "modernc.org/sqlite/lib"
 )
+
+// diagSanitize keeps a label free of the ': ' that separates diag-step segments
+// from their wrapped error, so the histogram can capture the full label.
+func diagSanitize(s string) string {
+	s = strings.ReplaceAll(s, ":", ";")
+	s = strings.ReplaceAll(s, "\n", " ")
+	return s
+}
 
 // diagTxnStateName maps a sqlite3_txn_state() value to a short label.
 func diagTxnStateName(txn int32) string {
@@ -47,6 +60,60 @@ func diagTxnStateName(txn int32) string {
 	}
 }
 
+// diagDriverDBHandle walks a driver connection (and any embedded driver-conn
+// wrapper, such as sqliteguard's *connection) until it reaches the modernc conn
+// and returns its db handle and TLS pointer.
+func diagDriverDBHandle(driverConn any) (uintptr, *libc.TLS, bool) {
+	return diagDriverDBHandleDepth(driverConn, 0)
+}
+
+func diagDriverDBHandleDepth(driverConn any, depth int) (db uintptr, tls *libc.TLS, ok bool) {
+	if driverConn == nil || depth > 8 {
+		return 0, nil, false
+	}
+	v := reflect.ValueOf(driverConn)
+	if v.Kind() == reflect.Pointer {
+		if v.IsNil() {
+			return 0, nil, false
+		}
+		v = v.Elem()
+	}
+	if v.Kind() != reflect.Struct {
+		return 0, nil, false
+	}
+	dbField := v.FieldByName("db")
+	tlsField := v.FieldByName("tls")
+	if dbField.IsValid() && tlsField.IsValid() {
+		db = uintptr(reflect.NewAt(dbField.Type(), unsafe.Pointer(dbField.UnsafeAddr())).Elem().Uint())
+		tls, _ = reflect.NewAt(tlsField.Type(), unsafe.Pointer(tlsField.UnsafeAddr())).Elem().Interface().(*libc.TLS)
+		if db != 0 && tls != nil {
+			return db, tls, true
+		}
+	}
+	// sqliteguard.connection embeds the modernc driver connection as "Conn".
+	if f := v.FieldByName("Conn"); f.IsValid() && (f.Kind() == reflect.Interface || f.Kind() == reflect.Pointer) && !f.IsNil() {
+		if db, tls, ok := diagDriverDBHandleDepth(f.Interface(), depth+1); ok {
+			return db, tls, true
+		}
+	}
+	// Generic fallback: any exported embedded driver-connection field.
+	for i := 0; i < v.NumField(); i++ {
+		f := v.Field(i)
+		if f.Kind() != reflect.Interface && f.Kind() != reflect.Pointer {
+			continue
+		}
+		if f.IsNil() {
+			continue
+		}
+		if f.CanInterface() {
+			if db, tls, ok := diagDriverDBHandleDepth(f.Interface(), depth+1); ok {
+				return db, tls, true
+			}
+		}
+	}
+	return 0, nil, false
+}
+
 // diagTxnState reports the SQLite transaction state of conn's driver
 // connection. It never panics: any failure degrades to an "unavailable" string.
 func diagTxnState(conn *sql.Conn) (state string) {
@@ -57,27 +124,16 @@ func diagTxnState(conn *sql.Conn) (state string) {
 	func() {
 		defer func() {
 			if r := recover(); r != nil {
-				state = fmt.Sprintf("unavailable(panic:%v)", r)
+				state = diagSanitize(fmt.Sprintf("unavailable(panic:%v)", r))
 			}
 		}()
 		rawErr := conn.Raw(func(driverConn any) error {
 			if driverConn == nil {
 				return fmt.Errorf("nil driver conn")
 			}
-			v := reflect.ValueOf(driverConn)
-			if v.Kind() != reflect.Pointer || v.IsNil() || v.Elem().Kind() != reflect.Struct {
-				return fmt.Errorf("unexpected driver conn type %T", driverConn)
-			}
-			elem := v.Elem()
-			dbField := elem.FieldByName("db")
-			tlsField := elem.FieldByName("tls")
-			if !dbField.IsValid() || !tlsField.IsValid() {
-				return fmt.Errorf("modernc conn fields absent")
-			}
-			db := uintptr(reflect.NewAt(dbField.Type(), unsafe.Pointer(dbField.UnsafeAddr())).Elem().Uint())
-			tls, ok := reflect.NewAt(tlsField.Type(), unsafe.Pointer(tlsField.UnsafeAddr())).Elem().Interface().(*libc.TLS)
-			if !ok || tls == nil {
-				return fmt.Errorf("nil libc TLS")
+			db, tls, ok := diagDriverDBHandle(driverConn)
+			if !ok {
+				return fmt.Errorf("modernc db handle not found under %T", driverConn)
 			}
 			txn := sqlite3.Xsqlite3_txn_state(tls, db, 0)
 			auto := sqlite3.Xsqlite3_get_autocommit(tls, db)
@@ -85,7 +141,7 @@ func diagTxnState(conn *sql.Conn) (state string) {
 			return nil
 		})
 		if rawErr != nil {
-			state = "unavailable(" + rawErr.Error() + ")"
+			state = diagSanitize("unavailable(" + rawErr.Error() + ")")
 		}
 	}()
 	return state
@@ -106,10 +162,32 @@ func diagTxnStateFromDB(db *sql.DB) string {
 	defer cancel()
 	conn, err := db.Conn(ctx)
 	if err != nil {
-		return "conn-error(" + err.Error() + ")"
+		return diagSanitize("conn-error(" + err.Error() + ")")
 	}
 	defer func() { _ = conn.Close() }()
 	return diagTxnState(conn)
+}
+
+// diagTxWrites records the writes already executed in a diagnostic transaction
+// so a failing step can report writes-before and the last write.
+type diagTxWrites struct {
+	count int
+	last  string
+}
+
+func (w *diagTxWrites) note(kind, name string) {
+	if w == nil {
+		return
+	}
+	w.count++
+	w.last = kind + " " + name
+}
+
+func (w *diagTxWrites) suffix() string {
+	if w == nil || w.count == 0 {
+		return "writes-before=0"
+	}
+	return fmt.Sprintf("writes-before=%d last-write=%q", w.count, w.last)
 }
 
 // DIAGNOSTIC: do not merge. Label an error returned by a statement issued
@@ -119,6 +197,15 @@ func diagStepDB(name string, db *sql.DB, err error) error {
 		return nil
 	}
 	return fmt.Errorf("diag-step=%s txn=%s: %w", name, diagTxnStateFromDB(db), err)
+}
+
+// DIAGNOSTIC: do not merge. Like diagStepDB but also reports the writes already
+// executed in the surrounding diagnostic transaction.
+func diagStepDBW(name string, db *sql.DB, w *diagTxWrites, err error) error {
+	if err == nil {
+		return nil
+	}
+	return fmt.Errorf("diag-step=%s txn=%s %s: %w", name, diagTxnStateFromDB(db), w.suffix(), err)
 }
 
 // DIAGNOSTIC: do not merge. Label an error returned by a statement issued on a
@@ -138,6 +225,15 @@ func diagStepTx(name string, err error) error {
 		return nil
 	}
 	return fmt.Errorf("diag-step=%s txn=in-tx: %w", name, err)
+}
+
+// DIAGNOSTIC: do not merge. Like diagStepTx but also reports the writes already
+// executed in this transaction before the failing call.
+func diagStepTxW(name string, w *diagTxWrites, err error) error {
+	if err == nil {
+		return nil
+	}
+	return fmt.Errorf("diag-step=%s txn=in-tx %s: %w", name, w.suffix(), err)
 }
 
 // DIAGNOSTIC: do not merge. Label an error from a helper that only sees a

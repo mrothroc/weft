@@ -37,7 +37,10 @@ func TestDiagEarlyBusyLoop(t *testing.T) {
 		loopBudget = 55 * time.Second
 	)
 	dir := t.TempDir()
-	labelRe := regexp.MustCompile(`diag-step=([^ :]+)`)
+	// Capture the full label text (name + txn state + writes-before) of the
+	// innermost diag-step segment: segments are separated by ": ", and a label
+	// never contains a colon, so the last match is the innermost full label.
+	labelRe := regexp.MustCompile(`diag-step=([^:]+)`)
 
 	type sample struct {
 		iter      int
@@ -150,7 +153,7 @@ func TestDiagEarlyBusyLoop(t *testing.T) {
 				maxEarly = elapsed
 			}
 			for _, m := range labelRe.FindAllStringSubmatch(openErr.Error(), -1) {
-				labelHits[m[1]]++
+				labelHits[strings.TrimSpace(m[1])]++
 			}
 			if len(samples) < 10 {
 				samples = append(samples, sample{iter: i, elapsed: elapsed, remaining: remaining, err: openErr.Error()})
