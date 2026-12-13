@@ -262,10 +262,13 @@ func (w *WorkerLoop) rehydrateMissingWorkspace(ctx context.Context, cp *executor
 // It builds a set of already-settled gate names from the checkpoint, then
 // evaluates only the remaining gates against the existing workspace.
 func (w *WorkerLoop) resumeGateEvaluation(ctx context.Context, cp *executor.GateCheckpoint) error {
-	protected, evaluatedPass, dispatchInput, err := restoreCompletionCheckpoint(cp)
+	restored, err := restoreCompletionCheckpoint(cp)
 	if err != nil {
 		return err
 	}
+	protected, evaluatedPass := restored.protected, restored.evaluatedPass
+	runID, _ := ctx.Value(resumeRunKey{}).(string)
+	inputHash := executor.GateInputHash(restored.raw)
 	// Build set of settled gate names for fast lookup.
 	passedSet := make(map[string]bool, len(cp.PassedGates))
 	for _, gr := range cp.PassedGates {
@@ -283,6 +286,9 @@ func (w *WorkerLoop) resumeGateEvaluation(ctx context.Context, cp *executor.Gate
 	}
 
 	input, inputErr := checkpointGateInput(cp)
+	if _, text := input.Artifact.(string); !text && restored.artifact != nil {
+		input.Artifact = restored.artifact
+	}
 	var refusal *executor.GateDisputeDiagnostic
 	if text, ok := input.Artifact.(string); ok {
 		if clean, block := stripDisputeBlock(text); block.present {
@@ -292,6 +298,21 @@ func (w *WorkerLoop) resumeGateEvaluation(ctx context.Context, cp *executor.Gate
 		}
 	}
 
+	if scoper, ok := w.checkpointStore.(executor.InvocationScoper); ok && strings.TrimSpace(scoper.InvocationScope()) != "" {
+		verified := true
+		if restored.sequence != nil {
+			verified = restored.verified(cp, scoper.InvocationScope(), runID)
+		} else if len(remainingGates) > 0 {
+			verified = resumeInvocationState(cp, remainingGates[0], runID, inputHash) != ""
+		}
+		if !verified {
+			slog.Warn("checkpoint invocation state unrecoverable, escalating", "task_id", cp.TaskID, "run_id", runID)
+			if err := w.escalateCheckpoint(ctx, cp, executor.EscalationReasonGateInvocationStateUnrecoverable); err != nil {
+				return err
+			}
+			return &executor.HandledRunError{Reason: executor.EscalationReasonGateInvocationStateUnrecoverable}
+		}
+	}
 	if len(remainingGates) == 0 {
 		return w.settleCheckpointGates(ctx, cp, cp.PassedGates, protected, evaluatedPass)
 	}
@@ -304,26 +325,11 @@ func (w *WorkerLoop) resumeGateEvaluation(ctx context.Context, cp *executor.Gate
 	if inputErr != nil {
 		return inputErr
 	}
-	gateOutput := gate.StageOutput{Data: input}
+
 	completedGateResults := append([]gate.GateResult(nil), cp.PassedGates...)
 	// The stored invocations are this run's admitted evaluations: recover
 	// them before any new attempt is created.
 	invocations := executor.NewGateInvocationLedger(cp.Invocations)
-	runID, _ := ctx.Value(resumeRunKey{}).(string)
-	inputHash := executor.GateInputHash(dispatchInput)
-
-	// Without recorded state, the checkpoint cannot soundly derive invocation
-	// identity. The operator must redispatch the task as a new run to mint a
-	// fresh identity.
-	if scoper, ok := w.checkpointStore.(executor.InvocationScoper); ok && strings.TrimSpace(scoper.InvocationScope()) != "" && resumeInvocationState(cp, remainingGates[0], runID, inputHash) == "" {
-		slog.Warn("checkpoint invocation state unrecoverable, escalating",
-			"task_id", cp.TaskID, "run_id", runID)
-		if err := w.escalateCheckpoint(ctx, cp, executor.EscalationReasonGateInvocationStateUnrecoverable); err != nil {
-			return err
-		}
-		return &executor.HandledRunError{Reason: executor.EscalationReasonGateInvocationStateUnrecoverable}
-	}
-
 	// Persist the (possibly rehydrated) workspace path before running any gate
 	// so a crash during the first resumed gate does not lose the new path and
 	// force another full rehydrate. Best-effort: a save failure must not block
@@ -339,9 +345,17 @@ func (w *WorkerLoop) resumeGateEvaluation(ctx context.Context, cp *executor.Gate
 			"task_id", cp.TaskID,
 			"gate", gn)
 
-		from := resumeInvocationState(cp, gn, runID, inputHash)
+		state := resumeInvocationState(cp, gn, runID, inputHash)
+		from, to := state, ""
+		dispatchInput := restored.raw
+		gateOutput := gate.StageOutput{Data: input}
+		if b, ok := restored.sequence[gn]; ok {
+			state, from, to = restored.state, b.From, b.To
+			dispatchInput = restored.inputs[gn]
+			gateOutput.Data = input.forBinding(b.WorkflowGateBinding)
+		}
 		dispatchCtx, dispatch, err := invocations.BeginDispatch(ctx, executor.GateDispatchRequest{
-			Store: w.checkpointStore, TaskID: cp.TaskID, RunID: runID, State: from,
+			Store: w.checkpointStore, TaskID: cp.TaskID, RunID: runID, State: state,
 			GateNames: []string{gn}, Input: dispatchInput,
 			Save: func(ctx context.Context) bool {
 				return w.saveResumeProgress(ctx, cp, completedGateResults, invocations)
@@ -366,7 +380,7 @@ func (w *WorkerLoop) resumeGateEvaluation(ctx context.Context, cp *executor.Gate
 			record := evaluationRecord(&executor.TaskLease{
 				TaskID: cp.TaskID, RequiredEngine: cp.RequiredEngine,
 				Contract: executor.TaskContract{Model: cp.Model},
-			}, from, "", gn, cp.RetryCount)
+			}, from, to, gn, cp.RetryCount)
 			record.ApplyVerdict(result)
 			if refusal != nil {
 				refusal.GateName, refusal.EvaluationID = gn, record.EvaluationID

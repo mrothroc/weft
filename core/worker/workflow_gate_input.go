@@ -2,6 +2,8 @@ package worker
 
 import (
 	"context"
+	"encoding/json"
+	"slices"
 
 	"wefthq.dev/weft/core/executor"
 )
@@ -11,6 +13,7 @@ import (
 // root with neutral prompt context so gates
 // can reason about completion evidence without re-reading the lease.
 type WorkflowGateInput struct {
+	Binding *WorkflowGateBinding `json:"binding,omitempty"`
 	// Artifact retains the original engine output when flat execution is
 	// adapted to rooted gate evidence. Workflow stages may omit it.
 	Artifact any `json:"artifact,omitempty"`
@@ -66,4 +69,22 @@ func (w *WorkflowRunner) captureWorkflowGateInput(ctx context.Context, lease *ex
 		input.Artifact = w.lastWorkOutput.Data
 	}
 	return input, nil
+}
+
+// WorkflowGateBinding identifies the selected occurrence in the admitted definition.
+type WorkflowGateBinding struct {
+	Index   int             `json:"index"`
+	From    string          `json:"from"`
+	To      string          `json:"to"`
+	Gate    string          `json:"gate"`
+	Options json.RawMessage `json:"options,omitempty"`
+}
+
+func (input WorkflowGateInput) forBinding(b WorkflowGateBinding) WorkflowGateInput {
+	input.Binding = nil
+	if len(b.Options) > 0 {
+		b.Options = slices.Clone(b.Options)
+		input.Binding = &b
+	}
+	return input
 }

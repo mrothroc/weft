@@ -1,22 +1,27 @@
 package process
 
 import (
-	"bytes"
 	"encoding/json"
 	"fmt"
+	"slices"
 	"strings"
 
 	"gopkg.in/yaml.v3"
+	"wefthq.dev/weft/core/jsonstrict"
 )
 
 // WorkerContextSupport declares input compatibility, not handler availability.
 // An absent declaration is unspecified for legacy providers.
 type WorkerContextSupport struct {
-	Supported bool   `json:"supported" yaml:"supported"`
-	Reason    string `json:"reason,omitempty" yaml:"reason,omitempty"`
+	BindingValidation bool   `json:"binding_validation,omitempty" yaml:"binding_validation,omitempty"`
+	Supported         bool   `json:"supported" yaml:"supported"`
+	Reason            string `json:"reason,omitempty" yaml:"reason,omitempty"`
 }
 
 func (s WorkerContextSupport) Validate() error {
+	if s.Supported && s.BindingValidation {
+		return fmt.Errorf("binding_validation requires supported: false")
+	}
 	if !s.Supported && strings.TrimSpace(s.Reason) == "" {
 		return fmt.Errorf("unsupported worker_context requires a nonblank reason")
 	}
@@ -25,12 +30,11 @@ func (s WorkerContextSupport) Validate() error {
 
 func (s *WorkerContextSupport) UnmarshalJSON(raw []byte) error {
 	var wire struct {
-		Supported *bool  `json:"supported"`
-		Reason    string `json:"reason"`
+		BindingValidation bool   `json:"binding_validation"`
+		Supported         *bool  `json:"supported"`
+		Reason            string `json:"reason"`
 	}
-	decoder := json.NewDecoder(bytes.NewReader(raw))
-	decoder.DisallowUnknownFields()
-	if err := decoder.Decode(&wire); err != nil {
+	if err := jsonstrict.Decode(raw, &wire); err != nil {
 		return fmt.Errorf("worker_context: %w", err)
 	}
 	var fields map[string]json.RawMessage
@@ -40,10 +44,13 @@ func (s *WorkerContextSupport) UnmarshalJSON(raw []byte) error {
 	if wire.Supported == nil {
 		return fmt.Errorf("worker_context requires boolean supported")
 	}
-	if reason, ok := fields["reason"]; ok && bytes.Equal(bytes.TrimSpace(reason), []byte("null")) {
+	if reason, ok := fields["reason"]; ok && string(reason) == "null" {
 		return fmt.Errorf("worker_context reason must be a string")
 	}
-	*s = WorkerContextSupport{Supported: *wire.Supported, Reason: wire.Reason}
+	if string(fields["binding_validation"]) == "null" {
+		return fmt.Errorf("worker_context binding_validation must be boolean")
+	}
+	*s = WorkerContextSupport{BindingValidation: wire.BindingValidation, Supported: *wire.Supported, Reason: wire.Reason}
 	return s.Validate()
 }
 
@@ -60,6 +67,13 @@ func (s *WorkerContextSupport) UnmarshalYAML(node *yaml.Node) error {
 		}
 		seen[key] = true
 		switch key {
+		case "binding_validation":
+			if value.Tag != "!!bool" {
+				return fmt.Errorf("worker_context binding_validation must be boolean")
+			}
+			if err := value.Decode(&decoded.BindingValidation); err != nil {
+				return err
+			}
 		case "supported":
 			if value.Tag != "!!bool" {
 				return fmt.Errorf("worker_context supported must be boolean")
@@ -101,16 +115,25 @@ type GateContextScope struct {
 
 // GateContextError is an input/configuration refusal, never an unavailable judge.
 type GateContextError struct {
+	Index                                                   int
 	Gate, From, To, Provider, Reason, Source, Start, Target string
 }
 
 func (e *GateContextError) Error() string {
-	return fmt.Sprintf("worker_context_unsupported: gate %q on %q -> %q cannot evaluate worker context for dispatch %q..%q (workflow=%q provider=%q): %s; move the binding off the worker path or supply the required evidence through a non-worker caller", e.Gate, e.From, e.To, e.Start, e.Target, e.Source, e.Provider, e.Reason)
+	return fmt.Sprintf("worker_context_unsupported: gate %q on %q -> %q (gate_bindings[%d]) cannot evaluate worker context for dispatch %q..%q (workflow=%q provider=%q): %s; move the binding off the worker path or supply the required evidence through a non-worker caller", e.Gate, e.From, e.To, e.Index, e.Start, e.Target, e.Source, e.Provider, e.Reason)
 }
 
 // ValidateGateContext checks only supplied occurrences, using selected evaluators.
 // Neither absence waivers nor runtime unavailable policy waive incompatibility.
 func ValidateGateContext(def *ProcessDefinition, declarations map[string]GateContextDeclaration, scope GateContextScope) error {
+	return ValidateGateBindings(def, declarations, scope, nil)
+}
+
+// BindingValidator verifies one configured occurrence with its selected owner.
+type BindingValidator func(index int, binding GateBinding) error
+
+// ValidateGateBindings checks the selected occurrences independently, in order.
+func ValidateGateBindings(def *ProcessDefinition, declarations map[string]GateContextDeclaration, scope GateContextScope, validate BindingValidator) error {
 	if def == nil {
 		return fmt.Errorf("process definition is required for gate context validation")
 	}
@@ -121,20 +144,46 @@ func ValidateGateContext(def *ProcessDefinition, declarations map[string]GateCon
 		if i < 0 || i >= len(def.GateBindings) {
 			return fmt.Errorf("invalid gate binding occurrence %d", i)
 		}
-		binding := def.GateBindings[i]
-		declaration, ok := declarations[binding.Gate]
-		if !ok || declaration.WorkerContext == nil {
-			continue
+		b := def.GateBindings[i]
+		if err := ValidateGateOccurrence(i, b, declarations[b.Gate], scope, validate); err != nil {
+			return err
 		}
-		if declaration.Name != binding.Gate {
-			return fmt.Errorf("gate context declaration identity mismatch for %q", binding.Gate)
+	}
+	return nil
+}
+
+// ValidateGateOccurrence also supports an isolated input restored from a checkpoint.
+func ValidateGateOccurrence(index int, b GateBinding, d GateContextDeclaration, s GateContextScope, validate BindingValidator) error {
+	if !s.Worker {
+		return nil
+	}
+	refuse := func(reason string) error {
+		return &GateContextError{Index: index, Gate: b.Gate, From: b.From, To: b.To, Provider: d.Source, Reason: reason, Source: s.Source, Start: s.Start, Target: s.Target}
+	}
+	support := d.WorkerContext
+	if support != nil {
+		if d.Name != b.Gate {
+			return fmt.Errorf("gate context declaration identity mismatch for %q", b.Gate)
 		}
-		if err := declaration.WorkerContext.Validate(); err != nil {
-			return fmt.Errorf("gate %q provider %q: %w", binding.Gate, declaration.Source, err)
+		if err := support.Validate(); err != nil {
+			return fmt.Errorf("gate %q provider %q: %w", b.Gate, d.Source, err)
 		}
-		if !declaration.WorkerContext.Supported {
-			return &GateContextError{Gate: binding.Gate, From: binding.From, To: binding.To, Provider: declaration.Source, Reason: declaration.WorkerContext.Reason, Source: scope.Source, Start: scope.Start, Target: scope.Target}
+	}
+	if len(b.Options) > 0 {
+		if support == nil || !support.BindingValidation {
+			return refuse("selected evaluator does not support binding options")
 		}
+		if validate == nil {
+			return refuse("gates.validate_binding unavailable")
+		}
+		b.Options = slices.Clone(b.Options)
+		if err := validate(index, b); err != nil {
+			return refuse(err.Error())
+		}
+		return nil
+	}
+	if support != nil && !support.Supported {
+		return refuse(support.Reason)
 	}
 	return nil
 }
