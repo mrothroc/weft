@@ -17,6 +17,26 @@
     "cursor": true,
     "session_id": true
   },
+  "decisions.answer": {
+    "action": true,
+    "contract_version": true,
+    "decided_by": true,
+    "note": true,
+    "option": true,
+    "request_id": true
+  },
+  "decisions.await": {
+    "action": true,
+    "contract_version": true,
+    "request_id": true,
+    "timeout_seconds": true
+  },
+  "decisions.cancel": {
+    "action": true,
+    "contract_version": true,
+    "note": true,
+    "request_id": true
+  },
   "decisions.create": {
     "action": true,
     "alternatives": true,
@@ -35,11 +55,23 @@
   "decisions.list": {
     "action": true,
     "all_projects": true,
+    "contract_version": true,
     "limit": true,
     "offset": true,
     "project_id": true,
+    "state": true,
     "status": true,
-    "type": true
+    "subject_kind": true,
+    "type": true,
+    "view": true
+  },
+  "decisions.request": {
+    "action": true,
+    "contract_version": true,
+    "options": true,
+    "project_id": true,
+    "question": true,
+    "subject_kind": true
   },
   "decisions.search": {
     "action": true,

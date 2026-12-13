@@ -186,6 +186,7 @@ var contexts = []contextSpec{
 			"dispatch_lifecycle_receipts",
 			"dispatch_pool_adoptions",
 			"dispatch_pool_receipts",
+			"human_decision_requests",
 			"worktree_clearance_holds",
 			"adhoc_task_guards",
 			"adhoc_effect_consumptions", "adhoc_task_incarnations", "adhoc_issuer_provenance",

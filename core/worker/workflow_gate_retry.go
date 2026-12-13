@@ -67,9 +67,9 @@ func (w *WorkflowRunner) retryWorkflowGate(
 	passedGates []gate.GateResult,
 	attempt int,
 	progressPct int,
-	allGateNames []string,
+	plan *gateSequencePlan,
 ) (*gate.RunResult, error) {
-	ctx, dispatch, err := w.beginGateDispatch(ctx, lease, workspace, state, gateName, gateOutput, passedGates, attempt, allGateNames)
+	ctx, dispatch, err := w.beginGateDispatch(ctx, lease, workspace, state, gateName, gateOutput, passedGates, attempt, plan)
 	if err != nil {
 		return nil, err
 	}
@@ -93,7 +93,7 @@ func (w *WorkflowRunner) retryWorkflowGate(
 
 	for retryAttempt := 1; retryAttempt <= maxRetries; retryAttempt++ {
 		// Save checkpoint before sleeping so retry state survives restarts.
-		w.saveGateRetryCheckpoint(ctx, lease, workspace, passedGates, gateOutput, retryAttempt, allGateNames)
+		w.saveGateRetryCheckpoint(ctx, lease, workspace, passedGates, gateOutput, retryAttempt, plan)
 
 		delay := executor.BackoffDelay(baseDelay, retryAttempt)
 
@@ -142,16 +142,20 @@ func (w *WorkflowRunner) beginGateDispatch(
 	output gate.StageOutput,
 	passedGates []gate.GateResult,
 	attempt int,
-	allGateNames []string,
+	plan *gateSequencePlan,
 ) (context.Context, *executor.GateDispatch, error) {
 	if w.completion != nil {
 		w.completion.clearGateEvidence(gateName)
 	}
+	raw := executor.MarshalStageOutputData(lease.TaskID, output.Data)
+	if plan.configured() && len(raw) == 0 {
+		return ctx, nil, errors.New("cannot serialize configured gate input")
+	}
 	return w.invocations.BeginDispatch(ctx, executor.GateDispatchRequest{
 		Store: w.checkpointStore, TaskID: lease.TaskID, RunID: lease.Run.RunID, State: state,
-		GateNames: []string{gateName}, Input: executor.MarshalStageOutputData(lease.TaskID, output.Data),
+		GateNames: []string{gateName}, Input: raw,
 		Save: func(ctx context.Context) bool {
-			return w.saveWorkflowCheckpoint(ctx, lease, workspace, passedGates, output, attempt, allGateNames)
+			return w.saveWorkflowCheckpoint(ctx, lease, workspace, passedGates, output, attempt, plan)
 		},
 	})
 }
@@ -166,9 +170,9 @@ func (w *WorkflowRunner) dispatchGate(
 	output gate.StageOutput,
 	passedGates []gate.GateResult,
 	attempt int,
-	allGateNames []string,
+	plan *gateSequencePlan,
 ) (*gate.RunResult, error) {
-	ctx, dispatch, err := w.beginGateDispatch(ctx, lease, workspace, state, gateName, output, passedGates, attempt, allGateNames)
+	ctx, dispatch, err := w.beginGateDispatch(ctx, lease, workspace, state, gateName, output, passedGates, attempt, plan)
 	if err != nil {
 		return nil, err
 	}
@@ -220,7 +224,7 @@ func (w *WorkflowRunner) saveGateRetryCheckpoint(
 	passedGates []gate.GateResult,
 	output gate.StageOutput,
 	retryCount int,
-	allGateNames []string,
+	plan *gateSequencePlan,
 ) {
-	w.saveWorkflowCheckpoint(ctx, lease, workspace, passedGates, output, retryCount, allGateNames)
+	w.saveWorkflowCheckpoint(ctx, lease, workspace, passedGates, output, retryCount, plan)
 }

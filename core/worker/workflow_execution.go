@@ -121,9 +121,14 @@ func (w *WorkflowRunner) resolveStage(ctx context.Context, lease *executor.TaskL
 			if session.Engine != selected {
 				return nil, ctx, nil, 0, continuity("SESSION_CONTEXT_TRANSFER_UNAVAILABLE")
 			}
+			if base.ParkedStart != nil && state.ImportedFrom != "" {
+				if err := checkParkedSession(session, stage, principal, scope); err != nil {
+					return nil, ctx, nil, 0, err
+				}
+			}
 			prior = &session
 		} else {
-			if anchor != name {
+			if anchor != name || base.ParkedStart != nil && base.ParkedStart.Origin == anchor {
 				return nil, ctx, nil, 0, continuity("SESSION_AFFINITY_MISSING")
 			}
 			for _, visit := range state.StageVisits {
@@ -255,7 +260,8 @@ func resolvedStageSettings(base *executor.TaskLease, settings *process.Execution
 }
 
 func (w *WorkflowRunner) stagePortabilityScope(c executor.RunStateContext, workspace, engine, adapter, principal string) (string, error) {
-	if w.rangePlan == nil {
+	portable := w.managedWorkspace && w.stageBaseline != nil && w.stageBaseline.CapturePark && adapter == "codex" && c.Subject.TaskRef != "" && c.Subject.TaskRef == w.stageBaseline.TaskID
+	if w.rangePlan == nil && !portable {
 		return digestValue([]string{c.ScopeID, workspace, engine, adapter, principal})
 	}
 	return digestValue([]string{c.ScopeID, c.Subject.Owner, c.Subject.Store, c.Subject.TaskRef, c.Workflow.SHA256, engine, adapter, principal})

@@ -16,61 +16,6 @@ import (
 	"wefthq.dev/weft/core/process"
 )
 
-// injectResumeDecisions creates a copy of the lease with decision context
-// added to the task spec. Mirrors injectRevisionIntoLease's two strategies:
-// JSON injection (for valid JSON specs, so the spec stays valid JSON and the
-// structured revision path is preserved on a later attempt) and a markdown
-// text preamble (for augmented specs that have text prefixed to JSON, or any
-// non-JSON spec). The engine receives the human's answer(s) alongside the
-// original spec fields.
-func injectResumeDecisions(lease *executor.TaskLease) *executor.TaskLease {
-	if len(lease.ResumeDecisions) == 0 {
-		return lease
-	}
-
-	augmented := *lease
-
-	// Try JSON injection first (works for specs that are valid standalone JSON).
-	// Injecting under a structured key keeps the spec valid JSON so the
-	// json.Unmarshal check in injectRevisionIntoLease still takes the
-	// structured path on a later revision rather than falling back to text.
-	var spec map[string]any
-	if err := json.Unmarshal(lease.TaskSpec, &spec); err == nil {
-		decisions := make([]map[string]any, 0, len(lease.ResumeDecisions))
-		for _, d := range lease.ResumeDecisions {
-			decisions = append(decisions, map[string]any{
-				"question": d.Question,
-				"answer":   d.Answer,
-			})
-		}
-		spec["resume_decisions"] = decisions
-		if updated, marshalErr := json.Marshal(spec); marshalErr == nil {
-			augmented.TaskSpec = updated
-			return &augmented
-		}
-	}
-
-	// Fallback: prepend a markdown preamble (for non-JSON or text+JSON specs).
-	augmented.TaskSpec = append([]byte(buildResumeDecisionsPreamble(lease.ResumeDecisions)), lease.TaskSpec...)
-	return &augmented
-}
-
-// buildResumeDecisionsPreamble renders the human-readable escalation-resolution
-// header prepended to non-JSON task specs.
-func buildResumeDecisionsPreamble(decisions []executor.ResumeDecision) string {
-	var b strings.Builder
-	b.WriteString("## Resolved Escalation Context\n\n")
-	b.WriteString("The following decision(s) were made by a human to resolve a prior escalation.\n")
-	b.WriteString("Incorporate these answers into your work.\n\n")
-	for _, d := range decisions {
-		fmt.Fprintf(&b, "**Question:** %s\n", d.Question)
-		fmt.Fprintf(&b, "**Answer:** %s\n", d.Answer)
-		b.WriteString("\n")
-	}
-	b.WriteString("---\n\n")
-	return b.String()
-}
-
 // BuildRetryPrompt formats gate violations into a structured retry prompt.
 // Violations are grouped by the action label returned by the plugin's
 // RetryPolicyProvider; the active process state's retry prompt can
@@ -359,6 +304,10 @@ func (w *WorkflowRunner) executeWorkAttempt(
 		return gate.StageOutput{}, w.finalizer.Finalize(ctx, executor.Finalization{Diagnostic: &diagnostic, Payload: executor.TerminalPayload{Kind: executor.TerminalReportFail, Reason: diagnostic.Reason + ": " + diagnostic.Message}, AcceptedResult: errors.Join(&executor.HandledRunError{Reason: failure.Reason}, failure)})
 	}
 	if err != nil {
+		var problem *executor.EnvironmentProblemError
+		if errors.As(err, &problem) && problem != nil {
+			return gate.StageOutput{}, w.finalizer.FinalizeEnvironmentProblem(ctx, problem.Problem, true)
+		}
 		var engineExit *executor.EngineExitError
 		if errors.As(err, &engineExit) {
 			return gate.StageOutput{}, w.finalizer.FinalizeEngineExit(ctx, engineExit, true)
@@ -457,7 +406,8 @@ func (w *WorkflowRunner) evaluateGateSequence(
 	progressPct int,
 	inputSuperseded bool,
 ) (gateSequenceResult, error) {
-	if err := w.observeGateEdge(ctx, def, lease, gateFrom, gateTo, gateNames); err != nil {
+	plan, err := w.observeGateEdge(ctx, def, lease, workState, bindingOccurrences(def, gateFrom, gateTo, false), gateNames)
+	if err != nil {
 		return gateSequenceResult{}, err
 	}
 	// Evaluate gates in YAML order. Cheap deterministic gates should be
@@ -467,14 +417,15 @@ func (w *WorkflowRunner) evaluateGateSequence(
 	if err != nil {
 		return gateSequenceResult{}, err
 	}
-	gateOutput := gate.StageOutput{Data: input}
+
 	var allViolations []gate.Violation
 	var allAnnotations []any
 	var passedGateResults []gate.GateResult
 	allPassed := true
 	var rejectedGate string
 
-	for _, gn := range gateNames {
+	for pos, gn := range gateNames {
+		gateOutput := gate.StageOutput{Data: input.forBinding(plan.bindings[pos])}
 		slog.Info("evaluating gate",
 			"task_id", lease.TaskID,
 			"gate", gn,
@@ -483,7 +434,7 @@ func (w *WorkflowRunner) evaluateGateSequence(
 			"attempt", attempt+1,
 		)
 		gateCtx := w.dispute.gateContext(ctx, gateFrom, gateTo, gn)
-		result, gateErr := w.retryWorkflowGate(gateCtx, workState, gn, gateOutput, lease, workspace, passedGateResults, attempt, progressPct, gateNames)
+		result, gateErr := w.retryWorkflowGate(gateCtx, workState, gn, gateOutput, lease, workspace, passedGateResults, attempt, progressPct, plan)
 		var blocked *executor.GateInvocationBlockedError
 		if errors.As(gateErr, &blocked) {
 			return gateSequenceResult{}, w.handleBlockedGate(ctx, lease, workspace, workState, gateFrom, gateTo, attempt, blocked)
@@ -550,7 +501,7 @@ func (w *WorkflowRunner) evaluateGateSequence(
 				passedGateResults = append(passedGateResults, gr)
 			}
 		}
-		w.saveWorkflowCheckpoint(ctx, lease, workspace, passedGateResults, gateOutput, attempt, gateNames)
+		w.saveWorkflowCheckpoint(ctx, lease, workspace, passedGateResults, gateOutput, attempt, plan)
 	}
 
 	if allPassed && w.completion != nil {

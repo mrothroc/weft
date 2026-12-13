@@ -25,7 +25,7 @@ func TestIDFlagConvention(t *testing.T) {
 		"journeys":  {"get": "journey_id", "update": "journey_id", "delete": "journey_id"},
 		"epics":     {"get": "epic_id", "update": "epic_id", "delete": "epic_id"},
 		"designs":   {"get": "design_id", "update": "design_id", "delete": "design_id"},
-		"decisions": {"get": "decision_id"},
+		"decisions": {"get": "decision_id", "answer": "request_id", "await": "request_id", "cancel": "request_id"},
 		"knowledge": {"get": "decision_id", "history": "decision_id"},
 	}
 

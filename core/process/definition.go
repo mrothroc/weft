@@ -1,6 +1,7 @@
 package process
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"slices"
@@ -187,7 +188,9 @@ func AcceptedOnUnavailable() []string {
 
 // GateBinding associates a gate with a specific state transition.
 type GateBinding struct {
-	OnUnavailable string `yaml:"-"`
+	// Options contains the evaluator-owned extension members of this occurrence.
+	Options       json.RawMessage `json:"options,omitempty" yaml:"-"`
+	OnUnavailable string          `yaml:"-"`
 	// AllowUnresolved records the author's reason for bypassing static inventory membership.
 	AllowUnresolved string `yaml:"-"`
 	From            string `yaml:"-"`
@@ -283,6 +286,7 @@ type rawTransition struct {
 }
 
 type rawGateBinding struct {
+	Extensions map[string]yaml.Node `yaml:",inline"`
 	Transition struct {
 		From string `yaml:"from"`
 		To   string `yaml:"to"`
@@ -497,6 +501,71 @@ func parseTransitions(raw []rawTransition) (map[string][]string, error) {
 	return transitions, nil
 }
 
+// Inspect keys before YAML can coerce them into the inline string map.
+func (b *rawGateBinding) UnmarshalYAML(node *yaml.Node) error {
+	if node.Kind != yaml.MappingNode {
+		return fmt.Errorf("gate binding must be an object")
+	}
+	for i := 0; i < len(node.Content); i += 2 {
+		k := node.Content[i]
+		if k.Tag != "!!str" {
+			return fmt.Errorf("gate binding keys must be strings at line %d", k.Line)
+		}
+		for _, field := range []string{"transition", "gate", "auto", "allow_unresolved", "on_unavailable"} {
+			if k.Value != field && strings.EqualFold(k.Value, field) {
+				return fmt.Errorf("gate binding field %q conflicts with %q", k.Value, field)
+			}
+		}
+	}
+	type plain rawGateBinding
+	return node.Decode((*plain)(b))
+}
+
+// Preserve JSON types. In particular, a number must never become a string
+// merely because the receiving provider expects a string.
+func validateOptionValue(n *yaml.Node) error {
+	switch n.Kind {
+	case yaml.MappingNode, yaml.SequenceNode:
+		if n.Kind == yaml.MappingNode && n.Tag != "!!map" || n.Kind == yaml.SequenceNode && n.Tag != "!!seq" {
+			return fmt.Errorf("expected a JSON collection at line %d", n.Line)
+		}
+		for i, child := range n.Content {
+			if n.Kind == yaml.MappingNode && i%2 == 0 && child.Tag != "!!str" {
+				return fmt.Errorf("option keys must be strings")
+			}
+			if err := validateOptionValue(child); err != nil {
+				return err
+			}
+		}
+		return nil
+	case yaml.ScalarNode:
+		switch n.Tag {
+		case "!!str", "!!int", "!!float", "!!bool", "!!null":
+			return nil
+		}
+	}
+	return fmt.Errorf("expected a JSON value at line %d", n.Line)
+}
+
+func bindingOptions(fields map[string]yaml.Node) (json.RawMessage, error) {
+	if len(fields) == 0 {
+		return nil, nil
+	}
+	obj := make(map[string]any, len(fields))
+	for k, n := range fields {
+		if err := validateOptionValue(&n); err != nil {
+			return nil, fmt.Errorf("%s: %w", k, err)
+		}
+		// Decode checks duplicate keys, including nested mappings.
+		var v any
+		if err := n.Decode(&v); err != nil {
+			return nil, fmt.Errorf("%s: %w", k, err)
+		}
+		obj[k] = v
+	}
+	return json.Marshal(obj)
+}
+
 func parseGateBindings(raw []rawGateBinding) ([]GateBinding, error) {
 	type bindingKey struct{ from, to, gate string }
 	seen := make(map[bindingKey]bool, len(raw))
@@ -534,7 +603,12 @@ func parseGateBindings(raw []rawGateBinding) ([]GateBinding, error) {
 			return nil, fmt.Errorf("process definition: duplicate gate binding %q for transition %q->%q", gb.Gate, gb.Transition.From, gb.Transition.To)
 		}
 		seen[bk] = true
+		options, err := bindingOptions(gb.Extensions)
+		if err != nil {
+			return nil, fmt.Errorf("gate_bindings[%d] %q on %q -> %q: %w", i, gb.Gate, gb.Transition.From, gb.Transition.To, err)
+		}
 		bindings[i] = GateBinding{
+			Options:         options,
 			OnUnavailable:   policy,
 			AllowUnresolved: reason,
 			From:            gb.Transition.From,
