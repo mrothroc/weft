@@ -1,6 +1,6 @@
 //go:build unix
 
-package pluginserver
+package scriptrun
 
 import (
 	"io/fs"

@@ -1,4 +1,4 @@
-package pluginserver
+package scriptrun
 
 import (
 	"fmt"
@@ -6,13 +6,14 @@ import (
 	"os"
 )
 
-// scriptComponentTrust applies the gate-script trust rule to one path component
+// ScriptComponentTrust applies the gate-script trust rule to one path component
 // from the configured root down to the script. A component must be a non-symlink
 // owned by the effective uid or root and not group- or world-writable; an
 // intermediate must be a directory and the final component a regular file. The
 // root itself skips the symlink check because it was resolved once from trusted
-// operator configuration.
-func scriptComponentTrust(info fs.FileInfo, rel string, isRoot, final bool) error {
+// operator configuration. It is exported so the pluginserver tests that pin the
+// trust predicate keep exercising the one implementation.
+func ScriptComponentTrust(info fs.FileInfo, rel string, isRoot, final bool) error {
 	if !isRoot && info.Mode()&fs.ModeSymlink != 0 {
 		return fmt.Errorf("script_path component %q is a symlink; replace it with a real file or directory", rel)
 	}
