@@ -3,6 +3,7 @@ package app
 import (
 	"bytes"
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -32,6 +33,32 @@ func (p landFallbackProvider) GetPattern(_ context.Context, name string) ([]byte
 		return nil, process.ErrPatternNotFound
 	}
 	return data, nil
+}
+
+var (
+	errListPatterns = errors.New("provider list patterns failed")
+	errGetPattern   = errors.New("provider get pattern failed")
+)
+
+// erroringPatternProvider lets a test inject provider failures.
+type erroringPatternProvider struct {
+	listErr error
+	names   []string
+	getErr  error
+}
+
+func (p erroringPatternProvider) ListPatterns(context.Context) ([]string, error) {
+	if p.listErr != nil {
+		return nil, p.listErr
+	}
+	return p.names, nil
+}
+
+func (p erroringPatternProvider) GetPattern(_ context.Context, name string) ([]byte, error) {
+	if p.getErr != nil {
+		return nil, p.getErr
+	}
+	return nil, process.ErrPatternNotFound
 }
 
 // renameWorkflow returns a copy of the embedded default workflow with its
@@ -174,6 +201,39 @@ func TestLandFallbackUsesProjectFileWhenPresent(t *testing.T) {
 	if got != string(want.RawYAML) || got != string(fileYAML) {
 		t.Fatalf("landVerificationFallback did not return the project workflow file bytes")
 	}
+}
+
+func TestLandFallbackFailsClosedOnProviderError(t *testing.T) {
+	ctx := context.Background()
+	root := t.TempDir()
+
+	t.Run("list patterns error", func(t *testing.T) {
+		provider := erroringPatternProvider{listErr: errListPatterns}
+		got, err := landVerificationFallback(ctx, root, provider, "")
+		if err == nil {
+			t.Fatalf("landVerificationFallback accepted a provider whose ListPatterns failed; got fallback %q", got)
+		}
+		if got != "" {
+			t.Fatalf("landVerificationFallback returned non-empty fallback %q on provider error", got)
+		}
+		if !errors.Is(err, errListPatterns) {
+			t.Fatalf("error does not wrap the provider's ListPatterns error: %v", err)
+		}
+	})
+
+	t.Run("get pattern error", func(t *testing.T) {
+		provider := erroringPatternProvider{names: []string{"other"}, getErr: errGetPattern}
+		got, err := landVerificationFallback(ctx, root, provider, "")
+		if err == nil {
+			t.Fatalf("landVerificationFallback accepted a provider whose GetPattern failed; got fallback %q", got)
+		}
+		if got != "" {
+			t.Fatalf("landVerificationFallback returned non-empty fallback %q on provider error", got)
+		}
+		if !errors.Is(err, errGetPattern) {
+			t.Fatalf("error does not wrap the provider's GetPattern error: %v", err)
+		}
+	})
 }
 
 func mustFallback(t *testing.T, ctx context.Context, root string, provider process.PatternProvider, requested string) string {
