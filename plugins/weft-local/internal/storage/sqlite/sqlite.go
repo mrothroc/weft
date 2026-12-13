@@ -181,6 +181,10 @@ func NewWithContext(request context.Context, dbPath, projectRoot string, exportE
 		}
 	}()
 	db.SetMaxOpenConns(1)
+	// DIAGNOSTIC: do not merge -- track this open's deadline and connection
+	// handle history for the diag begin labels.
+	defer diagForget(db)
+	diagSetDeadline(db, deadline, bounded)
 	busy := normalBusyTimeout
 	// SQLite may finish its native busy wait after context cancellation.
 	// Refresh the budget before each initialization phase, rounding up to
@@ -197,6 +201,7 @@ func NewWithContext(request context.Context, dbPath, projectRoot string, exportE
 		busy = int((wait + time.Millisecond - 1) / time.Millisecond)
 		_, err := db.ExecContext(operationCtx, fmt.Sprintf("PRAGMA busy_timeout=%d", busy))
 		// DIAGNOSTIC: do not merge
+		diagNoteBusySet(db, remaining, busy)
 		return diagStepDB("NewWithContext.setInitBusyTimeout", db, err)
 	}
 	if err := setInitBusyTimeout(); err != nil {

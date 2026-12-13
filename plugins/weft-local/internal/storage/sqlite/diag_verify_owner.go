@@ -16,6 +16,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"time"
 
 	"wefthq.dev/weft/core/plugin/daemonproto"
 )
@@ -33,10 +34,15 @@ func (s *SQLiteStore) diagVerifyOwnerSchemas() error {
 }
 
 func (s *SQLiteStore) diagVerifyAdhocReferenceSchema() (err error) {
+	// DIAGNOSTIC: do not merge -- snapshot the connection before Begin and time
+	// the Begin wait so a BUSY that ends before the deadline explains itself.
+	pre := diagCaptureBeforeBegin(s.db)
+	beginStart := time.Now()
 	tx, err := s.db.Begin()
+	beginWait := time.Since(beginStart)
 	if err != nil {
 		// DIAGNOSTIC: do not merge
-		return diagStepDBW("diagVerifyAdhocReferenceSchema.begin", s.db, nil, err)
+		return diagBeginError("diagVerifyAdhocReferenceSchema.begin", s.db, pre, err, beginWait)
 	}
 	w := &diagTxWrites{}
 	defer func() {
@@ -58,10 +64,14 @@ func (s *SQLiteStore) diagVerifyAdhocReferenceSchema() (err error) {
 }
 
 func (s *SQLiteStore) diagVerifyDecisionClaimSchema() (err error) {
+	// DIAGNOSTIC: do not merge
+	pre := diagCaptureBeforeBegin(s.db)
+	beginStart := time.Now()
 	tx, err := s.db.Begin()
+	beginWait := time.Since(beginStart)
 	if err != nil {
 		// DIAGNOSTIC: do not merge
-		return diagStepDBW("diagVerifyDecisionClaimSchema.begin", s.db, nil, err)
+		return diagBeginError("diagVerifyDecisionClaimSchema.begin", s.db, pre, err, beginWait)
 	}
 	w := &diagTxWrites{}
 	defer func() {

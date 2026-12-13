@@ -30,7 +30,9 @@ import (
 	"database/sql"
 	"fmt"
 	"reflect"
+	"strconv"
 	"strings"
+	"sync"
 	"time"
 	"unsafe"
 
@@ -244,4 +246,224 @@ func diagStep(name string, err error) error {
 		return nil
 	}
 	return fmt.Errorf("diag-step=%s txn=unprobed: %w", name, err)
+}
+
+// DIAGNOSTIC: do not merge. Per-open record of setInitBusyTimeout calls and
+// connection-handle changes, keyed by the pool so concurrent openers (the
+// diagnostic loop runs a writer opener alongside the probe opener) do not
+// clobber each other. The begin labels read this record to explain a BUSY that
+// arrives before the deadline.
+type diagSetEvent struct {
+	at        time.Time
+	remaining time.Duration
+	busyMS    int
+	handle    uintptr
+	hasHandle bool
+	changed   bool
+}
+
+type diagOpenRecord struct {
+	mu          sync.Mutex
+	hasDeadline bool
+	deadline    time.Time
+	events      []diagSetEvent
+	lastHandle  uintptr
+	hasHandle   bool
+	connChanges int
+}
+
+var diagOpenRecords sync.Map // key *sql.DB -> *diagOpenRecord
+
+func diagRecord(db *sql.DB) *diagOpenRecord {
+	if db == nil {
+		return nil
+	}
+	if v, ok := diagOpenRecords.Load(db); ok {
+		return v.(*diagOpenRecord)
+	}
+	rec := &diagOpenRecord{}
+	actual, _ := diagOpenRecords.LoadOrStore(db, rec)
+	return actual.(*diagOpenRecord)
+}
+
+func diagForget(db *sql.DB) {
+	if db != nil {
+		diagOpenRecords.Delete(db)
+	}
+}
+
+func diagSetDeadline(db *sql.DB, deadline time.Time, bounded bool) {
+	rec := diagRecord(db)
+	if rec == nil {
+		return
+	}
+	rec.mu.Lock()
+	defer rec.mu.Unlock()
+	rec.hasDeadline = bounded
+	rec.deadline = deadline
+}
+
+// diagConnHandle returns the modernc db handle of the pool's current
+// connection without issuing SQL.
+func diagConnHandle(db *sql.DB) (uintptr, bool) {
+	if db == nil {
+		return 0, false
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 250*time.Millisecond)
+	defer cancel()
+	conn, err := db.Conn(ctx)
+	if err != nil {
+		return 0, false
+	}
+	defer func() { _ = conn.Close() }()
+	var handle uintptr
+	var ok bool
+	_ = conn.Raw(func(dc any) error {
+		if h, _, hok := diagDriverDBHandle(dc); hok {
+			handle, ok = h, true
+		}
+		return nil
+	})
+	return handle, ok
+}
+
+// diagNoteBusySet records one setInitBusyTimeout call: when it ran, the
+// remaining budget it saw, the busy value it set, and the connection handle it
+// ran on (a changed handle marks a pool replacement between steps).
+func diagNoteBusySet(db *sql.DB, remaining time.Duration, busyMS int) {
+	rec := diagRecord(db)
+	if rec == nil {
+		return
+	}
+	handle, hasHandle := diagConnHandle(db)
+	rec.mu.Lock()
+	defer rec.mu.Unlock()
+	ev := diagSetEvent{at: time.Now(), remaining: remaining, busyMS: busyMS, handle: handle, hasHandle: hasHandle}
+	if rec.hasHandle && hasHandle && handle != rec.lastHandle {
+		ev.changed = true
+		rec.connChanges++
+	}
+	if hasHandle {
+		rec.lastHandle = handle
+		rec.hasHandle = true
+	}
+	rec.events = append(rec.events, ev)
+}
+
+// diagProbeBusyAndHandle reads PRAGMA busy_timeout and the driver db handle on
+// the same pooled connection. It runs before Begin, so no transaction is open.
+func diagProbeBusyAndHandle(db *sql.DB) (busyMS int, handle uintptr, hasBusy, hasHandle bool) {
+	if db == nil {
+		return 0, 0, false, false
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 250*time.Millisecond)
+	defer cancel()
+	conn, err := db.Conn(ctx)
+	if err != nil {
+		return 0, 0, false, false
+	}
+	defer func() { _ = conn.Close() }()
+	_ = conn.Raw(func(dc any) error {
+		if h, _, ok := diagDriverDBHandle(dc); ok {
+			handle, hasHandle = h, true
+		}
+		return nil
+	})
+	var busy int
+	if err := conn.QueryRowContext(ctx, "PRAGMA busy_timeout").Scan(&busy); err == nil {
+		busyMS, hasBusy = busy, true
+	}
+	return
+}
+
+// diagBeginProbe is the pre-Begin snapshot recorded at the two s.db.Begin()
+// sites in verifyOwnerSchemas.
+type diagBeginProbe struct {
+	busyMS      int
+	hasBusy     bool
+	handle      uintptr
+	hasHandle   bool
+	remaining   time.Duration
+	hasDeadline bool
+	sameConn    bool
+	lastSetAt   time.Time
+	hasLastSet  bool
+	lastBusyMS  int
+	connChanges int
+	history     string
+}
+
+func (p diagBeginProbe) busyText() string {
+	if !p.hasBusy {
+		return "n/a"
+	}
+	return strconv.Itoa(p.busyMS)
+}
+
+func (p diagBeginProbe) remainingText() string {
+	if !p.hasDeadline {
+		return "n/a"
+	}
+	return strconv.FormatInt(p.remaining.Milliseconds(), 10)
+}
+
+func (p diagBeginProbe) lastSetText() string {
+	if !p.hasLastSet {
+		return "none"
+	}
+	// Dash-separated wall time keeps the label free of ':' so the test's
+	// diag-step histogram can capture the full label.
+	return fmt.Sprintf("%s,%dms", p.lastSetAt.UTC().Format("15-04-05.000"), p.lastBusyMS)
+}
+
+func diagCaptureBeforeBegin(db *sql.DB) diagBeginProbe {
+	var p diagBeginProbe
+	if db == nil {
+		return p
+	}
+	busy, handle, hasBusy, hasHandle := diagProbeBusyAndHandle(db)
+	p.busyMS, p.hasBusy = busy, hasBusy
+	p.handle, p.hasHandle = handle, hasHandle
+	rec := diagRecord(db)
+	if rec == nil {
+		return p
+	}
+	rec.mu.Lock()
+	defer rec.mu.Unlock()
+	p.hasDeadline = rec.hasDeadline
+	p.connChanges = rec.connChanges
+	if rec.hasDeadline {
+		p.remaining = time.Until(rec.deadline)
+	}
+	if n := len(rec.events); n > 0 {
+		last := rec.events[n-1]
+		p.hasLastSet = true
+		p.lastSetAt = last.at
+		p.lastBusyMS = last.busyMS
+		p.sameConn = p.hasHandle && rec.hasHandle && handle == rec.lastHandle
+	}
+	var sb strings.Builder
+	for _, ev := range rec.events {
+		mark := ""
+		if ev.changed {
+			mark = "!conn"
+		}
+		fmt.Fprintf(&sb, "%s@rem=%dms,busy=%dms,conn=0x%x%s; ",
+			ev.at.UTC().Format("15-04-05.000"), ev.remaining.Milliseconds(), ev.busyMS, ev.handle, mark)
+	}
+	p.history = strings.TrimSpace(sb.String())
+	if p.history == "" {
+		p.history = "none"
+	}
+	return p
+}
+
+// diagBeginError labels a failed s.db.Begin() with the pre-Begin connection
+// snapshot, the Begin wait, and the setInitBusyTimeout history.
+func diagBeginError(name string, db *sql.DB, p diagBeginProbe, err error, waited time.Duration) error {
+	if err == nil {
+		return nil
+	}
+	return fmt.Errorf("diag-step=%s txn=%s busy_ms=%s remaining_ms=%s begin_wait_ms=%d same_conn=%t last_set=%s conn_changes=%d set_history=[%s] writes-before=0: %w",
+		name, diagTxnStateFromDB(db), p.busyText(), p.remainingText(), waited.Milliseconds(), p.sameConn, p.lastSetText(), p.connChanges, p.history, err)
 }
