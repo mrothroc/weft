@@ -377,6 +377,7 @@ func (f *RunFinalizer) prepare(ctx context.Context, request Finalization, stop f
 		if metadata != nil {
 			delete(metadata, "lease_branch")
 			delete(metadata, "lease_head")
+			delete(metadata, ParkEvidenceKey)
 		}
 		if ref := evidence.candidate; ref != nil {
 			if metadata == nil {
@@ -387,6 +388,9 @@ func (f *RunFinalizer) prepare(ctx context.Context, request Finalization, stop f
 				metadata["lease_head"] = ref.HeadCommit
 			}
 			frozen.Payload.Event.Metadata = metadata
+			if snapshot == nil && drain.evidence.State == "proven_drained" && !drain.unknown && drain.allInvocationsObserved {
+				f.capturePark(ctx, frozen, evidence)
+			}
 		}
 	}
 	f.owner.bindFinalization(classification)
