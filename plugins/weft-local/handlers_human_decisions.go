@@ -114,11 +114,11 @@ func decisionResult(v any, err error) (HandlerResult, error) {
 	switch {
 	case errors.As(err, &conflict):
 		return HandlerResult{}, &ProtocolError{Code: "CONFLICT", Message: conflict.Error(), Details: map[string]any{"error_kind": "decision_answer_conflict", "request_id": conflict.RequestID, "state": conflict.State}}
-	case err == context.DeadlineExceeded:
+	case errors.Is(err, context.DeadlineExceeded):
 		return HandlerResult{}, errors.Join(err, &ProtocolError{Code: "TIMEOUT", Message: err.Error()})
-	case err == context.Canceled:
+	case errors.Is(err, context.Canceled):
 		return HandlerResult{}, errors.Join(err, &ProtocolError{Code: "CANCELLED", Message: err.Error()})
-	case err == model.ErrServiceUnavailable:
+	case errors.Is(err, model.ErrServiceUnavailable):
 		return HandlerResult{}, &ProtocolError{Code: "FAILED_PRECONDITION", Message: "human decision store unavailable"}
 	case err != nil:
 		return HandlerResult{}, err

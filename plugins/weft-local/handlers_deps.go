@@ -2,6 +2,7 @@ package weftlocal
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"os"
@@ -183,7 +184,7 @@ func (p *Plugin) registerTaskDepHandlers() {
 		// coalesceID(DependencyID, ID).
 		escID := coalesceID(req.EscalationID, req.ID)
 		row, err := p.humanDecisions().AnswerLegacy(ctx, escID, req.Answer)
-		if err == model.ErrNotFound {
+		if errors.Is(err, model.ErrNotFound) {
 			return HandlerResult{}, &ProtocolError{Code: "NOT_FOUND", Message: fmt.Sprintf("escalation %s not found in this project root", escID)}
 		}
 		return decisionResult(row, err)
