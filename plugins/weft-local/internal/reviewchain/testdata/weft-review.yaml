@@ -1,0 +1,13 @@
+version: 1
+reviewers:
+  - id: static
+    kind: static
+  - id: codex
+    kind: command
+    provider: {plugin_id: command-reviewer, discovery_source: user, component: command_review}
+    script_path: codex-review
+    args: []
+    reviewer_id: codex-reviewer
+    model: review-model
+required: [static, codex]
+implementer_models: [author-model]
