@@ -2,6 +2,7 @@ package pluginserver
 
 import (
 	"bytes"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -10,6 +11,8 @@ import (
 	"time"
 
 	wire "wefthq.dev/weft/core/plugin/daemonproto"
+	"wefthq.dev/weft/core/process"
+	"wefthq.dev/weft/core/process/embedded"
 	weftlocal "wefthq.dev/weft/plugins/weft-local"
 	"wefthq.dev/weft/plugins/weft-local/runtimegates"
 )
@@ -34,7 +37,21 @@ gate_bindings:
 gates:
   verification: {}
 `
-	for _, method := range []string{"checkCandidate", "plan", "declared plan"} {
+	const gatelessProjectWorkflow = `process:
+  name: gateless
+  version: "1.0"
+states:
+  - name: open
+  - name: closed
+    terminal: true
+    terminal_kind: success
+initial: open
+transitions:
+  - from: open
+    to: [closed]
+gate_bindings: []
+`
+	for _, method := range []string{"checkCandidate", "plan", "declared plan", "embedded fallback names workflow and remedy", "gateless project workflow names workflow and remedy", "tier-2 gateless project workflow names workflow and remedy"} {
 		t.Run(method, func(t *testing.T) {
 			dir, err := filepath.EvalSymlinks(t.TempDir())
 			if err != nil {
@@ -65,6 +82,24 @@ gates:
 					t.Fatal(err)
 				}
 				git(project, "add", ".weft/verification.yaml")
+			}
+			if method == "gateless project workflow names workflow and remedy" {
+				if err := os.Mkdir(filepath.Join(project, ".weft"), 0700); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(filepath.Join(project, ".weft", "process.yaml"), []byte(gatelessProjectWorkflow), 0600); err != nil {
+					t.Fatal(err)
+				}
+				git(project, "add", ".weft/process.yaml")
+			}
+			if method == "tier-2 gateless project workflow names workflow and remedy" {
+				if err := os.MkdirAll(filepath.Join(project, ".weft", "workflows"), 0700); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(filepath.Join(project, ".weft", "workflows", "default.yaml"), []byte(gatelessProjectWorkflow), 0600); err != nil {
+					t.Fatal(err)
+				}
+				git(project, "add", ".weft/workflows/default.yaml")
 			}
 			git(project, "-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid",
 				"-c", "commit.gpgSign=false", "-c", "core.hooksPath="+os.DevNull, "commit", "--quiet", "-m", "fixture")
@@ -109,8 +144,33 @@ gates:
 			if method == "checkCandidate" {
 				err = verifier.checkCandidate(t.Context(), prepared)
 			} else {
-				request := wire.LandVerificationRequest{Prepared: prepared, Fallback: workflow, Gates: []string{"verification"}}
+				fallback := workflow
+				if method == "embedded fallback names workflow and remedy" {
+					fallback = string(embedded.DefaultProcessYAML)
+				}
+				request := wire.LandVerificationRequest{Prepared: prepared, Fallback: fallback, Gates: []string{"verification"}}
 				plan, policy, planErr := verifier.plan(t.Context(), request)
+				if method == "embedded fallback names workflow and remedy" {
+					want := fmt.Sprintf(`workflow %q (provider fallback) has no verification gate binding; commit a .weft/process.yaml whose workflow binds the "verification" gate, or install a patterns provider that publishes a "default" workflow with one`, embeddedDefaultName(t))
+					if planErr == nil || planErr.Error() != want {
+						t.Fatalf("embedded fallback refusal = %v, want %q", planErr, want)
+					}
+					return
+				}
+				if method == "gateless project workflow names workflow and remedy" {
+					want := fmt.Sprintf(`workflow %q (.weft/process.yaml) has no verification gate binding; commit a .weft/process.yaml whose workflow binds the "verification" gate, or install a patterns provider that publishes a "default" workflow with one`, "gateless")
+					if planErr == nil || planErr.Error() != want {
+						t.Fatalf("gateless project workflow refusal = %v, want %q", planErr, want)
+					}
+					return
+				}
+				if method == "tier-2 gateless project workflow names workflow and remedy" {
+					want := fmt.Sprintf(`workflow %q (.weft/workflows/default.yaml) has no verification gate binding; commit a .weft/process.yaml whose workflow binds the "verification" gate, or install a patterns provider that publishes a "default" workflow with one`, "gateless")
+					if planErr == nil || planErr.Error() != want {
+						t.Fatalf("tier-2 gateless project workflow refusal = %v, want %q", planErr, want)
+					}
+					return
+				}
 				if planErr != nil {
 					t.Fatal(planErr)
 				}
@@ -155,4 +215,13 @@ gates:
 			}
 		})
 	}
+}
+
+func embeddedDefaultName(t *testing.T) string {
+	t.Helper()
+	def, err := process.ParseAndValidate(embedded.DefaultProcessYAML, "embedded default")
+	if err != nil {
+		t.Fatalf("parse embedded default workflow: %v", err)
+	}
+	return def.Name
 }
