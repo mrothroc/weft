@@ -440,94 +440,117 @@ func (s *SQLiteStore) initSchema(open schemaMigrationOpen, upgraded bool) error 
 		`SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name='_weft_meta'`,
 	).Scan(&count)
 	if err != nil {
-		return fmt.Errorf("checking for _weft_meta table: %w", err)
+		// DIAGNOSTIC: do not merge
+		return fmt.Errorf("checking for _weft_meta table: %w", diagStepDB("initSchema.metaTableCount", s.db, err))
 	}
 
 	if count == 0 {
 		if err := s.createFreshSchema(open.sqlContext()); err != nil {
-			return err
+			// DIAGNOSTIC: do not merge
+			return diagStepDB("initSchema.createFreshSchema", s.db, err)
 		}
 	} else if err := s.verifySchemaVersion(open, upgraded); err != nil {
-		return err
+		// DIAGNOSTIC: do not merge
+		return diagStepDB("initSchema.verifySchemaVersion", s.db, err)
 	}
 	if err := s.verifyProcessDrainSchema(); err != nil {
-		return err
+		// DIAGNOSTIC: do not merge
+		return diagStepDB("initSchema.verifyProcessDrainSchema", s.db, err)
 	}
 	if err := s.verifyProcessRecoverySchema(); err != nil {
-		return err
+		// DIAGNOSTIC: do not merge
+		return diagStepDB("initSchema.verifyProcessRecoverySchema", s.db, err)
 	}
 	if err := verifyExternalEffectRecoveryColumn(s.db); err != nil {
-		return err
+		// DIAGNOSTIC: do not merge
+		return diagStepDB("initSchema.verifyExternalEffectRecoveryColumn", s.db, err)
 	}
 	if err := verifyReleaseCodeDeferralsSchema(s.db); err != nil {
-		return err
+		// DIAGNOSTIC: do not merge
+		return diagStepDB("initSchema.verifyReleaseCodeDeferralsSchema", s.db, err)
 	}
 	if err := verifyDesignOperatorOverrideSchema(s.db); err != nil {
-		return err
+		// DIAGNOSTIC: do not merge
+		return diagStepDB("initSchema.verifyDesignOperatorOverrideSchema", s.db, err)
 	}
 	if err := verifyTmpdirRecoveryDiscardSchema(s.db); err != nil {
-		return err
+		// DIAGNOSTIC: do not merge
+		return diagStepDB("initSchema.verifyTmpdirRecoveryDiscardSchema", s.db, err)
 	}
 	if err := verifyPoolCoordinationSchema(s.db); err != nil {
-		return err
+		// DIAGNOSTIC: do not merge
+		return diagStepDB("initSchema.verifyPoolCoordinationSchema", s.db, err)
 	}
 	if count == 0 {
 		// Fresh creation installed and validated the maintenance fences in its
 		// schema transaction. Do not repeat that catalog pass on the same open.
 		return nil
 	}
-	return s.repairDecisionMigrationSchema(open.sqlContext())
+	// DIAGNOSTIC: do not merge
+	return diagStepDB("initSchema.repairDecisionMigrationSchema", s.db, s.repairDecisionMigrationSchema(open.sqlContext()))
 }
 
 // createFreshSchema executes the schema DDL and records the version.
 func (s *SQLiteStore) createFreshSchema(ctx context.Context) error {
 	tx, err := beginStoreTx(ctx, s.db, nil)
 	if err != nil {
-		return fmt.Errorf("beginning schema transaction: %w", err)
+		// DIAGNOSTIC: do not merge
+		return diagStepDB("createFreshSchema.begin", s.db, fmt.Errorf("beginning schema transaction: %w", err))
 	}
 	defer func() { _ = tx.Rollback() }()
 
 	if _, err := tx.ExecContext(ctx, schema); err != nil {
-		return fmt.Errorf("executing schema DDL: %w", err)
+		// DIAGNOSTIC: do not merge
+		return diagStepConn("createFreshSchema.execDDL", tx.conn, fmt.Errorf("executing schema DDL: %w", err))
 	}
 
 	if _, err := tx.Exec(
 		`INSERT INTO _weft_meta (key, value) VALUES ('schema_version', ?)`,
 		strconv.Itoa(SchemaVersion),
 	); err != nil {
-		return fmt.Errorf("recording schema version: %w", err)
+		// DIAGNOSTIC: do not merge
+		return diagStepConn("createFreshSchema.recordVersion", tx.conn, fmt.Errorf("recording schema version: %w", err))
 	}
 
 	if err := migrateV71ToV72(tx.Tx); err != nil {
-		return err
+		// DIAGNOSTIC: do not merge
+		return diagStepConn("createFreshSchema.migrateV71ToV72", tx.conn, err)
 	}
 	if err := migrateV70ToV71(tx.Tx); err != nil {
-		return err
+		// DIAGNOSTIC: do not merge
+		return diagStepConn("createFreshSchema.migrateV70ToV71", tx.conn, err)
 	}
 	if err := migrateExternalEffectRecoveryState(tx.Tx); err != nil {
-		return err
+		// DIAGNOSTIC: do not merge
+		return diagStepConn("createFreshSchema.migrateExternalEffectRecoveryState", tx.conn, err)
 	}
 	if err := migrateReleaseCodeDeferrals(tx.Tx); err != nil {
-		return err
+		// DIAGNOSTIC: do not merge
+		return diagStepConn("createFreshSchema.migrateReleaseCodeDeferrals", tx.conn, err)
 	}
 	if err := migrateDesignOperatorOverrides(tx.Tx); err != nil {
-		return err
+		// DIAGNOSTIC: do not merge
+		return diagStepConn("createFreshSchema.migrateDesignOperatorOverrides", tx.conn, err)
 	}
 	if err := migrateTmpdirRecoveryDiscards(tx.Tx); err != nil {
-		return err
+		// DIAGNOSTIC: do not merge
+		return diagStepConn("createFreshSchema.migrateTmpdirRecoveryDiscards", tx.conn, err)
 	}
 
 	if err := recordAdhocStoreIdentity(tx.Tx); err != nil {
-		return fmt.Errorf("recording ad hoc store identity: %w", err)
+		// DIAGNOSTIC: do not merge
+		return diagStepConn("createFreshSchema.recordAdhocStoreIdentity", tx.conn, fmt.Errorf("recording ad hoc store identity: %w", err))
 	}
 
 	if err := recordDesignApprovalCutover(tx.Tx, model.DesignApprovalCutover{
 		Kind: "design_attestation_cutover", Version: 1, SchemaVersion: 58,
 		Mode: "fresh", CreatedAt: formatTime(time.Now()),
 	}); err != nil {
-		return err
+		// DIAGNOSTIC: do not merge
+		return diagStepConn("createFreshSchema.recordDesignApprovalCutover", tx.conn, err)
 	}
-	return tx.Commit()
+	// DIAGNOSTIC: do not merge
+	return diagStepConn("createFreshSchema.commit", tx.conn, tx.Commit())
 }
 
 // ReportLegacyCompletionLocks is advisory at worker attachment, never on open.

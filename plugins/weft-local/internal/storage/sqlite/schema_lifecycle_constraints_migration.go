@@ -23,7 +23,8 @@ import (
 func (s *SQLiteStore) migrateTasksLifecycleConstraints(ctx context.Context) (retErr error) {
 	needed, err := taskLifecycleRebuildNeeded(ctx, s.db)
 	if err != nil || !needed {
-		return err
+		// DIAGNOSTIC: do not merge
+		return diagStepDB("migrateTasksLifecycleConstraints.probeNeeded", s.db, err)
 	}
 	// PRAGMA foreign_keys is connection-local and every pooled connection
 	// opens with it ON, so turning it off on the pool and then beginning on
@@ -32,30 +33,36 @@ func (s *SQLiteStore) migrateTasksLifecycleConstraints(ctx context.Context) (ret
 	// the pragma and the whole transaction, as migrateSchema does.
 	conn, err := s.db.Conn(ctx)
 	if err != nil {
-		return fmt.Errorf("acquiring lifecycle rebuild connection: %w", err)
+		// DIAGNOSTIC: do not merge
+		return diagStepDB("migrateTasksLifecycleConstraints.acquireConn", s.db, fmt.Errorf("acquiring lifecycle rebuild connection: %w", err))
 	}
 	defer func() { _ = conn.Close() }()
 	if _, err := conn.ExecContext(ctx, `PRAGMA foreign_keys=OFF`); err != nil {
-		return fmt.Errorf("disabling FK: %w", err)
+		// DIAGNOSTIC: do not merge
+		return diagStepConn("migrateTasksLifecycleConstraints.disableFK", conn, fmt.Errorf("disabling FK: %w", err))
 	}
 	// Restore enforcement once the transaction has resolved, and surface a
 	// failure: returning the connection to the pool with foreign keys off
 	// would silently weaken integrity for every later caller.
 	defer func() {
 		if _, err := conn.ExecContext(context.WithoutCancel(ctx), `PRAGMA foreign_keys=ON`); err != nil && retErr == nil {
-			retErr = fmt.Errorf("restoring FK enforcement after lifecycle rebuild: %w", err)
+			// DIAGNOSTIC: do not merge
+			retErr = diagStepConn("migrateTasksLifecycleConstraints.restoreFK", conn, fmt.Errorf("restoring FK enforcement after lifecycle rebuild: %w", err))
 		}
 	}()
 
 	tx, err := BeginConnTx(ctx, conn, nil)
 	if err != nil {
-		return fmt.Errorf("beginning lifecycle-constraint rebuild transaction: %w", err)
+		// DIAGNOSTIC: do not merge
+		return diagStepConn("migrateTasksLifecycleConstraints.beginTx", conn, fmt.Errorf("beginning lifecycle-constraint rebuild transaction: %w", err))
 	}
 	defer func() { _ = tx.Rollback() }()
 	if err := rebuildLegacyTaskSchema(tx.Tx); err != nil {
-		return err
+		// DIAGNOSTIC: do not merge
+		return diagStepConn("migrateTasksLifecycleConstraints.rebuild", conn, err)
 	}
-	return tx.Commit()
+	// DIAGNOSTIC: do not merge
+	return diagStepConn("migrateTasksLifecycleConstraints.commit", conn, tx.Commit())
 }
 
 // taskLifecycleRebuildNeeded observes the DDL without upgrading a healthy

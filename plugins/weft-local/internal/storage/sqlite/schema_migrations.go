@@ -37,21 +37,26 @@ func (s *SQLiteStore) verifySchemaVersion(open schemaMigrationOpen, upgraded boo
 	ctx := open.sqlContext()
 	version, err := storedSchemaVersion(ctx, s.db)
 	if err != nil {
-		return err
+		// DIAGNOSTIC: do not merge
+		return diagStepDB("verifySchemaVersion.storedSchemaVersion", s.db, err)
 	}
 	if err := s.verifyMigrationSource(ctx, s.db); err != nil {
-		return err
+		// DIAGNOSTIC: do not merge
+		return diagStepDB("verifySchemaVersion.verifyMigrationSource", s.db, err)
 	}
 	if version != SchemaVersion {
 		if err := s.migrateSchema(version, open); err != nil {
-			return err
+			// DIAGNOSTIC: do not merge
+			return diagStepDB("verifySchemaVersion.migrateSchema", s.db, err)
 		}
 	} else if !upgraded {
 		if err := s.migrateTasksLifecycleConstraints(ctx); err != nil {
-			return fmt.Errorf("verifying task lifecycle constraints: %w", err)
+			// DIAGNOSTIC: do not merge
+			return diagStepDB("verifySchemaVersion.migrateTasksLifecycleConstraints", s.db, fmt.Errorf("verifying task lifecycle constraints: %w", err))
 		}
 	}
-	return s.verifyOwnerSchemas()
+	// DIAGNOSTIC: do not merge
+	return diagStepDB("verifySchemaVersion.verifyOwnerSchemas", s.db, s.verifyOwnerSchemas())
 }
 
 // weftLocalTaskStatusLogColumns are the columns this weft lineage writes to

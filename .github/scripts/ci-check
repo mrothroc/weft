@@ -47,6 +47,13 @@ export TMPDIR="$scratch/tmp"
 mkdir -p "$TMPDIR"
 printf 'ci-check: scratch=%s\n' "$scratch"
 make build
+# DIAGNOSTIC: do not merge. Run only the early-busy
+# sampling test on the Linux runner and exit with its status.
+diag_a=0; diag_b=0
+GOMAXPROCS=2 go test -count=3 -v -run '^TestDiagEarlyBusyLoop$' ./plugins/weft-local/internal/storage/sqlite || diag_a=$?
+go test -count=3 -v -run '^TestDiagEarlyBusyLoop$' ./plugins/weft-local/internal/storage/sqlite || diag_b=$?
+printf 'ci-check: diagnostic exit GOMAXPROCS=2:%s default:%s\n' "$diag_a" "$diag_b"
+exit $(( diag_a | diag_b ))
 # Prime the checker probe's build and module caches before its offline build.
 go build -trimpath -o "$scratch/isolation-probe" ./tools/check-runtime-isolation/probe
 # Hosted CI only (operator decision, KB 291ddf25): allow 30 minutes per test

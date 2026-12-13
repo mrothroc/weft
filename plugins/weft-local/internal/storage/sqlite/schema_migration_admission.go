@@ -59,9 +59,14 @@ func runLegacyLifecycleMigration(tx *sql.Tx) error {
 
 func (s *SQLiteStore) verifyMigrationSource(ctx context.Context, q querier) error {
 	if err := s.verifyLineageOn(ctx, q); err != nil {
-		return err
+		// DIAGNOSTIC: do not merge
+		return diagStep("verifyMigrationSource.verifyLineage", err)
 	}
-	return s.verifySchedulerReservationHistoryOn(ctx, q)
+	if err := s.verifySchedulerReservationHistoryOn(ctx, q); err != nil {
+		// DIAGNOSTIC: do not merge
+		return diagStep("verifyMigrationSource.verifySchedulerReservationHistory", err)
+	}
+	return nil
 }
 
 func schemaRequiresBackup(from int) (bool, error) {
@@ -130,21 +135,26 @@ func (s *SQLiteStore) upgradeBeforeWAL(open schemaMigrationOpen) (bool, error) {
 	ctx := open.sqlContext()
 	exists, err := schemaMetadataExists(ctx, s.db)
 	if err != nil || !exists {
-		return false, err
+		// DIAGNOSTIC: do not merge
+		return false, diagStepDB("upgradeBeforeWAL.schemaMetadataExists", s.db, err)
 	}
 	from, err := storedSchemaVersion(ctx, s.db)
 	if err != nil || from == SchemaVersion {
-		return false, err
+		// DIAGNOSTIC: do not merge
+		return false, diagStepDB("upgradeBeforeWAL.storedSchemaVersion", s.db, err)
 	}
 	if err := s.verifyMigrationSource(ctx, s.db); err != nil {
-		return false, err
+		// DIAGNOSTIC: do not merge
+		return false, diagStepDB("upgradeBeforeWAL.verifyMigrationSource", s.db, err)
 	}
 	required, err := schemaRequiresBackup(from)
 	if err != nil || !required {
-		return false, err
+		// DIAGNOSTIC: do not merge
+		return false, diagStepDB("upgradeBeforeWAL.schemaRequiresBackup", s.db, err)
 	}
 	open.beforeWAL = true
-	return true, s.migrateSchema(from, open)
+	// DIAGNOSTIC: do not merge
+	return true, diagStepDB("upgradeBeforeWAL.migrateSchema", s.db, s.migrateSchema(from, open))
 }
 
 func schemaMetadataExists(ctx context.Context, q querier) (bool, error) {

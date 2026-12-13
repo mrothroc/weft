@@ -168,7 +168,8 @@ func NewWithContext(request context.Context, dbPath, projectRoot string, exportE
 	}
 	db, boundary, err := sqliteguard.Open(locator, "decision_migration_control", connectionPragmas)
 	if err != nil {
-		return nil, fmt.Errorf("opening database: %w", err)
+		// DIAGNOSTIC: do not merge
+		return nil, fmt.Errorf("opening database: %w", diagStepDB("NewWithContext.sqliteguardOpen", nil, err))
 	}
 
 	defer func() {
@@ -195,13 +196,15 @@ func NewWithContext(request context.Context, dbPath, projectRoot string, exportE
 		wait := min(remaining, normalBusyTimeout*time.Millisecond)
 		busy = int((wait + time.Millisecond - 1) / time.Millisecond)
 		_, err := db.ExecContext(operationCtx, fmt.Sprintf("PRAGMA busy_timeout=%d", busy))
-		return err
+		// DIAGNOSTIC: do not merge
+		return diagStepDB("NewWithContext.setInitBusyTimeout", db, err)
 	}
 	if err := setInitBusyTimeout(); err != nil {
 		return nil, err
 	}
 	if err := checkDecisionMigrationOpenOn(operationCtx, db); err != nil && !opts.maintenance {
-		return nil, err
+		// DIAGNOSTIC: do not merge
+		return nil, diagStepDB("NewWithContext.checkDecisionMigrationOpen", db, err)
 	}
 
 	if opts.maintenance {
@@ -227,7 +230,8 @@ func NewWithContext(request context.Context, dbPath, projectRoot string, exportE
 	migration := schemaMigrationOpen{context: request, operationContext: operationCtx}
 	upgraded, err := s.upgradeBeforeWAL(migration)
 	if err != nil {
-		return nil, fmt.Errorf("initializing schema: %w", err)
+		// DIAGNOSTIC: do not merge
+		return nil, fmt.Errorf("initializing schema: %w", diagStepDB("NewWithContext.upgradeBeforeWAL", s.db, err))
 	}
 	// Set pragmas for performance and correctness, and verify each took effect.
 	// The WAL switch retries contention under its own budget, capped by
@@ -266,13 +270,15 @@ func NewWithContext(request context.Context, dbPath, projectRoot string, exportE
 				_, setErr = db.ExecContext(operationCtx, p.set)
 			}
 			if err := setErr; err != nil {
-				return nil, fmt.Errorf("setting pragma %q: %w", p.set, err)
+				// DIAGNOSTIC: do not merge
+				return nil, fmt.Errorf("setting pragma %q: %w", p.set, diagStepDB("NewWithContext.setPragma", db, err))
 			}
 		}
 
 		var got string
 		if err := db.QueryRowContext(operationCtx, p.verify).Scan(&got); err != nil {
-			return nil, fmt.Errorf("verifying pragma %q: %w", p.verify, err)
+			// DIAGNOSTIC: do not merge
+			return nil, fmt.Errorf("verifying pragma %q: %w", p.verify, diagStepDB("NewWithContext.verifyPragma", db, err))
 		}
 		if got != p.expect {
 			return nil, fmt.Errorf("pragma %q: expected %q, got %q", p.verify, p.expect, got)
@@ -283,7 +289,8 @@ func NewWithContext(request context.Context, dbPath, projectRoot string, exportE
 		return nil, err
 	}
 	if err := s.initSchema(migration, upgraded); err != nil {
-		return nil, fmt.Errorf("initializing schema: %w", err)
+		// DIAGNOSTIC: do not merge
+		return nil, fmt.Errorf("initializing schema: %w", diagStepDB("NewWithContext.initSchema", s.db, err))
 	}
 
 	boundary.Enable()
@@ -292,12 +299,14 @@ func NewWithContext(request context.Context, dbPath, projectRoot string, exportE
 			return nil, err
 		}
 		if err := opts.initialize(operationCtx, db); err != nil {
-			return nil, err
+			// DIAGNOSTIC: do not merge
+			return nil, diagStepDB("NewWithContext.initialize", db, err)
 		}
 	}
 	if bounded {
 		if _, err := db.ExecContext(operationCtx, normalBusyPragma); err != nil {
-			return nil, err
+			// DIAGNOSTIC: do not merge
+			return nil, diagStepDB("NewWithContext.restoreBusyTimeout", db, err)
 		}
 	}
 	if err := openErr(); err != nil {

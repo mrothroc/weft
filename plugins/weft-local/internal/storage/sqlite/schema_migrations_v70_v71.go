@@ -53,30 +53,37 @@ func RefuseNewerSchema(have, want int) error {
 
 func migrateV70ToV71(tx *sql.Tx) error {
 	if err := ensureDispatchSchema(tx, decisionMigrationDDL, ""); err != nil {
-		return err
+		// DIAGNOSTIC: do not merge
+		return diagStepTx("migrateV70ToV71.ensureDispatchSchema", err)
 	}
 	// Initialization is allowed only before this owner has ever been installed.
 	var installed string
 	err := tx.QueryRow(`SELECT value FROM _weft_meta WHERE key='decision_migration_installed'`).Scan(&installed)
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
-		return err
+		// DIAGNOSTIC: do not merge
+		return diagStepTx("migrateV70ToV71.selectInstalled", err)
 	}
 	var count int
 	if err = tx.QueryRow(`SELECT count(*) FROM decision_migration_control`).Scan(&count); err != nil {
-		return err
+		// DIAGNOSTIC: do not merge
+		return diagStepTx("migrateV70ToV71.countControl", err)
 	}
 	if count == 0 {
 		if installed != "" {
-			return errors.New("decision migration control evidence missing")
+			// DIAGNOSTIC: do not merge
+			return diagStepTx("migrateV70ToV71.missingControlEvidence", errors.New("decision migration control evidence missing"))
 		}
 		if _, err = tx.Exec(`INSERT INTO decision_migration_control(singleton,phase,epoch,migration_id,source_fingerprint,mapping_digest,provider_namespace,repo_root,plan) VALUES(1,'legacy',0,'','','','','','{}')`); err != nil {
-			return err
+			// DIAGNOSTIC: do not merge
+			return diagStepTx("migrateV70ToV71.insertControl", err)
 		}
 	}
 	if _, err = tx.Exec(`INSERT OR IGNORE INTO _weft_meta(key,value) VALUES('decision_migration_installed','1')`); err != nil {
-		return err
+		// DIAGNOSTIC: do not merge
+		return diagStepTx("migrateV70ToV71.insertInstalledMeta", err)
 	}
-	return installDecisionMigrationFences(tx)
+	// DIAGNOSTIC: do not merge
+	return diagStepTx("migrateV70ToV71.installFences", installDecisionMigrationFences(tx))
 }
 
 func installDecisionMigrationFences(tx *sql.Tx) error {
@@ -84,7 +91,8 @@ func installDecisionMigrationFences(tx *sql.Tx) error {
 	// operation on every open. The caller holds the schema writer transaction.
 	rows, err := tx.Query(`SELECT type,name,CASE WHEN type='trigger' THEN sql END FROM sqlite_master WHERE type='table' OR (type='trigger' AND name GLOB 'decision_maintenance_*') ORDER BY name`)
 	if err != nil {
-		return err
+		// DIAGNOSTIC: do not merge
+		return diagStepTx("installDecisionMigrationFences.catalog", err)
 	}
 	var names []string
 	definitions := make(map[string]string)
@@ -93,7 +101,8 @@ func installDecisionMigrationFences(tx *sql.Tx) error {
 		var ddl sql.NullString
 		if err = rows.Scan(&kind, &name, &ddl); err != nil {
 			_ = rows.Close()
-			return err
+			// DIAGNOSTIC: do not merge
+			return diagStepTx("installDecisionMigrationFences.scan", err)
 		}
 		if kind == "trigger" {
 			definitions[name] = ddl.String
@@ -107,17 +116,20 @@ func installDecisionMigrationFences(tx *sql.Tx) error {
 	err = rows.Err()
 	closeErr := rows.Close()
 	if err != nil {
-		return err
+		// DIAGNOSTIC: do not merge
+		return diagStepTx("installDecisionMigrationFences.rowsErr", err)
 	}
 	if closeErr != nil {
-		return closeErr
+		// DIAGNOSTIC: do not merge
+		return diagStepTx("installDecisionMigrationFences.closeErr", closeErr)
 	}
 	var missing strings.Builder
 	for _, name := range names {
 		for _, fence := range decisionMigrationFences(name) {
 			if actual, ok := definitions[fence.name]; ok {
 				if actual != fence.definition && normalizedDispatchDDL(actual) != normalizedDispatchDDL(fence.definition) {
-					return fmt.Errorf("incompatible dispatch lifecycle schema: %s", fence.name)
+					// DIAGNOSTIC: do not merge
+					return diagStepTx("installDecisionMigrationFences.incompatible", fmt.Errorf("incompatible dispatch lifecycle schema: %s", fence.name))
 				}
 			} else {
 				missing.WriteString(fence.definition)
@@ -128,19 +140,23 @@ func installDecisionMigrationFences(tx *sql.Tx) error {
 	if missing.Len() != 0 {
 		_, err = tx.Exec(missing.String())
 	}
-	return err
+	// DIAGNOSTIC: do not merge
+	return diagStepTx("installDecisionMigrationFences.exec", err)
 }
 
 func (s *SQLiteStore) repairDecisionMigrationSchema(ctx context.Context) error {
 	tx, err := beginStoreTx(ctx, s.db, nil)
 	if err != nil {
-		return err
+		// DIAGNOSTIC: do not merge
+		return diagStepDB("repairDecisionMigrationSchema.begin", s.db, err)
 	}
 	defer func() { _ = tx.Rollback() }()
 	if err = migrateV70ToV71(tx.Tx); err != nil {
-		return err
+		// DIAGNOSTIC: do not merge
+		return diagStepConn("repairDecisionMigrationSchema.migrateV70ToV71", tx.conn, err)
 	}
-	return tx.Commit()
+	// DIAGNOSTIC: do not merge
+	return diagStepConn("repairDecisionMigrationSchema.commit", tx.conn, tx.Commit())
 }
 func checkDecisionMigrationOpen(db *sql.DB) error {
 	return checkDecisionMigrationOpenOn(context.Background(), db)
