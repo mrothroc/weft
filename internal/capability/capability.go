@@ -6,6 +6,7 @@ package capability
 
 import (
 	"fmt"
+	"slices"
 	"sort"
 	"sync"
 )
@@ -39,6 +40,7 @@ const (
 
 // Capability describes a single feature provided by a plugin.
 type Capability struct {
+	Composable      bool   // All manifest contributors must agree to expose multiple providers.
 	Name            string // Unique name, e.g. "storage:cloud", "review:design".
 	Category        string // Functional area for display/reporting.
 	Trust           Trust  // Data residency.
@@ -49,14 +51,33 @@ type Capability struct {
 	Label           string // Human-readable description, e.g. "Data stored in BigQuery".
 }
 
+// ConflictError identifies incompatible active declarations.
+type ConflictError struct {
+	Name          string
+	First, Second Capability
+}
+
+func (e *ConflictError) Error() string {
+	return fmt.Sprintf("conflicting capability declaration %q from %q/%q (composable=%t) and %q/%q (composable=%t)", e.Name, e.First.Source, e.First.Component, e.First.Composable, e.Second.Source, e.Second.Component, e.Second.Composable)
+}
+
+// Providers returns the ordered effective providers, or nil for an absent name.
+func (r *Registry) Providers(name string) []Capability {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	return slices.Clone(r.caps[name])
+}
+
 // Sovereignty returns "LOCAL" if all capabilities are TrustLocal,
 // "CLOUD" if any capability is TrustCloud.
 func (r *Registry) Sovereignty() string {
 	r.mu.RLock()
 	defer r.mu.RUnlock()
-	for _, c := range r.caps {
-		if c.Trust == TrustCloud {
-			return "CLOUD"
+	for _, providers := range r.caps {
+		for _, c := range providers {
+			if c.Trust == TrustCloud {
+				return "CLOUD"
+			}
 		}
 	}
 	return "LOCAL"
@@ -65,14 +86,14 @@ func (r *Registry) Sovereignty() string {
 // Registry is a thread-safe store of active capabilities.
 type Registry struct {
 	mu            sync.RWMutex
-	caps          map[string]Capability
+	caps          map[string][]Capability
 	contributions map[string]map[string]Capability
 	listeners     []func()
 }
 
 // New creates an empty Registry.
 func New() *Registry {
-	return &Registry{caps: make(map[string]Capability), contributions: make(map[string]map[string]Capability)}
+	return &Registry{caps: make(map[string][]Capability), contributions: make(map[string]map[string]Capability)}
 }
 
 // Register replaces any earlier direct registration of the same name.
@@ -118,13 +139,17 @@ func (r *Registry) ReplaceNamespace(namespace string, caps []Capability) error {
 	for _, c := range caps {
 		key := contributorKey(c)
 		if old, ok := next[key]; ok && old != c {
-			return fmt.Errorf("conflicting capability declaration %q from %q/%q", c.Name, c.Source, c.Component)
+			return &ConflictError{c.Name, old, c}
 		}
 		next[key] = c
 	}
 	r.mu.Lock()
 	if r.contributions == nil {
 		r.contributions = make(map[string]map[string]Capability)
+	}
+	if err := r.validateLocked(namespace, next); err != nil {
+		r.mu.Unlock()
+		return err
 	}
 	r.contributions[namespace] = next
 	r.resolveLocked()
@@ -134,23 +159,62 @@ func (r *Registry) ReplaceNamespace(namespace string, caps []Capability) error {
 	return nil
 }
 
-func (r *Registry) resolveLocked() {
-	r.caps = make(map[string]Capability)
-	// Namespace order resolves an otherwise identical contributor deterministically.
-	namespaces := make([]string, 0, len(r.contributions))
-	for ns := range r.contributions {
-		namespaces = append(namespaces, ns)
+// Check the complete candidate before publishing anything. Direct registrations
+// are fallbacks and never participate in manifest agreement.
+func (r *Registry) validateLocked(namespace string, next map[string]Capability) error {
+	if namespace == "direct" {
+		return nil
 	}
-	sort.Strings(namespaces)
-	for _, ns := range namespaces {
+	byName := make(map[string]Capability)
+	for ns, entries := range r.contributions {
+		if ns == namespace || ns == "direct" {
+			continue
+		}
+		for key, c := range entries {
+			if other, ok := next[key]; ok && (other.Composable || c.Composable) && other != c {
+				return &ConflictError{c.Name, c, other}
+			}
+			byName[c.Name] = c
+		}
+	}
+	for _, c := range next {
+		if prev, ok := byName[c.Name]; ok && prev.Composable != c.Composable {
+			return &ConflictError{c.Name, prev, c}
+		}
+		byName[c.Name] = c
+	}
+	return nil
+}
+
+func (r *Registry) resolveLocked() {
+	r.caps = make(map[string][]Capability)
+	// Namespace order breaks exact scalar ties. Composable duplicates across
+	// namespaces agree by validation and are collapsed after sorting.
+	names := make([]string, 0, len(r.contributions))
+	for ns := range r.contributions {
+		names = append(names, ns)
+	}
+	sort.Strings(names)
+	// Keep direct registrations in scalar resolution only. They are a
+	// fallback even when a direct caller happens to set Composable.
+	multi := make(map[string][]Capability)
+	for _, ns := range names {
 		for _, c := range r.contributions[ns] {
-			old, ok := r.caps[c.Name]
-			if !ok || Precedes(c, old) {
-				r.caps[c.Name] = c
+			if ns != "direct" && c.Composable {
+				multi[c.Name] = append(multi[c.Name], c)
+				continue
+			}
+			if current := r.caps[c.Name]; len(current) == 0 || Precedes(c, current[0]) {
+				r.caps[c.Name] = []Capability{c}
 			}
 		}
 	}
+	for name, list := range multi {
+		sort.Slice(list, func(i, j int) bool { return Precedes(list[i], list[j]) })
+		r.caps[name] = slices.Compact(list)
+	}
 }
+
 func notify(listeners []func()) {
 	for _, fn := range listeners {
 		if fn != nil {
@@ -186,15 +250,23 @@ func (r *Registry) Has(name string) bool {
 	return ok
 }
 
-// All returns a snapshot of all registered capabilities.
-func (r *Registry) All() []Capability {
+// All returns one primary per name, sorted by name.
+func (r *Registry) All() []Capability { return r.snapshot(false) }
+
+// AllProviders includes effective secondary records in precedence order.
+func (r *Registry) AllProviders() []Capability { return r.snapshot(true) }
+
+func (r *Registry) snapshot(all bool) []Capability {
 	r.mu.RLock()
 	defer r.mu.RUnlock()
 	out := make([]Capability, 0, len(r.caps))
-	for _, c := range r.caps {
-		out = append(out, c)
+	for _, list := range r.caps {
+		if !all {
+			list = list[:1]
+		}
+		out = append(out, list...)
 	}
-	sort.Slice(out, func(i, j int) bool { return out[i].Name < out[j].Name })
+	sort.SliceStable(out, func(i, j int) bool { return out[i].Name < out[j].Name })
 	return out
 }
 

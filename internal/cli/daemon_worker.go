@@ -489,7 +489,7 @@ func registerWorkerDaemonManifestCapabilities(mp *plugin.ManagedPlugin, reg *cap
 			continue
 		}
 		contributions = append(contributions, capability.Capability{
-			Name:      decl.Name,
+			Name: decl.Name, Composable: decl.Composable,
 			Component: "daemon", DiscoverySource: mp.Discovered.Source, SourceRank: plugin.PluginSourceRank(mp.Discovered.Source),
 			Category: decl.Category,
 			Trust:    trust,

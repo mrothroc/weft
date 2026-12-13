@@ -59,10 +59,11 @@ type Component struct {
 }
 
 type CapabilityDecl struct {
-	Name     string `yaml:"name" json:"name"`
-	Category string `yaml:"category" json:"category"`
-	Trust    string `yaml:"trust" json:"trust"`
-	Label    string `yaml:"label" json:"label"`
+	Composable bool   `yaml:"composable,omitempty" json:"composable,omitempty"`
+	Name       string `yaml:"name" json:"name"`
+	Category   string `yaml:"category" json:"category"`
+	Trust      string `yaml:"trust" json:"trust"`
+	Label      string `yaml:"label" json:"label"`
 }
 
 // Dependency represents a required plugin dependency.

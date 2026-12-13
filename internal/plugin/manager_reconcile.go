@@ -21,7 +21,8 @@ type OwnershipChange struct {
 }
 
 // OwnershipListener is invoked AFTER a Reconcile pass with the diff of
-// component ownership changes. Listeners are called outside pm.mu so they may
+// component ownership changes. The diff can be empty when capability
+// publication is refused or recovers. Listeners are called outside pm.mu so they may
 // safely call back into PluginManager APIs. Used by app/initServices to swap
 // owner-aware tool registrations and by the MCP server to refresh its tool
 // catalog.
@@ -50,9 +51,6 @@ func (pm *PluginManager) OnOwnershipChange(fn OwnershipListener) func() {
 // notifyOwnershipListeners calls all registered ownership listeners.
 // Must be called without holding pm.mu to avoid deadlocks.
 func (pm *PluginManager) notifyOwnershipListeners(changes []OwnershipChange) {
-	if len(changes) == 0 {
-		return
-	}
 	pm.mu.Lock()
 	listeners := make([]OwnershipListener, 0, len(pm.ownershipListeners))
 	for _, fn := range pm.ownershipListeners {
@@ -402,12 +400,28 @@ func (pm *PluginManager) reconcileSubset(ctx context.Context, snapshot coreplugi
 	}
 	pm.ownership = desired
 	pm.publicationOwnershipReady = true
-	if firstErr == nil {
-		firstErr = pm.publishRuntimeContextLocked()
+	// Agreement must hold even on the surviving subset after activation failures.
+	wasRefused := pm.capabilityErr != nil
+	publicationErr := pm.publishRuntimeContextLocked()
+	if errors.Is(publicationErr, ErrCapabilityConflict) {
+		pm.capabilityErr = publicationErr
+	} else if firstErr == nil && publicationErr == nil {
+		pm.capabilityErr = nil
 	}
+	if pm.capabilityErr != nil {
+		firstErr = errors.Join(firstErr, pm.capabilityErr)
+	} else if firstErr == nil {
+		firstErr = publicationErr
+	}
+	if firstErr != nil {
+		pm.runtimeContext = nil
+	}
+	changedAdmission := wasRefused != (pm.capabilityErr != nil)
 	pm.mu.Unlock()
 
-	pm.notifyOwnershipListeners(changes)
+	if len(changes) > 0 || changedAdmission {
+		pm.notifyOwnershipListeners(changes)
+	}
 
 	return changes, firstErr
 }

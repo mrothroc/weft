@@ -16,7 +16,7 @@ func reconcileDaemonPluginOwners(manager *plugin.PluginManager, snapshot coreplu
 		return nil, nil
 	}
 	var diagnostic *plugin.ReviewOwnerDeclaresNoGateTypesError
-	if errors.As(err, &diagnostic) {
+	if errors.As(err, &diagnostic) || errors.Is(err, plugin.ErrCapabilityConflict) {
 		return nil, err
 	}
 	slog.Warn("plugin ownership reconcile failed", "surface", surface, "error", err)

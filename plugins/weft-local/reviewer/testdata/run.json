@@ -1,0 +1,49 @@
+{
+  "version": 1,
+  "input_id": "bc162f946c0e03e19e289e674ccef3a5c727e1e19086a860eb90c0a2c183edd7",
+  "project_id": "demo",
+  "run": {
+    "run_id": "r1",
+    "task_id": "t1",
+    "from": "work",
+    "to": "done",
+    "binding_index": 0
+  },
+  "base_ref": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+  "head_commit": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+  "root": "/project",
+  "roster": {
+    "task_ids": [
+      "t1"
+    ],
+    "files": [
+      {
+        "path": "a.go",
+        "status": "M",
+        "bytes": 0,
+        "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+      }
+    ]
+  },
+  "guidance": "Check bounds",
+  "focus": "all",
+  "reviewer": {
+    "id": "reader",
+    "trust_kind": "external",
+    "owner": {
+      "plugin_id": "host-plugin",
+      "discovery_source": "bundled",
+      "component": "gates"
+    },
+    "provider": {
+      "plugin_id": "host-plugin",
+      "discovery_source": "bundled",
+      "component": "gates"
+    },
+    "adapter_version": "1",
+    "config_sha256": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+    "reviewer_id": "observer",
+    "model": "model-b"
+  },
+  "policy_sha256": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd"
+}
