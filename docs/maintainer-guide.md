@@ -339,6 +339,26 @@ module and `plugins/weft-local` import `core` freely; `core` never imports back.
   root pins and sums in standalone mode, align the version-specific replacements
   in `go.work`, and pass `make check` before merging
   an incompatible host change. The first cut uses the [publication runbook](publication-cutover.md).
+- **After publication, a PR that changes a nested module ships its own version.**
+  `make refresh-publication-sums` refuses to rewrite a published version, so the PR
+  pins the next unpublished one. Every PR that changes `sdlc-contract/` needs its own
+  version, including one that edits only its embedded `docs/*.md`. When two such PRs
+  are split for review, each takes its own version, in merge order. Order of work:
+  - Review first, then tag the reviewed head. Before pushing the tag, check that the
+    tag is absent, that it is the next version after the latest published one, that the
+    PR branch on the remote still points at that head, and that the module's diff from
+    the previous tag is exactly the reviewed files. After pushing, check that the
+    public module hash matches the PR's `go.sum` line.
+  - Expect the PR's first CI run to fail with `unknown revision` until the tag exists.
+    Rerun it after tagging, and merge only on that green run.
+  - Versions are cumulative. A PR that bumps a module merges `main` first, so that
+    its tree contains the previous version. When two PRs both want the next number,
+    the first one reviewed and gated takes it, and the other re-bumps after merging
+    `main`.
+  - A tag never moves. A change under the module after tagging, even a pure file move
+    for the file-length cap, needs the next version. A change elsewhere in the PR
+    leaves the tag valid. Prove that with an empty
+    `git diff <tag> <new head> -- <module>/` and record the result in the PR body.
 - **A worktree outside the repo is not in `go.work`**, so gopls reports phantom
   `could not import wefthq.dev/weft/core/...` and `use of internal package` errors.
   `go build` and `make check` are ground truth; do not restructure code or edit
@@ -497,6 +517,21 @@ in the release note, show that it intersects only the batches you re-ran, and ru
 batches last, at the new commit, so the gate reads a verdict on the commit it deploys.
 Approvals on a commit whose files changed under them never carry over.
 
+**Hold merges to `main` from choosing the deploy commit until the transition
+succeeds.** The weft-local `release_shipped` gate refuses a deploy checkout that is
+behind or diverged from its upstream. A merge that lands mid-ceremony therefore
+forces a new deploy commit and re-runs the checks bound to it. The review needs a
+named branch that tracks `origin/main` at the deploy commit; a detached HEAD is refused
+unless `--base-ref` is supplied. CI on `main` runs with `cancel-in-progress`, so each
+merge cancels the run on the previous one. When merges land faster than CI finishes,
+no commit gets a verdict. Treat the run on the last merge of a batch as the batch's
+verdict, and pause merging when a verdict is needed (bisect if it is red).
+
+**Write the squash subject and body from the PR's own title and body.** Read them at
+merge time; never compose them from memory of the task. A misdescribed squash message
+on a public `main` can only be corrected by rewriting history, which needs operator
+approval.
+
 A verdict on a PR head is evidence for the squash-merge commit only because the two
 have the **same tree**: compare `git rev-parse <commit>^{tree}` for both and record both
 hashes in the release note, rather than asserting "checked on the merged commit". After a
@@ -537,6 +572,13 @@ the earlier review verdicts still describe it.
   into B with `git merge -s ours`, confirm the result's tree equals the gated tree, push it
   as a fast-forward, and merge. Never resolve such conflicts by hand after the gate ran:
   the hand-resolved tree is not the one you verified.
+- **Resolve an M0 inventory conflict three-way, never as a union.**
+  `internal/daemon/escalation/testdata/m0-source-reviewed.json` conflicts whenever two
+  branches touch tracked sources. Taking both sides restores entries that the other
+  side deliberately removed, and `lint-m0-source-inventory` then fails. Merge against
+  the merge base: keep each side's additions and removals. Then run
+  `make refresh-m0-source-inventory`, and `lint-m0-source-inventory` must pass before
+  you push.
 - **Do not run `git switch` (or anything else that writes `.git/config`) in several worktrees
   at once.** The worktrees share one config file. One collision left a worktree with the new
   branch's files staged and its HEAD unmoved, which looks like an uncommitted change.

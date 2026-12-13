@@ -88,14 +88,13 @@ func OpenLandRuntime(j *landqueue.Journal) (landqueue.Coordinator, func() error,
 			patternSources = append(patternSources, candidate)
 		}
 	}
-	var fallback []byte
-	if patterns, patternErr := plugin.NewBundledProcessProviderExcluding(patternSources, disabled); patternErr == nil && patterns != nil {
-		name := cfg.Process
-		switch name {
-		case "", "true", "false":
-			name = "default"
-		}
-		fallback, _ = patterns.GetPattern(context.Background(), name)
+	patterns, err := plugin.NewBundledProcessProviderExcluding(patternSources, disabled)
+	if err != nil {
+		return coordinator, nil, fmt.Errorf("build land verification process provider: %w", err)
+	}
+	fallback, err := landVerificationFallback(context.Background(), m.Scope.Project, patterns, cfg.Process)
+	if err != nil {
+		return coordinator, nil, err
 	}
 	var names []string
 	for _, inventory := range plugin.StaticGateInventory(discovered, disabled) {
@@ -105,7 +104,7 @@ func OpenLandRuntime(j *landqueue.Journal) (landqueue.Coordinator, func() error,
 	coordinator.Identity.Storage = storageIdentity
 	coordinator = landqueue.Coordinator{
 		Git:      landqueue.GitClient{Router: pinned, CleanupRouter: cleanup},
-		Verifier: landqueue.VerificationClient{Router: pinned, StatusRouter: status, Workflow: cfg.Process, Fallback: string(fallback), Gates: names},
+		Verifier: landqueue.VerificationClient{Router: pinned, StatusRouter: status, Workflow: cfg.Process, Fallback: fallback, Gates: names},
 		Identity: coordinator.Identity,
 		Validate: func() error { return latch.check("land") },
 		Ports: landqueue.Ports{
