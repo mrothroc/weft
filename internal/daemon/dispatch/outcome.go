@@ -95,6 +95,9 @@ func ClassifyOutcome(out DispatchOutcome, err error) (string, int) {
 			return "escalated", 3
 		case executor.TerminalReportFail:
 			var handled *executor.HandledRunError
+			if errors.As(err, &handled) && handled.Reason == executor.EnvironmentProblemCode {
+				return "environment_problem", 5
+			}
 			if errors.As(err, &handled) && handled.Reason == executor.EngineRateLimited {
 				return "engine_rate_limited", 5
 			}

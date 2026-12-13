@@ -31,6 +31,7 @@ type RefusalGuidance struct {
 }
 
 var guidance = map[string]RefusalGuidance{
+	executor.EnvironmentProblemCode:                 {Cause: "The engine reported an environment problem that prevented progress.", NextStep: "Inspect the run for the kind and redacted detail. Repair the environment before retrying or leave the task blocked."},
 	daemonproto.ErrorKindAdmissionPolicyRefused:     {Cause: "Provider admission policy refused the pool submission.", NextStep: "Follow the guidance for the reported reason code."},
 	daemonproto.AdmissionReasonTaskMissing:          {Cause: "The task does not exist in the selected provider.", NextStep: "Verify the task ID and selected provider before dispatching again."},
 	daemonproto.AdmissionReasonTaskStateUnavailable: {Cause: "The task state is unavailable or ineligible for a fresh pool run.", NextStep: "Check the task's current state in its provider before dispatching again."},
