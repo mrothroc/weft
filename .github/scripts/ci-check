@@ -47,6 +47,13 @@ export TMPDIR="$scratch/tmp"
 mkdir -p "$TMPDIR"
 printf 'ci-check: scratch=%s\n' "$scratch"
 make build
+# DIAGNOSTIC: do not merge. Prove the fixed existing-store open on the Linux runner.
+proof_a=0; proof_b=0
+GOMAXPROCS=2 go test -count=100 -v -run '^TestExistingStoreConcurrentInitializationWaitsForWriter$' ./plugins/weft-local/internal/storage/sqlite > "$scratch/proof-a.txt" 2>&1 || proof_a=$?
+go test -count=100 -v -run '^TestExistingStoreConcurrentInitializationWaitsForWriter$' ./plugins/weft-local/internal/storage/sqlite > "$scratch/proof-b.txt" 2>&1 || proof_b=$?
+for f in proof-a proof-b; do printf 'ci-check: %s PASS=%s FAIL=%s\n' "$f" "$(grep -c '^--- PASS: TestExistingStoreConcurrentInitializationWaitsForWriter ' "$scratch/$f.txt")" "$(grep -c '^--- FAIL: TestExistingStoreConcurrentInitializationWaitsForWriter ' "$scratch/$f.txt")"; grep -E '^(ok|FAIL)\s' "$scratch/$f.txt"; grep -E '_test.go:[0-9]+:' "$scratch/$f.txt" | head -20; done
+printf 'ci-check: proof exit GOMAXPROCS=2:%s default:%s\n' "$proof_a" "$proof_b"
+exit $(( proof_a | proof_b ))
 # Prime the checker probe's build and module caches before its offline build.
 go build -trimpath -o "$scratch/isolation-probe" ./tools/check-runtime-isolation/probe
 # Hosted CI only (operator decision, KB 291ddf25): allow 30 minutes per test
