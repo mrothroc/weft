@@ -1,0 +1,13 @@
+name: command-reviewer
+version: 1.0.0
+transport: stdio
+binary: bin/user/command-reviewer/command_review
+components:
+  command_review:
+    enabled: true
+    capabilities:
+      - name: review:reviewer-v1
+        category: review
+        trust: cloud
+        label: Operator-configured command reviewer
+        composable: true
