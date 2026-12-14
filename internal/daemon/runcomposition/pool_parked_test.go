@@ -18,14 +18,14 @@ func TestPoolParkedImport(t *testing.T) {
 	ctx := executor.WithLeaseBinding(t.Context(), binding)
 	req := executor.ImportRequest{SourceRunID: "source", TargetRunID: "target", SourceRevision: 3}
 	req.Scope.Subject.TaskRef = binding.TaskID
-	calls := 0
+	var calls uint64
 	store := NewPoolRunStateStore(func(_ context.Context, method string, raw json.RawMessage) (json.RawMessage, error) {
 		calls++
 		p, err := daemonproto.DecodeWorkerRunStateParams(raw)
 		if err != nil || method != daemonproto.MethodWorkerRunState || p.Operation != daemonproto.ImportParked || p.RunContractVersion != 2 || p.Digest != executor.RunStateImportDigest(req) {
 			t.Fatalf("import request %s: %v", raw, err)
 		}
-		receipt := executor.RunStateReceipt{RunID: run.RunID, Revision: uint64(calls), Digest: p.Digest}
+		receipt := executor.RunStateReceipt{RunID: run.RunID, Revision: calls, Digest: p.Digest}
 		return json.Marshal(daemonproto.WorkerRunStateResult{WorkerExecutionBinding: p.WorkerExecutionBinding, Version: p.Version, Operation: p.Operation, Receipt: &receipt})
 	}, binding)
 	if _, err := store.Import(ctx, req); err != nil {
