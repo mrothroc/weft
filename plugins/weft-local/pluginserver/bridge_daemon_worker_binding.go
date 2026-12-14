@@ -28,6 +28,7 @@ import (
 // workerBinding is immutable configuration. Its dependencies retain their own
 // synchronized caches and storage lifetime; registration never repoints them.
 type workerBinding struct {
+	continuation                    bool
 	workerID, acquisitionRoot, root string
 	maxParallel                     int
 	workspaceProfile                string
@@ -132,7 +133,7 @@ func (b *daemonWorkerBackend) buildWorkerBinding(id, acquisitionRoot string, eng
 func (b *daemonWorkerBackend) bindOwner(id, root string, engines []string, prepared ...*workerBinding) error {
 	engines = storage.NormalizeLeaseEngines(engines)
 	old := b.snapshotBinding()
-	if old != nil && old.workerID == id && old.acquisitionRoot == root && slices.Equal(old.engines, engines) && (len(prepared) == 0 || (prepared[0].maxParallel == old.maxParallel && prepared[0].workspaceProfile == old.workspaceProfile && prepared[0].workspaceKind == old.workspaceKind && prepared[0].runtimeLocator == old.runtimeLocator && prepared[0].boundAdmissionContract == old.boundAdmissionContract)) {
+	if old != nil && old.workerID == id && old.acquisitionRoot == root && slices.Equal(old.engines, engines) && (len(prepared) == 0 || (prepared[0].continuation == old.continuation && prepared[0].maxParallel == old.maxParallel && prepared[0].workspaceProfile == old.workspaceProfile && prepared[0].workspaceKind == old.workspaceKind && prepared[0].runtimeLocator == old.runtimeLocator && prepared[0].boundAdmissionContract == old.boundAdmissionContract)) {
 		return nil
 	}
 	var candidate *workerBinding
@@ -208,9 +209,10 @@ func (b *daemonWorkerBackend) handleRegister(ctx context.Context, params json.Ra
 	if (workspaceKind != daemonproto.ExternalEffectWorkspaceManaged && workspaceKind != daemonproto.ExternalEffectWorkspaceTmpdir) || !filepath.IsAbs(runtimeLocator) || filepath.Clean(runtimeLocator) != runtimeLocator {
 		runtimeLocator = ""
 	}
+	continuation := workspaceKind == daemonproto.ExternalEffectWorkspaceManaged && p.Identity.Labels[daemonproto.RunContinuationLabel] == "v1"
 	boundAdmissionContract := p.Identity.Labels[daemonproto.WorkerAdmissionContractLabel] == daemonproto.WorkerAdmissionBoundLockAck
 	old := b.snapshotBinding()
-	if old != nil && old.workerID == id && old.acquisitionRoot == root && slices.Equal(old.engines, engines) && old.workspaceKind == workspaceKind && old.runtimeLocator == runtimeLocator && old.boundAdmissionContract == boundAdmissionContract && (!b.processDrainDeclared || (old.maxParallel == maxParallel && old.workspaceProfile == profile)) {
+	if old != nil && old.workerID == id && old.acquisitionRoot == root && slices.Equal(old.engines, engines) && old.workspaceKind == workspaceKind && old.runtimeLocator == runtimeLocator && old.continuation == continuation && old.boundAdmissionContract == boundAdmissionContract && (!b.processDrainDeclared || (old.maxParallel == maxParallel && old.workspaceProfile == profile)) {
 		admitted, done := b.beginWorkerRequest(ctx)
 		defer done()
 		if b.requestBinding(admitted) != old {
@@ -240,6 +242,8 @@ func (b *daemonWorkerBackend) handleRegister(ctx context.Context, params json.Ra
 	if err != nil {
 		return nil, workerStorageInitError(fmt.Errorf("construct worker binding: %w", err))
 	}
+	candidate.continuation = continuation
+	candidate.leaser.ConfigureContinuation(continuation)
 	candidate.maxParallel = maxParallel
 	candidate.workspaceProfile = profile
 	candidate.workspaceKind = workspaceKind

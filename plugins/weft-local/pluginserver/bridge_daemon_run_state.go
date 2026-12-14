@@ -14,6 +14,7 @@ import (
 	hostproto "wefthq.dev/weft/internal/daemon/daemonproto"
 	"wefthq.dev/weft/internal/daemon/runstate"
 	"wefthq.dev/weft/plugins/weft-local/internal/queuepayloadspec"
+	"wefthq.dev/weft/plugins/weft-local/internal/service"
 	"wefthq.dev/weft/plugins/weft-local/internal/storage/sqlite"
 )
 
@@ -138,6 +139,26 @@ func (b *daemonWorkerBackend) runState(ctx context.Context, p daemonproto.Worker
 		states, e := writer.Lookup(ctx, *p.Scope)
 		err = e
 		result.States = &states
+	case daemonproto.ImportParked:
+		if !fixed.continuation {
+			return nil, executor.ErrContinuityHandoffUnavailable
+		}
+		grant, start, _, e := service.PoolContinuation(ctx, b.store, c.Run, c.Subject.TaskRef, c.ScopeID)
+		if e != nil {
+			return nil, e
+		}
+		physical, ok := writer.(*runstate.Writer)
+		if !ok || start == nil {
+			return nil, executor.ErrContinuityBindingMismatch
+		}
+		request, e := start.ImportRequest(c)
+		if e != nil || executor.RunStateImportDigest(request) != p.Digest {
+			return nil, executor.ErrContinuityBindingMismatch
+		}
+		receipt, e := (runstate.ParkedWriter{Writer: physical, Plan: grant.Plan, Start: *start}).Import(ctx, request)
+		result.Receipt = &receipt
+		err = e
+		*committed = e == nil
 	case "apply":
 		receipt, e := writer.Apply(ctx, *p.ExpectedRevision, *p.Mutation)
 		err = e
