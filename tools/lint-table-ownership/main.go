@@ -187,6 +187,7 @@ var contexts = []contextSpec{
 			"dispatch_pool_adoptions",
 			"dispatch_pool_receipts",
 			"human_decision_requests",
+			"release_review_attempts", "release_review_decisions",
 			"run_continuations",
 			"worktree_clearance_holds",
 			"adhoc_task_guards",

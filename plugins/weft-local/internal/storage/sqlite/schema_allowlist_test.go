@@ -47,6 +47,8 @@ var sdlcContextAllowlist = []string{
 	"release_dependencies",
 	"releases",
 	"release_code_review_deferrals",
+	"release_review_attempts",
+	"release_review_decisions",
 	"review_results",
 	"task_dependencies",
 	"task_progress",

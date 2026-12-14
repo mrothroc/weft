@@ -403,7 +403,7 @@ CREATE TABLE IF NOT EXISTS knowledge_history (
     changed_at    TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_knowledge_history_decision ON knowledge_history(decision_id);
-`, releaseStatusDefaultSQL, releaseStatusCheckSQL, designStatusDefaultSQL, designStatusCheckSQL) + workSessionsSchemaDDL + workspaceSchemaDDL + workerLivenessSchemaDDL + pendingEscalationsSchemaDDL + designAttestationSchemaDDL + adhocTaskSchemaDDL + schedulerCancelSchemaDDL + decisionRepositoryDDL + decisionClaimsSchemaDDL + processHoldSchemaDDL + decisionMigrationDDL + poolCoordinationDDL + worktreeClearanceHoldDDL + ";\n" + humanDecisionDDL + ";\n" + continuationDDL
+`, releaseStatusDefaultSQL, releaseStatusCheckSQL, designStatusDefaultSQL, designStatusCheckSQL) + workSessionsSchemaDDL + workspaceSchemaDDL + workerLivenessSchemaDDL + pendingEscalationsSchemaDDL + designAttestationSchemaDDL + adhocTaskSchemaDDL + schedulerCancelSchemaDDL + decisionRepositoryDDL + decisionClaimsSchemaDDL + processHoldSchemaDDL + decisionMigrationDDL + poolCoordinationDDL + worktreeClearanceHoldDDL + ";\n" + humanDecisionDDL + ";\n" + releaseReviewSchemaDDL + ";\n" + continuationDDL
 
 func quoteSQLString(value string) string {
 	return "'" + strings.ReplaceAll(value, "'", "''") + "'"

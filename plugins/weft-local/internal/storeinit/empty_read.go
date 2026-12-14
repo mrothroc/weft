@@ -17,6 +17,7 @@ type emptyReadStore struct{}
 
 var errEmptyReadMutation = errors.New("cannot mutate an empty read view")
 var _ storage.Store = (*emptyReadStore)(nil)
+var _ storage.ReleaseReviewStore = (*emptyReadStore)(nil)
 var _ storage.WorkspaceStore = (*emptyReadStore)(nil)
 var _ storage.EscalationOutboxStore = (*emptyReadStore)(nil)
 
@@ -227,6 +228,30 @@ func (s *emptyReadStore) GetLatestReviewResult(ctx context.Context, releaseID, r
 
 func (s *emptyReadStore) ListReviewResults(ctx context.Context, filter storage.ReviewResultFilter) ([]model.ReviewResult, error) {
 	return []model.ReviewResult{}, nil
+}
+
+func (s *emptyReadStore) AdmitReleaseReviewAttempt(ctx context.Context, p model.AdmitReleaseReviewAttempt) (*model.ReleaseReviewAttempt, error) {
+	return nil, errEmptyReadMutation
+}
+
+func (s *emptyReadStore) BindReleaseReviewAttemptScope(ctx context.Context, attemptID, inputDigest string) (*model.ReleaseReviewAttempt, error) {
+	return nil, errEmptyReadMutation
+}
+
+func (s *emptyReadStore) FinalizeReleaseReviewAttempt(ctx context.Context, p model.FinalizeReleaseReviewAttempt) (*model.ReviewResult, error) {
+	return nil, errEmptyReadMutation
+}
+
+func (s *emptyReadStore) LatestReleaseReviewAttempt(ctx context.Context, releaseID, slot string) (*model.ReleaseReviewAttempt, error) {
+	return nil, nil
+}
+
+func (s *emptyReadStore) FindCompletedReleaseReviewResult(ctx context.Context, releaseID, slot, inputDigest string) (*model.ReviewResult, error) {
+	return nil, nil
+}
+
+func (s *emptyReadStore) AcquireReleaseProducerLock(ctx context.Context, releaseID string) (func(), error) {
+	return nil, errEmptyReadMutation
 }
 
 func (s *emptyReadStore) CreateStatusTransition(ctx context.Context, p model.CreateStatusTransition) (*model.StatusTransition, error) {
