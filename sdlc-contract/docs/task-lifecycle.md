@@ -294,6 +294,18 @@ Mark the task complete with a summary of what was done:
 
 ## Inspecting and resolving escalations
 
+In the unified model, an engine escalation is a decision request whose
+subject is the parked run (`subject_kind=run`). The engine supplies the
+choices. Do not file a second project request. The target flow uses
+`{{invoke "decisions" "answer"}}` with the request ID and a stored option key.
+Only a guarded handoff can redirect work. A recorded answer alone does
+not resume it.
+
+Weft-local currently accepts only project subjects for decision requests.
+Run answers and resume handling are planned. Until then, use the deprecated
+aliases `tasks list_escalations`, `worker escalations` and
+`tasks resolve_escalation` for the existing local inbox.
+
 List pending worker escalations for the current project:
 
 ```
@@ -301,7 +313,7 @@ List pending worker escalations for the current project:
 ```
 
 The bundled task tool also exposes a convenience view over the same local
-inbox, optionally filtered by task. The worker command is the canonical read.
+inbox, optionally filtered by task.
 
 ```
 {{invoke "tasks" "list_escalations" "task_id" "\"<task_id>\""}}

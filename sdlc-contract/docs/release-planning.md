@@ -163,6 +163,17 @@ appear last. Task and release reads calculate the score to two decimal places
 from the four saved factors. To remove a scorecard, update the task with
 `clear_wsjf=true`.
 
+### Operator decisions
+
+For unresolved scope, priority or release train choices, follow this procedure.
+Search `{{invoke "knowledge" "search"}}` first. If no human decision applies,
+use weft-local’s `{{invoke "decisions" "request"}}` with the project ID, options
+and a recommendation in the question. Continue unblocked work. Use
+`{{invoke "decisions" "await"}}` or `{{invoke "decisions" "list" "view" "requests" "state" "all" "project_id" "\"<project_id>\""}}`
+to check the request. When the operator uses `{{invoke "decisions" "answer"}}`,
+weft-local records the choice in knowledge automatically. Never write agent conclusions to
+the KB. See `{{invoke "docs" "get" "topic" "agent-supervision"}}` for the full example.
+
 ### Release Size
 
 <!-- weft:generated id=release-planning-size -->
@@ -422,7 +433,7 @@ A train groups releases that form one arc -- for example a platform refactoring 
 
 `train:` and `phase:` labels **group and number releases; they never order them**. A release in a `phase:3` slot can be claimed, worked on, and deployed while phase 1 is still open. Release ordering is declared only with explicit release dependencies (`releases add_dep`), and those dependencies gate DEPLOYS only: release A cannot deploy while a release it depends on has not reached a success terminal of the release lifecycle (deployed or archived), but a dependency never blocks claiming or starting work on A. Declare ordering with `releases add_dep` (see the `dependency-management` topic), not with labels.
 
-Choosing which train a release belongs to is a decision, not a default. Look for an existing train the release continues, and mildly prefer it: reuse that label when the work is part of the same arc. A genuinely new arc SHOULD get a new train; this is a preference, not a prohibition on creating trains. When it is ambiguous whether the release continues an existing train or begins a new one, ask the operator rather than defaulting to a new label.
+Choosing which train a release belongs to is a decision, not a default. Look for an existing train the release continues, and mildly prefer it: reuse that label when the work is part of the same arc. A genuinely new arc SHOULD get a new train; this is a preference, not a prohibition on creating trains. When it is ambiguous whether the release continues an existing train or begins a new one, ask the operator through the request procedure in “Operator decisions” above before assigning a label.
 
 Check for an existing train with the label-filtered lookup this doc uses elsewhere:
 

@@ -51,17 +51,13 @@ integrated, and actual start/end records demonstrate any claimed overlap.
 
 ## Keep a decision across sessions
 
-Record a choice the human has actually made, using their wording and rationale.
-For example, after they choose SQLite for local operation:
-
-```
-{{invoke "knowledge" "decide" "project_id" "\"<project-id>\"" "title" "\"Use SQLite for local storage\"" "rationale" "\"The project must run without a hosted database.\"" "decided_by" "\"human\""}}
-```
-
-The local provider creates this record with `status: proposed`. `decided_by:
-human` records who made the choice; it does not approve the record's lifecycle
-status. `knowledge decide` has no status override, so do not invent one or filter
-this first retrieval to `approved` records.
+For a storage choice, search for prior guidance on SQLite first. If the
+choice is open, follow “Processing Escalations” in
+`{{invoke "docs" "get" "topic" "agent-supervision"}}`. Use
+`{{invoke "decisions" "request"}}` with the storage options and your recommendation
+in the question. Continue unblocked work and check `{{invoke "decisions" "await"}}`.
+When the operator chooses SQLite with `{{invoke "decisions" "answer"}}`,
+weft-local records the answer in knowledge automatically.
 
 Start a fresh assistant session against the same store and project. Ask it to
 retrieve the storage decision before proposing a database change:

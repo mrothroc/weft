@@ -165,6 +165,32 @@ releases action=update id="<release_id>" status=in_progress
 Where the `release_in_progress` precondition refuses a claim, do not work
 around it.
 
+## KB Escalation
+
+For a project choice about scope or priority, first search
+`knowledge action=search project_id="<project_id>" query="<domain terms>"`.
+For an engine escalation, follow the parked run procedure in
+`agent-supervision` and avoid filing a duplicate project question.
+
+If no prior decision applies, file a project question with weft-local using
+`weft decisions request --project-id <pid> --question "<question and recommendation>" --options '<JSON array>'`.
+Supply the options in order as `{"key":"…","label":"…"}` objects with
+distinct keys and descriptive labels.
+
+Keep the `request_id` and continue unblocked work. Use
+`weft decisions await --request-id <id>` or find that ID with
+`weft decisions list --view requests --project-id <pid> --state all`.
+A timeout leaves the request `pending`. A `cancelled` request grants no approval.
+The operator answers with `weft decisions answer --request-id <id> --option <key> --decided-by human`.
+Never write agent conclusions to the KB.
+
+When `answered`, weft-local automatically records the human decision in knowledge.
+Read it back with `knowledge action=get decision_id="<answer.knowledge_decision_id>"`
+and cite that ID, never `results[0]`. Search can lag. Never repeat a request
+because a later search came back empty. An ambiguous submission must be reconciled
+before any retry using the request list. A rising search count is
+not proof the record is yours.
+
 ## Pre-dispatch premise check
 
 Complete this before spawning any agent. The brief is a set of claims; a
@@ -263,8 +289,8 @@ Every spawned agent prompt MUST include:
 
   Managed design runs park at the workflow's round limit or when consecutive
   reviews return the same identified findings. Read the reviewed reference,
-  round count and open findings with `weft worker escalations`. Record the
-  operator's decision using the escalation procedure in `agent-supervision`.
+  round count and open findings with the deprecated `weft worker escalations`
+  alias. Follow the parked run procedure in `agent-supervision`.
 
   Do NOT spawn
   one agent for design and a different agent for implementation. Do

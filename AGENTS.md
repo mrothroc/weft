@@ -169,6 +169,9 @@ fleet-control client and there is no `weft c2` command. Full matrix:
   tree equals the verified tree**; stacked branches after a squash merge, and why parallel
   `git switch` collides:
   [maintainer-guide.md § Worktrees](docs/maintainer-guide.md#worktrees-and-parallel-agents).
+- **Operator decisions** on weft-local start with a knowledge search, then
+  `weft decisions request` for unresolved project choices. See
+  [decision recording](docs/maintainer-guide.md#decision-recording).
 - **Task-tool traps** (status-neutral `log_progress`, no `summary` on `tasks get`, every
   claim reports `authorship.outcome`):
   [maintainer-guide.md § task tools](docs/maintainer-guide.md#working-with-wefts-own-task-tools).

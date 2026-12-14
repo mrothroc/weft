@@ -224,7 +224,7 @@ As you work, you will make technical decisions (library choices, API design, err
 - **Implementation decisions**: in an `AGENTS.md` file alongside the affected code
 - **Architecture notes**: in `docs/` as markdown files
 
-Do **not** write your own decisions to the knowledge base (`{{invoke "knowledge" "decide"}}`). The KB is reserved for human/oracle decisions -- answers from the human that resolve specification ambiguities. Your decisions belong in the repo where they are version-controlled and code-reviewable.
+Do **not** write your own decisions to the knowledge base. The KB is reserved for human/oracle decisions -- answers from the human that resolve specification ambiguities. Your decisions belong in the repo where they are version-controlled and code-reviewable.
 
 ### Modular documentation convention
 
