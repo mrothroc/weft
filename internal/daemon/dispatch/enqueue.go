@@ -216,7 +216,7 @@ func (s *Service) prepareEnqueue(ctx context.Context, input EnqueueInput, dispat
 		}
 	}
 	if frozenWorkflow != nil && !adhocPath {
-		if err := s.ApplyPluginStartState(ctx, frozenWorkflow, frozenProcess, taskID, taskStatusForWorkflow, nil); err != nil {
+		if err := s.ApplyPluginStartState(ctx, frozenWorkflow, frozenProcess, taskID, taskStatusForWorkflow, recordedCursor(ctx)); err != nil {
 			return nil, err
 		}
 		if queueName == "local" && routingRoot == s.deps.ProjectRoot {
