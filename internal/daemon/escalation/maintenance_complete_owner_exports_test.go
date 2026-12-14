@@ -12,7 +12,8 @@ import (
 	"go/ast"
 	"go/parser"
 	"go/token"
-	"io"
+	"go/types"
+	"maps"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -30,6 +31,7 @@ import (
 	"wefthq.dev/weft/internal/daemon/maintenance"
 	"wefthq.dev/weft/internal/daemon/sqliteuri"
 	"wefthq.dev/weft/internal/sqliteguard"
+	"wefthq.dev/weft/tools/m0source"
 )
 
 func TestM0NativePlanClosedProfile(t *testing.T) {
@@ -75,14 +77,11 @@ func TestM0NativePlanClosedProfile(t *testing.T) {
 	}
 }
 
-type m0SourceInput struct {
-	Path string
-	Data []byte
-}
-type m0SourceDefinition struct{ Path, Symbol, Platform, Digest, BodyDigest string }
-type m0SourceDisposition struct{ Path, Symbol, Platform, Digest, BodyDigest, Class, ProofRevision, ExclusionReason string }
+type m0SourceInput = m0source.Input
+type m0SourceDefinition = m0source.Definition
+type m0SourceDisposition = m0source.Disposition
 
-const m0ReviewedPath = "internal/daemon/escalation/testdata/m0-source-reviewed.json"
+const m0ReviewedPath = m0source.ReviewedPath
 
 var (
 	m0RefreshOutput = flag.String("update-m0-digests", "", "write refreshed M0 digests to this output file")
@@ -99,187 +98,14 @@ func m0Repository(t *testing.T) string {
 }
 
 func readM0SourceInputs(root string) ([]m0SourceInput, error) {
-	// The pre-push hook uses this same manifest. Entries ending in / describe
-	// immediate non-test Go files. Other entries are hook inputs only.
-	manifest, err := os.ReadFile(filepath.Join(root, "internal/daemon/escalation/testdata/m0-source-inputs.txt"))
-	if err != nil {
-		return nil, err
-	}
-	directories := []string{}
-	for _, line := range strings.Split(string(manifest), "\n") {
-		if strings.HasSuffix(line, "/") {
-			directories = append(directories, line)
-		}
-	}
-	if len(directories) == 0 {
-		return nil, errors.New("M0 input manifest has no source directories")
-	}
-	out := []m0SourceInput{}
-	for _, dir := range directories {
-		entries, err := os.ReadDir(filepath.Join(root, dir))
-		if err != nil {
-			return nil, err
-		}
-		for _, entry := range entries {
-			if entry.IsDir() || !strings.HasSuffix(entry.Name(), ".go") || strings.HasSuffix(entry.Name(), "_test.go") {
-				continue
-			}
-			path := filepath.ToSlash(filepath.Join(dir, entry.Name()))
-			data, err := os.ReadFile(filepath.Join(root, path))
-			if err != nil {
-				return nil, err
-			}
-			out = append(out, m0SourceInput{path, data})
-		}
-	}
-	return out, nil
+	inputs, _, err := m0source.ReadInputs(root)
+	return inputs, err
 }
 
-var m0PositionType = reflect.TypeFor[token.Pos]()
-
-func m0CanonicalAST(v reflect.Value) any {
-	if !v.IsValid() {
-		return nil
-	}
-	if v.Type() == m0PositionType {
-		return nil
-	}
-	if v.Kind() == reflect.Interface || v.Kind() == reflect.Pointer {
-		if v.IsNil() {
-			return nil
-		}
-		return m0CanonicalAST(v.Elem())
-	}
-	switch v.Kind() {
-	case reflect.Struct:
-		out := map[string]any{"@": v.Type().String()}
-		for i := 0; i < v.NumField(); i++ {
-			name := v.Type().Field(i).Name
-			if name == "Obj" || name == "Scope" || name == "Unresolved" || name == "Doc" || name == "Comment" || name == "Comments" || v.Field(i).Type() == m0PositionType {
-				continue
-			}
-			out[name] = m0CanonicalAST(v.Field(i))
-		}
-		return out
-	case reflect.Slice:
-		out := []any{}
-		for i := 0; i < v.Len(); i++ {
-			out = append(out, m0CanonicalAST(v.Index(i)))
-		}
-		return out
-	default:
-		return v.Interface()
-	}
-}
 func deriveM0SourceInventory(inputs []m0SourceInput) ([]m0SourceDefinition, error) {
-	out := []m0SourceDefinition{}
-	for _, input := range inputs {
-		file, err := parser.ParseFile(token.NewFileSet(), input.Path, input.Data, parser.ParseComments)
-		if err != nil {
-			return nil, err
-		}
-		conditions := []string{}
-		for _, group := range file.Comments {
-			for _, comment := range group.List {
-				if strings.HasPrefix(comment.Text, "//go:build ") {
-					conditions = append(conditions, comment.Text)
-				}
-			}
-		}
-		platform := filepath.Base(input.Path) + ":" + strings.Join(conditions, ";")
-		imports := []any{}
-		for _, spec := range file.Imports {
-			imports = append(imports, m0CanonicalAST(reflect.ValueOf(spec)))
-		}
-		initIndex := 0
-		duplicateSymbols := map[string]int{}
-		add := func(symbol string, node any) {
-			if symbol == "_" || strings.Contains(symbol, "_,") {
-				i := duplicateSymbols[symbol]
-				duplicateSymbols[symbol] = i + 1
-				symbol += "/" + strconv.Itoa(i)
-			}
-			canonical := m0CanonicalAST(reflect.ValueOf(node))
-			data, _ := json.Marshal([]any{file.Name.Name, imports, platform, canonical})
-			body, _ := json.Marshal([]any{file.Name.Name, canonical})
-			out = append(out, m0SourceDefinition{input.Path, symbol, platform, public.MaintenanceBytesDigest(data), public.MaintenanceBytesDigest(body)})
-		}
-		for _, decl := range file.Decls {
-			switch node := decl.(type) {
-			case *ast.FuncDecl:
-				symbol := node.Name.Name
-				if node.Recv != nil {
-					data, _ := json.Marshal(m0CanonicalAST(reflect.ValueOf(node.Recv.List[0].Type)))
-					symbol = string(data) + "." + symbol
-				}
-				if symbol == "init" {
-					symbol += "/" + strconv.Itoa(initIndex)
-					initIndex++
-				}
-				add(symbol, node)
-			case *ast.GenDecl:
-				if node.Tok == token.IMPORT {
-					continue
-				}
-				for _, spec := range node.Specs {
-					switch spec := spec.(type) {
-					case *ast.TypeSpec:
-						add(spec.Name.Name, spec)
-					case *ast.ValueSpec:
-						copy := *spec
-						for _, name := range spec.Names {
-							if name.Name == "m0NativeCoverageSites" || name.Name == "m0ProviderCoverageSites" {
-								if len(spec.Values) != 1 {
-									return nil, fmt.Errorf("invalid coverage data initializer")
-								}
-								literal, ok := spec.Values[0].(*ast.CompositeLit)
-								if !ok {
-									return nil, fmt.Errorf("coverage initializer is not inert")
-								}
-								for _, element := range literal.Elts {
-									record, ok := element.(*ast.CompositeLit)
-									if !ok {
-										return nil, fmt.Errorf("coverage record is not inert")
-									}
-									fields := map[string]bool{}
-									for _, value := range record.Elts {
-										keyed, ok := value.(*ast.KeyValueExpr)
-										if !ok {
-											return nil, fmt.Errorf("unkeyed coverage initializer")
-										}
-										key, ok := keyed.Key.(*ast.Ident)
-										if !ok || fields[key.Name] || !slices.Contains([]string{"Class", "Path", "Symbol", "Platform", "DefinitionDigest", "ProofRevision"}, key.Name) {
-											return nil, fmt.Errorf("invalid coverage field")
-										}
-										fields[key.Name] = true
-										value = keyed.Value
-										basic, ok := value.(*ast.BasicLit)
-										if !ok || basic.Kind != token.STRING {
-											return nil, fmt.Errorf("coverage record contains executable initializer")
-										}
-									}
-									if len(fields) != 6 {
-										return nil, fmt.Errorf("missing coverage field")
-									}
-								}
-								empty := *literal
-								empty.Elts = nil
-								copy.Values = []ast.Expr{&empty}
-							}
-						}
-						names := []string{}
-						for _, name := range spec.Names {
-							names = append(names, name.Name)
-						}
-						add(strings.Join(names, ","), &copy)
-					}
-				}
-			}
-		}
-	}
-	slices.SortFunc(out, func(a, b m0SourceDefinition) int { return strings.Compare(a.Path+":"+a.Symbol, b.Path+":"+b.Symbol) })
-	return out, nil
+	return m0source.Derive(inputs)
 }
+
 func compareM0SourceCoverage(actual []m0SourceDefinition, reviewed []m0SourceDisposition) error {
 	_, err := reconcileM0SourceCoverage(actual, reviewed, false, false)
 	return err
@@ -289,7 +115,7 @@ func refreshM0SourceCoverage(actual []m0SourceDefinition, reviewed []m0SourceDis
 	return reconcileM0SourceCoverage(actual, reviewed, true, allowBodies)
 }
 
-func (def m0SourceDefinition) reviewCandidate() string {
+func reviewCandidate(def m0SourceDefinition) string {
 	return fmt.Sprintf("\n  Candidate Platform=%q Digest=%s BodyDigest=%s", def.Platform, def.Digest, def.BodyDigest)
 }
 
@@ -309,7 +135,7 @@ func reconcileM0SourceCoverage(actual []m0SourceDefinition, reviewed []m0SourceD
 		key := definition.Path + ":" + definition.Symbol
 		i, ok := known[key]
 		if !ok {
-			newSymbols = append(newSymbols, "NEW unregistered migration-source creator: "+key+definition.reviewCandidate())
+			newSymbols = append(newSymbols, "NEW unregistered migration-source creator: "+key+reviewCandidate(definition))
 			continue
 		}
 		delete(known, key)
@@ -322,12 +148,12 @@ func reconcileM0SourceCoverage(actual []m0SourceDefinition, reviewed []m0SourceD
 		// Classified full digests also bind production coverage and its proof.
 		label := key
 		if record.Class != "" {
-			label += " (" + record.Class + " requires manual review of production coverage and proof)" + definition.reviewCandidate()
+			label += " (" + record.Class + " requires manual review of production coverage and proof)" + reviewCandidate(definition)
 		}
 		switch {
 		case record.Platform != definition.Platform:
 			if record.Class == "" {
-				label += definition.reviewCandidate()
+				label += reviewCandidate(definition)
 			}
 			other = append(other, "PLATFORM changed migration-source definition: "+label)
 			continue
@@ -384,133 +210,106 @@ func writeM0Reviewed(path string, reviewed []m0SourceDisposition) error {
 	return os.WriteFile(path, data.Bytes(), 0600)
 }
 
-func checkM0ProductionCoverageRecords(inputs []m0SourceInput, reviewed []m0SourceDisposition) error {
+// Generated declarations are deliberately outside the source inventory. Validate
+// their shape and each reviewed field independently of the generator.
+func checkM0ProductionCoverageRecords(root string, generated []string, reviewed []m0SourceDisposition) error {
+	tables := []struct{ path, pkg, name, proof string }{
+		{"internal/daemon/escalation/m0_coverage_sites_generated.go", "escalation", "m0NativeCoverageSites", "native-m0-session-artifact-v1"},
+		{"plugins/weft-local/internal/storage/sqlite/m0_coverage_sites_generated.go", "sqlite", "m0ProviderCoverageSites", "provider-m0-existing-session-v1"},
+	}
+	// A new generated marker must not silently remove arbitrary code from review.
+	slices.Sort(generated)
+	if !slices.Equal(generated, []string{tables[0].path, tables[1].path}) {
+		return fmt.Errorf("unexpected M0 generated file set: %v", generated)
+	}
 	expected := map[string]m0SourceDisposition{}
 	for _, record := range reviewed {
 		if record.Class != "" {
 			expected[record.Path+":"+record.Symbol] = record
 		}
 	}
-	for _, input := range inputs {
-		if input.Path != "internal/daemon/escalation/maintenance_sources.go" && input.Path != "plugins/weft-local/internal/storage/sqlite/maintenance_sources.go" {
-			continue
-		}
-		file, err := parser.ParseFile(token.NewFileSet(), input.Path, input.Data, 0)
+	for _, table := range tables {
+		data, err := os.ReadFile(filepath.Join(root, table.path))
 		if err != nil {
 			return err
 		}
-		found := false
-		for _, decl := range file.Decls {
-			gen, ok := decl.(*ast.GenDecl)
-			if !ok {
-				continue
-			}
-			for _, spec := range gen.Specs {
-				value, ok := spec.(*ast.ValueSpec)
-				if !ok || len(value.Names) != 1 || value.Names[0].Name != "m0NativeCoverageSites" && value.Names[0].Name != "m0ProviderCoverageSites" {
-					continue
-				}
-				found = true
-				literal, ok := value.Values[0].(*ast.CompositeLit)
-				if !ok {
-					return fmt.Errorf("coverage literal missing")
-				}
-				for _, element := range literal.Elts {
-					record := element.(*ast.CompositeLit)
-					fields := map[string]string{}
-					for _, entry := range record.Elts {
-						kv, ok := entry.(*ast.KeyValueExpr)
-						if !ok {
-							return fmt.Errorf("unkeyed coverage record")
-						}
-						key := kv.Key.(*ast.Ident).Name
-						text, err := strconv.Unquote(kv.Value.(*ast.BasicLit).Value)
-						if err != nil {
-							return err
-						}
-						fields[key] = text
-					}
-					key := fields["Path"] + ":" + fields["Symbol"]
-					subject, ok := expected[key]
-					if !ok || subject.Digest != fields["DefinitionDigest"] || subject.Class != fields["Class"] || subject.ProofRevision != fields["ProofRevision"] {
-						return fmt.Errorf("production coverage/proof mismatch: %s", key)
-					}
-					delete(expected, key)
-				}
-			}
-		}
-		if !found {
-			return fmt.Errorf("native coverage records missing")
+		if err = checkM0Table(data, table.pkg, table.name, table.proof, expected); err != nil {
+			return fmt.Errorf("%s: %w", table.path, err)
 		}
 	}
 	if len(expected) != 0 {
-		return fmt.Errorf("production coverage omits native site")
+		return fmt.Errorf("production coverage omits %d reviewed sites", len(expected))
 	}
 	return nil
 }
-func loadM0Reviewed(path string) ([]m0SourceDisposition, error) {
-	data, err := os.ReadFile(path)
+
+func checkM0Table(data []byte, pkg, name, proof string, expected map[string]m0SourceDisposition) error {
+	fset := token.NewFileSet()
+	file, err := parser.ParseFile(fset, name, data, parser.ParseComments)
 	if err != nil {
-		return nil, fmt.Errorf("m0 source reviewed: read failed: %w", err)
+		return err
 	}
-	if len(bytes.TrimSpace(data)) == 0 {
-		return nil, errors.New("m0 source reviewed: empty file")
+	if !ast.IsGenerated(file) || !bytes.HasPrefix(data, []byte("// Code generated by gen-m0-coverage-tables; DO NOT EDIT.\n")) || file.Name.Name != pkg || len(file.Decls) != 1 {
+		return fmt.Errorf("invalid generated header, package or declarations")
 	}
-	var records []json.RawMessage
-	decoder := json.NewDecoder(bytes.NewReader(data))
-	if err = decoder.Decode(&records); err != nil {
-		return nil, fmt.Errorf("m0 source reviewed: malformed JSON: %w", err)
+	decl, ok := file.Decls[0].(*ast.GenDecl)
+	if !ok || decl.Tok != token.VAR || len(decl.Specs) != 1 {
+		return fmt.Errorf("expected one coverage variable")
 	}
-	if err = decoder.Decode(new(any)); err != io.EOF {
-		return nil, errors.New("m0 source reviewed: trailing JSON")
+	value, ok := decl.Specs[0].(*ast.ValueSpec)
+	if !ok || len(value.Names) != 1 || value.Names[0].Name != name || value.Type != nil || len(value.Values) != 1 {
+		return fmt.Errorf("expected %s", name)
 	}
-	if len(records) == 0 {
-		return nil, errors.New("m0 source reviewed: empty set")
+	literal, ok := value.Values[0].(*ast.CompositeLit)
+	if !ok || len(literal.Elts) == 0 || types.ExprString(literal.Type) != "[]m0CoverageSite" {
+		return fmt.Errorf("expected nonempty []m0CoverageSite")
 	}
-	out := make([]m0SourceDisposition, 0, len(records))
-	identities := map[string]bool{}
-	for _, raw := range records {
-		fields := json.NewDecoder(bytes.NewReader(raw))
-		opening, _ := fields.Token()
-		if opening != json.Delim('{') {
-			return nil, errors.New("m0 source reviewed: record is not an object")
+	var previous []string
+	lastLine := fset.Position(literal.Lbrace).Line
+	for _, element := range literal.Elts {
+		line := fset.Position(element.Pos()).Line
+		record, ok := element.(*ast.CompositeLit)
+		if !ok || record.Type != nil || len(record.Elts) != 6 || line <= lastLine || fset.Position(record.End()).Line != line {
+			return fmt.Errorf("expected one six-field site on line %d", line)
 		}
-		seen := map[string]bool{}
-		for fields.More() {
-			token, _ := fields.Token()
-			key := token.(string)
-			if seen[key] {
-				return nil, fmt.Errorf("m0 source reviewed: duplicate field %q", key)
+		lastLine = line
+		fields := map[string]string{}
+		for _, entry := range record.Elts {
+			kv, ok := entry.(*ast.KeyValueExpr)
+			if !ok {
+				return fmt.Errorf("unkeyed coverage record on line %d", line)
 			}
-			seen[key] = true
-			switch key {
-			case "Path", "Symbol", "Platform", "Digest", "BodyDigest", "Class", "ProofRevision", "ExclusionReason":
-			default:
-				return nil, fmt.Errorf("m0 source reviewed: unknown field %q", key)
+			key, named := kv.Key.(*ast.Ident)
+			basic, inert := kv.Value.(*ast.BasicLit)
+			if !named || !inert || basic.Kind != token.STRING {
+				return fmt.Errorf("expected literal coverage field on line %d", line)
 			}
-			var value json.RawMessage
-			if err = fields.Decode(&value); err != nil {
-				return nil, fmt.Errorf("m0 source reviewed: malformed field: %w", err)
+			text, err := strconv.Unquote(basic.Value)
+			if err != nil {
+				return err
 			}
+			fields[key.Name] = text
 		}
-		var record m0SourceDisposition
-		strict := json.NewDecoder(bytes.NewReader(raw))
-		strict.DisallowUnknownFields()
-		if err = strict.Decode(&record); err != nil {
-			return nil, fmt.Errorf("m0 source reviewed: invalid record: %w", err)
+		order := []string{fields["Class"], fields["Path"], fields["Symbol"], fields["Platform"]}
+		if slices.Compare(previous, order) >= 0 {
+			return fmt.Errorf("unordered coverage on line %d", line)
 		}
-		key := record.Path + ":" + record.Symbol
-		if identities[key] {
-			return nil, fmt.Errorf("m0 source reviewed: duplicate identity: %s", key)
+		previous = order
+		key := fields["Path"] + ":" + fields["Symbol"]
+		r, ok := expected[key]
+		if !ok || r.ProofRevision != proof || !maps.Equal(fields, map[string]string{
+			"Class": r.Class, "Path": r.Path, "Symbol": r.Symbol, "Platform": r.Platform, "DefinitionDigest": r.Digest, "ProofRevision": r.ProofRevision,
+		}) {
+			return fmt.Errorf("production coverage/proof mismatch: %s", key)
 		}
-		identities[key] = true
-		out = append(out, record)
+		delete(expected, key)
 	}
-	return out, nil
+	return nil
 }
+
 func m0Reviewed(t *testing.T) []m0SourceDisposition {
 	t.Helper()
-	out, err := loadM0Reviewed(filepath.Join(m0Repository(t), m0ReviewedPath))
+	out, err := m0source.LoadReviewed(filepath.Join(m0Repository(t), m0ReviewedPath))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -535,7 +334,7 @@ func TestM0ReviewedFileFailsClosed(t *testing.T) {
 			if err := os.WriteFile(path, []byte(tc.data), 0600); err != nil {
 				t.Fatal(err)
 			}
-			if out, err := loadM0Reviewed(path); err == nil || !strings.HasPrefix(err.Error(), tc.message) || out != nil {
+			if out, err := m0source.LoadReviewed(path); err == nil || !strings.HasPrefix(err.Error(), tc.message) || out != nil {
 				t.Fatalf("reviewed loader admitted %s: %v %v", tc.name, out, err)
 			}
 		})
@@ -547,14 +346,14 @@ func TestM0ReviewedFileFailsClosed(t *testing.T) {
 				path = filepath.Join(path, "missing.json")
 			}
 			// A directory deterministically refuses ReadFile even for privileged users.
-			if out, err := loadM0Reviewed(path); err == nil || !strings.HasPrefix(err.Error(), "m0 source reviewed: read failed:") || out != nil {
+			if out, err := m0source.LoadReviewed(path); err == nil || !strings.HasPrefix(err.Error(), "m0 source reviewed: read failed:") || out != nil {
 				t.Fatalf("reviewed loader admitted %s input: %v %v", name, out, err)
 			}
 		})
 	}
 }
 func TestM0SourceCoverageInventory(t *testing.T) {
-	inputs, err := readM0SourceInputs(m0Repository(t))
+	inputs, generated, err := m0source.ReadInputs(m0Repository(t))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -571,7 +370,7 @@ func TestM0SourceCoverageInventory(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err = checkM0ProductionCoverageRecords(inputs, reviewed); err != nil {
+	if err = checkM0ProductionCoverageRecords(m0Repository(t), generated, reviewed); err != nil {
 		t.Fatal(err)
 	}
 	if *m0RefreshOutput != "" {
@@ -582,7 +381,7 @@ func TestM0SourceCoverageInventory(t *testing.T) {
 }
 func TestM0SourceInventoryReportsAllDrift(t *testing.T) {
 	const path = "fixture/source.go"
-	before, err := deriveM0SourceInventory([]m0SourceInput{{path, []byte(`package fixture
+	before, err := deriveM0SourceInventory([]m0SourceInput{{Path: path, Data: []byte(`package fixture
 import "os"
 func body() int { return 1 }
 func imports() string { return os.DevNull }
@@ -597,7 +396,7 @@ func imports() string { return os.DevNull }
 			ExclusionReason: "fixture exclusion",
 		})
 	}
-	after, err := deriveM0SourceInventory([]m0SourceInput{{path, []byte(`package fixture
+	after, err := deriveM0SourceInventory([]m0SourceInput{{Path: path, Data: []byte(`package fixture
 import os "os"
 func body() int { return 2 }
 func imports() string { return os.DevNull }
@@ -624,7 +423,7 @@ func TestM0SourceInventoryRefreshPreservesReview(t *testing.T) {
 	const path = "fixture/source.go"
 	definitions := func(source string) []m0SourceDefinition {
 		t.Helper()
-		defs, err := deriveM0SourceInventory([]m0SourceInput{{path, []byte(source)}})
+		defs, err := deriveM0SourceInventory([]m0SourceInput{{Path: path, Data: []byte(source)}})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -687,54 +486,93 @@ func imports() string { return os.DevNull }
 	}
 }
 
+// Resolve by declaration, so formatting and file moves do not change the fixture.
+func nativeM0Function(t *testing.T, inputs []m0SourceInput, name string) (*m0SourceInput, *token.FileSet, *ast.FuncDecl) {
+	t.Helper()
+	fset := token.NewFileSet()
+	var source *m0SourceInput
+	var fn *ast.FuncDecl
+	for i, input := range inputs {
+		if filepath.ToSlash(filepath.Dir(input.Path)) != "internal/daemon/escalation" {
+			continue
+		}
+		file, err := parser.ParseFile(fset, input.Path, input.Data, 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, decl := range file.Decls {
+			candidate, ok := decl.(*ast.FuncDecl)
+			if !ok || candidate.Recv != nil || candidate.Name.Name != name {
+				continue
+			}
+			if fn != nil {
+				t.Fatalf("ambiguous declaration %s", name)
+			}
+			source, fn = &inputs[i], candidate
+		}
+	}
+	if fn == nil || fn.Body == nil {
+		t.Fatalf("missing function %s", name)
+	}
+	return source, fset, fn
+}
+
 func TestM0SourceInventoryRejectsAddedCreator(t *testing.T) {
 	inputs, err := readM0SourceInputs(m0Repository(t))
 	if err != nil {
 		t.Fatal(err)
 	}
-	for i := range inputs {
-		if inputs[i].Path == "internal/daemon/escalation/maintenance_sources.go" {
-			inputs[i].Data = append(bytes.Clone(inputs[i].Data), []byte("\nfunc m0UnregisteredCreator(path string) error { return os.MkdirAll(path,0700) }\n")...)
-			call := []byte("func m0NativeCoverage() (sqliteguard.CoverageDeclaration, string, error) {")
-			if bytes.Count(inputs[i].Data, call) != 1 {
-				t.Fatal("added-creator call site is not unique")
-			}
-			inputs[i].Data = bytes.Replace(inputs[i].Data, call, append(bytes.Clone(call), []byte("\n_ = m0UnregisteredCreator(\"\")")...), 1)
-		}
-	}
+	source, fset, fn := nativeM0Function(t, inputs, "m0NativeCoverage")
+	start := fset.Position(fn.Body.Lbrace).Offset + 1
+	source.Data = slices.Insert(source.Data, start, []byte("\n_ = m0UnregisteredCreator(\"\")\n")...)
+	source.Data = append(source.Data, []byte("\nfunc m0UnregisteredCreator(path string) error { return os.MkdirAll(path,0700) }\n")...)
 	actual, err := deriveM0SourceInventory(inputs)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err = compareM0SourceCoverage(actual, m0Reviewed(t)); err == nil || !strings.Contains(err.Error(), "unregistered migration-source creator") {
+	want := "NEW unregistered migration-source creator: " + source.Path + ":m0UnregisteredCreator"
+	if err = compareM0SourceCoverage(actual, m0Reviewed(t)); err == nil || !strings.Contains(err.Error(), want) {
 		t.Fatalf("unregistered migration-source creator accepted: %v", err)
 	}
 }
+
 func TestM0SourceInventoryRejectsChangedDefinition(t *testing.T) {
 	inputs, err := readM0SourceInputs(m0Repository(t))
 	if err != nil {
 		t.Fatal(err)
 	}
-	changed := false
-	for i := range inputs {
-		if inputs[i].Path == "internal/daemon/escalation/maintenance_sources.go" {
-			needle := []byte("len(covered) == 0")
-			if bytes.Count(inputs[i].Data, needle) != 1 {
-				t.Fatal("changed-definition fixture site is not unique")
+	source, fset, fn := nativeM0Function(t, inputs, "m0NativeCoverage")
+	var check *ast.BinaryExpr
+	for node := range ast.Preorder(fn.Body) {
+		expr, ok := node.(*ast.BinaryExpr)
+		if ok && types.ExprString(expr.X) == "len(covered)" && types.ExprString(expr.Y) == "0" {
+			if check != nil {
+				t.Fatal("ambiguous empty coverage check")
 			}
-			inputs[i].Data = bytes.Replace(inputs[i].Data, needle, []byte("len(covered) < 0"), 1)
-			changed = true
+			check = expr
 		}
 	}
-	if !changed {
-		t.Fatal("definition fixture absent")
+	if check == nil {
+		t.Fatal("missing empty coverage check")
 	}
+	pos := fset.Position(check.OpPos).Offset
+	replacement := token.LSS
+	if check.Op == token.LSS {
+		// Avoid restoring the reviewed equality during a real less-than mutation.
+		replacement = token.GTR
+	}
+	source.Data = slices.Replace(source.Data, pos, pos+len(check.Op.String()), []byte(replacement.String())...)
 	actual, err := deriveM0SourceInventory(inputs)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err = compareM0SourceCoverage(actual, m0Reviewed(t)); err == nil || !strings.Contains(err.Error(), "changed migration-source definition") {
+	reviewed := m0Reviewed(t)
+	want := "BODY changed migration-source definition: " + source.Path + ":" + fn.Name.Name
+	if err = compareM0SourceCoverage(actual, reviewed); err == nil || !strings.Contains(err.Error(), want) {
 		t.Fatalf("changed migration-source definition accepted: %v", err)
+	}
+	if _, err = refreshM0SourceCoverage(actual, reviewed, true); err == nil || !strings.Contains(err.Error(), want) {
+		t.Fatalf("classified change refreshed without review: %v", err)
 	}
 }
 
@@ -1351,51 +1189,42 @@ func TestWitnessFenceCauseAttribution(t *testing.T) {
 	}
 }
 func TestWitnessStateRequestProjection(t *testing.T) {
-	input, err := os.ReadFile(filepath.Join(m0Repository(t), "internal/daemon/escalation/maintenance_sources.go"))
+	inputs, err := readM0SourceInputs(m0Repository(t))
 	if err != nil {
 		t.Fatal(err)
 	}
-	file, err := parser.ParseFile(token.NewFileSet(), "maintenance_sources.go", input, 0)
-	if err != nil {
-		t.Fatal(err)
-	}
+	_, _, fn := nativeM0Function(t, inputs, "witnessM0Transport")
 	found := false
-	for _, decl := range file.Decls {
-		fn, ok := decl.(*ast.FuncDecl)
-		if !ok || fn.Name.Name != "witnessM0Transport" {
-			continue
-		}
-		ast.Inspect(fn.Body, func(n ast.Node) bool {
-			a, ok := n.(*ast.AssignStmt)
-			if !ok || len(a.Lhs) != 1 {
-				return true
-			}
-			id, ok := a.Lhs[0].(*ast.Ident)
-			if !ok || id.Name != "stateRequest" || a.Tok != token.DEFINE {
-				return true
-			}
-			found = true
-			if len(a.Rhs) != 1 {
-				t.Fatal("witness State request must be explicit")
-			}
-			lit, ok := a.Rhs[0].(*ast.CompositeLit)
-			if !ok {
-				t.Fatal("witness State request must be explicit; Inventory copy restored")
-			}
-			allowed := map[string]bool{"Version": true, "Session": true, "OperationID": true, "Sources": true, "Targets": true, "Limit": true, "Cursor": true, "Prepare": true, "Payload": true}
-			for _, elt := range lit.Elts {
-				kv, ok := elt.(*ast.KeyValueExpr)
-				if !ok {
-					t.Fatal("witness State request must use named State fields")
-				}
-				key := kv.Key.(*ast.Ident).Name
-				if !allowed[key] {
-					t.Fatal("Inventory-only field in State projection", key)
-				}
-			}
+	ast.Inspect(fn.Body, func(n ast.Node) bool {
+		a, ok := n.(*ast.AssignStmt)
+		if !ok || len(a.Lhs) != 1 {
 			return true
-		})
-	}
+		}
+		id, ok := a.Lhs[0].(*ast.Ident)
+		if !ok || id.Name != "stateRequest" || a.Tok != token.DEFINE {
+			return true
+		}
+		found = true
+		if len(a.Rhs) != 1 {
+			t.Fatal("witness State request must be explicit")
+		}
+		lit, ok := a.Rhs[0].(*ast.CompositeLit)
+		if !ok {
+			t.Fatal("witness State request must be explicit; Inventory copy restored")
+		}
+		allowed := map[string]bool{"Version": true, "Session": true, "OperationID": true, "Sources": true, "Targets": true, "Limit": true, "Cursor": true, "Prepare": true, "Payload": true}
+		for _, elt := range lit.Elts {
+			kv, ok := elt.(*ast.KeyValueExpr)
+			if !ok {
+				t.Fatal("witness State request must use named State fields")
+			}
+			key := kv.Key.(*ast.Ident).Name
+			if !allowed[key] {
+				t.Fatal("Inventory-only field in State projection", key)
+			}
+		}
+		return true
+	})
 	if !found {
 		t.Fatal("witness State request projection missing")
 	}
@@ -1427,5 +1256,74 @@ func TestWitnessOwnerReadCauseAttribution(t *testing.T) {
 	var native *sqlite.Error
 	if !errors.As(detail, &native) || !errors.Is(err, native) || detail.Error() != "sqliteguard.ownerReadError: owner evidence read failed" || strings.Contains(detail.Error(), "control") {
 		t.Fatal("owner-read cause is not typed/redacted", err)
+	}
+}
+
+func TestM0ScannerSkipsGeneratedTableFiles(t *testing.T) {
+	root := t.TempDir()
+	write := func(name, data string) {
+		t.Helper()
+		filename := filepath.Join(root, name)
+		if err := os.MkdirAll(filepath.Dir(filename), 0700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filename, []byte(data), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write("internal/daemon/escalation/testdata/m0-source-inputs.txt", "native/\nprovider/\n")
+	live := m0SourceInput{Path: "native/live_generated.go", Data: []byte("package escalation\nfunc live() {}\n")}
+	write(live.Path, string(live.Data))
+	want, err := deriveM0SourceInventory([]m0SourceInput{live})
+	if err != nil || len(want) != 1 {
+		t.Fatalf("unmarked source: %v %v", want, err)
+	}
+	d := want[0]
+	reviewed := []m0SourceDisposition{{Path: d.Path, Symbol: d.Symbol, Platform: d.Platform, Digest: d.Digest, BodyDigest: d.BodyDigest, ExclusionReason: "fixture"}}
+	for _, digit := range []string{"a", "b"} {
+		direct := []m0SourceInput{live}
+		for _, table := range []struct{ dir, pkg, name string }{
+			{"native", "escalation", "m0NativeCoverageSites"},
+			{"provider", "sqlite", "m0ProviderCoverageSites"},
+		} {
+			name := table.dir + "/m0_coverage_sites_generated.go"
+			data := fmt.Sprintf(`// Code generated by gen-m0-coverage-tables; DO NOT EDIT.
+package %s
+var %s = []m0CoverageSite{
+ {Class:"E29",Path:"x",Symbol:"y",Platform:"z",DefinitionDigest:%q,ProofRevision:"proof"},
+}
+`, table.pkg, table.name, strings.Repeat(digit, 64))
+			write(name, data)
+			expected := map[string]m0SourceDisposition{
+				"x:y": {Class: "E29", Path: "x", Symbol: "y", Platform: "z", Digest: strings.Repeat("a", 64), ProofRevision: "proof"},
+			}
+			err := checkM0Table([]byte(data), table.pkg, table.name, "proof", expected)
+			if digit == "a" && err != nil {
+				t.Fatal(err)
+			}
+			if digit == "b" && (err == nil || !strings.Contains(err.Error(), "production coverage/proof mismatch: x:y")) {
+				t.Fatalf("edited table escaped independent check: %v", err)
+			}
+			direct = append(direct, m0SourceInput{Path: name, Data: []byte(data)})
+		}
+		inputs, err := readM0SourceInputs(root)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !reflect.DeepEqual(inputs, []m0SourceInput{live}) {
+			t.Errorf("reader included generated tables: got %d inputs, want 1", len(inputs))
+		}
+		for _, batch := range [][]m0SourceInput{inputs, direct} {
+			actual, err := deriveM0SourceInventory(batch)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !slices.Equal(actual, want) {
+				t.Errorf("generated table changed inventory: %v", actual)
+			}
+			if err = compareM0SourceCoverage(actual, reviewed); err != nil {
+				t.Errorf("unexpected inventory drift: %v", err)
+			}
+		}
 	}
 }

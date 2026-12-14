@@ -48,6 +48,18 @@ func applyTargetEdits(root string, arms []targetArm) ([]targetEdit, error) {
 				return nil, fmt.Errorf("region mutation marker missing or ambiguous")
 			}
 			mutation = bytes.Replace(original, marker, append(bytes.Clone(marker), []byte("\nstale selftest body")...), 1)
+		} else if strings.HasPrefix(arm.name, "m0-") {
+			const field = `DefinitionDigest: "`
+			_, suffix, ok := bytes.Cut(original, []byte(field))
+			if !ok || len(suffix) < 65 || suffix[64] != '"' {
+				return nil, fmt.Errorf("%s: missing site digest", arm.name)
+			}
+			mutation = bytes.Clone(original)
+			offset := len(original) - len(suffix)
+			mutation[offset] = '0'
+			if suffix[0] == '0' {
+				mutation[offset] = '1'
+			}
 		} else {
 			mutation = append(bytes.Clone(original), []byte("\n<!-- target selftest edit -->\n")...)
 		}

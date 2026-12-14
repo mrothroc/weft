@@ -90,7 +90,7 @@ hooks:
 
 .PHONY: lint-m0-source-inventory refresh-m0-source-inventory verify-hook-m0-inventory-selftest
 lint-m0-source-inventory:
-	go test -trimpath -count=1 -run '^TestM0Source' ./internal/daemon/escalation/
+	go test -trimpath -count=1 -run '^TestM0(Source|ScannerSkipsGeneratedTableFiles$$)' ./internal/daemon/escalation/
 
 # The test emits a candidate outside the checkout. Install it atomically only
 # after the inventory and production coverage records both pass.
@@ -110,7 +110,11 @@ refresh-m0-source-inventory:
 verify-hook-m0-inventory-selftest:
 	@internal/scripts/hook-m0-inventory-selftest
 
-generate: generate-tool-vocabulary generate-doc-regions generate-skill-descriptions generate-sdlc-scoring generate-lifecycle generate-schemas generate-served-docs generate-weft-process
+.PHONY: generate-m0-coverage-tables
+generate-m0-coverage-tables:
+	go run ./tools/gen-m0-coverage-tables -root .
+
+generate: generate-m0-coverage-tables generate-tool-vocabulary generate-doc-regions generate-skill-descriptions generate-sdlc-scoring generate-lifecycle generate-schemas generate-served-docs generate-weft-process
 
 .PHONY: generate-doc-regions verify-doc-regions verify-doc-regions-selftest
 # Each operation builds local Go generator packages once. Outputs remain
@@ -250,6 +254,7 @@ generate-weft-process: generate-sdlc-scoring
 # registry and must never be repeated here. Unregistered outputs are not checked.
 GENERATED_OUTPUTS.generate-skill-descriptions := 'plugins/*/plugin.yaml' 'plugins/*/plugin.json'
 GENERATED_OUTPUTS.generate-gate-inventory := 'plugins/weft-local/plugin.yaml'
+GENERATED_OUTPUTS.generate-m0-coverage-tables := 'internal/daemon/escalation/m0_coverage_sites_generated.go' 'plugins/weft-local/internal/storage/sqlite/m0_coverage_sites_generated.go'
 GENERATED_OUTPUTS.generate-lifecycle := 'plugins/weft-local/internal/model/*_generated.go'
 GENERATED_OUTPUTS.generate-sdlc-scoring := 'sdlc-contract/workflows/software-engineering.yaml' 'sdlc-contract/workflows/release-lifecycle.yaml'
 GENERATED_OUTPUTS.generate-schemas := 'plugins/weft-local/schemas/*.json' 'plugins/weft-local/schemas/full/*.json' 'plugins/weft-local/internal/paramcontract/consumed.json' 'plugins/weft-local/internal/paramcontract/decision_recording.json'
@@ -1784,6 +1789,7 @@ TRANSITIVE_GO_TOOLCHAIN_GATES := \
 	generate-skill-descriptions \
 	generate-sdlc-scoring \
 	generate-lifecycle \
+	generate-m0-coverage-tables \
 	generate-schemas \
 	generate-served-docs \
 	generate-weft-process \
