@@ -34,7 +34,7 @@ func TestM0CoverageOneDefinitionOneLine(t *testing.T) {
 	const reviewed = native + "testdata/m0-source-reviewed.json"
 	const records = `[
  {"Path":"internal/daemon/escalation/source.go","Symbol":"other","Platform":"source.go:","Class":"E29","ProofRevision":"native-m0-session-artifact-v1"},
- {"Path":"internal/daemon/escalation/source.go","Symbol":"m0NativeCoverage","Digest":"0000000000000000000000000000000000000000000000000000000000000000","Platform":"source.go:","Class":"E29","ProofRevision":"native-m0-session-artifact-v1"},
+ {"Path":"internal/daemon/escalation/source.go","Symbol":"m0NativeCoverage","Digest":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","Platform":"source.go:","Class":"E29","ProofRevision":"native-m0-session-artifact-v1"},
  {"Path":"plugins/weft-local/internal/storage/sqlite/source.go","Symbol":"m0ProviderCoverage","Platform":"source.go:","Class":"E29","ProofRevision":"provider-m0-existing-session-v1"}
 ]`
 	write(reviewed, records)
