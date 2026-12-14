@@ -36,13 +36,18 @@ func (f decisionField[T]) or(fallback T) T {
 	return fallback
 }
 
-type decisionOptions []model.HumanDecisionOption
+type decisionOptions []struct {
+	Key   string `json:"key"`
+	Label string `json:"label"`
+}
 
 func (o *decisionOptions) UnmarshalJSON(raw []byte) error {
-	return jsonstrict.Decode(raw, (*[]model.HumanDecisionOption)(o))
+	type plain decisionOptions
+	return jsonstrict.Decode(raw, (*plain)(o))
 }
 
 type decisionListParams struct {
+	TaskID       decisionField[string] `json:"task_id"`
 	ProjectID    *string               `json:"project_id"`
 	AllProjects  bool                  `json:"all_projects"`
 	DecisionType string                `json:"type"`
@@ -66,8 +71,21 @@ func (p *Plugin) listHumanDecisions(ctx context.Context, req decisionListParams)
 	if err := checkDecisionVersion(req.Version); err != nil {
 		return HandlerResult{}, err
 	}
-	if req.Subject.or("project") != "project" || req.DecisionType != "" || req.Status != "" || req.State.or("pending") == "" {
+	subject := req.Subject.Value
+	if req.TaskID.Present {
+		if req.TaskID.Value == "" || req.Subject.or("run") != "run" {
+			return HandlerResult{}, invalidParams("task_id requires run")
+		}
+		subject = "run"
+	}
+	if req.Subject.Present && subject != "project" && subject != "run" || req.DecisionType != "" || req.Status != "" || req.State.or("pending") == "" {
 		return HandlerResult{}, invalidParams("invalid decision request filters")
+	}
+	svc := p.humanDecisions()
+	if subject != "project" {
+		var cancel context.CancelFunc
+		ctx, cancel = svc.Runs.Scope(ctx)
+		defer cancel()
 	}
 	scope, err := p.resolveReadScope(ctx, req.ProjectID, req.AllProjects)
 	if err != nil {
@@ -75,7 +93,7 @@ func (p *Plugin) listHumanDecisions(ctx context.Context, req decisionListParams)
 	}
 	pg := parsePagination(req.Limit, req.Offset)
 	state := req.State.or("pending")
-	rows, err := (service.HumanDecisions{Store: p.store}).List(ctx, storage.HumanDecisionFilter{ProjectIDs: resolvedProjects(scope), State: state, Limit: pg.Limit + 1, Offset: pg.Offset})
+	rows, err := svc.List(ctx, storage.HumanDecisionFilter{Subject: subject, TaskID: req.TaskID.Value, ProjectIDs: resolvedProjects(scope), State: state, Limit: pg.Limit + 1, Offset: pg.Offset})
 	if err != nil {
 		return HandlerResult{}, err
 	}
@@ -83,11 +101,15 @@ func (p *Plugin) listHumanDecisions(ctx context.Context, req decisionListParams)
 		return scopedReadResult(result(struct {
 			Version int `json:"contract_version"`
 			mcp.PaginatedResult[json.RawMessage]
-		}{hd.Version, page}), scope, map[string]any{"state": state, "view": "requests", "subject_kind": req.Subject.or("project")})
+		}{hd.Version, page}), scope, map[string]any{"state": state, "view": "requests", "subject_kind": subject, "task_id": req.TaskID.Value})
 	})
 }
 
 func decisionResult(v any, err error) (HandlerResult, error) {
+	var recovery *service.RecoveryRequired
+	if errors.As(err, &recovery) {
+		return HandlerResult{}, &ProtocolError{Code: "FAILED_PRECONDITION", Message: recovery.Error(), Details: map[string]any{"error_kind": "decision_recovery_required", "request_id": recovery.ID}}
+	}
 	var conflict *model.DecisionAnswerConflict
 	switch {
 	case errors.As(err, &conflict):
@@ -105,7 +127,6 @@ func decisionResult(v any, err error) (HandlerResult, error) {
 }
 
 func (p *Plugin) registerHumanDecisionHandlers() {
-	svc := service.HumanDecisions{Store: p.store}
 	type requestParams struct {
 		ProjectID string                `json:"project_id"`
 		Question  string                `json:"question"`
@@ -137,24 +158,37 @@ func (p *Plugin) registerHumanDecisionHandlers() {
 		if req.Subject.or("project") != "project" {
 			return HandlerResult{}, invalidParams("only project questions may be requested")
 		}
-		return decisionResult(svc.Request(ctx, req.ProjectID, req.Question, req.Options))
+		options := make([]model.HumanDecisionOption, len(req.Options))
+		for n, opt := range req.Options {
+			options[n] = model.HumanDecisionOption{Key: opt.Key, Label: opt.Label}
+		}
+		return decisionResult(p.humanDecisions().Request(ctx, req.ProjectID, req.Question, options))
 	})
 	registerHandler(p, "decisions", "answer", "decision request", func(ctx context.Context, req answerParams) (HandlerResult, error) {
 		if err := checkDecisionVersion(req.Version); err != nil {
 			return HandlerResult{}, err
 		}
-		return decisionResult(svc.AnswerHumanDecision(ctx, req.ID, req.Option, req.Note.Value, req.DecidedBy))
+		return decisionResult(p.humanDecisions().AnswerHumanDecision(ctx, req.ID, req.Option, req.Note.Value, req.DecidedBy))
 	})
 	registerHandler(p, "decisions", "cancel", "decision request", func(ctx context.Context, req cancelParams) (HandlerResult, error) {
 		if err := checkDecisionVersion(req.Version); err != nil {
 			return HandlerResult{}, err
 		}
-		return decisionResult(svc.Cancel(ctx, req.ID, req.Note.Value))
+		return decisionResult(p.humanDecisions().Cancel(ctx, req.ID, req.Note.Value))
 	})
 	registerHandler(p, "decisions", "await", "decision request", func(ctx context.Context, req awaitParams) (HandlerResult, error) {
 		if err := checkDecisionVersion(req.Version); err != nil {
 			return HandlerResult{}, err
 		}
-		return decisionResult(svc.Await(ctx, req.ID, req.Timeout.or(10)))
+		return decisionResult(p.humanDecisions().Await(ctx, req.ID, req.Timeout.or(10)))
 	})
+}
+
+// The inbox provider can supply its acquisition budget at this single seam.
+var decisionInboxBudget = func(ctx context.Context) (context.Context, context.CancelFunc) { return ctx, func() {} }
+
+func (p *Plugin) humanDecisions() service.HumanDecisions {
+	return service.HumanDecisions{Store: p.store, Runs: service.RunOwner{
+		Root: p.projectRootResolved, Native: p.nativeDecisions, Inbox: p.escStore, Pending: p.PendingEscalations, Tasks: p.services.entity.Tasks, Gate: decisionGate, Budget: decisionInboxBudget,
+	}}
 }

@@ -437,6 +437,10 @@ func testAdhocTaskBackedDispatchWithRelease(t *testing.T, withWorkflow, planned 
 			t.Fatalf("unexpected pending escalation: %+v, lease head=%q lookup=%v", row, head, lookupErr)
 		}
 		assertFixtureInbox(t, row, branch, strings.TrimSpace(string(head)), outcome.Observation.RunID)
+		if len(faults) > 1 && faults[1] == "handoff" {
+			assertRunHandoff(t, p, f, record, row, outcome.Observation.RunID, branch, strings.TrimSpace(string(head)), engine)
+		}
+
 		return
 	}
 
@@ -615,4 +619,85 @@ func testPoolEscalationInbox(t *testing.T) {
 		t.Fatalf("unexpected lease branch %q", branch)
 	}
 	assertFixtureInbox(t, inbox.Data[0], branch, git("rev-parse", branch), lease.Run.RunID)
+	assertProjectedRun(t, f.provider, &task, inbox.Data[0], lease.Run.RunID)
+}
+
+func TestEscalationAnsweredThroughDecisionsResumesRun(t *testing.T) {
+	testAdhocTaskBackedDispatch(t, true, "engine_escalation", "handoff")
+}
+func assertProjectedRun(t *testing.T, p *weftlocal.Plugin, task *model.Task, row *daemonesc.Escalation, run string) model.HumanDecisionRequest {
+	t.Helper()
+	query, _ := json.Marshal(map[string]any{"action": "list", "view": "requests", "project_id": task.ProjectID, "task_id": task.ID})
+	raw, err := p.HandleRequest(t.Context(), "decisions", query)
+	var page struct{ Items []model.HumanDecisionRequest }
+	if err != nil || json.Unmarshal(raw, &page) != nil || len(page.Items) != 1 {
+		t.Fatalf("projected escalation: %s %v", raw, err)
+	}
+	request := page.Items[0]
+	if request.RunID != run || request.TaskID != task.ID || request.EscalationID != row.ID || request.Question != row.Question || len(request.Options) != len(row.Options)+1 {
+		t.Fatal(request)
+	}
+	for n, label := range row.Options {
+		if request.Options[n].Label != label || request.Options[n].Effect != "redirected" {
+			t.Fatal(request.Options)
+		}
+	}
+	return request
+}
+
+func assertRunHandoff(t *testing.T, p *weftlocal.Plugin, f *coordFixture, record *model.Task, row *daemonesc.Escalation, run, branch, head string, engine *adhocPolicyEngine) {
+	t.Helper()
+	ctx := t.Context()
+	call := func(params map[string]any) json.RawMessage {
+		raw, _ := json.Marshal(params)
+		result, err := p.HandleRequest(ctx, "decisions", raw)
+		if err != nil {
+			t.Fatalf("%v: %v", params, err)
+		}
+		return result
+	}
+	request := assertProjectedRun(t, p, record, row, run)
+	call(map[string]any{"action": "request", "project_id": record.ProjectID, "question": "Project?", "options": []map[string]string{{"key": "ok", "label": "OK"}}})
+	var mixed struct{ Items []model.HumanDecisionRequest }
+	raw := call(map[string]any{"action": "list", "view": "requests", "project_id": record.ProjectID})
+	if json.Unmarshal(raw, &mixed) != nil || len(mixed.Items) != 2 || mixed.Items[0].SubjectKind == mixed.Items[1].SubjectKind {
+		t.Fatal(string(raw))
+	}
+	queue, status, work, kb := f.count(t, "task_queue"), f.count(t, "task_status_log"), f.count(t, "work_logs"), f.count(t, "decisions")
+	answer := map[string]any{"action": "answer", "request_id": request.ID, "option": "choice_1", "decided_by": "human"}
+	saved := call(answer)
+	if string(call(answer)) != string(saved) {
+		t.Fatal("receipt changed")
+	}
+	var wait struct{ Request json.RawMessage }
+	raw = call(map[string]any{"action": "await", "request_id": request.ID, "timeout_seconds": 0})
+	if json.Unmarshal(raw, &wait) != nil || string(wait.Request) != string(saved) {
+		t.Fatal(string(raw))
+	}
+	answer["option"] = "choice_2"
+	rival, _ := json.Marshal(answer)
+	if _, err := p.HandleRequest(ctx, "decisions", rival); err == nil {
+		t.Fatal("competing answer won")
+	}
+	current, err := f.store.GetTask(ctx, f.task)
+	if err != nil || current.Status != model.TaskStatusInProgress || current.ClaimedBy != "operator" || current.AssignedTo != "operator" || engine.calls != 1 {
+		t.Fatalf("human handoff: %+v %v", current, err)
+	}
+	// localAudit.RecordWork intentionally declines escalation_resolved.
+	// Status history is the shared resolver's durable work audit.
+	var edges int
+	if err := f.store.DB().QueryRow("SELECT count(*) FROM task_status_log WHERE task_id=? AND from_status='escalated' AND to_status='in_progress' AND changed_by='operator' AND reason='escalation resolved'", f.task).Scan(&edges); err != nil || edges != 1 {
+		t.Fatal("missing human handoff history", edges, err)
+	}
+	if f.count(t, "task_queue") != queue || f.count(t, "task_status_log") != status+1 || f.count(t, "work_logs") != work || f.count(t, "decisions") != kb+1 {
+		t.Fatal("unexpected handoff effects")
+	}
+	if pending, err := p.PendingEscalations(ctx, f.task); err != nil || len(pending) != 0 {
+		t.Fatal(pending, err)
+	}
+	cmd := exec.CommandContext(ctx, "git", "-C", f.root, "rev-parse", branch)
+	cmd.Env = f.environ(t)
+	if got, err := cmd.Output(); err != nil || strings.TrimSpace(string(got)) != head {
+		t.Fatal("changed retained head", err)
+	}
 }

@@ -123,11 +123,15 @@ func releaseAdhocTask(ctx context.Context, store storage.Store, taskID, binding,
 		return model.ErrConflict
 	}
 	empty := ""
-	if _, err := store.UpdateTask(ctx, task.ID, model.UpdateTaskData{LockedBy: &empty, ExpectedUpdatedAt: &task.UpdatedAt}); err != nil {
+	unlocked, err := store.UpdateTask(ctx, task.ID, model.UpdateTaskData{LockedBy: &empty, ExpectedUpdatedAt: &task.UpdatedAt})
+	if err != nil {
 		return err
 	}
 	q, err := completionSQL(store)
 	if err != nil {
+		return err
+	}
+	if err = advanceParkedGeneration(ctx, q, task, unlocked); err != nil {
 		return err
 	}
 	// Close only this actor's work sessions; no task verdict or claimant mutation.

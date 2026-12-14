@@ -2,6 +2,8 @@ package weftlocal
 
 import (
 	"encoding/json"
+	"os"
+	"path/filepath"
 	"reflect"
 	"slices"
 	"strings"
@@ -9,7 +11,12 @@ import (
 	"testing/synctest"
 	"time"
 
+	"wefthq.dev/weft/core/executor"
 	"wefthq.dev/weft/core/timefmt"
+	"wefthq.dev/weft/internal/daemon/escalation"
+	"wefthq.dev/weft/plugins/weft-local/internal/model"
+	"wefthq.dev/weft/plugins/weft-local/internal/service"
+	"wefthq.dev/weft/plugins/weft-local/internal/storage"
 	"wefthq.dev/weft/plugins/weft-local/internal/storage/sqlite"
 	hd "wefthq.dev/weft/sdlc-contract/humandecision"
 )
@@ -24,7 +31,7 @@ func (humanDecisionAdapter) Observe(ct hd.ConformanceT, s hd.Scenario) (out hd.O
 	t := ct.(*testing.T)
 	switch s.ID {
 	case "scoped-list", "run", "protected-run", "legacy":
-		t.Skip("review 2 supplies the run projection, guarded redirect and legacy aliases")
+		return observeRun(t, s)
 	}
 	f := newDecisionFixture(t, s)
 	switch s.ID {
@@ -212,5 +219,183 @@ func (f *decisionFixture) race(id string) (out hd.Observation) {
 	out.State = saved.State
 	out.SameReceipt = reflect.DeepEqual(winner, saved)
 	out.AuditCount, out.KnowledgeCount = f.counts(id)
+	return
+}
+
+func parkedDecision(t *testing.T) (*decisionFixture, string, *escalation.Escalation) {
+	t.Helper()
+	root, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	return parkedDecisionAt(t, root)
+}
+
+func parkedDecisionAt(t *testing.T, root string) (*decisionFixture, string, *escalation.Escalation) {
+	t.Helper()
+	if err := os.Mkdir(filepath.Join(root, ".weft"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(root, ".weft", "sdlc.db")
+	db, err := sqlite.New(path, root, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	plugin, err := New("", WithStore(db), WithProjectRoot(root))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = plugin.Close() })
+	f := &decisionFixture{p: plugin, t: t, path: path, scenario: hd.Scenario{Question: "Other", Options: []hd.Option{{Key: "first", Label: "OK"}}}}
+	f.project = f.newProject("runs")
+	svc := service.NewTaskService(service.DepsFromFullStore(db), service.WithEscalationPauseStore(db))
+	task, err := svc.Create(t.Context(), model.CreateTask{ProjectID: f.project, Title: "parked task"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, intent, err := storage.FreezeEscalationIntent(task.ID, root, "pause-one", executor.EscalationEvent{Question: "Continue?", Options: []string{"yes", "yes"}, Metadata: map[string]string{"run_id": "run-one"}}, time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = svc.PauseTaskWithEscalation(t.Context(), task.ID, service.TaskPauseEscalationCommand{Reason: "operator required", ChangedBy: "runner", Force: true, Pending: intent})
+	if err != nil {
+		t.Fatal(err)
+	}
+	rows, err := plugin.PendingEscalations(t.Context(), task.ID)
+	if err != nil || len(rows) != 1 {
+		t.Fatal(rows, err)
+	}
+	return f, task.ID, rows[0]
+}
+func (f *decisionFixture) runs(state string) []model.HumanDecisionRequest {
+	var page struct{ Items []model.HumanDecisionRequest }
+	f.call("decisions", decisionArgs{"action": "list", "view": "requests", "subject_kind": "run", "state": state, "project_id": f.project}, &page)
+	return page.Items
+}
+func runChoice(id string) decisionArgs {
+	return decisionArgs{"action": "answer", "request_id": id, "option": "choice_1", "note": "check totals", "decided_by": "human"}
+}
+func TestEscalationAnsweredThroughDecisionsResumesRun(t *testing.T) {
+	out := observeRun(t, hd.Scenario{ID: "run"})
+	if out.RedirectCount != 1 || !out.SameReceipt || out.State != "answered" || !out.Identified || out.PendingCount != 0 {
+		t.Fatalf("redirect: %+v", out)
+	}
+}
+func observeRun(t *testing.T, scenario hd.Scenario) (out hd.Observation) {
+	f, task, e := parkedDecision(t)
+	ctx := t.Context()
+	rows := f.runs("pending")
+	if len(rows) != 1 {
+		t.Fatal(rows)
+	}
+	id := rows[0].ID
+	cmd := runChoice(id)
+	switch scenario.ID {
+	case "run":
+		again := f.runs("pending")
+		if len(again) != 1 || again[0].ID != id {
+			t.Fatal("duplicate delivery", again)
+		}
+		first := f.write(cmd)
+		out.State = first.State
+		out.Identified = first.ID == id && first.Subject == "run" && first.Project == f.project && first.Answer != nil && first.Answer.Effect == "redirected"
+		out.SameReceipt = reflect.DeepEqual(first, f.write(cmd))
+		current, err := f.p.store.GetTask(ctx, task)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if current.Status != model.TaskStatusInProgress || current.ClaimedBy != "operator" || current.AssignedTo != "operator" {
+			t.Fatalf("task not redirected: %+v", current)
+		}
+		if err = f.p.Store().(*sqlite.SQLiteStore).DB().QueryRow("SELECT count(*) FROM task_status_log WHERE task_id=? AND to_status='in_progress'", task).Scan(&out.RedirectCount); err != nil {
+			t.Fatal(err)
+		}
+		out.AuditCount, out.KnowledgeCount = f.counts(id)
+		saved, err := f.p.escStore.ListAllEscalationsLimited(ctx, 0)
+		if err != nil || len(saved) != 1 || saved[0].Answer != "yes\ncheck totals" || saved[0].ResolvedBy != "operator" {
+			t.Fatal(saved, err)
+		}
+		pending, err := f.p.PendingEscalations(ctx, task)
+		if err != nil {
+			t.Fatal(err)
+		}
+		out.PendingCount = len(pending)
+	case "protected-run":
+		out.Codes = []string{f.code(decisionArgs{"action": "cancel", "request_id": id})}
+		before, err := f.p.services.entity.Tasks.TransitionTask(ctx, task, service.TaskTransitionCommand{Status: model.TaskStatusTodo, Force: true, ChangedBy: "other", Reason: "stale"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if f.code(cmd) != "OK" {
+			out.Codes = append(out.Codes, "refused")
+		}
+		after, err := f.p.store.GetTask(ctx, task)
+		if err != nil {
+			t.Fatal(err)
+		}
+		out.Unchanged = reflect.DeepEqual(before, after) && len(f.runs("pending")) == 1
+		out.AuditCount, out.KnowledgeCount = f.counts(id)
+	case "legacy":
+		store, err := escalation.NewStore(filepath.Join(f.p.projectRoot, ".weft", "daemon.db"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer func() { _ = store.Close() }()
+		old, err := store.CreateEscalation(ctx, &escalation.Escalation{TaskID: task, Question: "history"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err = store.ResolveEscalation(ctx, old.ID, "prior", "historian"); err != nil {
+			t.Fatal(err)
+		}
+		var alias escalation.Escalation
+		f.call("tasks", decisionArgs{"action": "resolve_escalation", "id": e.ID, "answer": "raw choice_1"}, &alias)
+		var page struct {
+			Items []struct {
+				ID         string `json:"request_id"`
+				State      string
+				Legacy     bool
+				Historical *escalation.Escalation `json:"legacy_resolution"`
+				Answer     *model.DecisionAnswerReceipt
+			}
+		}
+		f.call("decisions", decisionArgs{"action": "list", "view": "requests", "project_id": f.project, "state": "answered"}, &page)
+		for _, r := range page.Items {
+			if r.ID == id {
+				out.State = r.State
+				out.Attributed = alias.Answer == "raw choice_1" && alias.ResolvedBy == "operator" && r.Answer != nil && r.Answer.Option == "record"
+			} else {
+				out.Codes = []string{f.code(runChoice(r.ID))}
+				saved, err := store.GetEscalation(ctx, old.ID)
+				if err != nil {
+					t.Fatal(err)
+				}
+				out.Unchanged = r.Legacy && r.Answer == nil && r.Historical != nil && r.Historical.Answer == "prior" && r.Historical.ResolvedBy == "historian" && saved.Answer == "prior"
+			}
+		}
+		current, err := f.p.store.GetTask(ctx, task)
+		if err != nil || current.Status != model.TaskStatusEscalated {
+			t.Fatal(current, err)
+		}
+	case "scoped-list":
+		project := f.write(f.request())
+		f.dbExec("UPDATE human_decision_requests SET created_at='" + rows[0].CreatedAt + "' WHERE subject_kind='project'")
+		ask := f.request()
+		ask["project_id"] = f.newProject("elsewhere")
+		f.write(ask)
+		var ids []string
+		for n := range 3 {
+			var page struct{ Items []decisionView }
+			f.call("decisions", decisionArgs{"action": "list", "view": "requests", "project_id": f.project, "limit": 1, "offset": n}, &page)
+			for _, r := range page.Items {
+				ids = append(ids, r.ID)
+				out.Keys = append(out.Keys, r.Subject)
+				if r.Project != f.project {
+					out.ForeignCount++
+				}
+			}
+		}
+		out.Ordered = slices.Equal(ids, []string{project.ID, id})
+	}
 	return
 }

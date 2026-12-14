@@ -34,7 +34,7 @@ func (p *Plugin) registerDecisionHandlers() {
 		if req.View.Value == "requests" {
 			return p.listHumanDecisions(ctx, req)
 		}
-		if req.View.or("records") != "records" || req.Subject.Present || req.State.Present || req.Version.Present {
+		if req.View.or("records") != "records" || req.TaskID.Present || req.Subject.Present || req.State.Present || req.Version.Present {
 			return HandlerResult{}, invalidParams("request filters require view=requests")
 		}
 		resolved, scopeErr := p.resolveReadScope(ctx, req.ProjectID, req.AllProjects)

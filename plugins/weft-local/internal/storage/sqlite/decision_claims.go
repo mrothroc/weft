@@ -34,6 +34,15 @@ func decisionClaimError(err error) error {
 	return err
 }
 func (t *txStore) validateDecisionReserve(ctx context.Context, p daemonproto.WorkSessionReserveParams) error {
+	if id := p.Begin.Metadata["escalation_id"]; p.Begin.ExecutionSource == "redispatch" && id != "" {
+		var held bool
+		if err := t.tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM human_decision_requests WHERE task_id=? AND escalation_id=? AND (prepared_json IS NOT NULL OR state='answered'))`, p.Begin.TaskID, id).Scan(&held); err != nil {
+			return err
+		}
+		if held {
+			return lifecycleRefusal(daemonproto.ErrorKindSessionReserved)
+		}
+	}
 	if !t.decisionMode {
 		return nil
 	}
