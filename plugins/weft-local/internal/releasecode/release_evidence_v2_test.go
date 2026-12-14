@@ -172,3 +172,85 @@ func TestEvidenceFindingRefStability(t *testing.T) {
 		t.Fatalf("ref not stable under whitespace change: %q vs %q", again, ref)
 	}
 }
+
+func staticRefusalV2() EvidenceV2 {
+	e := completeV2()
+	e.ReviewerID = "weft-local-static"
+	e.Summary = "static checks found blocking findings"
+	e.Disposition = DispositionNeedsRevision
+	e.Coverage = Coverage{Structural: true, Applicable: 2, Completed: 2}
+	e.Findings = []EvidenceFinding{{Severity: "HIGH", File: "a.go", Message: "blocking"}}
+	return e
+}
+
+// A deterministic reviewer records structural_precondition_passed on a complete
+// pass and a needs_revision/rejected refusal with its completed structural
+// counts; only external and human reviewers may approve.
+func TestEvidenceV2DeterministicRefusalAccepted(t *testing.T) {
+	refusal := staticRefusalV2()
+	if err := refusal.Validate("p", "r", DispositionNeedsRevision); err != nil {
+		t.Fatalf("deterministic needs_revision refused: %v", err)
+	}
+	rejected := refusal
+	rejected.Disposition = DispositionRejected
+	if err := rejected.Validate("p", "r", DispositionRejected); err != nil {
+		t.Fatalf("deterministic rejected refused: %v", err)
+	}
+}
+
+func TestEvidenceV2DeterministicCannotApprove(t *testing.T) {
+	e := completeV2()
+	e.Disposition = DispositionApproved
+	e.Coverage = Coverage{}
+	if err := e.Validate("p", "r", DispositionApproved); err == nil {
+		t.Fatal("deterministic approval accepted")
+	}
+}
+
+func inabilityV2() EvidenceV2 {
+	return EvidenceV2{
+		Version:       Version2,
+		AttemptID:     "attempt-2",
+		Slot:          "codex",
+		ProjectID:     "p",
+		ReleaseID:     "r",
+		RequestSHA256: strings.Repeat("a", 64),
+		PolicySHA256:  strings.Repeat("b", 64),
+		Owner:         Tuple{PluginID: "weft-local", DiscoverySource: "bundled", Component: "gates"},
+		Provider:      Tuple{PluginID: "weft-local", DiscoverySource: "bundled", Component: "gates"},
+		Adapter:       Adapter{Version: "1", ConfigSHA256: strings.Repeat("c", 64)},
+		Disposition:   DispositionUnable,
+		Reason:        "reviewer timed out",
+		Findings:      []EvidenceFinding{},
+	}
+}
+
+func TestEvidenceV2InabilityRejectsReusedFrom(t *testing.T) {
+	e := inabilityV2()
+	e.ReusedFrom = "result-1"
+	if err := e.Validate("p", "r", DispositionUnable); err == nil {
+		t.Fatal("inability with reused_from accepted")
+	}
+}
+
+func TestEvidenceV2ReusedFromFormat(t *testing.T) {
+	e := staticRefusalV2()
+	e.ReusedFrom = "  result-1  "
+	if err := e.Validate("p", "r", DispositionNeedsRevision); err == nil {
+		t.Fatal("untrimmed reused_from accepted")
+	}
+	e.ReusedFrom = "result-1"
+	if err := e.Validate("p", "r", DispositionNeedsRevision); err != nil {
+		t.Fatalf("trimmed reused_from rejected: %v", err)
+	}
+}
+
+func TestEvidenceFindingRefRejectsBadIdentity(t *testing.T) {
+	object := json.RawMessage(`{"severity":"HIGH","file":"a.go","message":"m"}`)
+	if _, err := EvidenceFindingRef("codex", "attempt", "", 1, object); err == nil {
+		t.Fatal("empty result id accepted")
+	}
+	if _, err := EvidenceFindingRef("codex", "attempt", "result-1", 0, object); err == nil {
+		t.Fatal("zero finding index accepted")
+	}
+}

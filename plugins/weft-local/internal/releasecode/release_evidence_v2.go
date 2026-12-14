@@ -163,8 +163,8 @@ func (e EvidenceV2) Validate(project, release, verdict string) error {
 		if e.Coverage.Structural || e.Coverage.Applicable != 0 || e.Coverage.Completed != 0 {
 			return errors.New("an inability carries no coverage")
 		}
-		if e.ReusedFrom != "" && strings.TrimSpace(e.ReusedFrom) != e.ReusedFrom {
-			return errors.New("invalid reused result reference")
+		if e.ReusedFrom != "" {
+			return errors.New("an inability cannot reuse a result")
 		}
 		return checkStoredVerdict(e.Disposition, verdict)
 	case DispositionStructural, DispositionApproved, DispositionNeedsRevision, DispositionRejected:
@@ -177,15 +177,11 @@ func (e EvidenceV2) Validate(project, release, verdict string) error {
 		if err := checkTrust(e.TrustKind, e.Disposition, e.Model); err != nil {
 			return err
 		}
-		switch e.Disposition {
-		case DispositionStructural:
-			if !e.Coverage.Structural || e.Coverage.Applicable <= 0 || e.Coverage.Completed != e.Coverage.Applicable {
-				return errors.New("incomplete structural coverage")
-			}
-		default:
-			if e.Coverage.Structural || e.Coverage.Applicable != 0 || e.Coverage.Completed != 0 {
-				return errors.New("judged coverage is the acknowledged request digest")
-			}
+		if !validReusedFrom(e.ReusedFrom) {
+			return errors.New("invalid reused result reference")
+		}
+		if err := e.checkCoverage(); err != nil {
+			return err
 		}
 		if err := e.validateFindings(); err != nil {
 			return err
@@ -194,6 +190,28 @@ func (e EvidenceV2) Validate(project, release, verdict string) error {
 	default:
 		return fmt.Errorf("unknown disposition value %q", e.Disposition)
 	}
+}
+
+// checkCoverage applies the coverage rule for the reviewer's trust kind. A
+// deterministic reviewer carries completed structural counts for its pass or
+// either refusal; a judged reviewer proves no counts and is covered by the
+// acknowledged request digest.
+func (e EvidenceV2) checkCoverage() error {
+	if e.TrustKind == "deterministic" {
+		if !e.Coverage.Structural || e.Coverage.Applicable <= 0 || e.Coverage.Completed != e.Coverage.Applicable {
+			return errors.New("incomplete structural coverage")
+		}
+		return nil
+	}
+	if e.Coverage.Structural || e.Coverage.Applicable != 0 || e.Coverage.Completed != 0 {
+		return errors.New("judged coverage is the acknowledged request digest")
+	}
+	return nil
+}
+
+// validReusedFrom accepts an absent reference or a non-empty, trimmed one.
+func validReusedFrom(ref string) bool {
+	return ref == "" || strings.TrimSpace(ref) == ref
 }
 
 func (e EvidenceV2) validateFindings() error {
@@ -229,20 +247,23 @@ func checkStoredVerdict(disposition, verdict string) error {
 func checkTrust(trust, disposition, model string) error {
 	switch trust {
 	case "deterministic":
-		if disposition != DispositionStructural {
-			return errors.New("deterministic trust requires a structural disposition")
-		}
 		if model != "" {
 			return errors.New("a rule-based reviewer has no model")
+		}
+		switch disposition {
+		case DispositionStructural, DispositionNeedsRevision, DispositionRejected:
+			return nil
+		default:
+			return errors.New("a deterministic reviewer cannot approve")
 		}
 	case "external", "human":
 		if disposition == DispositionStructural {
 			return errors.New("structural disposition requires deterministic trust")
 		}
+		return nil
 	default:
 		return errors.New("invalid reviewer trust kind")
 	}
-	return nil
 }
 
 // EvidenceFindingRef is the reviewer-specific reference
@@ -252,6 +273,12 @@ func checkTrust(trust, disposition, model string) error {
 func EvidenceFindingRef(slot, attemptID, resultID string, index int, object json.RawMessage) (string, error) {
 	if strings.TrimSpace(slot) == "" || strings.TrimSpace(attemptID) == "" {
 		return "", errors.New("missing slot or attempt")
+	}
+	if strings.TrimSpace(resultID) == "" {
+		return "", errors.New("missing result identity")
+	}
+	if index < 1 {
+		return "", errors.New("finding index must be one-based")
 	}
 	ref, err := FindingRef(resultID, index, object)
 	if err != nil {

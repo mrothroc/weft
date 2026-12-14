@@ -129,3 +129,69 @@ func TestStorageReplayRejectsDigestMismatch(t *testing.T) {
 		t.Fatal("nil replay store did not refuse")
 	}
 }
+
+func staticRefusalEvidence(t *testing.T) string {
+	t.Helper()
+	e := releasecode.EvidenceV2{
+		Version:       releasecode.Version2,
+		AttemptID:     "attempt-static",
+		Slot:          "static",
+		ProjectID:     "p",
+		ReleaseID:     "r",
+		RequestSHA256: strings.Repeat("a", 64),
+		PolicySHA256:  strings.Repeat("b", 64),
+		Owner:         releasecode.Tuple{PluginID: "weft-local", DiscoverySource: "bundled", Component: "gates"},
+		Provider:      releasecode.Tuple{PluginID: "weft-local", DiscoverySource: "bundled", Component: "gates"},
+		Adapter:       releasecode.Adapter{Version: "1", ConfigSHA256: strings.Repeat("c", 64)},
+		ReviewerID:    "weft-local-static",
+		TrustKind:     "deterministic",
+		Summary:       "static checks found blocking findings",
+		Disposition:   releasecode.DispositionNeedsRevision,
+		Complete:      true,
+		Coverage:      releasecode.Coverage{Structural: true, Applicable: 2, Completed: 2},
+		Findings:      []releasecode.EvidenceFinding{{Severity: "HIGH", File: "a.go", Message: "blocking"}},
+	}
+	raw, err := json.Marshal(e)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(raw)
+}
+
+// A stored complete static refusal (needs_revision with its completed structural
+// counts) is a terminal verdict and is replayed for an unchanged input.
+func TestStorageReplayReplaysStaticRefusal(t *testing.T) {
+	store := fakeReleaseReviewStore{result: &model.ReviewResult{
+		ID:           "result-static",
+		ReleaseID:    "r",
+		ReviewType:   model.ReviewTypeCode,
+		Verdict:      model.ReviewVerdictNeedsRevision,
+		FindingsJSON: `[{"severity":"HIGH","file":"a.go","message":"blocking","category":"uncategorized"}]`,
+		EvidenceJSON: staticRefusalEvidence(t),
+	}}
+	req := replayRequest()
+	req.Reviewer.ID = "static"
+	outcome, ok, err := StorageReplay{Store: store}.Lookup(req)
+	if err != nil {
+		t.Fatalf("lookup: %v", err)
+	}
+	if !ok || outcome.Verdict == nil || outcome.Verdict.Disposition != reviewer.NeedsRevision {
+		t.Fatalf("static refusal not replayed: ok=%t outcome=%+v", ok, outcome)
+	}
+}
+
+func TestStorageReplayRejectsSlotMismatch(t *testing.T) {
+	store := fakeReleaseReviewStore{result: &model.ReviewResult{
+		ID:           "result-4",
+		ReleaseID:    "r",
+		ReviewType:   model.ReviewTypeCode,
+		Verdict:      model.ReviewVerdictApproved,
+		FindingsJSON: "[]",
+		EvidenceJSON: storedEvidence(t, releasecode.DispositionApproved),
+	}}
+	req := replayRequest()
+	req.Reviewer.ID = "other-slot"
+	if _, ok, err := (StorageReplay{Store: store}).Lookup(req); err != nil || ok {
+		t.Fatalf("slot mismatch replay: ok=%t err=%v", ok, err)
+	}
+}

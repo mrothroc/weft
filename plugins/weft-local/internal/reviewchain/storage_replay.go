@@ -39,7 +39,7 @@ func (r StorageReplay) Lookup(req reviewer.Request) (reviewer.Outcome, bool, err
 	if err != nil {
 		return reviewer.Outcome{}, false, fmt.Errorf("reviewchain: decode stored evidence: %w", err)
 	}
-	if evidence.RequestSHA256 != req.InputID {
+	if evidence.RequestSHA256 != req.InputID || evidence.Slot != req.Reviewer.ID {
 		return reviewer.Outcome{}, false, nil
 	}
 	if err := evidence.Validate(req.ProjectID, req.ReleaseID, result.Verdict); err != nil {
