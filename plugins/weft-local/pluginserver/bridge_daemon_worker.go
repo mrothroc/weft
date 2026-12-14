@@ -722,7 +722,7 @@ type workerEscalationCreator struct {
 // ensureStoreLocked returns the cached store, opening it on first use. The
 // caller holds c.mu for the whole ensure-and-write so retirement cannot close
 // this fixed-root dependency mid-write.
-func (c *workerEscalationCreator) ensureStoreLocked() (*daemonesc.Store, error) {
+func (c *workerEscalationCreator) ensureStoreLocked(ctx context.Context) (*daemonesc.Store, error) {
 	if c.store != nil {
 		return c.store, nil
 	}
@@ -733,7 +733,7 @@ func (c *workerEscalationCreator) ensureStoreLocked() (*daemonesc.Store, error) 
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return nil, fmt.Errorf("create escalation store dir: %w", err)
 	}
-	store, err := daemonesc.NewStore(filepath.Join(dir, "daemon.db"))
+	store, err := daemonesc.OpenInbox(ctx, filepath.Join(dir, "daemon.db"), true)
 	if err != nil {
 		return nil, fmt.Errorf("open escalation store: %w", err)
 	}
@@ -781,9 +781,13 @@ func (c *workerEscalationCreator) CreateEscalation(ctx context.Context, taskID s
 	}
 	// Hold c.mu across ensure-and-write so retirement cannot close this handle
 	// during a write. This dependency's root never changes.
-	c.mu.Lock()
+	ctx, cancel := daemonesc.WithInboxBudget(ctx)
+	defer cancel()
+	if err := daemonesc.AcquireInboxLock(ctx, &c.mu); err != nil {
+		return err
+	}
 	defer c.mu.Unlock()
-	store, err := c.ensureStoreLocked()
+	store, err := c.ensureStoreLocked(ctx)
 	if err != nil {
 		return err
 	}

@@ -695,6 +695,9 @@ func protocolizeError(err error, entity string) error {
 	if errors.As(err, &protocolErr) {
 		return err
 	}
+	if busy := InboxBusyProtocol(err); busy != nil {
+		return busy
+	}
 	return mapError(err, entity)
 }
 

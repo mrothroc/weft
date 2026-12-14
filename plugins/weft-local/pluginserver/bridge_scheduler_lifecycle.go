@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"errors"
 	"time"
+	"wefthq.dev/weft/internal/daemon/escalation"
+	weftlocal "wefthq.dev/weft/plugins/weft-local"
 
 	"wefthq.dev/weft/core/plugin/daemonproto"
 	"wefthq.dev/weft/core/plugin/transport"
@@ -86,12 +88,17 @@ func (b *daemonSchedulerBackend) handleLifecycleApply(ctx context.Context, raw j
 			return nil, lifecycleBridgeUnavailable()
 		}
 		if e := deliverPendingSchedulerEscalation(ctx, outbox, *r.Receipt.PauseID); e != nil {
+			if busy := weftlocal.InboxBusyProtocol(e); busy != nil {
+				return nil, busy
+			}
 			return nil, lifecycleBridgeError(e)
 		}
 	}
 	return schedulerResult(daemonproto.MethodSchedulerLifecycleApply, p, r)
 }
 func deliverPendingSchedulerEscalation(ctx context.Context, outbox storage.EscalationOutboxStore, id string) error {
+	ctx, cancel := escalation.WithInboxBudget(ctx)
+	defer cancel()
 	return visitPendingEscalations(ctx, outbox, func(p storage.PendingEscalation) error {
 		if p.PauseID != id {
 			return nil

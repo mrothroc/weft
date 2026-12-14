@@ -102,6 +102,11 @@ func NewStore(dbPath string) (*Store, error) {
 
 // OpenInbox opens under the caller's budget with SQLite lock waits disabled.
 func OpenInbox(ctx context.Context, dbPath string, create bool) (*Store, error) {
+	ctx, cancel := WithInboxBudget(ctx)
+	defer cancel()
+	if err := ctx.Err(); err != nil {
+		return nil, InboxAcquisitionError(ctx, InboxStore, err, false)
+	}
 	if !create {
 		absolute, err := filepath.Abs(dbPath)
 		if err != nil {
@@ -112,18 +117,20 @@ func OpenInbox(ctx context.Context, dbPath string, create bool) (*Store, error) 
 	// Failed opens close their pool and roll back unfinished initialization.
 	// Completed initialization steps are idempotent, so concurrent openers
 	// can retry without sleeping inside SQLite past the request deadline.
+	var last error
 	for {
+		if err := ctx.Err(); err != nil {
+			return nil, InboxAcquisitionError(ctx, InboxStore, errors.Join(err, last), last != nil)
+		}
 		store, err := openStore(ctx, dbPath, "0")
 		if !sqliteguard.IsContention(err) {
-			return store, err
+			if last != nil && errors.Is(err, context.DeadlineExceeded) {
+				err = errors.Join(err, last)
+			}
+			return store, InboxAcquisitionError(ctx, InboxStore, err, false)
 		}
-		timer := time.NewTimer(10 * time.Millisecond)
-		select {
-		case <-ctx.Done():
-			timer.Stop()
-			return nil, ctx.Err()
-		case <-timer.C:
-		}
+		last = err
+		waitInboxRetry(ctx)
 	}
 }
 
@@ -371,6 +378,8 @@ func (s *Store) CreateEscalation(ctx context.Context, esc *Escalation) (*Escalat
 	if esc == nil {
 		return nil, fmt.Errorf("CreateEscalation: %w", ErrEscalationRequired)
 	}
+	ctx, cancel := WithInboxBudget(ctx)
+	defer cancel()
 	id := generateID()
 	now := time.Now().UTC()
 
@@ -383,14 +392,22 @@ func (s *Store) CreateEscalation(ctx context.Context, esc *Escalation) (*Escalat
 		return nil, fmt.Errorf("marshaling metadata: %w", err)
 	}
 
-	_, err = s.db.ExecContext(ctx,
-		`INSERT INTO decision_inbox (id, task_id, question, options_json, metadata_json, created_at, executor_name, context_summary, worktree_path)
-		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-		id, esc.TaskID, esc.Question, string(optionsJSON), string(metadataJSON),
-		timefmt.Format(now), esc.ExecutorName, esc.ContextSummary, esc.WorktreePath,
-	)
+	conn, release, err := PinInboxConnection(ctx, s.db, InboxStore)
 	if err != nil {
-		return nil, fmt.Errorf("inserting escalation: %w", err)
+		return nil, err
+	}
+	defer release()
+	insert := func() error {
+		_, err := conn.ExecContext(ctx,
+			`INSERT INTO decision_inbox (id, task_id, question, options_json, metadata_json, created_at, executor_name, context_summary, worktree_path)
+			 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+			id, esc.TaskID, esc.Question, string(optionsJSON), string(metadataJSON),
+			timefmt.Format(now), esc.ExecutorName, esc.ContextSummary, esc.WorktreePath,
+		)
+		return err
+	}
+	if err := withInboxCreateWriter(ctx, conn, insert); err != nil {
+		return nil, err
 	}
 
 	return &Escalation{
@@ -548,7 +565,12 @@ func (s *Store) ResolveEscalation(ctx context.Context, id, answer, resolvedBy st
 	now := time.Now().UTC()
 	resolvedAt := timefmt.Format(now)
 
-	row := s.db.QueryRowContext(ctx,
+	ctx, conn, release, err := s.inboxConn(ctx)
+	if err != nil {
+		return nil, err
+	}
+	defer release()
+	row := conn.QueryRowContext(ctx,
 		`UPDATE decision_inbox SET answer = ?, resolved_by = ?, resolved_at = ? WHERE id = ?
 		 RETURNING id, task_id, question, options_json, metadata_json, created_at, resolved_at, answer, resolved_by, executor_name, context_summary, worktree_path`,
 		answer, resolvedBy, resolvedAt, id,
@@ -559,7 +581,7 @@ func (s *Store) ResolveEscalation(ctx context.Context, id, answer, resolvedBy st
 		if errors.Is(err, ErrNotFound) {
 			return nil, fmt.Errorf("escalation %q: %w", id, ErrNotFound)
 		}
-		return nil, fmt.Errorf("resolving escalation: %w", err)
+		return nil, InboxAcquisitionError(ctx, InboxStore, fmt.Errorf("resolving escalation: %w", err), false)
 	}
 	return esc, nil
 }
@@ -577,11 +599,17 @@ func (s *Store) DeleteEscalation(ctx context.Context, id string) error {
 // GetEscalation retrieves a single escalation by ID.
 // Returns an error if not found.
 func (s *Store) GetEscalation(ctx context.Context, id string) (*Escalation, error) {
-	row := s.db.QueryRowContext(ctx,
+	ctx, conn, release, err := s.inboxConn(ctx)
+	if err != nil {
+		return nil, err
+	}
+	defer release()
+	row := conn.QueryRowContext(ctx,
 		`SELECT id, task_id, question, options_json, metadata_json, created_at, resolved_at, answer, resolved_by, executor_name, context_summary, worktree_path
 		 FROM decision_inbox WHERE id = ?`, id,
 	)
-	return scanEscalation(row)
+	esc, err := scanEscalation(row)
+	return esc, InboxAcquisitionError(ctx, InboxStore, err, false)
 }
 
 // ListPendingEscalations returns all escalations that have not been resolved
@@ -626,9 +654,14 @@ func (s *Store) listEscalations(ctx context.Context, label, query string, limit 
 		query += ` LIMIT ?`
 		args = append(args, limit)
 	}
-	rows, err := s.db.QueryContext(ctx, query, args...)
+	ctx, conn, release, err := s.inboxConn(ctx)
 	if err != nil {
-		return nil, fmt.Errorf("querying %s: %w", label, err)
+		return nil, err
+	}
+	defer release()
+	rows, err := conn.QueryContext(ctx, query, args...)
+	if err != nil {
+		return nil, InboxAcquisitionError(ctx, InboxStore, fmt.Errorf("querying %s: %w", label, err), false)
 	}
 	defer func() { _ = rows.Close() }()
 
@@ -641,7 +674,7 @@ func (s *Store) listEscalations(ctx context.Context, label, query string, limit 
 		result = append(result, esc)
 	}
 	if err := rows.Err(); err != nil {
-		return nil, fmt.Errorf("iterating rows: %w", err)
+		return nil, InboxAcquisitionError(ctx, InboxStore, fmt.Errorf("iterating rows: %w", err), false)
 	}
 
 	// Return empty slice instead of nil for consistency.
@@ -654,8 +687,13 @@ func (s *Store) listEscalations(ctx context.Context, label, query string, limit 
 // CountPendingEscalations returns the number of unresolved escalations.
 func (s *Store) CountPendingEscalations(ctx context.Context) (int, error) {
 	var count int
-	if err := s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM decision_inbox WHERE resolved_at IS NULL`).Scan(&count); err != nil {
-		return 0, fmt.Errorf("counting pending escalations: %w", err)
+	ctx, conn, release, err := s.inboxConn(ctx)
+	if err != nil {
+		return 0, err
+	}
+	defer release()
+	if err := conn.QueryRowContext(ctx, `SELECT COUNT(*) FROM decision_inbox WHERE resolved_at IS NULL`).Scan(&count); err != nil {
+		return 0, InboxAcquisitionError(ctx, InboxStore, fmt.Errorf("counting pending escalations: %w", err), false)
 	}
 	return count, nil
 }

@@ -6,6 +6,7 @@ import (
 	"os"
 	"sync"
 
+	"wefthq.dev/weft/internal/daemon/escalation"
 	"wefthq.dev/weft/internal/storepaths"
 	"wefthq.dev/weft/plugins/weft-local/internal/storage"
 	"wefthq.dev/weft/plugins/weft-local/internal/storage/sqlite"
@@ -293,7 +294,7 @@ func (l *LazyHandle) acquire(ctx context.Context) error {
 	case l.gate <- struct{}{}:
 		return nil
 	case <-ctx.Done():
-		return ctx.Err()
+		return escalation.InboxAcquisitionError(ctx, "sdlc.db", ctx.Err(), true)
 	}
 }
 
