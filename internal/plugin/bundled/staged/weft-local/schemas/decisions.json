@@ -90,6 +90,10 @@
             "all"
           ]
         },
+        "summary": {
+          "type": "boolean",
+          "description": "Return a plain-text preview of pending requests for one project (requires view=requests, state=pending). Empty results print nothing."
+        },
         "subject_kind": {
           "type": "string",
           "description": "Subject of the question",

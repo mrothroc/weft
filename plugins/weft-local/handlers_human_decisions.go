@@ -58,6 +58,7 @@ type decisionListParams struct {
 	View         decisionField[string] `json:"view"`
 	Subject      decisionField[string] `json:"subject_kind"`
 	State        decisionField[string] `json:"state"`
+	Summary      bool                  `json:"summary"`
 }
 
 func checkDecisionVersion(v decisionField[int]) error {
@@ -93,11 +94,17 @@ func (p *Plugin) listHumanDecisions(ctx context.Context, req decisionListParams)
 	}
 	pg := parsePagination(req.Limit, req.Offset)
 	state := req.State.or("pending")
+	if req.Summary && (state != "pending" || len(scope.ProjectIDs) != 1) {
+		return HandlerResult{}, invalidParams("summary requires pending requests for a single project")
+	}
 	rows, err := svc.List(ctx, storage.HumanDecisionFilter{Subject: subject, TaskID: req.TaskID.Value, ProjectIDs: resolvedProjects(scope), State: state, Limit: pg.Limit + 1, Offset: pg.Offset})
 	if err != nil {
 		return HandlerResult{}, err
 	}
-	return packListPage(p, rows, pg, func(_ []model.HumanDecisionRequest, page mcp.PaginatedResult[json.RawMessage]) HandlerResult {
+	return packListPage(p, rows, pg, func(items []model.HumanDecisionRequest, page mcp.PaginatedResult[json.RawMessage]) HandlerResult {
+		if req.Summary {
+			return pendingDecisionSummary(items, page.Pagination.HasMore)
+		}
 		return scopedReadResult(result(struct {
 			Version int `json:"contract_version"`
 			mcp.PaginatedResult[json.RawMessage]
