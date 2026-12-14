@@ -96,6 +96,11 @@ func logEscalationRecoveryFailure(p storage.PendingEscalation, err error) {
 // deliverWorkerEscalation opens/migrates daemon.db BEFORE the SDLC writer lock.
 // This private creator is never rebound; its handle stays alive through delivery.
 func deliverWorkerEscalation(ctx context.Context, outbox storage.EscalationOutboxStore, p storage.PendingEscalation) (retErr error) {
+	ctx, cancel := daemonesc.WithInboxBudget(ctx)
+	defer cancel()
+	if err := ctx.Err(); err != nil {
+		return daemonesc.InboxAcquisitionError(ctx, daemonesc.InboxStore, err, false)
+	}
 	if _, err := pendingEscalationRecord(p); err != nil {
 		return err
 	}
@@ -110,7 +115,7 @@ func deliverWorkerEscalation(ctx context.Context, outbox storage.EscalationOutbo
 	creator := &workerEscalationCreator{root: p.ProjectRoot}
 	creator.mu.Lock()
 	defer creator.mu.Unlock()
-	store, err := creator.ensureStoreLocked()
+	store, err := creator.ensureStoreLocked(ctx)
 	if err != nil {
 		return err
 	}

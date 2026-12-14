@@ -13,6 +13,7 @@ import (
 	"sync/atomic"
 	"time"
 	"wefthq.dev/weft/core/execproc"
+	"wefthq.dev/weft/internal/daemon/escalation"
 	"wefthq.dev/weft/internal/daemon/sqliteuri"
 	"wefthq.dev/weft/internal/sqliteguard"
 	"wefthq.dev/weft/internal/storepaths"
@@ -116,7 +117,14 @@ func NewWithContext(request context.Context, dbPath, projectRoot string, exportE
 	const normalBusyTimeout = 5000 // milliseconds
 	normalBusyPragma := fmt.Sprintf("PRAGMA busy_timeout=%d", normalBusyTimeout)
 	operationCtx := context.Background()
-	if opts.existingOnly && !opts.maintenance {
+	_, inbox := escalation.InboxBudgetCutoff(request)
+	inbox = inbox && !opts.maintenance
+	if inbox {
+		var cancel context.CancelFunc
+		request, cancel = escalation.WithInboxBudget(request)
+		defer cancel()
+	}
+	if (opts.existingOnly || inbox) && !opts.maintenance {
 		operationCtx = openDeadlineContext{request}
 	}
 	deadline, bounded := operationCtx.Deadline()
@@ -174,7 +182,9 @@ func NewWithContext(request context.Context, dbPath, projectRoot string, exportE
 	defer func() {
 		if store == nil {
 			_ = db.Close() // Initialization failed before publication.
-			if expired := openErr(); expired != nil {
+			if inbox {
+				err = escalation.InboxAcquisitionError(request, inboxSDLC, err, false)
+			} else if expired := openErr(); expired != nil {
 				err = expired
 			}
 		}
@@ -194,6 +204,9 @@ func NewWithContext(request context.Context, dbPath, projectRoot string, exportE
 		}
 		wait := min(remaining, normalBusyTimeout*time.Millisecond)
 		busy = int((wait + time.Millisecond - 1) / time.Millisecond)
+		if inbox {
+			busy = 0
+		}
 		_, err := db.ExecContext(operationCtx, fmt.Sprintf("PRAGMA busy_timeout=%d", busy))
 		return err
 	}
@@ -221,6 +234,13 @@ func NewWithContext(request context.Context, dbPath, projectRoot string, exportE
 	}
 
 	boundary.BeginInitialization()
+	if bounded {
+		// Bound the initializing BEGIN IMMEDIATE retry so a native busy wait
+		// that a Go preemption signal cuts short cannot surface SQLITE_BUSY
+		// before the caller's deadline. Cleared once initialization ends.
+		boundary.SetInitializationDeadline(deadline)
+		defer boundary.ClearInitializationDeadline()
+	}
 	if err := setInitBusyTimeout(); err != nil {
 		return nil, err
 	}
@@ -385,9 +405,10 @@ func (s *SQLiteStore) maybeRemoveExport(entityType, id string) {
 // is known. The embedded transaction can be borrowed by SQL helpers.
 type storeTx struct {
 	*sql.Tx
-	conn     *sql.Conn
-	ctx      context.Context
-	ownsConn bool
+	conn         *sql.Conn
+	ctx          context.Context
+	ownsConn     bool
+	releaseInbox func()
 	// restoreWritable is set when this transaction turned query_only on for
 	// its connection; finish turns it off before the connection is reused.
 	restoreWritable bool
@@ -412,15 +433,27 @@ func (tx *storeTx) refuseWrites(ctx context.Context) error {
 }
 
 func beginStoreTx(ctx context.Context, db *sql.DB, opts *sql.TxOptions) (*storeTx, error) {
-	conn, err := db.Conn(ctx)
+	var conn *sql.Conn
+	var release func()
+	var err error
+	if _, marked := escalation.InboxBudgetCutoff(ctx); marked {
+		conn, release, err = pinInboxConnection(ctx, db, inboxSDLC)
+	} else {
+		conn, err = db.Conn(ctx)
+	}
 	if err != nil {
 		return nil, fmt.Errorf("reserving transaction connection: %w", err)
 	}
 	tx, err := BeginConnTx(ctx, conn, opts)
 	if err != nil {
-		_ = conn.Close()
-		return nil, err
+		if release != nil {
+			release()
+		} else {
+			_ = conn.Close()
+		}
+		return nil, escalation.InboxAcquisitionError(ctx, inboxSDLC, err, false)
 	}
+	tx.releaseInbox = release
 	tx.ownsConn = true
 	return tx, nil
 }
@@ -450,6 +483,8 @@ func (tx *storeTx) Rollback() error {
 
 func (tx *storeTx) finish(err error, discard bool) {
 	conn, ownsConn := tx.conn, tx.ownsConn
+	releaseInbox := tx.releaseInbox
+	tx.releaseInbox = nil
 	restoreWritable := tx.restoreWritable
 	tx.ownsConn, tx.restoreWritable = false, false
 	release := func() {
@@ -465,7 +500,9 @@ func (tx *storeTx) finish(err error, discard bool) {
 			// Keep that connection out of the pool.
 			_ = conn.Raw(func(any) error { return driver.ErrBadConn })
 		}
-		if ownsConn {
+		if releaseInbox != nil {
+			releaseInbox()
+		} else if ownsConn {
 			_ = conn.Close()
 		}
 	}
@@ -532,7 +569,7 @@ func (s *SQLiteStore) withTx(ctx context.Context, kind txKind, fn func(storage.S
 		if attempt != nil {
 			attempt.cause = err
 		}
-		return err
+		return escalation.InboxAcquisitionError(ctx, inboxSDLC, err, false)
 	}
 	err = fn(txs)
 	if err == nil {

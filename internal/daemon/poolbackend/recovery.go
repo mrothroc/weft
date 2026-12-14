@@ -7,6 +7,7 @@ import (
 	"fmt"
 
 	coord "wefthq.dev/weft/core/plugin/poolcoordproto"
+	"wefthq.dev/weft/internal/daemon/escalation"
 	"wefthq.dev/weft/internal/daemon/poolstore"
 )
 
@@ -77,9 +78,15 @@ func (c *Coordination) recoverIntent(ctx context.Context, record poolstore.Opera
 	if record.Request.Execution == nil {
 		return recoveryFenced, fmt.Errorf("%w: effect intent %s has no execution", poolstore.ErrInvalid, cmd.Ref.OperationID)
 	}
+	scan := ctx
+	if cmd.Ref.Kind == coord.KindEscalate {
+		var cancel context.CancelFunc
+		ctx, cancel = escalation.WithInboxBudget(ctx)
+		defer cancel()
+	}
 	receipt, err := c.Inspect(ctx, cmd.Ref)
 	if err != nil {
-		return unreachable(ctx), nil
+		return unreachable(scan), nil
 	}
 	if receipt.Disposition == coord.Absent {
 		if replayable(cmd.Ref.Kind) {
@@ -88,7 +95,7 @@ func (c *Coordination) recoverIntent(ctx context.Context, record poolstore.Opera
 			receipt, err = c.Cancel(ctx, cmd.Ref)
 		}
 		if err != nil {
-			return unreachable(ctx), nil
+			return unreachable(scan), nil
 		}
 	}
 	if err := c.settle(ctx, record, cmd, receipt); err != nil {

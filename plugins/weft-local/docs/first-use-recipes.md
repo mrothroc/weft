@@ -161,10 +161,9 @@ not finish.
 For the full worker exercise, read
 `{{invoke "docs" "get" "topic" "first-workflow"}}`. It provides a complete process,
 a deliberately broken Go fixture, a dispatch prompt, and commands to inspect
-rejection and recovery. The direct `script_runner` needs `script_path`, which
-managed workers do not supply; declaring its name in YAML does not integrate
-your script. For custom checks, read
-`{{invoke "docs" "get" "topic" "gate-authoring"}}` and supply a plugin handler.
+rejection and recovery. For a custom CLI reviewer, bind weft-local's `script_runner`
+with `script_path` and optional `args`. A bare binding is refused. See the
+worked example in `{{invoke "docs" "get" "topic" "gate-authoring"}}`.
 
 ## Match the model to the task
 

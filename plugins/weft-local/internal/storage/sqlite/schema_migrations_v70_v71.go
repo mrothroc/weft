@@ -161,7 +161,7 @@ func checkDecisionMigrationOpenOn(ctx context.Context, q querier) error {
 			return nil
 		}
 		if !errors.Is(err, sql.ErrNoRows) {
-			return &sqliteguard.MaintenanceError{Reason: "state_unavailable"}
+			return sqliteguard.OwnerReadError(err)
 		}
 	}
 	meta, err := schemaMetadataExists(ctx, q)
@@ -174,7 +174,9 @@ func checkDecisionMigrationOpenOn(ctx context.Context, q querier) error {
 	// A genuinely uninstalled historical owner can bootstrap. Proof that the
 	// owner was already installed survives a rewind of the schema stamp.
 	var uninstalled bool
-	if err := q.QueryRowContext(ctx, `SELECT CAST(value AS INTEGER)<71 AND NOT EXISTS(SELECT 1 FROM _weft_meta WHERE key='decision_migration_installed') FROM _weft_meta WHERE key='schema_version'`).Scan(&uninstalled); err == nil && uninstalled {
+	if err := q.QueryRowContext(ctx, `SELECT CAST(value AS INTEGER)<71 AND NOT EXISTS(SELECT 1 FROM _weft_meta WHERE key='decision_migration_installed') FROM _weft_meta WHERE key='schema_version'`).Scan(&uninstalled); err != nil {
+		return sqliteguard.OwnerReadError(err)
+	} else if uninstalled {
 		return nil
 	}
 	return &sqliteguard.MaintenanceError{Reason: "state_unavailable"}

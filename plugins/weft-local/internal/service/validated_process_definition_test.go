@@ -20,6 +20,7 @@ gate_bindings:
   - transition: {from: open, to: done}
     gate: review
     auto: true
+    value: true
 preconditions: []
 gates:
   review:
@@ -44,6 +45,14 @@ func TestValidatedProcessDefinition_DefinitionCopySharesNoGateSlices(t *testing.
 	}
 
 	mutable := carrier.DefinitionCopy()
+	options := mutable.GateBindings[0].Options
+	if len(options) == 0 {
+		t.Fatal("no options")
+	}
+	options[0] = '!'
+	if carrier.DefinitionCopy().GateBindings[0].Options[0] != '{' {
+		t.Fatal("shared options")
+	}
 	mutable.Gates["review"].Deterministic[0] = "poisoned-deterministic"
 	mutable.Gates["review"].Stochastic[0].Endpoint = "poisoned-endpoint"
 	mutable.Gates["review"].Dimensions["quality"] = 0

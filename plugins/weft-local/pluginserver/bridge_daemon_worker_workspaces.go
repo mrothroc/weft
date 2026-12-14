@@ -247,7 +247,7 @@ func pruneWorkerWorkspacesWithLayout(ctx context.Context, store storage.Store, r
 	var escErr error
 	if !nativeDecisions {
 		if _, err := os.Stat(escPath); err == nil {
-			escalations, escErr = daemonesc.NewStore(escPath)
+			escalations, escErr = daemonesc.OpenInbox(ctx, escPath, false)
 		} else if !os.IsNotExist(err) {
 			escErr = err
 		}

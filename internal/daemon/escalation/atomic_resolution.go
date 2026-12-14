@@ -20,23 +20,28 @@ type AtomicResolver interface {
 }
 
 func (s *Store) DatabasePath(ctx context.Context) (string, error) {
-	rows, err := s.db.QueryContext(ctx, "PRAGMA database_list")
+	ctx, conn, release, err := s.inboxConn(ctx)
 	if err != nil {
 		return "", err
+	}
+	defer release()
+	rows, err := conn.QueryContext(ctx, "PRAGMA database_list")
+	if err != nil {
+		return "", InboxAcquisitionError(ctx, InboxStore, err, false)
 	}
 	defer func() { _ = rows.Close() }()
 	for rows.Next() {
 		var sequence int
 		var name, path string
 		if err = rows.Scan(&sequence, &name, &path); err != nil {
-			return "", err
+			return "", InboxAcquisitionError(ctx, InboxStore, err, false)
 		}
 		if name == "main" {
 			return path, nil
 		}
 	}
 	if err = rows.Err(); err != nil {
-		return "", err
+		return "", InboxAcquisitionError(ctx, InboxStore, err, false)
 	}
 	return "", ErrNotFound
 }
@@ -45,9 +50,14 @@ func (s *Store) ResolveEscalationAndAcknowledge(ctx context.Context, id, answer,
 	if ack == nil {
 		return nil, errors.New("atomic escalation acknowledgement is required")
 	}
-	tx, err := s.db.BeginTx(ctx, nil)
+	ctx, conn, release, err := s.inboxConn(ctx)
 	if err != nil {
 		return nil, err
+	}
+	defer release()
+	tx, err := conn.BeginTx(ctx, nil)
+	if err != nil {
+		return nil, InboxAcquisitionError(ctx, InboxStore, err, false)
 	}
 	defer func() {
 		rollback := tx.Rollback()
@@ -64,7 +74,7 @@ func (s *Store) ResolveEscalationAndAcknowledge(ctx context.Context, id, answer,
 		}
 	}
 	if err != nil {
-		return nil, err
+		return nil, InboxAcquisitionError(ctx, InboxStore, err, false)
 	}
 	if err = ack(ctx, tx); err != nil {
 		return nil, err
@@ -76,17 +86,21 @@ func (s *Store) ResolveEscalationAndAcknowledge(ctx context.Context, id, answer,
 }
 
 func (l *LazyStore) DatabasePath(ctx context.Context) (string, error) {
-	s, err := l.ensureStore()
+	ctx, cancel := WithInboxBudget(ctx)
+	defer cancel()
+	s, err := l.ensureStore(ctx)
 	if errors.Is(err, errStoreAbsent) {
 		err = ErrNotFound
 	}
 	if err != nil {
-		return "", err
+		return "", InboxAcquisitionError(ctx, InboxStore, err, false)
 	}
 	return s.DatabasePath(ctx)
 }
 func (l *LazyStore) ResolveEscalationAndAcknowledge(ctx context.Context, id, answer, actor string, ack func(context.Context, *sql.Tx) error) (*Escalation, error) {
-	s, err := l.ensureStore()
+	ctx, cancel := WithInboxBudget(ctx)
+	defer cancel()
+	s, err := l.ensureStore(ctx)
 	if errors.Is(err, errStoreAbsent) {
 		err = ErrNotFound
 	}

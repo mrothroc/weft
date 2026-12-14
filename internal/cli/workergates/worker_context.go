@@ -2,9 +2,12 @@ package workergates
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"reflect"
+	"strings"
 
+	"wefthq.dev/weft/core/executor"
 	"wefthq.dev/weft/core/gate"
 	"wefthq.dev/weft/core/process"
 	"wefthq.dev/weft/core/worker"
@@ -100,6 +103,14 @@ func (a *PluginGateRunnerAdapter) ObserveGateContext(ctx context.Context, def *p
 	if !scope.Worker {
 		return nil, process.ValidateGateContext(def, nil, scope)
 	}
+	return a.checkBindings(ctx, names, func(decls map[string]process.GateContextDeclaration, call process.BindingValidator) error {
+		return process.ValidateGateBindings(def, decls, scope, call)
+	})
+}
+
+// Recheck the captured selection even when validation failed. A restart,
+// lease loss or parent cancellation takes precedence over a configuration error.
+func (a *PluginGateRunnerAdapter) checkBindings(ctx context.Context, names []string, check func(map[string]process.GateContextDeclaration, process.BindingValidator) error) (func(context.Context) error, error) {
 	declarations, validate, err := a.ObserveGateContexts(ctx, names)
 	if err != nil {
 		return nil, err
@@ -107,7 +118,27 @@ func (a *PluginGateRunnerAdapter) ObserveGateContext(ctx context.Context, def *p
 	if err := validate(ctx); err != nil {
 		return nil, err
 	}
-	if err := process.ValidateGateContext(def, declarations, scope); err != nil {
+	var fatal error
+	err = check(declarations, func(_ int, b process.GateBinding) error {
+		if fatal = validate(ctx); fatal != nil {
+			return fatal
+		}
+		err := plugin.ValidateGateBinding(ctx, a.router.ComponentRouter(), b.Gate, b.Options)
+		if fatal = executor.LeaseLossFromContext(ctx); fatal != nil {
+			return fatal
+		}
+		if fatal = validate(ctx); fatal != nil {
+			return fatal
+		}
+		if plugin.IsDaemonRestartRequired(err) || errors.Is(err, executor.ErrLeaseLost) {
+			fatal = err
+		}
+		return err
+	})
+	if fatal != nil {
+		return nil, fatal
+	}
+	if err != nil {
 		return nil, err
 	}
 	return validate, nil
@@ -124,30 +155,43 @@ func (a *PluginGateRunnerAdapter) ValidateGateContext(ctx context.Context, def *
 	return nil
 }
 
-func (a *PluginGateRunnerAdapter) validateWorkerInput(ctx context.Context, names []string, output gate.StageOutput) error {
+func (a *PluginGateRunnerAdapter) validateWorkerInput(ctx context.Context, names []string, output gate.StageOutput) (func(context.Context) error, error) {
+	var binding *worker.WorkflowGateBinding
 	switch input := output.Data.(type) {
 	case worker.WorkflowGateInput:
+		binding = input.Binding
 	case *worker.WorkflowGateInput:
 		if input == nil {
-			return nil
-		} // Ordinary evidence validation refuses nil pointers.
-	default:
-		return nil
-	}
-	def := &process.ProcessDefinition{}
-	scope := process.GateContextScope{Worker: true, Source: "direct worker gate input"}
-	for _, name := range names {
-		scope.Bindings = append(scope.Bindings, len(def.GateBindings))
-		def.GateBindings = append(def.GateBindings, process.GateBinding{Gate: name, From: output.Stage, To: "(direct call; edge not supplied)"})
-	}
-	if err := a.ValidateGateContext(ctx, def, scope); err != nil {
-		// Preserve restart/cancellation errors; incompatibility is not unavailability.
-		if _, ok := err.(*process.GateContextError); ok {
-			return &gate.EvaluationError{Reason: "worker_context_unsupported", Err: err}
+			return nil, nil
 		}
-		return err
+		binding = input.Binding
+	default:
+		return nil, nil
 	}
-	return nil
+	scope := process.GateContextScope{Worker: true, Source: "direct worker gate input"}
+	var validate func(context.Context) error
+	var err error
+	if binding != nil {
+		if len(names) != 1 || names[0] != binding.Gate || binding.Index < 0 || strings.TrimSpace(binding.From) == "" || strings.TrimSpace(binding.To) == "" || len(binding.Options) == 0 {
+			return nil, &gate.EvaluationError{Reason: "worker_context_unsupported", Err: fmt.Errorf("invalid gate_bindings[%d] %q on %q -> %q for selected gate", binding.Index, binding.Gate, binding.From, binding.To)}
+		}
+		b := process.GateBinding{Gate: binding.Gate, From: binding.From, To: binding.To, Options: binding.Options}
+		scope.Start, scope.Target = b.From, b.To
+		validate, err = a.checkBindings(ctx, names, func(decls map[string]process.GateContextDeclaration, call process.BindingValidator) error {
+			return process.ValidateGateOccurrence(binding.Index, b, decls[b.Gate], scope, call)
+		})
+	} else {
+		def := &process.ProcessDefinition{}
+		for _, name := range names {
+			scope.Bindings = append(scope.Bindings, len(def.GateBindings))
+			def.GateBindings = append(def.GateBindings, process.GateBinding{Gate: name, From: output.Stage, To: "(direct call; edge not supplied)"})
+		}
+		validate, err = a.ObserveGateContext(ctx, def, scope)
+	}
+	if _, ok := err.(*process.GateContextError); ok {
+		return nil, &gate.EvaluationError{Reason: "worker_context_unsupported", Err: err}
+	}
+	return validate, err
 }
 
 var _ worker.GateContextValidator = (*PluginGateRunnerAdapter)(nil)
