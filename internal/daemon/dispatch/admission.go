@@ -223,6 +223,9 @@ func (s *Service) resolveEnqueue(ctx context.Context, c admissionstore.Candidate
 	}
 	c.FrozenRequest = encoded
 	c.SessionRef = p.outcome.SessionID
+	if resume := continuing(ctx); resume != nil {
+		c.PredecessorRunID = resume.start.SourceRunID
+	}
 	if p.replacingRun != "" {
 		c.RetiringRun = p.replacingRun
 		c.PredecessorRunID = p.replacingRun

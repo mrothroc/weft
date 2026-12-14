@@ -254,6 +254,10 @@ components:
         category: review
         trust: local
         label: "Independent attestation of design review verdicts"
+      - name: daemon:run-continuation-v1
+        category: worker
+        trust: local
+        label: "Resume parked runs after a human answer"
       - name: daemon:worker-lifecycle
         category: worker
         trust: local

@@ -105,6 +105,9 @@ func buildToolCommand(bt app.ActiveBundleTool) *cobra.Command {
 
 		positionalProperty := pickPositionalIDProperty(actionSchema, bt.PositionalID, bt.Schema)
 		bindings := bindSchemaFlags(sub, actionSchema)
+		if toolName == "decisions" && action == "answer" && sub.Flags().Lookup("placement") == nil {
+			sub.Flags().String("placement", "", "Resume a parked run on adhoc or pool (defaults to its original placement)")
+		}
 		requirements := actionRequirementContract(bt, action)
 		requirements.markHelp(sub, bindings, positionalProperty, false)
 		sub.SetFlagErrorFunc(func(cmd *cobra.Command, err error) error {
@@ -150,6 +153,9 @@ func buildToolCommand(bt app.ActiveBundleTool) *cobra.Command {
 				if err := requirements.validate(inputs, bindings); err != nil {
 					return refuseInvalidInputs(cmd, live, err)
 				}
+			}
+			if handled, err := tryContinuation(cmd, live, inputs.arguments); handled {
+				return err
 			}
 			return dispatchWithOutputFormat(cmd, live, inputs.arguments, outputFormat)
 		}

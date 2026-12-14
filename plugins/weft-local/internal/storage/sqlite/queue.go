@@ -116,6 +116,7 @@ type QueueLeaseRecord struct {
 // (see internal/cli/daemon_worker.go::pinWorkerProjectRoot), and that pin
 // flows into NewSQLiteTaskLeaserWithProjectRoot.
 type SQLiteTaskLeaser struct {
+	continuation                 bool
 	processDrainProvider         string
 	processDrainMaxParallel      int
 	processWorkspaceProfile      string
