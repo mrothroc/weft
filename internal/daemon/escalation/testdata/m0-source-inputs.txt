@@ -14,6 +14,12 @@ plugins/weft-local/internal/escalationoutbox/
 plugins/weft-local/internal/storage/sqlite/
 plugins/weft-local/pluginserver/
 internal/daemon/escalation/maintenance_complete_owner_exports_test.go
+internal/daemon/escalation/m0_inventory_imports_test.go
 internal/daemon/escalation/testdata/m0-source-inputs.txt
 internal/daemon/escalation/testdata/m0-source-reviewed.json
 tools/m0source/source.go
+tools/m0source/imports.go
+go.work
+go.mod
+core/go.mod
+sdlc-contract/go.mod

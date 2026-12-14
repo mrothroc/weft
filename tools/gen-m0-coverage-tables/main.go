@@ -34,7 +34,7 @@ func generate(root string) error {
 	if err != nil {
 		return err
 	}
-	definitions, err := m0source.Derive(inputs)
+	definitions, err := m0source.Derive(root, inputs)
 	if err != nil {
 		return err
 	}

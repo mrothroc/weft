@@ -29,7 +29,7 @@ func TestGeneratedMarkerPrecedesPackage(t *testing.T) {
 	if len(skipped) != 1 || skipped[0] != "fixture/ordinary.go" {
 		t.Fatalf("unexpected skipped paths: %v", skipped)
 	}
-	defs, err := Derive(inputs)
+	defs, err := Derive(root, inputs)
 	if err != nil || len(defs) != 1 || defs[0].Symbol != "kept" {
 		t.Fatalf("unexpected definitions: %v, %v", defs, err)
 	}

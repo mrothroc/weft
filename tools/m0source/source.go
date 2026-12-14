@@ -115,7 +115,8 @@ func canonicalAST(v reflect.Value) any {
 }
 
 // Derive fingerprints all platforms, including methods with canonical receiver identities.
-func Derive(inputs []Input) ([]Definition, error) {
+func Derive(root string, inputs []Input) ([]Definition, error) {
+	resolver := importResolver{root: root, names: make(map[string]string)}
 	out := []Definition{}
 	for _, input := range inputs {
 		file, err := parser.ParseFile(token.NewFileSet(), input.Path, input.Data, parser.ParseComments)
@@ -134,20 +135,20 @@ func Derive(inputs []Input) ([]Definition, error) {
 			}
 		}
 		platform := filepath.Base(input.Path) + ":" + strings.Join(conditions, ";")
-		imports := []any{}
-		for _, spec := range file.Imports {
-			imports = append(imports, canonicalAST(reflect.ValueOf(spec)))
+		imports, err := resolver.resolve(file.Imports)
+		if err != nil {
+			return nil, fmt.Errorf("M0 imports in %s: %w", input.Path, err)
 		}
 		initIndex := 0
 		duplicateSymbols := map[string]int{}
-		add := func(symbol string, node any) {
+		add := func(symbol string, node ast.Node, selected []any) {
 			if symbol == "_" || strings.Contains(symbol, "_,") {
 				i := duplicateSymbols[symbol]
 				duplicateSymbols[symbol] = i + 1
 				symbol += "/" + strconv.Itoa(i)
 			}
 			canonical := canonicalAST(reflect.ValueOf(node))
-			data, _ := json.Marshal([]any{file.Name.Name, imports, platform, canonical})
+			data, _ := json.Marshal([]any{file.Name.Name, selected, platform, canonical})
 			body, _ := json.Marshal([]any{file.Name.Name, canonical})
 			out = append(out, Definition{input.Path, symbol, platform, public.MaintenanceBytesDigest(data), public.MaintenanceBytesDigest(body)})
 		}
@@ -163,21 +164,27 @@ func Derive(inputs []Input) ([]Definition, error) {
 					symbol += "/" + strconv.Itoa(initIndex)
 					initIndex++
 				}
-				add(symbol, node)
+				add(symbol, node, imports.forNode(node))
 			case *ast.GenDecl:
 				if node.Tok == token.IMPORT {
 					continue
 				}
+				var selected []any
 				for _, spec := range node.Specs {
 					switch spec := spec.(type) {
 					case *ast.TypeSpec:
-						add(spec.Name.Name, spec)
+						add(spec.Name.Name, spec, imports.forNode(spec))
 					case *ast.ValueSpec:
 						names := []string{}
 						for _, name := range spec.Names {
 							names = append(names, name.Name)
 						}
-						add(strings.Join(names, ","), spec)
+						// An omitted const expression repeats the preceding type
+						// and expressions, including their package qualifiers.
+						if node.Tok != token.CONST || len(spec.Values) != 0 {
+							selected = imports.forNode(spec)
+						}
+						add(strings.Join(names, ","), spec, selected)
 					}
 				}
 			}
