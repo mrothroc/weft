@@ -54,6 +54,7 @@ type lazyStore struct {
 
 // Compile-time check that lazyStore implements the full storage.Store surface.
 var _ storage.Store = (*lazyStore)(nil)
+var _ storage.ReleaseReviewStore = (*lazyStore)(nil)
 var _ storage.DispatchWorkSessionStore = (*lazyStore)(nil)
 var _ storage.EscalationPauseStore = (*lazyStore)(nil)
 var _ clearanceport.Store = (*lazyStore)(nil)
@@ -635,6 +636,88 @@ func (l *lazyStore) ListReviewResults(ctx context.Context, filter storage.Review
 		return nil, err
 	}
 	return s.ListReviewResults(ctx, filter)
+}
+
+// --- ReleaseReviewStore ---
+
+func releaseReviewPort(s storage.Store) (storage.ReleaseReviewStore, error) {
+	port, ok := s.(storage.ReleaseReviewStore)
+	if !ok {
+		return nil, errors.New("release review attempts are unavailable on this store")
+	}
+	return port, nil
+}
+
+func (l *lazyStore) AdmitReleaseReviewAttempt(ctx context.Context, p model.AdmitReleaseReviewAttempt) (*model.ReleaseReviewAttempt, error) {
+	s, err := l.resolveWrite(ctx)
+	if err != nil {
+		return nil, err
+	}
+	port, err := releaseReviewPort(s)
+	if err != nil {
+		return nil, err
+	}
+	return port.AdmitReleaseReviewAttempt(ctx, p)
+}
+
+func (l *lazyStore) BindReleaseReviewAttemptScope(ctx context.Context, attemptID, inputDigest string) (*model.ReleaseReviewAttempt, error) {
+	s, err := l.resolveWrite(ctx)
+	if err != nil {
+		return nil, err
+	}
+	port, err := releaseReviewPort(s)
+	if err != nil {
+		return nil, err
+	}
+	return port.BindReleaseReviewAttemptScope(ctx, attemptID, inputDigest)
+}
+
+func (l *lazyStore) FinalizeReleaseReviewAttempt(ctx context.Context, p model.FinalizeReleaseReviewAttempt) (*model.ReviewResult, error) {
+	s, err := l.resolveWrite(ctx)
+	if err != nil {
+		return nil, err
+	}
+	port, err := releaseReviewPort(s)
+	if err != nil {
+		return nil, err
+	}
+	return port.FinalizeReleaseReviewAttempt(ctx, p)
+}
+
+func (l *lazyStore) LatestReleaseReviewAttempt(ctx context.Context, releaseID, slot string) (*model.ReleaseReviewAttempt, error) {
+	s, err := l.resolveRead(ctx)
+	if err != nil {
+		return nil, err
+	}
+	port, err := releaseReviewPort(s)
+	if err != nil {
+		return nil, err
+	}
+	return port.LatestReleaseReviewAttempt(ctx, releaseID, slot)
+}
+
+func (l *lazyStore) FindCompletedReleaseReviewResult(ctx context.Context, releaseID, slot, inputDigest string) (*model.ReviewResult, error) {
+	s, err := l.resolveRead(ctx)
+	if err != nil {
+		return nil, err
+	}
+	port, err := releaseReviewPort(s)
+	if err != nil {
+		return nil, err
+	}
+	return port.FindCompletedReleaseReviewResult(ctx, releaseID, slot, inputDigest)
+}
+
+func (l *lazyStore) AcquireReleaseProducerLock(ctx context.Context, releaseID string) (func(), error) {
+	s, err := l.resolveWrite(ctx)
+	if err != nil {
+		return nil, err
+	}
+	port, err := releaseReviewPort(s)
+	if err != nil {
+		return nil, err
+	}
+	return port.AcquireReleaseProducerLock(ctx, releaseID)
 }
 
 // --- StatusLogStore (CreateStatusTransition shared with TaskLifecycleStore) ---
