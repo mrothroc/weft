@@ -38,7 +38,8 @@ func (s *PoolRunStateStore) send(ctx context.Context, p daemonproto.WorkerRunSta
 	if err != nil {
 		return daemonproto.WorkerRunStateResult{}, err
 	}
-	if _, err = daemonproto.DecodeWorkerRunStateParams(raw); err != nil {
+	// Compare the acknowledgment with the version actually sent on the wire.
+	if p, err = daemonproto.DecodeWorkerRunStateParams(raw); err != nil {
 		return daemonproto.WorkerRunStateResult{}, err
 	}
 	raw, err = s.call(ctx, daemonproto.MethodWorkerRunState, raw)
@@ -55,13 +56,13 @@ func (s *PoolRunStateStore) send(ctx context.Context, p daemonproto.WorkerRunSta
 			}
 		}
 		err = daemonproto.DecodeLeaseLossError(ctx, err)
-		if p.Operation == "apply" && !errors.Is(err, executor.ErrLeaseLost) {
+		if (p.Operation == "apply" || p.Operation == daemonproto.ImportParked) && !errors.Is(err, executor.ErrLeaseLost) {
 			err = &executor.RunStateRecoveryError{Err: err}
 		}
 		return daemonproto.WorkerRunStateResult{}, err
 	}
 	result, err := daemonproto.DecodeWorkerRunStateResult(raw, p)
-	if err != nil && p.Operation == "apply" {
+	if err != nil && (p.Operation == "apply" || p.Operation == daemonproto.ImportParked) {
 		err = &executor.RunStateRecoveryError{Err: err}
 	}
 	return result, err
@@ -110,7 +111,16 @@ func (s *PoolRunStateStore) Apply(ctx context.Context, revision uint64, m execut
 	}
 	return *r.Receipt, nil
 }
-func (*PoolRunStateStore) Import(context.Context, executor.ImportRequest) (executor.RunStateReceipt, error) {
+func (s *PoolRunStateStore) Import(ctx context.Context, request executor.ImportRequest) (executor.RunStateReceipt, error) {
+	if request.SourceRunID != "" && request.SourceRunID == s.binding.Run.PredecessorRunID && request.TargetRunID == s.binding.Run.RunID && request.Scope.Subject.TaskRef == s.binding.TaskID {
+		p := s.request(daemonproto.ImportParked)
+		p.Digest = executor.RunStateImportDigest(request)
+		r, err := s.send(ctx, p)
+		if err != nil {
+			return executor.RunStateReceipt{}, err
+		}
+		return *r.Receipt, nil
+	}
 	return executor.RunStateReceipt{}, fmt.Errorf("pool range import: %w", executor.ErrContinuityHandoffUnavailable)
 }
 
