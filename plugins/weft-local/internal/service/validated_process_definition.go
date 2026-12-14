@@ -168,6 +168,9 @@ func (v *ValidatedProcessDefinition) DefinitionCopy() *coreprocess.ProcessDefini
 	}
 	d.Universal = slices.Clone(v.def.Universal)
 	d.GateBindings = slices.Clone(v.def.GateBindings)
+	for i := range d.GateBindings {
+		d.GateBindings[i].Options = slices.Clone(d.GateBindings[i].Options)
+	}
 	d.Preconditions = slices.Clone(v.def.Preconditions)
 	d.Escalations = slices.Clone(v.def.Escalations)
 	d.Hints = maps.Clone(v.def.Hints)

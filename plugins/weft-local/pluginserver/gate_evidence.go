@@ -42,6 +42,9 @@ func validateGateEvidence(name string, raw []byte) error {
 		return fmt.Errorf("evidence must be a non-null JSON object")
 	}
 
+	if _, bound := object["binding"]; bound && name != gatecatalog.ScriptRunner {
+		return fmt.Errorf("unexpected gate binding for %q", name)
+	}
 	switch name {
 	case gatecatalog.DocsCurrent, gatecatalog.Verification, gatecatalog.AcceptanceCheck:
 		_, err := decodeWorkflowGateEvidence(raw, nil)
@@ -54,28 +57,8 @@ func validateGateEvidence(name string, raw []byte) error {
 			}
 		}
 	case gatecatalog.ScriptRunner:
-		if _, err := decodeWorkflowGateEvidence(raw, scriptRunnerEvidenceFields); err != nil {
-			return err
-		}
-		var input scriptRunnerInput
-		if err := jsonstrict.Project(raw, &input, jsonstrict.WithMaxDepth(jsonstrict.CompatibleMaxDepth), jsonstrict.WithMaxBytes(jsonstrict.OpenMaxBytes)); err != nil {
-			return err
-		}
-		if strings.TrimSpace(input.ScriptPath) == "" {
-			return fmt.Errorf("script_runner is direct-invocation only: the worker supplies no script_path; provide a nonblank script_path through gate run evidence")
-		}
-		if args, ok := object["args"]; ok {
-			var values []json.RawMessage
-			if string(args) == "null" || json.Unmarshal(args, &values) != nil {
-				return fmt.Errorf("args must be an array of strings")
-			}
-			for _, v := range values {
-				var s string
-				if string(v) == "null" || json.Unmarshal(v, &s) != nil {
-					return fmt.Errorf("args must contain only strings")
-				}
-			}
-		}
+		_, _, err := decodeScriptEvidence(raw)
+		return err
 	}
 	return nil
 }
@@ -101,6 +84,23 @@ func decodeWorkflowGateEvidence(raw []byte, extensionFields map[string]bool) (co
 			continue
 		}
 		switch key {
+		case "binding":
+			if extensionFields == nil || object["args"] != nil || object["script_path"] != nil {
+				return input, fmt.Errorf("unexpected or mixed gate binding")
+			}
+			var binding struct {
+				Index   *int            `json:"index"`
+				From    string          `json:"from"`
+				To      string          `json:"to"`
+				Gate    string          `json:"gate"`
+				Options json.RawMessage `json:"options"`
+			}
+			if err := jsonstrict.Decode(value, &binding); err != nil {
+				return input, err
+			}
+			if binding.Index == nil || *binding.Index < 0 || strings.TrimSpace(binding.From) == "" || strings.TrimSpace(binding.To) == "" || binding.Gate != gatecatalog.ScriptRunner {
+				return input, fmt.Errorf("invalid script_runner binding identity")
+			}
 		case "artifact":
 			// Opaque string or structured output; preserve raw object bytes for strict parsing.
 		case "workspace_managed":
@@ -208,4 +208,41 @@ func validateSnapshotJSON(raw []byte) error {
 		return fmt.Errorf("workspace_snapshot requires managed=true, dirty and result_ref")
 	}
 	return nil
+}
+
+func decodeScriptEvidence(raw []byte) (scriptRunnerInput, coreworker.WorkflowGateInput, error) {
+	var script scriptRunnerInput
+	input, err := decodeWorkflowGateEvidence(raw, scriptRunnerEvidenceFields)
+	if err != nil {
+		return script, input, err
+	}
+	if b := input.Binding; b != nil {
+		script, err = scriptOptions(b.Options)
+		if err != nil {
+			return script, input, fmt.Errorf("gate_bindings[%d] %q on %q -> %q: %w", b.Index, b.Gate, b.From, b.To, err)
+		}
+		return script, input, nil
+	}
+	if err := jsonstrict.Project(raw, &script, jsonstrict.WithMaxDepth(jsonstrict.CompatibleMaxDepth), jsonstrict.WithMaxBytes(jsonstrict.OpenMaxBytes)); err != nil {
+		return script, input, err
+	}
+	if strings.TrimSpace(script.ScriptPath) == "" {
+		return script, input, fmt.Errorf("worker supplies no script_path by default; provide script_path on the binding or in gate run evidence")
+	}
+	var fields map[string]json.RawMessage
+	if err := json.Unmarshal(raw, &fields); err != nil {
+		return script, input, err
+	}
+	if args, ok := fields["args"]; ok {
+		var values []*string
+		if json.Unmarshal(args, &values) != nil || values == nil {
+			return script, input, fmt.Errorf("args must be an array of strings")
+		}
+		for _, v := range values {
+			if v == nil {
+				return script, input, fmt.Errorf("args must contain only strings")
+			}
+		}
+	}
+	return script, input, nil
 }

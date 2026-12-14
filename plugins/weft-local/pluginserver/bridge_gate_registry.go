@@ -29,6 +29,7 @@ func buildGateRegistry(roots gateRootContext) map[string]gate.Gate {
 		merged[name] = g
 	}
 	verifier := coreplugin.LeaseRootBootstrapFromEnvironment(os.Getenv)
+	merged[gatecatalog.ScriptRunner] = &scriptRunnerGate{roots: roots, verifier: verifier}
 	merged[gatecatalog.DocsCurrent] = &docsCurrentGate{roots: roots, verifier: verifier}
 	merged[gatecatalog.Verification] = &runtimeGateAdapter{
 		name:        gatecatalog.Verification,

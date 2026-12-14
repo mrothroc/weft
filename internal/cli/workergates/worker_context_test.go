@@ -1,12 +1,15 @@
 package workergates
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"strings"
 	"testing"
 
+	"wefthq.dev/weft/core/executor"
 	"wefthq.dev/weft/core/gate"
+	"wefthq.dev/weft/core/process"
 	"wefthq.dev/weft/core/worker"
 	"wefthq.dev/weft/internal/plugin"
 )
@@ -88,5 +91,90 @@ func TestWorkerContextSelectedReviewIgnoresBundle(t *testing.T) {
 	got, err := a.RunGates(t.Context(), []string{"inspect"}, gate.StageOutput{Data: worker.WorkflowGateInput{Root: t.TempDir()}})
 	if err != nil || !got.Accepted || len(tr.requests) != 1 || len(catalog.requests) != 0 {
 		t.Fatalf("selected review vetoed by bundle: result=%+v err=%v", got, err)
+	}
+}
+
+func TestWorkerBindingValidationRoute(t *testing.T) {
+	var input worker.WorkflowGateInput
+	if err := json.Unmarshal([]byte(`{"root":"/fixture","binding":{"index":7,"from":"a","to":"b","gate":"inspect","options":{"foo":true}}}`), &input); err != nil {
+		t.Fatal(err)
+	}
+	for _, data := range []any{input, &input} {
+		for _, reply := range []string{`{"gate_name":"inspect","valid":true}`, `{"gate_name":"wrong","valid":true}`, `{"gate_name":"inspect","valid":false}`, `{"gate_name":"inspect","valid":true,"other":1}`, "deadline", "missing"} {
+			a, tr, m := unsupportedAdapter(t)
+			if err := json.Unmarshal([]byte(`{"supported":false,"reason":"required","binding_validation":true}`), m.Bundle.Gates[0].WorkerContext); err != nil {
+				t.Fatal(err)
+			}
+			tr.response.Result = json.RawMessage(reply)
+			if reply == "deadline" {
+				tr.err = context.DeadlineExceeded
+			}
+			if reply == "missing" {
+				tr.err = errors.New("no such method")
+			}
+			_, err := a.validateWorkerInput(t.Context(), []string{"inspect"}, gate.StageOutput{Data: data})
+			if len(tr.requests) != 1 || tr.requests[0].Method != "validate_binding" || tr.requests[0].Component != "gates" || string(tr.requests[0].Params) != `{"gate_name":"inspect","options":{"foo":true}}` {
+				t.Fatalf("request %+v %v", tr.requests, err)
+			}
+			if reply == `{"gate_name":"inspect","valid":true}` {
+				if err != nil {
+					t.Fatal(err)
+				}
+			} else if err == nil || !strings.Contains(err.Error(), "gate_bindings[7]") || gate.ClassifyEvaluationError(t.Context(), err) != "" {
+				t.Fatalf("reply %s: %v", reply, err)
+			}
+			for _, names := range [][]string{{"other"}, {"inspect", "other"}} {
+				if _, err := a.RunGates(t.Context(), names, gate.StageOutput{Data: data}); err == nil || len(tr.requests) != 1 {
+					t.Fatalf("mismatched %v: %v", names, err)
+				}
+			}
+			a.RegisterLocalGate("inspect", nilLocalGateRunner{})
+			if _, err := a.validateWorkerInput(t.Context(), []string{"inspect"}, gate.StageOutput{Data: data}); err == nil || len(tr.requests) != 1 {
+				t.Fatal("options routed locally")
+			}
+		}
+	}
+}
+
+type validationFaultTransport struct {
+	*catalogTransport
+	after func()
+}
+
+func (tr *validationFaultTransport) Send(ctx context.Context, req *plugin.Request) (*plugin.Response, error) {
+	defer tr.after()
+	return tr.catalogTransport.Send(ctx, req)
+}
+func TestWorkerBindingValidationPrecedence(t *testing.T) {
+	for _, fault := range []string{"drift", "cancel", "lease", "deadline"} {
+		t.Run(fault, func(t *testing.T) {
+			_, tr, m := unsupportedAdapter(t)
+			m.Bundle.Gates[0].WorkerContext.BindingValidation = true
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			tr.err = context.DeadlineExceeded
+			injected := &validationFaultTransport{catalogTransport: tr, after: func() {}}
+			switch fault {
+			case "drift":
+				injected.after = func() { m.Bundle.Gates[0].WorkerContext.Reason = "changed" }
+			case "cancel":
+				injected.after = cancel
+			case "lease":
+				tr.err = executor.ErrLeaseLost
+			}
+			pm := plugin.NewPluginManager()
+			pm.InsertTestPlugin("fixture", &plugin.ManagedPlugin{Discovered: plugin.DiscoveredPlugin{Manifest: m, Source: plugin.SourceProject, Dir: "/fixture/provider"}, State: plugin.StateActive, ActiveComps: map[string]bool{"gates": true}, Transport: injected})
+			a := NewPluginGateRunnerAdapter(plugin.NewProcessGateRouter(plugin.NewComponentRouter(pm)))
+			def := &process.ProcessDefinition{GateBindings: []process.GateBinding{{Gate: "inspect", From: "a", To: "b", AllowUnresolved: "fixture", OnUnavailable: "allow_if_unresolved", Options: json.RawMessage(`{"value":1}`)}}}
+			err := a.ValidateGateContext(ctx, def, process.GateContextScope{Worker: true, Bindings: []int{0}})
+			var refusal *process.GateContextError
+			if len(tr.requests) != 1 || err == nil ||
+				fault == "drift" && !plugin.IsDaemonRestartRequired(err) ||
+				fault == "cancel" && !errors.Is(err, context.Canceled) ||
+				fault == "lease" && !errors.Is(err, executor.ErrLeaseLost) ||
+				fault == "deadline" && (!errors.As(err, &refusal) || gate.ClassifyEvaluationError(ctx, err) != "") {
+				t.Fatalf("fault %s: %v rpc=%d", fault, err, len(tr.requests))
+			}
+		})
 	}
 }

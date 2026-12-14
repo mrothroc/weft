@@ -66,7 +66,7 @@ var requestOrders = func() map[handlerKey]orderExtractor {
 	add("daemon", byKey("outcome", "expected_provider_namespace", "outcome_id"), "outside_decision_publish", "outside_decision_publication_read", "outside_decision_selection_authorize", "outside_decision_selection_read")
 	// Gate scripts return a verdict through the script protocol. Evaluation
 	// and workflow transition do not persist worker or acquisition effects.
-	add("gates", keylessOrder, "evaluate", "workspace_root_contract", daemonproto.MethodLandVerificationPlan, daemonproto.MethodLandVerificationStatus, daemonproto.MethodLandVerificationReceipt, daemonproto.MethodLandSettle)
+	add("gates", keylessOrder, "evaluate", "validate_binding", "workspace_root_contract", daemonproto.MethodLandVerificationPlan, daemonproto.MethodLandVerificationStatus, daemonproto.MethodLandVerificationReceipt, daemonproto.MethodLandSettle)
 	// Git landing has its own project scope. The provider additionally locks
 	// each allocation across processes and pins the target at the Git write.
 	add(daemonproto.ComponentGitHost, byNested("scope", "git-land", "project"),
