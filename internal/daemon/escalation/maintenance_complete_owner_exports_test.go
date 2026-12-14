@@ -102,8 +102,8 @@ func readM0SourceInputs(root string) ([]m0SourceInput, error) {
 	return inputs, err
 }
 
-func deriveM0SourceInventory(inputs []m0SourceInput) ([]m0SourceDefinition, error) {
-	return m0source.Derive(inputs)
+func deriveM0SourceInventory(t *testing.T, inputs []m0SourceInput) ([]m0SourceDefinition, error) {
+	return m0source.Derive(m0Repository(t), inputs)
 }
 
 func compareM0SourceCoverage(actual []m0SourceDefinition, reviewed []m0SourceDisposition) error {
@@ -357,7 +357,7 @@ func TestM0SourceCoverageInventory(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	actual, err := deriveM0SourceInventory(inputs)
+	actual, err := deriveM0SourceInventory(t, inputs)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -381,7 +381,7 @@ func TestM0SourceCoverageInventory(t *testing.T) {
 }
 func TestM0SourceInventoryReportsAllDrift(t *testing.T) {
 	const path = "fixture/source.go"
-	before, err := deriveM0SourceInventory([]m0SourceInput{{Path: path, Data: []byte(`package fixture
+	before, err := deriveM0SourceInventory(t, []m0SourceInput{{Path: path, Data: []byte(`package fixture
 import "os"
 func body() int { return 1 }
 func imports() string { return os.DevNull }
@@ -396,7 +396,7 @@ func imports() string { return os.DevNull }
 			ExclusionReason: "fixture exclusion",
 		})
 	}
-	after, err := deriveM0SourceInventory([]m0SourceInput{{Path: path, Data: []byte(`package fixture
+	after, err := deriveM0SourceInventory(t, []m0SourceInput{{Path: path, Data: []byte(`package fixture
 import os "os"
 func body() int { return 2 }
 func imports() string { return os.DevNull }
@@ -423,7 +423,7 @@ func TestM0SourceInventoryRefreshPreservesReview(t *testing.T) {
 	const path = "fixture/source.go"
 	definitions := func(source string) []m0SourceDefinition {
 		t.Helper()
-		defs, err := deriveM0SourceInventory([]m0SourceInput{{Path: path, Data: []byte(source)}})
+		defs, err := deriveM0SourceInventory(t, []m0SourceInput{{Path: path, Data: []byte(source)}})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -445,20 +445,24 @@ func imports() string { return os.DevNull }
 	bodyEdit := strings.Replace(source, "return 1", "return 2", 1)
 	for _, tc := range []struct {
 		name, source, wantError string
-		allowBodies, classified bool
+		allowBodies             bool
+		classified              string
 	}{
 		{name: "imports", source: importEdit},
+		{name: "unrelated classified", source: importEdit, classified: "body"},
 		{name: "body requires opt-in", source: bodyEdit, wantError: "BODY"},
 		{name: "explicit body", source: bodyEdit, allowBodies: true},
-		{name: "classified body", source: bodyEdit, allowBodies: true, classified: true, wantError: "E29"},
-		{name: "classified imports", source: importEdit, classified: true, wantError: "E29"},
+		{name: "classified body", source: bodyEdit, allowBodies: true, classified: "body", wantError: "E29"},
+		{name: "classified imports", source: importEdit, classified: "imports", wantError: "E29"},
 		{name: "new creator", source: importEdit + "func newCreator() {}\n", allowBodies: true, wantError: "NEW unregistered migration-source creator: " + path + ":newCreator"},
 		{name: "platform", source: "//go:build linux\n\n" + source, allowBodies: true, wantError: "PLATFORM"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			prior := slices.Clone(reviewed)
-			if tc.classified {
-				prior[0].Class, prior[0].ProofRevision, prior[0].ExclusionReason = "E29", "proof-v1", ""
+			for i := range prior {
+				if prior[i].Symbol == tc.classified {
+					prior[i].Class, prior[i].ProofRevision, prior[i].ExclusionReason = "E29", "proof-v1", ""
+				}
 			}
 			saved := slices.Clone(prior)
 			actual := definitions(tc.source)
@@ -526,7 +530,7 @@ func TestM0SourceInventoryRejectsAddedCreator(t *testing.T) {
 	start := fset.Position(fn.Body.Lbrace).Offset + 1
 	source.Data = slices.Insert(source.Data, start, []byte("\n_ = m0UnregisteredCreator(\"\")\n")...)
 	source.Data = append(source.Data, []byte("\nfunc m0UnregisteredCreator(path string) error { return os.MkdirAll(path,0700) }\n")...)
-	actual, err := deriveM0SourceInventory(inputs)
+	actual, err := deriveM0SourceInventory(t, inputs)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -562,7 +566,7 @@ func TestM0SourceInventoryRejectsChangedDefinition(t *testing.T) {
 		replacement = token.GTR
 	}
 	source.Data = slices.Replace(source.Data, pos, pos+len(check.Op.String()), []byte(replacement.String())...)
-	actual, err := deriveM0SourceInventory(inputs)
+	actual, err := deriveM0SourceInventory(t, inputs)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1274,7 +1278,7 @@ func TestM0ScannerSkipsGeneratedTableFiles(t *testing.T) {
 	write("internal/daemon/escalation/testdata/m0-source-inputs.txt", "native/\nprovider/\n")
 	live := m0SourceInput{Path: "native/live_generated.go", Data: []byte("package escalation\nfunc live() {}\n")}
 	write(live.Path, string(live.Data))
-	want, err := deriveM0SourceInventory([]m0SourceInput{live})
+	want, err := deriveM0SourceInventory(t, []m0SourceInput{live})
 	if err != nil || len(want) != 1 {
 		t.Fatalf("unmarked source: %v %v", want, err)
 	}
@@ -1314,7 +1318,7 @@ var %s = []m0CoverageSite{
 			t.Errorf("reader included generated tables: got %d inputs, want 1", len(inputs))
 		}
 		for _, batch := range [][]m0SourceInput{inputs, direct} {
-			actual, err := deriveM0SourceInventory(batch)
+			actual, err := deriveM0SourceInventory(t, batch)
 			if err != nil {
 				t.Fatal(err)
 			}

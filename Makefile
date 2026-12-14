@@ -90,7 +90,7 @@ hooks:
 
 .PHONY: lint-m0-source-inventory refresh-m0-source-inventory verify-hook-m0-inventory-selftest
 lint-m0-source-inventory:
-	go test -trimpath -count=1 -run '^TestM0(Source|ScannerSkipsGeneratedTableFiles$$)' ./internal/daemon/escalation/
+	go test -trimpath -count=1 -run '^TestM0(Source|Inventory|ScannerSkipsGeneratedTableFiles$$)' ./internal/daemon/escalation/
 
 # The test emits a candidate outside the checkout. Install it atomically only
 # after the inventory and production coverage records both pass.
