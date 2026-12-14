@@ -5,7 +5,7 @@ import (
 	"errors"
 )
 
-const continuationSchemaVersion = humanDecisionSchemaVersion + 1
+const continuationSchemaVersion = releaseReviewSchemaVersion + 1
 const continuationDDL = `CREATE TABLE run_continuations (
  request_id TEXT PRIMARY KEY REFERENCES human_decision_requests(request_id),
  predecessor TEXT NOT NULL UNIQUE,
