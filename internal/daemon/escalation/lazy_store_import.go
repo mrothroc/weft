@@ -8,7 +8,9 @@ import (
 // ListAllEscalationsLimited reads pending and resolved rows without creating an
 // absent database. The underlying query owns ordering and limit enforcement.
 func (l *LazyStore) ListAllEscalationsLimited(ctx context.Context, limit int) ([]*Escalation, error) {
-	store, err := l.ensureStore()
+	ctx, cancel := WithInboxBudget(ctx)
+	defer cancel()
+	store, err := l.ensureStore(ctx)
 	if errors.Is(err, errStoreAbsent) {
 		return nil, nil
 	}
@@ -21,7 +23,9 @@ func (l *LazyStore) ListAllEscalationsLimited(ctx context.Context, limit int) ([
 // BeginImportTx is an explicit write operation and the only LazyStore operation
 // allowed to create storage. It reuses the existing import transaction contract.
 func (l *LazyStore) BeginImportTx(ctx context.Context) (*ImportTx, error) {
-	store, err := l.ensureStoreWithCreate(true)
+	acquire, cancel := WithInboxBudget(ctx)
+	defer cancel()
+	store, err := l.ensureStoreWithCreate(acquire, true)
 	if err != nil {
 		return nil, err
 	}

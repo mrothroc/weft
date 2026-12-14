@@ -10,8 +10,10 @@ import (
 	coreproto "wefthq.dev/weft/core/plugin/daemonproto"
 	"wefthq.dev/weft/core/plugin/transport"
 	"wefthq.dev/weft/internal/daemon/daemonproto"
+	"wefthq.dev/weft/internal/daemon/escalation"
 	"wefthq.dev/weft/internal/daemon/scheduler"
 	"wefthq.dev/weft/internal/taskevents"
+	weftlocal "wefthq.dev/weft/plugins/weft-local"
 	"wefthq.dev/weft/plugins/weft-local/internal/storage"
 	"wefthq.dev/weft/plugins/weft-local/internal/storage/sqlite"
 )
@@ -39,6 +41,11 @@ func (b *daemonWorkerBackend) mutateExecution(ctx context.Context, raw json.RawM
 	// Preserve presence-sensitive fields in the immutable request across attempts.
 	raw = append(json.RawMessage(nil), raw...)
 	fixed := b.requestBinding(ctx)
+	if kind == "escalate" {
+		var cancel context.CancelFunc
+		ctx, cancel = escalation.WithInboxBudget(ctx)
+		defer cancel()
+	}
 	if kind == "complete" || kind == "fail" || kind == "escalate" {
 		var cancel context.CancelFunc
 		ctx, cancel = detachedTerminalContext(ctx)
@@ -297,6 +304,9 @@ func (b *daemonWorkerBackend) mutateExecution(ctx context.Context, raw json.RawM
 		b.mu.Unlock()
 	}
 	if deliveryErr != nil {
+		if busy := weftlocal.InboxBusyProtocol(deliveryErr); busy != nil {
+			return nil, busy
+		}
 		return nil, workerProtocolError("INTERNAL", deliveryErr.Error())
 	}
 	return result, reportErr

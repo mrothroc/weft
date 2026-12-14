@@ -70,14 +70,16 @@ func NewLazyStore(dbPath string) *LazyStore {
 // errStoreAbsent and latches nothing, so a later call after the worker creates
 // the file opens normally. Once Close has run the store is terminal and every
 // call fails with ErrStoreClosed.
-func (l *LazyStore) ensureStore() (*Store, error) {
-	return l.ensureStoreWithCreate(false)
+func (l *LazyStore) ensureStore(ctx context.Context) (*Store, error) {
+	return l.ensureStoreWithCreate(ctx, false)
 }
 
 // ensureStoreWithCreate shares the successful-open latch across readers and
 // explicit import writers. Only an import may create a missing database.
-func (l *LazyStore) ensureStoreWithCreate(create bool) (*Store, error) {
-	l.mu.Lock()
+func (l *LazyStore) ensureStoreWithCreate(ctx context.Context, create bool) (*Store, error) {
+	if err := AcquireInboxLock(ctx, &l.mu); err != nil {
+		return nil, err
+	}
 	defer l.mu.Unlock()
 	if l.closed {
 		return nil, ErrStoreClosed
@@ -97,7 +99,7 @@ func (l *LazyStore) ensureStoreWithCreate(create bool) (*Store, error) {
 		if err = os.MkdirAll(filepath.Dir(l.dbPath), 0o755); err != nil {
 			return nil, fmt.Errorf("create escalation store directory: %w", err)
 		}
-		store, err = NewStore(l.dbPath)
+		store, err = OpenInbox(ctx, l.dbPath, true)
 	} else {
 		if _, err := os.Stat(l.dbPath); err != nil {
 			if os.IsNotExist(err) {
@@ -105,7 +107,7 @@ func (l *LazyStore) ensureStoreWithCreate(create bool) (*Store, error) {
 			}
 			return nil, fmt.Errorf("stat escalation store: %w", err)
 		}
-		store, err = openExistingStore(l.dbPath)
+		store, err = OpenInbox(ctx, l.dbPath, false)
 	}
 	if err != nil {
 		return nil, fmt.Errorf("open escalation store: %w", err)
@@ -120,7 +122,9 @@ func (l *LazyStore) ensureStoreWithCreate(create bool) (*Store, error) {
 // answer, not a swallowed error. The host reader must not create the file to
 // manufacture one.
 func (l *LazyStore) ListPendingEscalations(ctx context.Context) ([]*Escalation, error) {
-	store, err := l.ensureStore()
+	ctx, cancel := WithInboxBudget(ctx)
+	defer cancel()
+	store, err := l.ensureStore(ctx)
 	if err != nil {
 		if errors.Is(err, errStoreAbsent) {
 			return nil, nil
@@ -133,7 +137,9 @@ func (l *LazyStore) ListPendingEscalations(ctx context.Context) ([]*Escalation, 
 // ResolveEscalation records a human answer. Absence means no such escalation,
 // not permission to create storage.
 func (l *LazyStore) ResolveEscalation(ctx context.Context, id, answer, resolvedBy string) (*Escalation, error) {
-	store, err := l.ensureStore()
+	ctx, cancel := WithInboxBudget(ctx)
+	defer cancel()
+	store, err := l.ensureStore(ctx)
 	if err != nil {
 		if errors.Is(err, errStoreAbsent) {
 			err = ErrNotFound
@@ -151,7 +157,9 @@ func (l *LazyStore) ResolveEscalation(ctx context.Context, id, answer, resolvedB
 // (asserted at response_decorator.go:293). Without it the pending-escalation
 // hint would silently disappear from MCP responses.
 func (l *LazyStore) CountPendingEscalations(ctx context.Context) (int, error) {
-	store, err := l.ensureStore()
+	ctx, cancel := WithInboxBudget(ctx)
+	defer cancel()
+	store, err := l.ensureStore(ctx)
 	if err != nil {
 		if errors.Is(err, errStoreAbsent) {
 			return 0, nil

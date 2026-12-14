@@ -72,6 +72,10 @@ type Boundary struct {
 	enabled      atomic.Bool
 	initializing atomic.Bool
 	required     atomic.Bool
+	// initDeadline is the unix-nano cutoff for retrying an initializing BEGIN
+	// IMMEDIATE that reports SQLITE_BUSY before the caller's deadline. Zero
+	// disables the retry. See initialization.go.
+	initDeadline atomic.Int64
 }
 
 func (b *Boundary) Enable() {
@@ -266,7 +270,7 @@ func (c *connection) ExecContext(ctx context.Context, q string, args []driver.Na
 		owned := !c.inTransaction && keyword != "VACUUM"
 		committed := false
 		if owned {
-			if _, err := c.raw.ExecContext(ctx, "BEGIN IMMEDIATE", nil); err != nil {
+			if err := c.beginImmediate(ctx); err != nil {
 				return nil, err
 			}
 			defer func() {
@@ -307,9 +311,10 @@ func (c *connection) ExecContext(ctx context.Context, q string, args []driver.Na
 }
 func (c *connection) BeginTx(ctx context.Context, o driver.TxOptions) (driver.Tx, error) {
 	if c.b.initializing.Load() {
-		if _, err := c.ExecContext(ctx, "BEGIN IMMEDIATE", nil); err != nil {
+		if err := c.beginImmediate(ctx); err != nil {
 			return nil, err
 		}
+		c.inTransaction = true
 		return &initializationTx{c: c}, nil
 	}
 	tx, err := c.raw.BeginTx(ctx, o)

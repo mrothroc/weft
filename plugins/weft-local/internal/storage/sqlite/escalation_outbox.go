@@ -3,12 +3,12 @@ package sqlite
 import (
 	"context"
 	"database/sql"
-	"database/sql/driver"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"path/filepath"
 	"time"
+	"wefthq.dev/weft/internal/daemon/escalation"
 
 	"wefthq.dev/weft/core/executor"
 	"wefthq.dev/weft/core/timefmt"
@@ -66,10 +66,17 @@ func (s *SQLiteStore) ListPendingEscalations(ctx context.Context, afterPauseID s
 	if limit < 1 || limit > 1000 {
 		return nil, fmt.Errorf("pending escalation limit must be 1..1000: %w", model.ErrInvalid)
 	}
-	rows, err := s.db.QueryContext(ctx, `SELECT pause_id,task_id,project_root,payload_version,event_json,created_at
- FROM pending_escalations WHERE consumed_at IS NULL AND pause_id > ? ORDER BY pause_id LIMIT ?`, afterPauseID, limit)
+	ctx, cancel := escalation.WithInboxBudget(ctx)
+	defer cancel()
+	conn, release, err := pinInboxConnection(ctx, s.db, inboxOutbox)
 	if err != nil {
 		return nil, err
+	}
+	defer release()
+	rows, err := conn.QueryContext(ctx, `SELECT pause_id,task_id,project_root,payload_version,event_json,created_at
+ FROM pending_escalations WHERE consumed_at IS NULL AND pause_id > ? ORDER BY pause_id LIMIT ?`, afterPauseID, limit)
+	if err != nil {
+		return nil, escalation.InboxAcquisitionError(ctx, inboxOutbox, err, false)
 	}
 	defer func() { _ = rows.Close() }()
 	result := []storage.PendingEscalation{}
@@ -80,7 +87,10 @@ func (s *SQLiteStore) ListPendingEscalations(ctx context.Context, afterPauseID s
 		}
 		result = append(result, p)
 	}
-	return result, rows.Err()
+	if err := rows.Err(); err != nil {
+		return nil, escalation.InboxAcquisitionError(ctx, inboxOutbox, err, false)
+	}
+	return result, nil
 }
 
 func scanPendingEscalation(row interface{ Scan(...any) error }) (storage.PendingEscalation, error) {
@@ -102,6 +112,8 @@ func (s *SQLiteStore) DeliverPendingEscalation(ctx context.Context, pauseID stri
 	if pauseID == "" || deliver == nil {
 		return fmt.Errorf("delivery requires identity and callback: %w", model.ErrInvalid)
 	}
+	ctx, cancel := escalation.WithInboxBudget(ctx)
+	defer cancel()
 	tx, release, err := s.reserveEscalationDelivery(ctx, pauseID)
 	if err != nil {
 		return err
@@ -143,30 +155,11 @@ func (s *SQLiteStore) DeliverPendingEscalation(ctx context.Context, pauseID stri
 // lock contention before any external delivery can have occurred.
 func (s *SQLiteStore) reserveEscalationDelivery(ctx context.Context, pauseID string) (*storeTx, func(), error) {
 	const reserve = `UPDATE pending_escalations SET pause_id=pause_id WHERE pause_id=? AND consumed_at IS NULL`
-	conn, err := s.db.Conn(ctx)
+	conn, release, err := pinInboxConnection(ctx, s.db, inboxOutbox)
 	if err != nil {
 		return nil, nil, err
 	}
-	release := func() { _ = conn.Close() }
-	if _, bounded := ctx.Deadline(); bounded {
-		var previous int
-		if err := conn.QueryRowContext(ctx, "PRAGMA busy_timeout").Scan(&previous); err != nil {
-			release()
-			return nil, nil, err
-		}
-		if _, err := conn.ExecContext(ctx, "PRAGMA busy_timeout=0"); err != nil {
-			_ = conn.Raw(func(any) error { return driver.ErrBadConn })
-			release()
-			return nil, nil, err
-		}
-		release = func() {
-			if _, err := conn.ExecContext(context.WithoutCancel(ctx), fmt.Sprintf("PRAGMA busy_timeout=%d", previous)); err != nil {
-				_ = conn.Raw(func(any) error { return driver.ErrBadConn })
-			}
-			_ = conn.Close()
-		}
-	}
-
+	var last error
 	for {
 		tx, err := BeginConnTx(ctx, conn, nil)
 		if err == nil {
@@ -175,16 +168,20 @@ func (s *SQLiteStore) reserveEscalationDelivery(ctx context.Context, pauseID str
 			}
 			_ = tx.Rollback()
 		}
-		if _, bounded := ctx.Deadline(); !bounded || !IsRetryableBusy(err) {
+		if !IsRetryableBusy(err) {
 			release()
-			return nil, nil, err
+			if last != nil && errors.Is(err, context.DeadlineExceeded) {
+				err = errors.Join(err, last)
+			}
+			return nil, nil, escalation.InboxAcquisitionError(ctx, inboxOutbox, err, false)
 		}
+		last = err
 		timer := time.NewTimer(10 * time.Millisecond)
 		select {
 		case <-ctx.Done():
 			timer.Stop()
 			release()
-			return nil, nil, ctx.Err()
+			return nil, nil, escalation.InboxAcquisitionError(ctx, inboxOutbox, errors.Join(ctx.Err(), last), true)
 		case <-timer.C:
 		}
 	}

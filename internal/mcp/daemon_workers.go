@@ -81,6 +81,9 @@ func (t *DaemonTool) handleQueue(ctx context.Context) (*gomcp.CallToolResult, er
 func (t *DaemonTool) handleListEscalations(ctx context.Context) (*gomcp.CallToolResult, error) {
 	report, err := t.pendingEscalations.ReadLegacy(ctx)
 	if err != nil {
+		if result := inboxBusyResult(err); result != nil {
+			return result, nil
+		}
 		return gomcp.NewToolResultError(fmt.Sprintf("failed to list escalations: %v", err)), nil
 	}
 	return JsonResult(report)

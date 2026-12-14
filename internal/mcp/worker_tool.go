@@ -146,6 +146,9 @@ func (t *WorkerTool) Handle(ctx context.Context, req gomcp.CallToolRequest) (*go
 		return JsonResult(report)
 	case workerEscalationsAction:
 		report, err := t.pendingEscalations.Read(ctx)
+		if result := inboxBusyResult(err); result != nil {
+			return result, nil
+		}
 		if errors.Is(err, escalation.ErrPendingReaderUnavailable) {
 			return protocolErrorResult("FAILED_PRECONDITION", err.Error(), nil), nil
 		}
