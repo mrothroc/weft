@@ -79,13 +79,15 @@ var requestOrders = func() map[handlerKey]orderExtractor {
 	add("tasks", byKey("task", "task_id"), "unlock_legacy_completion_lock")
 	add("tasks", keylessOrder, "list", "list_work_logs", "list_status_history", "list_gate_evaluations", "list_queue", "list_deps", "list_escalations")
 	add("tasks", taskDependencyOrder, "add_dep")
-	add("tasks", globalOrder, "remove_dep", "resolve_escalation", "create", "batch")
+	add("tasks", globalOrder, "remove_dep", "create", "batch")
+	add("tasks", decisionToolOrder, "resolve_escalation")
 	add("projects", globalOrder, "list", "get", "create", "update", "delete")
 	add("epics", globalOrder, "list", "get", "create", "update", "delete")
 	add("journeys", globalOrder, "list", "get", "create", "update", "delete")
 	add("releases", globalOrder, "list", "get", "create", "update", "delete", "archive", "unarchive", "add_dep", "remove_dep", "list_deps", "review", "review_train")
 	add("designs", globalOrder, "list", "get", "get_by_task", "create", "store", "update", "delete", "review", "status")
-	add("decisions", globalOrder, "list", "get", "create", "search")
+	add("decisions", globalOrder, "list", "get", "create", "search", "request")
+	add("decisions", decisionToolOrder, "await", "answer", "cancel")
 	add("knowledge", globalOrder, "decide", "get", "search", "relate", "context", "history")
 	add("code", globalOrder, "review", "status")
 	add("doc-regions", globalOrder, "list", "verify", "sync")
@@ -318,13 +320,35 @@ func storageOrder(req transport.Request) requestOrder {
 }
 
 // All unknown or ambiguous invocations keep tools.handle's global barrier.
-// Only the existing generic route serves these actions before publication.
+// Direct and generic calls use the same argument classifier.
 func decisionToolOrder(req transport.Request) requestOrder {
 	var envelope struct {
 		Tool      string          `json:"tool"`
 		Arguments json.RawMessage `json:"arguments"`
 	}
-	if jsonstrict.Decode(req.Params, &envelope) != nil || envelope.Tool != "decisions" {
+	if req.Component == "decisions" || req.Component == "tasks" {
+		var err error
+		envelope.Tool = req.Component
+		envelope.Arguments, err = injectAction(req.Method, req.Params)
+		if err != nil {
+			return globalOrder(req)
+		}
+	} else if jsonstrict.Decode(req.Params, &envelope) != nil {
+		return globalOrder(req)
+	}
+	if envelope.Tool == "tasks" {
+		var alias struct {
+			Action     string `json:"action"`
+			ID         string `json:"id"`
+			Escalation string `json:"escalation_id"`
+			Answer     string `json:"answer"`
+		}
+		if jsonstrict.Decode(envelope.Arguments, &alias) == nil && alias.Action == "resolve_escalation" && strings.TrimSpace(alias.ID+alias.Escalation) != "" && strings.TrimSpace(alias.Answer) != "" {
+			return requestOrder{global: true, settlement: true}
+		}
+		return globalOrder(req)
+	}
+	if envelope.Tool != "decisions" {
 		return globalOrder(req)
 	}
 	var call struct {

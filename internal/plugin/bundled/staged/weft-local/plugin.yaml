@@ -142,12 +142,16 @@ tools:
     schema: schemas/designs.json
 
   - name: decisions
-    description: "Manage decision records"
+    description: "Manage decision records and human requests. List pending questions with view=requests."
     actions:
       - list
       - get
       - create
       - search
+      - request
+      - await
+      - answer
+      - cancel
     schema: schemas/decisions.json
 
   - name: knowledge
@@ -181,6 +185,10 @@ components:
   storage:
     enabled: true
     capabilities:
+      - name: storage:human-decisions-v1
+        category: storage
+        trust: local
+        label: Human decision requests and guarded escalation answers
       - name: landing:settlement-v1
         category: execution
         trust: local
@@ -312,7 +320,11 @@ bundle:
       # requirements so unavailable review actions remain hidden.
       code.review: "review:code"
       code.status: "review:code"
-      # decisions — always available
+      # Human decision mutations and waits require the selected owner.
+      decisions.request: "storage:human-decisions-v1"
+      decisions.answer: "storage:human-decisions-v1"
+      decisions.await: "storage:human-decisions-v1"
+      decisions.cancel: "storage:human-decisions-v1"
       decisions.list: ""
       decisions.get: ""
       decisions.create: ""
@@ -509,7 +521,7 @@ bundle:
       description: "Deterministic local code review reports review_scope=structural, checks_run, and completion without a content score. For a diagnostic pass code_files, guidance, and an allowed root. Task-scoped reviews use task_id and base_ref, record a full commit-bound result with the static evaluator."
       schema_path: schemas/code.json
     - name: decisions
-      description: "Manage decision records"
+      description: "Manage decision records and human requests. List pending questions with view=requests."
       schema_path: schemas/decisions.json
     - name: doc-regions
       description: "Synchronize and verify source-derived regions in Markdown documentation"

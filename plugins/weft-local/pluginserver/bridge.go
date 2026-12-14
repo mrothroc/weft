@@ -139,7 +139,7 @@ func embeddedToolCatalog() map[string][]string {
 			"list", "get", "get_by_task", "create", "store", "update", "delete", "review", "status",
 		},
 		"decisions": {
-			"list", "get", "create", "search",
+			"list", "get", "create", "search", "request", "await", "answer", "cancel",
 		},
 		"knowledge": {
 			"decide", "get", "search", "relate", "context", "history",

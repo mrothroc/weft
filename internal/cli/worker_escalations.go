@@ -3,6 +3,7 @@ package cli
 import (
 	"context"
 	"encoding/json"
+	"io"
 
 	"github.com/spf13/cobra"
 	"wefthq.dev/weft/internal/daemon/escalation"
@@ -13,7 +14,7 @@ var workerEscalationsCmd = newWorkerEscalationsCommand(readWorkerEscalations)
 func newWorkerEscalationsCommand(read func(context.Context) (escalation.PendingReport, error)) *cobra.Command {
 	return &cobra.Command{
 		Use:         "escalations",
-		Short:       "List the current project's pending worker decisions as JSON",
+		Short:       "List the current project's pending worker decisions as JSON (deprecated, use weft decisions list)",
 		Args:        cobra.NoArgs,
 		Annotations: map[string]string{requiresAppAnnotation: "true"},
 		RunE: func(cmd *cobra.Command, _ []string) error {
@@ -21,7 +22,11 @@ func newWorkerEscalationsCommand(read func(context.Context) (escalation.PendingR
 			if err != nil {
 				return err
 			}
-			return json.NewEncoder(cmd.OutOrStdout()).Encode(report)
+			if err := json.NewEncoder(cmd.OutOrStdout()).Encode(report); err != nil {
+				return err
+			}
+			_, _ = io.WriteString(cmd.ErrOrStderr(), "Deprecated. Use weft decisions list --view requests --subject-kind run --all-projects\n")
+			return nil
 		},
 	}
 }
