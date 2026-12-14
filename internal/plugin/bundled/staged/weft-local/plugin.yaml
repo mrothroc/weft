@@ -575,6 +575,6 @@ bundle:
       worker_context: {"supported":false,"reason":"requires a nonblank evidence string; worker context has no defined source"}
     - name: script_runner
       type: deterministic
-      evidence_help: "Accepts and ignores standard WorkflowGateInput fields. Direct-invocation only: requires script_path; the worker supplies no script_path and is refused as malformed evidence. Requires WEFT_GATE_SCRIPT_ROOT. stdout must contain only JSON Lines findings; diagnostics go to stderr; the previous runner discarded stdout."
-      worker_context: {"supported":false,"reason":"requires caller-supplied script_path; worker context supplies none"}
+      evidence_help: "Requires WEFT_GATE_SCRIPT_ROOT and script_path, with optional args. Bound scripts receive WEFT_GATE_WORKSPACE and may also emit severity and message per line. stdout must contain only JSON Lines findings; diagnostics go to stderr; the previous runner discarded stdout."
+      worker_context: {"binding_validation":true,"supported":false,"reason":"requires caller-supplied script_path; worker context supplies none"}
   # END generated executable gate inventory

@@ -93,7 +93,9 @@ func printWorkerContexts() {
 	fmt.Println("Worker input compatibility (not a guarantee of PASS):")
 	fmt.Println()
 	for _, entry := range gatecatalog.Entries {
-		if entry.WorkerContext.Supported {
+		if entry.WorkerContext.BindingValidation {
+			fmt.Printf("- `%s` requires a validated binding with `script_path` and optional `args`. A bare binding is refused.\n", entry.Name)
+		} else if entry.WorkerContext.Supported {
 			fmt.Printf("- `%s`: supports standard worker context.\n", entry.Name)
 		} else {
 			fmt.Printf("- `%s`: refused on selected worker-path bindings: %s.\n", entry.Name, entry.WorkerContext.Reason)

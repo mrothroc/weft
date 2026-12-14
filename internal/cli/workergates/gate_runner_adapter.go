@@ -86,7 +86,8 @@ func (a *PluginGateRunnerAdapter) RunGates(ctx context.Context, gateNames []stri
 
 // RunGatesWithCredential lends the reader only to routed gate invocations.
 func (a *PluginGateRunnerAdapter) RunGatesWithCredential(ctx context.Context, gateNames []string, output coreGate.StageOutput, reader transport.GateCredentialReader) (*coreGate.RunResult, error) {
-	if err := a.validateWorkerInput(ctx, gateNames, output); err != nil {
+	validate, err := a.validateWorkerInput(ctx, gateNames, output)
+	if err != nil {
 		return nil, err
 	}
 	result := &coreGate.RunResult{
@@ -101,6 +102,11 @@ func (a *PluginGateRunnerAdapter) RunGatesWithCredential(ctx context.Context, ga
 		start := time.Now()
 
 		selected, inventory := a.selectRoute(name)
+		if validate != nil {
+			if err := validate(ctx); err != nil {
+				return nil, err
+			}
+		}
 		if selected == "local" {
 			localRunner := a.localGates[name]
 			slog.Info("gate routed", "gate_name", name, "route", "local")
@@ -145,6 +151,11 @@ func (a *PluginGateRunnerAdapter) RunGatesWithCredential(ctx context.Context, ga
 			var evidence json.RawMessage
 			evidence, err = catalogEvidence(output.Data)
 			if err == nil {
+				if validate != nil {
+					if err := validate(ctx); err != nil {
+						return nil, err
+					}
+				}
 				cr, err = plugin.EvaluateGatesComponent(ctx, componentRouter, name, evidence, reader)
 			}
 		default:

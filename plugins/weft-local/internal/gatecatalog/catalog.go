@@ -24,6 +24,8 @@ const (
 	Stochastic    = "stochastic"
 )
 
+const ScriptPathRequired = "requires caller-supplied script_path; worker context supplies none"
+
 // ScriptOutputContract is shared by generated authoring docs and runtime failures.
 const ScriptOutputContract = "stdout must contain only JSON Lines findings; diagnostics go to stderr; the previous runner discarded stdout."
 
@@ -44,7 +46,7 @@ var Entries = []Entry{
 	{Name: DesignCompleteness, WorkerContext: &process.WorkerContextSupport{Supported: false, Reason: "requires the canonical six document sections with substantive content; worker context supplies no sections"}, Type: Deterministic, Purpose: "Check design document completeness.", EvidenceHelp: "Structural completeness only, not design approval; each required section must contain at least 10 characters. Worker context supplies no design sections."},
 	{Name: DocsCurrent, WorkerContext: &process.WorkerContextSupport{Supported: true}, Type: Deterministic, Purpose: "Verify every registered generated Markdown region.", EvidenceHelp: "Accepts standard WorkflowGateInput context; {} uses the plugin project root. A supplied root must be a nonblank absolute existing directory admitted by the review-root allowlist (project root, review_roots, or linked worktree), or an exact host-attested ephemeral lease root verified through the separate live host channel. Evidence cannot mint an attestation. Attestations expire with lease authority and are invalidated by settlement, loss, abort or worker death; retained directories confer no authority. Unattested outside roots are refused; deliberately configured review_roots remain available for standalone checks. Admission permits generator execution in that workspace. Non-managed verdicts remain standalone checks. Does not establish currency of unregistered prose."},
 	{Name: StochasticEvidence, WorkerContext: &process.WorkerContextSupport{Supported: false, Reason: "requires a nonblank evidence string; worker context has no defined source"}, Type: Stochastic, Purpose: "Require a non-empty evidence value.", EvidenceHelp: "Checks only for a non-empty evidence string; does not invoke an LLM or verify the evidence claim. Workflow context carries no evidence string and produces a missing_evidence finding."},
-	{Name: ScriptRunner, WorkerContext: &process.WorkerContextSupport{Supported: false, Reason: "requires caller-supplied script_path; worker context supplies none"}, Type: Deterministic, Purpose: "Execute a confined script through the direct gate protocol.", EvidenceHelp: "Accepts and ignores standard WorkflowGateInput fields. Direct-invocation only: requires script_path; the worker supplies no script_path and is refused as malformed evidence. Requires WEFT_GATE_SCRIPT_ROOT. " + ScriptOutputContract},
+	{Name: ScriptRunner, WorkerContext: &process.WorkerContextSupport{Supported: false, Reason: ScriptPathRequired, BindingValidation: true}, Type: Deterministic, Purpose: "Execute a confined script with direct evidence or a validated workflow binding.", EvidenceHelp: "Requires WEFT_GATE_SCRIPT_ROOT and script_path, with optional args. Bound scripts receive WEFT_GATE_WORKSPACE and may also emit severity and message per line. " + ScriptOutputContract},
 }
 
 // Validate requires an explicit disposition for every bundled catalog entry.

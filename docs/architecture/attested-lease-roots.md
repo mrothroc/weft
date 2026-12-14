@@ -28,7 +28,7 @@ in-process capability. It has no wire registration or renewal operation.
 
 Core defines neutral observation and lease-authority contracts. The host carries
 their facts through the selected provider boundary. The bundled plugin alone
-decides to use those facts for `docs_current`. Gate routing, unavailable policies,
+uses those facts for `docs_current` and bound `script_runner` evaluations. Gate routing, unavailable policies,
 workflow validation and status/state ownership remain as specified by ADR 0010
 and ADR 0015. No gate names or SDLC policy enter core or host composition.
 
@@ -75,7 +75,10 @@ it is not an OS security boundary against same-user access to process memory.
 The plugin checks that evidence task and root match the separately supplied
 context, then opens a fresh verifier permit. Canonical root and directory identity
 must match exactly: neither parent, sibling, descendant nor a replacement inode
-inherits permission. The canonical admitted root is the generator cwd. The plugin
+inherits permission. The canonical admitted root is the generator cwd. For a bound script,
+weft-local exports that root in `WEFT_GATE_WORKSPACE` and retains the script
+directory as cwd. It replaces the child environment to exclude verifier
+bootstrap material and holds the permit across execution. The plugin
 rechecks before execution and after verification, before returning a result.
 
 The permit stream mirrors `LeaseHandle`'s existing ordinary-effect admission and

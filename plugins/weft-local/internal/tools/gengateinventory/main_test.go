@@ -114,8 +114,9 @@ func TestGenerateWorkerContextDeclarations(t *testing.T) {
 			Gates []struct {
 				Name          string
 				WorkerContext *struct {
-					Supported *bool
-					Reason    string
+					Conditional bool `yaml:"binding_validation"`
+					Supported   *bool
+					Reason      string
 				} `yaml:"worker_context"`
 			}
 		}
@@ -129,7 +130,7 @@ func TestGenerateWorkerContextDeclarations(t *testing.T) {
 			continue
 		}
 		want := gatecatalog.Entries[i].WorkerContext
-		if *entry.WorkerContext.Supported != want.Supported || entry.WorkerContext.Reason != want.Reason {
+		if entry.WorkerContext.Conditional != (entry.Name == gatecatalog.ScriptRunner) || *entry.WorkerContext.Supported != want.Supported || entry.WorkerContext.Reason != want.Reason {
 			t.Errorf("worker context round trip for %s: got=%+v want=%+v", entry.Name, entry.WorkerContext, want)
 		}
 	}
