@@ -276,8 +276,25 @@ func checkPoolTaskAdmission(ctx context.Context, t *txStore, p hostproto.Enqueue
 	for _, r := range snapshot.Receipts {
 		reopened = reopened || r.Kind == "reopen"
 	}
+	continuation, lookupErr := ReadContinuation(ctx, t, "", p.LifecycleBinding.RunID)
+	if lookupErr != nil && !errors.Is(lookupErr, model.ErrNotFound) {
+		return lookupErr
+	}
 	transferred := snapshot.schedulerTransfer != nil && snapshot.schedulerTransfer.Binding == *p.LifecycleBinding
-	if task.LockedBy != "" || reopened && (!h.ownsTask || task.Status != model.TaskStatusInProgress || task.ClaimedBy != hostproto.RedispatchClaimant) || !reopened && (h.ownsTask != transferred || task.ClaimedBy != "" || p.LifecycleBinding.EscalationID != "") {
+	if task.LockedBy != "" {
+		return refuse("task_hold_conflict")
+	}
+	switch {
+	case continuation != nil:
+		var req dispatch.EnqueueRequest
+		if reopened || transferred || json.Unmarshal(p.Request, &req) != nil || continuation.Binding == nil || continuation.Binding.ProviderKey != p.LifecycleBinding.ProviderAdmissionKey || continuation.Plan.Source.TaskID != task.ID || continuation.Plan.Placement != "pool" || req.Run.PredecessorRunID != continuation.Authorization.Predecessor || task.ClaimedBy != hostproto.RedispatchClaimant || task.Status != model.TaskStatusInProgress || h.ownsTask || p.LifecycleBinding.EscalationID != "" {
+			return refuse("task_hold_conflict")
+		}
+	case reopened:
+		if !h.ownsTask || task.Status != model.TaskStatusInProgress || task.ClaimedBy != hostproto.RedispatchClaimant {
+			return refuse("task_hold_conflict")
+		}
+	case h.ownsTask != transferred || task.ClaimedBy != "" || p.LifecycleBinding.EscalationID != "":
 		return refuse("task_hold_conflict")
 	}
 	holds, err := competingDispatchTaskHolds(ctx, t.tx, task.ID, submissionAuthority(*p.LifecycleBinding, *p.LifecycleHandle, p.ExpectedDedupNamespaceID))
