@@ -62,6 +62,7 @@
     "state": true,
     "status": true,
     "subject_kind": true,
+    "summary": true,
     "task_id": true,
     "type": true,
     "view": true

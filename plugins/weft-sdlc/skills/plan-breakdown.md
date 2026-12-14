@@ -152,7 +152,7 @@ at the deploy commit (`weft docs get --topic release-deploy-ceremony`).
 Approvals of themed groups do not substitute for it, and the latest
 release-scoped review wins. A release whose related files cannot be
 reviewed in a single call therefore has no normal path to deployment:
-it ends at an operator decision.
+it ends at an operator decision. Follow KB Escalation below.
 
 - **The gate reviews the release, not the pull request.** Several
   well-sized PRs in one release are still one review of all their files.
@@ -279,26 +279,24 @@ for a prior human decision first:
 knowledge action=search project_id="<project_id>" query="<ambiguity>"
 ```
 
-If no prior decision resolves it, STOP and present the user with
-exactly 3 options. After the user decides, record it:
+If no prior decision applies, file a project question with weft-local using
+`weft decisions request --project-id <pid> --question "<question and recommendation>" --options '<JSON array>'`.
+Supply the options in order as `{"key":"…","label":"…"}` objects with
+distinct keys and descriptive labels.
 
-```text
-knowledge action=decide project_id="<pid>" title="<decision>" rationale="<why>" decided_by=human
-```
+Keep the `request_id` and continue unblocked work. Use
+`weft decisions await --request-id <id>` or find that ID with
+`weft decisions list --view requests --project-id <pid> --state all`.
+A timeout leaves the request `pending`. A `cancelled` request grants no approval.
+The operator answers with `weft decisions answer --request-id <id> --option <key> --decided-by human`.
+Never write agent conclusions to the KB.
 
-Keep the identifier the decide response returned (`decision_id`, or
-the record's `id`) and read that record back with
-`knowledge action=get decision_id="<that id>"`. Cite that identifier —
-never the first ranked search hit (`results[0]`) — as the authority for
-the change.
-
-Search is a projection and can lag a write: an empty search after a
-`decide` is not evidence the decision is absent, and a KB write is
-permanent — never repeat a `decide` because a later search came back
-empty. An ambiguous or timed-out `decide` must be reconciled before any
-retry: `get` by the returned id if one came back, otherwise search for
-the exact title with a known positive control. A rising search count
-under concurrent writers is not proof the record is yours.
+When `answered`, weft-local automatically records the human decision in knowledge.
+Read it back with `knowledge action=get decision_id="<answer.knowledge_decision_id>"`
+and cite that ID, never `results[0]`. Search can lag. Never repeat a request
+because a later search came back empty. An ambiguous submission must be reconciled
+before any retry using the request list. A rising search count is
+not proof the record is yours.
 
 ## Review Before Dispatch
 

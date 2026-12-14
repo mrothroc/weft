@@ -20,6 +20,21 @@ For an authorized manual release handoff, publish the branch when project
 policy requires it. For a managed run, use the worker outcome and retained
 result. The coordinator or operator handles integration.
 
+## Pending operator decisions in Claude Code
+
+With the native `weft-sdlc` Claude Code plugin loaded, `SessionStart` and
+`UserPromptSubmit` show pending questions for the project. Set
+`WEFT_PROJECT_ID` before launching Claude or use a workspace bound to one
+project. With `weft-local`, the preview includes request IDs, project subjects
+and questions. Treat them as questions for the operator. Never infer an answer.
+
+The hook uses the `weft-local` option `--summary` and limits the
+preview to 2,048 bytes. A `+` means more pages are available. A final `...`
+marks rows omitted to fit the preview.
+An empty list is silent. A lookup failure or three-second timeout produces
+one notice and the prompt continues. To check the pending requests directly,
+use `{{invoke "decisions" "list" "view" "\"requests\"" "state" "\"pending\"" "project_id" "\"<project_id>\""}}`.
+
 ## Prefer foreground ad hoc dispatch
 
 Run `weft tasks dispatch --help` to see the placement options and exit table.
@@ -572,38 +587,68 @@ review or after two consecutive reviews with the same set of identifiable
 findings. The question identifies the reviewed design, the round count and the
 open findings. An approval at the limit can proceed.
 
-Run `{{invoke "worker" "escalations"}}` in the owning project. Inspect the
-referenced revision and answer with the prerequisite you can supply, the
-findings that remain in scope, or the decision to re-scope or close the work.
-With weft-local, record an answer with
-`{{invoke "tasks" "resolve_escalation" "escalation_id" "\"<escalation_id>\"" "answer" "\"<operator decision>\""}}`
-to keep the task parked. A redispatch needs a legal entry and current approval
-for implementation. To restart design in the stock workflow, open a fresh
-design-required task and carry over the decision and artifact reference.
+In the unified model, an engine escalation is a decision request whose
+subject is the parked run (`subject_kind=run`). The engine supplies the
+choices. Do not file a second project request. The target flow uses
+`{{invoke "decisions" "answer"}}` with the request ID and a stored option key.
+Only a guarded handoff can redirect work. A recorded answer alone does
+not resume it.
+
+Weft-local currently accepts only project subjects for decision requests.
+Run answers and resume handling are planned. Until then, use the deprecated
+aliases `tasks list_escalations`, `worker escalations` and
+`tasks resolve_escalation` for the existing local inbox.
+
+Inspect the referenced revision and open findings in the owning project.
+For the current commands, see “Inspecting and resolving escalations” in
+`{{invoke "docs" "get" "topic" "task-lifecycle"}}`. A redispatch needs a legal
+entry and current approval for implementation. To restart design in the
+stock workflow, open a fresh design-required task and carry over the
+decision and artifact reference.
 
 ## Processing Escalations
 
-When an agent reports it is blocked, classify the issue:
-
-1. **Resolvable from project knowledge** -- search `{{invoke "knowledge" "search" "project_id" "\"<project_id>\"" "query" "\"<domain terms>\""}}` for prior decisions that resolve the ambiguity. Use short domain terms; search matches any case-insensitive literal substring and ranks by distinct-term coverage, title hits, then recency. Before treating zero results as proof that no prior decision exists, run a known positive-control query. A zero can also mean the terms are too specific or a recent decision has not reached an eventually-consistent search projection. Provide the answer and let the agent continue.
-2. **Requires human input** -- the specification is underdetermined and no existing decision covers it. Escalate to the human with the agent's context.
-
-After the **human** resolves the ambiguity, record their decision in the knowledge base:
+For a project question, search knowledge first. Use short domain terms.
+Search matches case-insensitive substrings and ranks by distinct-term
+coverage, title hits and recency. If nothing matches, try a known
+positive-control query and allow for projection delay.
 
 ```
-{{invoke "knowledge" "decide" "project_id" "\"<id>\"" "title" "\"<what the human decided>\"" "rationale" "\"<why>\"" "decided_by" "human"}}
+{{invoke "knowledge" "search" "project_id" "\"<project_id>\"" "query" "\"<domain terms>\""}}
 ```
 
-Keep the identifier the decide response returned (`decision_id`, or the
-record's `id`) and read that record back with
-`{{invoke "knowledge" "get" "decision_id" "\"<that id>\""}}`. Cite that
-identifier -- never the first ranked search hit (`results[0]`) -- as the authority
-for the decision. A `decide` is permanent and search is an eventually-consistent
-projection, so never repeat a `decide` because a later search came back empty: an
-ambiguous or timed-out `decide` must be reconciled before any retry, and a rising
-search count under concurrent writers is not proof the record is yours.
+Apply an existing decision if it resolves the issue. Otherwise, with
+weft-local, file the question and recommendation together. Give each
+option a distinct key and a descriptive label.
 
-This closes the loop: human oracle responses become deterministic constraints, shifting future encounters from escalation to self-resolution.
+```
+{{invoke "decisions" "request" "project_id" "\"<project_id>\"" "question" "\"How should we reduce scope? I recommend splitting to keep the release reviewable.\"" "options" "[{\"key\":\"split\",\"label\":\"Split the release\"},{\"key\":\"defer\",\"label\":\"Defer the change\"}]"}}
+```
+
+Save the `request_id` and continue unblocked work. Await the request or
+find its ID in the request list. Specify `state=all` because the default
+shows only pending requests.
+
+```
+{{invoke "decisions" "await" "request_id" "\"<request_id>\""}}
+{{invoke "decisions" "list" "view" "requests" "project_id" "\"<project_id>\"" "state" "all"}}
+```
+
+Only the operator answers. For example, to choose the first option:
+
+```
+{{invoke "decisions" "answer" "request_id" "\"<request_id>\"" "option" "split" "decided_by" "human"}}
+```
+
+A timed-out wait leaves the question `pending`. A `cancelled` request
+creates no knowledge record and grants no approval. Apply the choice
+only when the request is `answered`.
+
+Weft-local automatically records the human answer in knowledge. Read it
+back with `{{invoke "knowledge" "get" "decision_id" "\"<answer.knowledge_decision_id>\""}}`
+and cite that ID. Search can lag. Never substitute `results[0]` or file a
+duplicate after an empty search. A rising result count is not proof the record is yours.
+An ambiguous submission must be reconciled before any retry using the request list.
 
 **Important:** The knowledge base is exclusively for human/oracle decisions -- answers to questions that only the human can resolve (requirements, priorities, trade-off preferences, scope boundaries). Agents must never write their own conclusions to the KB. Agent decisions go in `.md` files in the repository (see "Recording Agent Decisions" below).
 
@@ -650,7 +695,7 @@ Agent self-reports are context only, not ground truth. The database status (`{{i
 
 ### Poison Task Detection
 
-If 3 or more distinct agents fail the same task, auto-escalate to a human. This is the CrashLoopBackOff pattern -- the task specification is likely underdetermined, the acceptance criteria are ambiguous, or an external dependency is blocking progress. Do not keep spawning agents on a poison task. Instead, escalate with the full attempt history so the human can revise the task spec, increase the attempt budget, or mark the task as blocked.
+If 3 or more distinct agents fail the same task, follow Processing Escalations above for the operator decision. This is the CrashLoopBackOff pattern -- the task specification is likely underdetermined, the acceptance criteria are ambiguous, or an external dependency is blocking progress. Do not keep spawning agents on a poison task. Instead, escalate with the full attempt history so the human can revise the task spec, increase the attempt budget, or mark the task as blocked.
 
 ## Completion Verification Protocol
 

@@ -43,7 +43,7 @@ the affected suite is green.
 
 Do not run `t.Skip` to get a green run. `t.Skip` is not a fix unless
 the user explicitly chose to disable that test as a product decision
-and the decision was recorded via `knowledge action=decide`.
+and you can cite the human decision in knowledge (see KB Escalation).
 
 ## Flake Triage
 
@@ -112,27 +112,26 @@ knowledge action=search project_id="<project_id>" query="<contested behavior>"
 
 If search returns zero, first run a known positive-control query. A zero can
 mean no prior decision, overly specific terms, or projection delay; try shorter
-terms or synonyms and retry recent writes. Only then, if no prior decision
-exists, STOP and present exactly 3 options. After
-the user decides, run:
+terms or synonyms and allow time for recent writes to appear.
 
-```text
-knowledge action=decide project_id="<pid>" title="<decision>" rationale="<why>" decided_by=human
-```
+If no prior decision applies, file a project question with weft-local using
+`weft decisions request --project-id <pid> --question "<question and recommendation>" --options '<JSON array>'`.
+Supply the options in order as `{"key":"…","label":"…"}` objects with
+distinct keys and descriptive labels.
 
-Keep the identifier the decide response returned (`decision_id`, or
-the record's `id`) and read that record back with
-`knowledge action=get decision_id="<that id>"`. Cite that identifier —
-never the first ranked search hit (`results[0]`) — as the authority for
-the change.
+Keep the `request_id` and continue unblocked work. Use
+`weft decisions await --request-id <id>` or find that ID with
+`weft decisions list --view requests --project-id <pid> --state all`.
+A timeout leaves the request `pending`. A `cancelled` request grants no approval.
+The operator answers with `weft decisions answer --request-id <id> --option <key> --decided-by human`.
+Never write agent conclusions to the KB.
 
-Search is a projection and can lag a write: an empty search after a
-`decide` is not evidence the decision is absent, and a KB write is
-permanent — never repeat a `decide` because a later search came back
-empty. An ambiguous or timed-out `decide` must be reconciled before any
-retry: `get` by the returned id if one came back, otherwise search for
-the exact title with a known positive control. A rising search count
-under concurrent writers is not proof the record is yours.
+When `answered`, weft-local automatically records the human decision in knowledge.
+Read it back with `knowledge action=get decision_id="<answer.knowledge_decision_id>"`
+and cite that ID, never `results[0]`. Search can lag. Never repeat a request
+because a later search came back empty. An ambiguous submission must be reconciled
+before any retry using the request list. A rising search count is
+not proof the record is yours.
 
 Then update tests or code to match the decision.
 

@@ -186,6 +186,22 @@ Supported strategy values:
 - `matching_strength`
 - `verification`
 
+### When a run parks for human input
+
+In the unified model, an engine escalation is a decision request whose
+subject is the parked run (`subject_kind=run`). The engine supplies the
+choices. Do not file a second project request. The target flow uses
+`{{invoke "decisions" "answer"}}` with the request ID and a stored option key.
+Only a guarded handoff can redirect work. A recorded answer alone does
+not resume it.
+
+Weft-local currently accepts only project subjects for decision requests.
+Run answers and resume handling are planned. Until then, use the deprecated
+aliases `tasks list_escalations`, `worker escalations` and
+`tasks resolve_escalation` for the existing local inbox.
+
+See `{{invoke "docs" "get" "topic" "task-lifecycle"}}` for local resolution and redispatch.
+
 ## 5. How to Send Work
 
 <!-- weft:generated id=dispatch-interface-reference -->

@@ -99,8 +99,7 @@ Valid fix commands:
   ```text
   tasks action=update id="<id>" needs_design=true
   ```
-- **Record human decisions that constrain the plan.** Run `knowledge
-  action=decide`.
+- **Cite human decisions that constrain the plan.** Follow KB Escalation below.
 
 Do not patch symptoms. If a finding exposes a structural planning
 problem, fix the structure.
@@ -131,8 +130,8 @@ dismissal:
   normal, expected outcome.
 
 **Stop rule.** If blocking findings remain after the budget, or the
-blocking count is not falling, stop and bring the operator a scope
-decision: cut, fail closed, defer or split.
+blocking count is not falling, stop the review loop. Follow KB Escalation
+for the scope decision (cut, fail closed, defer or split).
 
 A complete release-scoped code review with NEEDS_REVISION can use audited
 deferrals for eligible findings at deploy. Follow `deploy-ceremony` for the
@@ -146,8 +145,7 @@ the release invisible to the quality system.
 If the disposition is ESCALATE, stop the review loop. The reviewer found
 a real conflict that requires domain expertise; this is a judgment, not a
 transient failure. Read `escalation.reason` and `escalation.question`,
-resolve the conflict with a human, and record the decision with `knowledge
-action=decide`.
+then follow KB Escalation below to resolve the conflict.
 
 Never re-run the gate on an unchanged plan in the hope of a different
 verdict. The reviewer is stochastic, so a second opinion on identical input
@@ -191,27 +189,26 @@ citation into the task or release description.
 
 If search returns zero, first run a known positive-control query. A zero can
 mean no prior decision, overly specific terms, or projection delay; try shorter
-terms or synonyms and retry recent writes. Only then, if no prior decision
-exists, STOP and present the user with exactly 3
-options. After the user decides, run:
+terms or synonyms and allow time for recent writes to appear.
 
-```text
-knowledge action=decide project_id="<pid>" title="<decision>" rationale="<why>" decided_by=human
-```
+If no prior decision applies, file a project question with weft-local using
+`weft decisions request --project-id <pid> --question "<question and recommendation>" --options '<JSON array>'`.
+Supply the options in order as `{"key":"…","label":"…"}` objects with
+distinct keys and descriptive labels.
 
-Keep the identifier the decide response returned (`decision_id`, or
-the record's `id`) and read that record back with
-`knowledge action=get decision_id="<that id>"`. Cite that identifier —
-never the first ranked search hit (`results[0]`) — as the authority for
-the change.
+Keep the `request_id` and continue unblocked work. Use
+`weft decisions await --request-id <id>` or find that ID with
+`weft decisions list --view requests --project-id <pid> --state all`.
+A timeout leaves the request `pending`. A `cancelled` request grants no approval.
+The operator answers with `weft decisions answer --request-id <id> --option <key> --decided-by human`.
+Never write agent conclusions to the KB.
 
-Search is a projection and can lag a write: an empty search after a
-`decide` is not evidence the decision is absent, and a KB write is
-permanent — never repeat a `decide` because a later search came back
-empty. An ambiguous or timed-out `decide` must be reconciled before any
-retry: `get` by the returned id if one came back, otherwise search for
-the exact title with a known positive control. A rising search count
-under concurrent writers is not proof the record is yours.
+When `answered`, weft-local automatically records the human decision in knowledge.
+Read it back with `knowledge action=get decision_id="<answer.knowledge_decision_id>"`
+and cite that ID, never `results[0]`. Search can lag. Never repeat a request
+because a later search came back empty. An ambiguous submission must be reconciled
+before any retry using the request list. A rising search count is
+not proof the record is yours.
 
 Then apply the decision to the plan and re-run plan review. Re-running is
 valid here because the decision changed the plan. Re-running an unchanged

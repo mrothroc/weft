@@ -76,8 +76,9 @@ ones it did not; never from a number copied into a doc. Estimate the number of
 review calls as the diff divided by that capacity.
 
 If the estimate is more than a few calls, bring the scope decision to the
-operator up front, before spending any review calls: split the release, or
-accept the cost knowingly. Discovering it after a run of INCOMPLETE reviews
+operator up front, before spending any review calls. Follow KB Escalation
+below. The operator can split the release or accept
+the cost knowingly. Discovering it after a run of INCOMPLETE reviews
 spends the cost without the decision (`weft docs get --topic release-planning`
 § "Release Size and Deploy-Review Cost").
 
@@ -211,7 +212,7 @@ The checks:
    Group approvals alone do not certify the complete release: obtain one
    complete release-scoped verdict, or escalate instead of deploying.
    When even the full, correctly formed review cannot cover the release in
-   one call, that is a release-size problem. Escalate it to the operator,
+   one call, that is a release-size problem. Follow KB Escalation
    with the INCOMPLETE result and its covered and uncovered files. The
    audited bypass below is the operator's decision, not yours. Size the
    next releases smaller (`plan-breakdown` § "Size Each Release For One
@@ -406,26 +407,24 @@ If a deploy blocker requires a human decision, run:
 knowledge action=search project_id="<project_id>" query="<deploy ambiguity>"
 ```
 
-If no prior decision exists, STOP and present exactly 3 options. After
-the user decides, run:
+If no prior decision applies, file a project question with weft-local using
+`weft decisions request --project-id <pid> --question "<question and recommendation>" --options '<JSON array>'`.
+Supply the options in order as `{"key":"…","label":"…"}` objects with
+distinct keys and descriptive labels.
 
-```text
-knowledge action=decide project_id="<pid>" title="<decision>" rationale="<why>" decided_by=human
-```
+Keep the `request_id` and continue unblocked work. Use
+`weft decisions await --request-id <id>` or find that ID with
+`weft decisions list --view requests --project-id <pid> --state all`.
+A timeout leaves the request `pending`. A `cancelled` request grants no approval.
+The operator answers with `weft decisions answer --request-id <id> --option <key> --decided-by human`.
+Never write agent conclusions to the KB.
 
-Keep the identifier the decide response returned (`decision_id`, or
-the record's `id`) and read that record back with
-`knowledge action=get decision_id="<that id>"`. Cite that identifier —
-never the first ranked search hit (`results[0]`) — as the authority for
-the change.
-
-Search is a projection and can lag a write: an empty search after a
-`decide` is not evidence the decision is absent, and a KB write is
-permanent — never repeat a `decide` because a later search came back
-empty. An ambiguous or timed-out `decide` must be reconciled before any
-retry: `get` by the returned id if one came back, otherwise search for
-the exact title with a known positive control. A rising search count
-under concurrent writers is not proof the record is yours.
+When `answered`, weft-local automatically records the human decision in knowledge.
+Read it back with `knowledge action=get decision_id="<answer.knowledge_decision_id>"`
+and cite that ID, never `results[0]`. Search can lag. Never repeat a request
+because a later search came back empty. An ambiguous submission must be reconciled
+before any retry using the request list. A rising search count is
+not proof the record is yours.
 
 Then apply the decision and retry or defer the deploy.
 
