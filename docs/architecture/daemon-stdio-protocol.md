@@ -76,6 +76,7 @@ outer request deadline has the canonical encoding described below.
 | `prompt_extract` |
 | `retry_classify` |
 | `retry_prompt` |
+| `run_continuation_v1` |
 | `run_contract` |
 | `scheduler_ack` |
 | `scheduler_dispatch_cancel` |
