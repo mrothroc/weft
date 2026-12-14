@@ -97,6 +97,13 @@ func ResolveDaemonBindings(projectRoot string, registry *executor.ExecutorRegist
 		ValidateBindings:    check,
 		AdmissionScope:      mode.Owner,
 	}
+	if componentRouter != nil {
+		for _, capability := range componentRouter.Binding("daemon").Capabilities {
+			if capability.Name == daemonproto.CapabilityRunContinuation {
+				deps.Adhoc.Continuation = true
+			}
+		}
+	}
 	localSubscriber, err := taskevents.NewSocketSubscriber(projectRoot)
 	if err != nil {
 		slog.Warn("failed to initialize local task event subscriber", "project_root", projectRoot, "error", err)

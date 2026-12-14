@@ -58,6 +58,7 @@ func RegisterPluginHandlers(r *Registry, p *weftlocal.Plugin) []string {
 		}
 	}
 
+	r.Register(daemonproto.ComponentDaemon, public.MethodRunContinuationV1, bridgeHandlerErrors(p.RunContinuation))
 	// Negotiation is a daemon control method, not a public tool action.
 	r.Register(daemonproto.ComponentDaemon, daemonproto.MethodRunContract, bridgeHandlerErrors(func(ctx context.Context, params json.RawMessage) (json.RawMessage, error) {
 		return p.HandleComponentRequest(ctx, daemonproto.ComponentDaemon, daemonproto.MethodRunContract, params)

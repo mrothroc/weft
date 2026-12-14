@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"wefthq.dev/weft/core/executor"
+	"wefthq.dev/weft/core/plugin/daemonproto"
 )
 
 // Import accepts an explicit certified handoff only. Selection and provider
@@ -29,6 +30,9 @@ func (w *Writer) Import(ctx context.Context, r executor.ImportRequest) (executor
 	if !v.RangeCompleted || v.SourceRunID != r.SourceRunID || v.SourceRevision != r.SourceRevision || v.Target != r.Scope || v.AuthorRef != r.AuthorRef || v.Workflow != r.Workflow || v.Result != r.Result {
 		return executor.RunStateReceipt{}, executor.ErrContinuityBindingMismatch
 	}
+	return w.importState(ctx, r, nil)
+}
+func (w *Writer) importState(ctx context.Context, r executor.ImportRequest, park *daemonproto.ContinuationPlan) (executor.RunStateReceipt, error) {
 	raw, err := json.Marshal(r)
 	if err != nil {
 		return executor.RunStateReceipt{}, err
@@ -39,7 +43,7 @@ func (w *Writer) Import(ctx context.Context, r executor.ImportRequest) (executor
 	err = w.mutate(ctx, digest, func(conn *sql.Conn) error {
 		if verifier, ok := w.verifier.(interface {
 			verifyTransaction(context.Context, rowReader, executor.ImportRequest) (executor.VerifiedHandoff, error)
-		}); ok {
+		}); ok && park == nil {
 			if _, err := verifier.verifyTransaction(ctx, conn, r); err != nil {
 				return err
 			}
@@ -48,7 +52,7 @@ func (w *Writer) Import(ctx context.Context, r executor.ImportRequest) (executor
 		if err != nil {
 			return err
 		}
-		if !sameSubject(source.Context, w.context) {
+		if park == nil && !sameSubject(source.Context, w.context) {
 			return executor.ErrContinuityBindingMismatch
 		}
 		target, targetErr := load(ctx, conn, r.TargetRunID)
@@ -61,9 +65,15 @@ func (w *Writer) Import(ctx context.Context, r executor.ImportRequest) (executor
 		if source.Revision != r.SourceRevision || !errors.Is(targetErr, ErrNotFound) {
 			return ErrConflict
 		}
-		for _, visit := range source.StageVisits {
-			if visit.Status != "complete" {
-				return ErrConflict
+		if park != nil {
+			if err = w.checkParkedImport(source, *park); err != nil {
+				return err
+			}
+		} else {
+			for _, visit := range source.StageVisits {
+				if visit.Status != "complete" {
+					return ErrConflict
+				}
 			}
 		}
 		source.ReservedFor = r.TargetRunID
@@ -79,6 +89,10 @@ func (w *Writer) Import(ctx context.Context, r executor.ImportRequest) (executor
 			}
 		}
 		target = executor.RunState{ImportedOutputs: outputs, SchemaVersion: 1, RunID: r.TargetRunID, Revision: 1, Context: w.context, AffinitySessions: source.AffinitySessions, StageVisits: []executor.RunStateVisit{}, ImportedFrom: r.SourceRunID, ImportedRevision: r.SourceRevision, ImportDigest: digest, Result: r.Result}
+		if park != nil && park.Transfer == executor.ParkProvenance {
+			target.ImportedOutputs = nil
+			target.AffinitySessions = map[string]executor.AffinitySession{}
+		}
 		return save(ctx, conn, target, 0, true)
 	})
 	if err != nil {
