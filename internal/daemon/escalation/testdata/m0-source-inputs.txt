@@ -16,3 +16,4 @@ plugins/weft-local/pluginserver/
 internal/daemon/escalation/maintenance_complete_owner_exports_test.go
 internal/daemon/escalation/testdata/m0-source-inputs.txt
 internal/daemon/escalation/testdata/m0-source-reviewed.json
+tools/m0source/source.go

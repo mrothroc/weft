@@ -89,6 +89,8 @@ func targetSelftest(ctx context.Context, source string, out io.Writer) error {
 		return err
 	}
 	working := []targetArm{
+		{name: "m0-native-hand-edit", path: "internal/daemon/escalation/m0_coverage_sites_generated.go", expectedPath: "internal/daemon/escalation/m0_coverage_sites_generated.go", need: "WORKTREE_GENERATED_MISMATCH", forbid: "COMMITTED_GENERATED_DRIFT"},
+		{name: "m0-provider-hand-edit", path: "plugins/weft-local/internal/storage/sqlite/m0_coverage_sites_generated.go", expectedPath: "plugins/weft-local/internal/storage/sqlite/m0_coverage_sites_generated.go", need: "WORKTREE_GENERATED_MISMATCH", forbid: "COMMITTED_GENERATED_DRIFT"},
 		{name: "edited-artifact", path: "internal/mcp/docs/plugin-environment-and-transport.md", expectedPath: "internal/mcp/docs/plugin-environment-and-transport.md", need: "WORKTREE_GENERATED_MISMATCH", forbid: "COMMITTED_GENERATED_DRIFT"},
 		{name: "registered-region", path: "docs/verify-generated-selftest-region.md", expectedPath: "docs/verify-generated-selftest-region.md", need: "WORKTREE_GENERATED_MISMATCH", forbid: "COMMITTED_GENERATED_DRIFT"},
 	}
