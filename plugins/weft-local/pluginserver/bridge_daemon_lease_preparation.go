@@ -9,6 +9,7 @@ import (
 	hostproto "wefthq.dev/weft/internal/daemon/daemonproto"
 	"wefthq.dev/weft/plugins/weft-local/internal/model"
 	"wefthq.dev/weft/plugins/weft-local/internal/queuepayload"
+	"wefthq.dev/weft/plugins/weft-local/internal/service"
 	"wefthq.dev/weft/plugins/weft-local/internal/storage"
 	"wefthq.dev/weft/plugins/weft-local/internal/storage/sqlite"
 )
@@ -96,7 +97,26 @@ func (b *daemonWorkerBackend) leasePrepared(ctx context.Context, fixed *workerBi
 			return err
 		}
 		phase = "encode"
+		if lease.Run.PredecessorRunID != "" {
+			_, start, decision, e := service.PoolContinuation(ctx, scoped, lease.Run, lease.TaskID, fixed.root)
+			if e != nil {
+				return e
+			}
+			if start != nil {
+				if !fixed.continuation {
+					return executor.ErrContinuityHandoffUnavailable
+				}
+				lease.ParkedStart = start
+				lease.ResumeDecisions = []executor.ResumeDecision{*decision}
+			}
+		}
 		out := daemonproto.WorkerLeaseResultFromTaskLease(lease)
+		if fixed.continuation && lease.Run.PredecessorRunID != "" && out.ParkedStart == nil {
+			out.ParkedStart = &daemonproto.WorkerParkedStart{Version: 1, Kind: "ordinary"}
+		}
+		if err = out.ValidateContinuation(fixed.continuation); err != nil {
+			return err
+		}
 		daemonproto.CaptureWorkerLeaseSelection(&out, rec.ProcessDrainVersion, rec.ProcessHost)
 		result, err = marshalWorkerResult(out)
 		if err != nil {

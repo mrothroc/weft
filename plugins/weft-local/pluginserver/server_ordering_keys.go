@@ -80,6 +80,11 @@ var requestOrders = func() map[handlerKey]orderExtractor {
 	add("tasks", keylessOrder, "list", "list_work_logs", "list_status_history", "list_gate_evaluations", "list_queue", "list_deps", "list_escalations")
 	add("tasks", taskDependencyOrder, "add_dep")
 	add("tasks", globalOrder, "remove_dep", "create", "batch")
+	// Continuation settlement must serialize with both answer surfaces while
+	// allowing passive decision observers to finish their polls.
+	add("daemon", func(transport.Request) requestOrder {
+		return requestOrder{global: true, settlement: true}
+	}, daemonproto.MethodRunContinuationV1)
 	add("tasks", decisionToolOrder, "resolve_escalation")
 	add("projects", globalOrder, "list", "get", "create", "update", "delete")
 	add("epics", globalOrder, "list", "get", "create", "update", "delete")

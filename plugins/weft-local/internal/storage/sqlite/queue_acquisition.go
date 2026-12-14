@@ -139,6 +139,9 @@ func (l *SQLiteTaskLeaser) admissionCandidateSQL(now time.Time, rootFilter strin
  AND ` + poolTaskExclusiveSQL("q.task_id") + `
  AND ` + admissionShapePredicate("q.") + ` AND ` + runAttemptHeadroom("q.") + ` AND ` + generationGuard + `
  AND (q.status=? OR (q.status=? AND q.lease_expires_at IS NOT NULL AND ` + normalizedQueueExpiry("q.lease_expires_at") + `<=?)) AND ` + engineFilter
+	if !l.continuation {
+		candidate += " AND NOT EXISTS(SELECT 1 FROM run_continuations rc WHERE rc.target_run=q.run_id)"
+	}
 	return candidate, args
 }
 
@@ -261,3 +264,5 @@ func (l *SQLiteTaskLeaser) processCapacityAvailable(ctx context.Context, tx *sql
 	}
 	return nil
 }
+
+func (l *SQLiteTaskLeaser) ConfigureContinuation(enabled bool) { l.continuation = enabled }

@@ -45,6 +45,7 @@ type RunCapabilities interface {
 	Workflow(executor.TaskSource, worker.EngineFactory, executor.Provisioner) *worker.WorkflowRunner
 }
 type AdhocDeps struct {
+	Continuation             bool
 	RuntimeInputs            runtimepath.Inputs
 	ExecutionSettingsVersion int
 	// SourceRoot names the git/engine checkout when it differs from ProjectRoot
@@ -106,6 +107,7 @@ type ResultReference struct {
 // PreparedDispatch freezes preparation, with submission ownership only for the
 // newly admitted invocation. A replay cannot acquire another attempt or engine.
 type PreparedDispatch struct {
+	parked                *continuation
 	maintenanceContext    context.Context
 	maintenanceFinish     func() error
 	maintenanceOnce       sync.Once
@@ -213,7 +215,7 @@ func (s *Service) prepareDispatch(ctx context.Context, input DispatchInput, cfg 
 	}
 	input.Placement = normalized
 	if named != nil {
-		p := &PreparedDispatch{service: s, input: input, config: cfg}
+		p := &PreparedDispatch{service: s, input: input, config: cfg, parked: continuing(ctx)}
 		return s.prepareNamedPlacement(ctx, p, *named)
 	}
 	if input.StageRange != nil {
@@ -223,7 +225,7 @@ func (s *Service) prepareDispatch(ctx context.Context, input DispatchInput, cfg 
 	if err := validateRangeInput(input); err != nil {
 		return nil, err
 	}
-	p := &PreparedDispatch{service: s, input: input, config: cfg}
+	p := &PreparedDispatch{service: s, input: input, config: cfg, parked: continuing(ctx)}
 	if input.Placement == "pool" || input.TaskID != "" {
 		p.admissionSurface = ManagedRunAdmissionSurface
 		if err := p.validateRunAdmission(); err != nil {
@@ -365,7 +367,7 @@ func (s *Service) prepareDispatch(ctx context.Context, input DispatchInput, cfg 
 				if err := p.applyRangePosition(ctx, &wf, *position); err != nil {
 					return nil, err
 				}
-			} else if err := s.ApplyPluginStartState(ctx, &wf, p.workflow.ProcessName, input.TaskID, task.Status, nil); err != nil {
+			} else if err := s.ApplyPluginStartState(ctx, &wf, p.workflow.ProcessName, input.TaskID, task.Status, recordedCursor(ctx)); err != nil {
 				return nil, err
 			}
 			p.workflow = (*executor.WorkflowSpec)(&wf)
@@ -428,6 +430,9 @@ func (s *Service) prepareDispatch(ctx context.Context, input DispatchInput, cfg 
 		return nil, err
 	}
 	candidate.Placement = "adhoc"
+	if p.parked != nil {
+		candidate.PredecessorRunID = p.parked.start.SourceRunID
+	}
 	if p.rangePredecessor != nil {
 		candidate.PredecessorRunID = p.rangePredecessor.RunID
 	}
@@ -669,7 +674,11 @@ func (p *PreparedDispatch) Submit(ctx context.Context) (out DispatchOutcome, err
 		if e != nil {
 			return out, e
 		}
-		binding, e := authority.RequestTaskBinding(ctx, grant, a.TaskOwner, p.storeID, p.rangeAuthor(grant.OwnerID))
+		actor := p.rangeAuthor(grant.OwnerID)
+		if p.parked != nil {
+			actor = ContinuationActor(p.parked.start, grant.Run.RunID)
+		}
+		binding, e := authority.RequestTaskBinding(ctx, grant, a.TaskOwner, p.storeID, actor)
 		if e != nil {
 			return out, e
 		}
@@ -710,7 +719,15 @@ func (p *PreparedDispatch) Submit(ctx context.Context) (out DispatchOutcome, err
 	if err != nil {
 		return out, err
 	}
+	factory := provisioner
 	provisioner = authority.GuardWorkspace(grant, provisioner.(executor.LeaseWorkspaceProvisioner))
+	if p.parked != nil {
+		managed, ok := factory.(executor.ManagedStartProvisioner)
+		if !ok {
+			return out, executor.ErrContinuityHandoffUnavailable
+		}
+		provisioner = guardedStart{provisioner.(executor.LeaseWorkspaceProvisioner), managed, authority, grant}
+	}
 	builder := a.WorkflowBuilder
 	if builder == nil {
 		builder = a.Capabilities.Workflow
@@ -757,6 +774,9 @@ func (p *PreparedDispatch) Submit(ctx context.Context) (out DispatchOutcome, err
 		}
 		writer.SetEngineProvenance(out.EngineProvenance)
 		config.RunStates = writer
+		if p.parked != nil {
+			config.RunStates = runstate.ParkedWriter{Writer: writer, Plan: p.parked.plan, Start: p.parked.start}
+		}
 		if scoped != nil {
 			scoped.writer = writer
 		}
@@ -778,7 +798,11 @@ func (p *PreparedDispatch) Submit(ctx context.Context) (out DispatchOutcome, err
 		}
 		config.Artifacts = hooks
 	}
-	lease := executor.TaskLease{Run: grant.Run, LeaseToken: grant.Run.Lease.Token, LeaseGeneration: grant.Run.Lease.Generation, ExecutionID: grant.OwnerID, TaskID: p.input.TaskID, TaskSpec: p.spec, RequiredEngine: p.input.Executor, LeaseTimeout: ttl, Workflow: p.workflow, Contract: executor.TaskContract{ExecutionSettingsVersion: execution.ExecutionSettingsVersion, ExecutorOptions: execution.ExecutorOptions, ExecutorDefaults: execution.ExecutorDefaults, ExecutionTimeout: timeout, RunExecutionTimeout: p.input.RunTimeout, RevisionBudget: 10, GateNames: append([]string(nil), a.GateNames...), WorkspaceMode: "worktree", Model: p.input.Model}}
+	lease := executor.TaskLease{CapturePark: a.Continuation && p.input.TaskID != "" && p.rangePlan == nil, Run: grant.Run, LeaseToken: grant.Run.Lease.Token, LeaseGeneration: grant.Run.Lease.Generation, ExecutionID: grant.OwnerID, TaskID: p.input.TaskID, TaskSpec: p.spec, RequiredEngine: p.input.Executor, LeaseTimeout: ttl, Workflow: p.workflow, Contract: executor.TaskContract{ExecutionSettingsVersion: execution.ExecutionSettingsVersion, ExecutorOptions: execution.ExecutorOptions, ExecutorDefaults: execution.ExecutorDefaults, ExecutionTimeout: timeout, RunExecutionTimeout: p.input.RunTimeout, RevisionBudget: 10, GateNames: append([]string(nil), a.GateNames...), WorkspaceMode: "worktree", Model: p.input.Model}}
+	if p.parked != nil {
+		lease.ParkedStart = &p.parked.start
+		lease.ResumeDecisions = []executor.ResumeDecision{p.parked.decision}
+	}
 	if err := ctx.Err(); err != nil {
 		return out, err
 	}
