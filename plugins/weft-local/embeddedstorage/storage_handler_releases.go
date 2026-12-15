@@ -16,6 +16,7 @@ import (
 	"wefthq.dev/weft/core/transition"
 	"wefthq.dev/weft/plugins/weft-local/internal/designapproval"
 	"wefthq.dev/weft/plugins/weft-local/internal/designtransition"
+	"wefthq.dev/weft/plugins/weft-local/internal/gates"
 	"wefthq.dev/weft/plugins/weft-local/internal/model"
 	"wefthq.dev/weft/plugins/weft-local/internal/releasecode"
 	pluginreview "wefthq.dev/weft/plugins/weft-local/internal/review"
@@ -401,9 +402,14 @@ func runReleaseTransition(ctx context.Context, store storage.Store, releaseID, c
 	if intent.Deferrals != nil {
 		return &ProtocolError{Code: "GATE_FAILED", Message: "code-review deferrals require the atomic release update"}
 	}
-	result, _, err := evaluateReleaseTransition(ctx, store, releaseID, currentStatus, newStatus, intent)
+	result, output, err := evaluateReleaseTransition(ctx, store, releaseID, currentStatus, newStatus, intent)
 	if err != nil {
 		return err
+	}
+	// This path commits no release review decision. If the gate's own read saw
+	// attempt rows that the router's read did not, refuse rather than drop it.
+	if input, ok := output.Data.(gates.ReleaseDeployInput); ok && input.CodeReview.HasAttempts {
+		return &ProtocolError{Code: "GATE_FAILED", Message: fmt.Sprintf("release %s: per-reviewer release review attempts appeared after the deploy path was chosen; retry the deploy", releaseID)}
 	}
 	logReleaseTransitionAdvisories(ctx, releaseID, currentStatus, newStatus, result)
 	return nil
