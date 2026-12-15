@@ -97,14 +97,22 @@ func (g *BuildTestGate) Evaluate(ctx context.Context, input VerificationInput) (
 	if input.LandingEnv != nil {
 		return g.evaluateLanding(ctx, input, policy)
 	}
-	if len(policy.Commands) != 0 {
+	if len(policy.Commands) != 0 || policy.qualifiedPrefix() {
 		result, err := g.evaluateDeclared(ctx, input, policy)
 		if err != nil {
 			return environmentFailure(err)
 		}
 		return result, nil
 	}
-	return g.evaluateGo(ctx, input, policy)
+	exists, err := policy.rootModule(input.Root)
+	if err != nil {
+		return Evaluation{}, err
+	}
+	if !exists {
+		return Evaluation{NotApplicable: true}, ctx.Err()
+	}
+	result, _, err := g.evaluateGo(ctx, input, policy, nil, nil)
+	return result, err
 }
 
 func environmentFailure(err error) (Evaluation, error) {
@@ -132,6 +140,14 @@ func (g *BuildTestGate) evaluateDeclared(ctx context.Context, input Verification
 	paths, err := policy.Environment.check(ctx, input.Root, env)
 	if err != nil {
 		return Evaluation{}, err
+	}
+	var build *ReceiptBuild
+	if policy.qualifiedPrefix() {
+		var evaluation Evaluation
+		evaluation, build, err = g.evaluateGo(ctx, input, policy, env, paths)
+		if err != nil || !evaluation.CheckSucceeded {
+			return evaluation, err
+		}
 	}
 	for index, argv := range policy.Commands {
 		findings, _, raw := executeCommand(ctx, input.Root, commandTimeout, env, paths.binary(argv[0]), argv[1:]...)
@@ -165,6 +181,9 @@ func (g *BuildTestGate) evaluateDeclared(ctx context.Context, input Verification
 	identity := policy.identity()
 	if identity != nil {
 		result.EnvironmentSummary = identity.summary()
+		if build != nil {
+			result.EnvironmentSummary += " (" + build.Selection + ")"
+		}
 	}
 	if eligible {
 		err := checkBoundCheckout(ctx, input.Root, *input.ResultRef)
@@ -181,7 +200,11 @@ func (g *BuildTestGate) evaluateDeclared(ctx context.Context, input Verification
 			}
 			return result, ctx.Err()
 		}
-		result.Evidence, err = encodeReceipt(policy.Source, *input.ResultRef, commands, identity)
+		if build != nil {
+			result.Evidence, err = marshalReceipt(Receipt{Version: 2, Source: policy.Source, ResultRef: *input.ResultRef, Environment: identity, Build: build})
+		} else {
+			result.Evidence, err = encodeReceipt(policy.Source, *input.ResultRef, commands, identity)
+		}
 		if err != nil && strict {
 			return Evaluation{}, err
 		}
@@ -189,75 +212,105 @@ func (g *BuildTestGate) evaluateDeclared(ctx context.Context, input Verification
 	return result, ctx.Err()
 }
 
-func (g *BuildTestGate) evaluateGo(ctx context.Context, input VerificationInput, policy Policy) (Evaluation, error) {
-	exists, err := rootModuleExists(input.Root)
-	if err != nil {
-		return Evaluation{}, err
+// selectTests keeps the candidate and prepared tree on the same package
+// selection and timeout rules. An unavailable diff requires the full suite.
+func selectTests(ctx context.Context, input VerificationInput, policy Policy) ([]string, time.Duration) {
+	pkgs, err := changedGoPackages(ctx, input.Root, input.BaseCommit)
+	if err != nil || isFullSuiteSentinel(pkgs) || len(pkgs) >= largeDiffThreshold {
+		pkgs = []string{"./..."}
 	}
-	if !exists {
-		return Evaluation{NotApplicable: true}, ctx.Err()
+	if len(pkgs) == 0 {
+		return nil, 0
 	}
-
-	var evaluation Evaluation
-	runTest := func(timeout time.Duration, pkgs []string) {
-		if policy.TestTimeout > 0 {
-			timeout = policy.TestTimeout
-		}
-		var env []string
-		if len(policy.GoTest) != 0 {
-			env = declaredCommandEnvironment(input.Root)
-		}
-		name, args := goTestCommand(policy.GoTest, pkgs)
-		_, result := g.runTestProcess(ctx, input.Root, timeout, env, name, args)
-		findings, blocked := commandFindings(ctx, result, name, args)
-		evaluation.CheckSucceeded = result.RunErr == nil && len(findings) == 0 && ctx.Err() == nil
-		findings = g.compareBaseTestFailures(ctx, input, policy, isFullSuiteSentinel(pkgs), result, findings)
-		evaluation.Findings = append(evaluation.Findings, findings...)
-		evaluation.Blocked = blocked
+	if policy.TestTimeout > 0 {
+		return pkgs, policy.TestTimeout
 	}
+	if isFullSuiteSentinel(pkgs) {
+		return pkgs, wildcardTimeout()
+	}
+	return pkgs, scaleTimeout(len(pkgs))
+}
 
-	// Run go build
-	evaluation.Findings, evaluation.Blocked, _ = executeCommand(ctx, input.Root, commandTimeout, nil, "go", "build", "./...")
-	evaluation.CheckSucceeded = len(evaluation.Findings) == 0 && ctx.Err() == nil
-
-	// Run go test (only if build passed)
-	if evaluation.CheckSucceeded {
-		testPkgs, err := changedGoPackages(ctx, input.Root, input.BaseCommit)
+// A qualified prefix shares one checked environment across both phases.
+// A legacy build inherits its original ambient environment.
+func (g *BuildTestGate) evaluateGo(ctx context.Context, input VerificationInput, policy Policy, env []string, paths resolvedTools) (Evaluation, *ReceiptBuild, error) {
+	findings, blocked, build := executeCommand(ctx, input.Root, commandTimeout, env, paths.binary("go"), "build", "./...")
+	if err := ctx.Err(); err != nil {
+		return Evaluation{}, nil, err
+	}
+	if len(findings) > 0 || build.RunErr != nil || build.DeadlineExceeded {
+		return prefixFailure(policy, "build", build, findings, blocked), nil, nil
+	}
+	pkgs, timeout := selectTests(ctx, input, policy)
+	if err := ctx.Err(); err != nil {
+		return Evaluation{}, nil, err
+	}
+	record := &ReceiptBuild{RC: new(build.ExitCode()), Selection: "no_packages"}
+	if len(pkgs) == 0 {
+		return Evaluation{CheckSucceeded: true}, record, nil
+	}
+	if len(policy.GoTest) > 0 && env == nil {
+		env = declaredCommandEnvironment(input.Root)
+	}
+	name, args := goTestCommand(policy.GoTest, pkgs)
+	raw, result := g.runTestProcess(ctx, input.Root, timeout, env, paths.binary(name), args)
+	if err := ctx.Err(); err != nil {
+		return Evaluation{}, nil, err
+	}
+	if policy.qualifiedPrefix() && executor.ProcessObservationFailure(raw.Err) != nil {
+		return Evaluation{}, nil, raw.Err
+	}
+	findings, blocked = commandFindings(ctx, result, name, args)
+	if result.RunErr != nil || len(findings) > 0 || raw.Class != execproc.Success || raw.ExitCode != 0 {
+		failure := prefixFailure(policy, "test", result, findings, blocked)
+		compared, err := g.compareBaseTestFailures(ctx, input, policy, isFullSuiteSentinel(pkgs), result, failure.Findings)
 		if err != nil {
-			// changedGoPackages failed (e.g. git unavailable). We
-			// fall back to a full-suite `go test ./...`, which on a
-			// large project can take much longer than the 5m base
-			// timeout. Use the wildcard budget so we don't time out
-			// runs that would otherwise succeed.
-			timeout := wildcardTimeout()
-			runTest(timeout, []string{"./..."})
-		} else if len(testPkgs) > 0 {
-			// Detect both ways the gate can end up running `go test
-			// ./...`: (a) the go.mod / go.sum sentinel returned by
-			// changedGoPackages, and (b) the largeDiffThreshold fallback
-			// below. Both are full-suite runs and need the wildcard
-			// timeout — not the 5m base that scaleTimeout(1) or
-			// scaleTimeout(30) would produce. An earlier review flagged
-			// that a pure dep bump with only `./...` in testPkgs computed
-			// timeout=scaleTimeout(1)=5m, which is far too tight
-			// for a real full-suite run on a 200+ package project.
-			fullSuite := isFullSuiteSentinel(testPkgs) || len(testPkgs) >= largeDiffThreshold
-			if fullSuite {
-				timeout := wildcardTimeout()
-				runTest(timeout, []string{"./..."})
-			} else {
-				timeout := scaleTimeout(len(testPkgs))
-				runTest(timeout, testPkgs)
-			}
+			return Evaluation{}, nil, err
 		}
+		failure.Findings = compared
+		return failure, nil, ctx.Err()
 	}
+	record.Selection = "tested"
+	record.TestRC = new(raw.ExitCode)
+	return Evaluation{CheckSucceeded: true}, record, nil
+}
 
-	return evaluation, ctx.Err()
+// Classify the output in memory. Keep only phase and status in a
+// qualified result, even when a command echoes its environment.
+func prefixFailure(policy Policy, phase string, result execcore.ExecResult, findings []gate.Finding, blocked bool) Evaluation {
+	if !policy.qualifiedPrefix() {
+		return Evaluation{Findings: findings, Blocked: blocked}
+	}
+	if len(findings) == 0 {
+		findings = []gate.Finding{{Severity: "HIGH", Category: "environment", ActionClass: "HUMAN_DECISION", Recommendation: new("")}}
+	}
+	status := "failed"
+	switch {
+	case result.DeadlineExceeded:
+		status = "timed out"
+	case result.StartErr != nil:
+		status = "could not start"
+	case result.ExitCode() > 0:
+		status = fmt.Sprintf("failed with exit %d", result.ExitCode())
+	}
+	for i := range findings {
+		findings[i].Message = "Declared " + phase + " " + status
+	}
+	return Evaluation{Declared: true, Findings: findings, Blocked: true}
 }
 
 // evaluateLanding uses the same declared plan and Go package selection, but
 // classifies the command's direct outcome before workflow findings are applied.
 func (g *BuildTestGate) evaluateLanding(ctx context.Context, input VerificationInput, policy Policy) (Evaluation, error) {
+	if len(policy.Commands) == 0 {
+		exists, err := policy.rootModule(input.Root)
+		if err != nil {
+			return Evaluation{}, err
+		}
+		if !exists {
+			return Evaluation{NotApplicable: true}, ctx.Err()
+		}
+	}
 	paths, err := policy.Environment.check(ctx, input.Root, input.LandingEnv)
 	if err != nil {
 		return Evaluation{}, err
@@ -283,27 +336,16 @@ func (g *BuildTestGate) evaluateLanding(ctx context.Context, input VerificationI
 		}
 		return Evaluation{CheckSucceeded: true, Declared: true}, nil
 	}
-	exists, err := rootModuleExists(input.Root)
-	if err != nil || !exists {
-		return Evaluation{NotApplicable: !exists}, err
-	}
 	built, err := run(commandTimeout, []string{"go", "build", "./..."})
 	if err != nil || !built.CheckSucceeded {
 		return built, err
 	}
-	pkgs, err := changedGoPackages(ctx, input.Root, input.BaseCommit)
-	if err != nil || isFullSuiteSentinel(pkgs) || len(pkgs) >= largeDiffThreshold {
-		pkgs = []string{"./..."}
+	pkgs, timeout := selectTests(ctx, input, policy)
+	if err := ctx.Err(); err != nil {
+		return Evaluation{}, err
 	}
 	if len(pkgs) == 0 {
 		return built, nil
-	}
-	timeout := scaleTimeout(len(pkgs))
-	if isFullSuiteSentinel(pkgs) {
-		timeout = wildcardTimeout()
-	}
-	if policy.TestTimeout > 0 {
-		timeout = policy.TestTimeout
 	}
 	name, args := goTestCommand(policy.GoTest, pkgs)
 	return run(timeout, append([]string{name}, args...))

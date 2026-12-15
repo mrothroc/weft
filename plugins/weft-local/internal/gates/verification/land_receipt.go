@@ -24,7 +24,7 @@ func CheckLandReceipt(ctx context.Context, ref executor.WorkspaceResultRef, targ
 	if err != nil {
 		return fmt.Errorf("verification_policy_binding: %s: %w", standalonePolicyPath, err)
 	}
-	result, err := loadLandReceiptPolicy(ctx, repo, head, len(target.Commands) > 0)
+	result, err := loadLandReceiptPolicy(ctx, repo, head, len(target.Commands) > 0 || target.qualifiedPrefix())
 	if err != nil {
 		return landPolicyBindingError(head, err)
 	}
@@ -64,11 +64,25 @@ func CheckLandReceipt(ctx context.Context, ref executor.WorkspaceResultRef, targ
 		return fmt.Errorf("no passing run of %q at result head %s: receipt policy source %q differs from %q",
 			requirement, head, receipt.Source, result.Source)
 	}
-	if len(target.Commands) > 0 && result.Source != target.Source {
+	if (len(target.Commands) > 0 || target.qualifiedPrefix()) && result.Source != target.Source {
 		if qualified {
 			return errors.New("environment policy source changed")
 		}
 		return fmt.Errorf("result head %s replaces the target's required standalone policy with %q", head, result.Source)
+	}
+	if target.qualifiedPrefix() {
+		if !slices.Equal(target.GoTest, result.GoTest) {
+			return errors.New("verification test prefix changed")
+		}
+		if target.TestTimeout != result.TestTimeout {
+			return errors.New("verification test timeout changed")
+		}
+	}
+	if result.qualifiedPrefix() {
+		if len(target.Commands) != 0 || receipt.Build == nil {
+			return errors.New("verification plan kind changed")
+		}
+		return nil
 	}
 	if err := checkResultCommands(result, receipt.Commands, head); err != nil {
 		return err

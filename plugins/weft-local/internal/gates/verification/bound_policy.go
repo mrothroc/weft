@@ -120,7 +120,7 @@ func LoadBoundPolicy(ctx context.Context, root, head string) (policy Policy, err
 			return Policy{}, err
 		}
 		committed.Source = workflowPolicyPath
-		live.bound = len(live.Commands) > 0 && reflect.DeepEqual(live, committed)
+		live.bound = (len(live.Commands) > 0 || live.qualifiedPrefix()) && reflect.DeepEqual(live, committed)
 		return live, nil
 	}
 

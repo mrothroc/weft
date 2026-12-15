@@ -338,11 +338,17 @@ When neither committed policy declares an environment, v1 command receipts
 remain valid and an absent or workflow-only target still requires no
 source receipt. When either policy declares an environment, weft-local
 requires a v2 receipt matching the complete result policy, retained ref
-and ordered zero exits. The bounded identity includes the policy digest,
+and successful execution record. Ordered commands require explicit zero
+exits. A test prefix requires a separate zero-exit build record with
+either `tested` and a zero test exit or `no_packages` and no test exit.
+The bounded identity includes the policy digest,
 present names, exact tool versions and any public image expectation and
 status. A qualified target requires the same policy source and preservation
-of all its names, pins, image and command order. An added requirement is
-allowed. Removing the identity or downgrading to v1 blocks admission.
+of all its names, pins, image and plan kind. Ordered commands preserve
+target order. A qualified test prefix must match the target argv and
+timeout exactly. Admission recomputes the digest from the committed result
+policy, including its configured prefix and timeout. An added environment
+requirement is allowed. Removing the identity or downgrading to v1 blocks admission.
 The queue rechecks admission if the
 target head changes before preparation, including after a preceding item lands.
 `storage/land_settle` delegates to the existing provider operations described
@@ -641,9 +647,11 @@ and keeps its policy with the current owner. See
 [verification pipeline](verification-pipeline.md#repository-verification)
 and [gate authoring](gate-authoring-surfaces.md).
 
-For ordered commands, weft-local also resolves `verification.environment`
-from the selected declaration. The prepared candidate repeats the checks
-before any command, even after a qualified source pass. Required names
+For ordered commands and explicit test prefixes, weft-local resolves
+`verification.environment` from the selected declaration. The prepared
+candidate repeats the checks before any command or build, even after a
+qualified source pass. Package selection uses the rebased target, so
+a source build with `no_packages` cannot skip tests selected here. Required names
 must be present in the verifier's isolated environment. Tool probes use
 its search path. Missing prerequisites stop verification with
 `verification-unavailable` when drain is confirmed. A nonzero evaluated

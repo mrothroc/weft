@@ -134,11 +134,34 @@ verification:
     image: build:stable
 ```
 
-Use at least one of the three fields. Environment requirements apply only
-to nonempty ordered commands. Combining them with `go_test` or
-`test_timeout` is invalid. Checks run in the verification gate on the
-executing worker after workspace admission and before command one. Earlier
-engine work can already have run.
+Use at least one environment field. The tier-one workflow also accepts
+`environment` alongside an explicit `go_test` prefix and optional positive
+`test_timeout`. This form requires a root `go.mod`. The standalone file
+still accepts only ordered commands with optional requirements.
+
+For example, a repository that provisions the exact launcher on each
+worker and landing verifier could generate this block from the toolchain
+directive in `go.work`.
+
+```yaml
+verification:
+  go_test: [go, run, ./tools/verification-go-test, --, test]
+  test_timeout: 15m
+  environment:
+    tools:
+      go: {exact: "go1.27.3"}
+```
+
+The probe checks the launcher on the search path. A newer launcher would
+fail this check even if the wrapper could select the pinned compiler.
+Keep the wrapper for compiler selection. This example describes a possible
+adoption, leaving the repository's generated policy unchanged.
+
+The verification gate checks requirements on the executing worker after
+workspace admission and before command one or the build. Earlier engine
+work can already have run. With a qualified prefix, both the build and
+selected tests receive the same filtered environment. Without requirements
+the build keeps its inherited environment.
 
 * `required` checks for nonblank values in the actual command environment.
   It accepts names only, from `PATH`, `HOME`, `TMPDIR`, `GOTMPDIR`, `GOCACHE`,
@@ -175,10 +198,18 @@ responsible for their own side effects.
 When Go tests produce a correctness failure and a pinned base commit is
 available, the gate reruns the failing packages in a private shared clone at the
 base commit. If all candidate failure identities reproduce on the base, the gate
-reports a blocking `HUMAN_DECISION` environment finding that names the base,
-the command, and the package and test failure identities. New failures stay
-attributed to the change. An incomplete comparison fails closed by retaining
-the original correctness finding and reporting the reason.
+reports a blocking `HUMAN_DECISION` environment finding. A qualified prefix
+rechecks requirements in the clone with its own working directory and the
+same configured timeout. It reports the comparison outcome without raw
+diagnostics. Unqualified comparisons retain the detailed command and
+failure identities. New failures and incomplete comparisons retain the
+candidate correctness finding.
+
+For a qualified prefix the v2 receipt carries a build record instead of
+ordered command exits. A zero build exit with `tested` requires an explicit
+zero test exit. With `no_packages` the test exit must be absent. The summary
+distinguishes these outcomes. Neither an incomplete test run nor a failed
+build earns a receipt.
 
 A passing configured command plan supplies evaluated evidence. The fallback
 supplies evidence after a successful build and any selected tests finish with no

@@ -56,6 +56,13 @@ func newLandQueueFixture(t *testing.T, scenario string) *landQueueFixture {
 	if scenario == "environment" {
 		config += "  environment: {tools: {make: {exact: '4.3'}}}\n"
 	}
+	if strings.HasPrefix(scenario, "prefix") {
+		config = strings.Split(config, "  commands:")[0] + "  go_test: [go, test]\n  environment: {tools: {go: {exact: go1.2.3}}}\n"
+		if scenario == "prefix-isolated" {
+			config = strings.Replace(config, "tools:", "required: [GOTMPDIR], tools:", 1)
+		}
+		f.write("go.mod", "module fixture\n")
+	}
 	f.write(".weft/process.yaml", config)
 	f.write(".gitignore", ".weft/*.db*\n")
 	f.write("check.sh", "test ! -f incompatible || test ! -f alpha\n")
@@ -71,6 +78,9 @@ func newLandQueueFixture(t *testing.T, scenario string) *landQueueFixture {
 		ref := "result-" + name
 		f.git(f.root, "checkout", "-qb", ref, base)
 		f.write(name, name+"\n")
+		if strings.HasPrefix(scenario, "prefix") {
+			f.write(name+".go", "package fixture\n")
+		}
 		if scenario == "conflict" && name != "gamma" {
 			f.write("shared", name+"\n")
 		}
@@ -365,6 +375,57 @@ func TestLandQueueVerificationEnvironment(t *testing.T) {
 			f.run(landqueue.AllLanded, "")
 			if data, err := os.ReadFile(marker); err != nil || strings.Count(string(data), "ran") != 3 {
 				t.Fatalf("commands: %q %v", data, err)
+			}
+		}
+	}
+}
+
+func TestPrefixQueueIsolation(t *testing.T) {
+	// A host setting available at the source is absent from the prepared sandbox.
+	t.Setenv("GOTMPDIR", t.TempDir())
+	bin := t.TempDir()
+	t.Setenv("PATH", bin+string(filepath.ListSeparator)+os.Getenv("PATH"))
+	marker := filepath.Join(bin, "calls")
+	body := "#!/bin/sh\necho \"$*\" >> '" + marker + "'\nif [ \"$1\" = version ]; then echo go version go1.2.3 system/arch; fi\n"
+	if err := os.WriteFile(filepath.Join(bin, "go"), []byte(body), 0700); err != nil {
+		t.Fatal(err)
+	}
+	f := newLandQueueFixture(t, "prefix-isolated")
+	f.git(f.root, "checkout", "-q", "result-alpha")
+	ev, err := (&verification.BuildTestGate{}).Evaluate(t.Context(), verification.VerificationInput{Root: f.root})
+	if err != nil || !ev.CheckSucceeded {
+		t.Fatalf("source: %+v %v", ev, err)
+	}
+	f.git(f.root, "checkout", "-q", "operator")
+	if err := os.Remove(marker); err != nil {
+		t.Fatal(err)
+	}
+	report := f.run(landqueue.Stopped, landqueue.VerificationUnavailable)
+	if _, err := os.Stat(marker); !os.IsNotExist(err) || f.targetHead() != f.initial || report.Failure == nil || !strings.Contains(report.Failure.Detail, "missing_env: GOTMPDIR") {
+		t.Fatalf("isolation: %+v %v", report.Failure, err)
+	}
+}
+
+func TestPrefixQueueRecheck(t *testing.T) {
+	bin := t.TempDir()
+	t.Setenv("PATH", bin+string(filepath.ListSeparator)+os.Getenv("PATH"))
+	for _, version := range []string{"go1.2.4", "go1.2.3"} {
+		f := newLandQueueFixture(t, "prefix")
+		marker := filepath.Join(t.TempDir(), "calls")
+		body := "#!/bin/sh\nif [ \"$1\" = version ]; then echo go version " + version + " system/arch; else echo \"$*\" >> '" + marker + "'; fi\n"
+		if err := os.WriteFile(filepath.Join(bin, "go"), []byte(body), 0700); err != nil {
+			t.Fatal(err)
+		}
+		if version == "go1.2.4" {
+			report := f.run(landqueue.Stopped, landqueue.VerificationUnavailable)
+			if _, err := os.Stat(marker); !os.IsNotExist(err) || f.targetHead() != f.initial || report.Failure == nil || !strings.Contains(report.Failure.Detail, "tool_version_mismatch") {
+				t.Fatalf("drift verdict %+v %v", report.Failure, err)
+			}
+		} else {
+			f.run(landqueue.AllLanded, "")
+			data, err := os.ReadFile(marker)
+			if err != nil || strings.Count(string(data), "build ./...") != 3 || strings.Count(string(data), "test -v") != 3 {
+				t.Fatalf("prepared calls %q %v", data, err)
 			}
 		}
 	}

@@ -51,6 +51,9 @@ func loadVerificationPolicy(root string) (Policy, error) {
 		if block != nil {
 			policy, err := compileWorkflowPolicy(workflow.Path, block)
 			policy.Source = workflowPolicyPath
+			if err == nil && policy.qualifiedPrefix() {
+				_, err = policy.rootModule(root)
+			}
 			return policy, err
 		}
 	}
@@ -142,8 +145,8 @@ func compileWorkflowPolicy(path string, block *yaml.Node) (Policy, error) {
 	}
 	var policy Policy
 	if node := entries[environmentKey]; node != nil {
-		if commands == nil || len(commands.Content) == 0 {
-			return Policy{}, commandSchemaError(path, environmentKey, "requires nonempty commands")
+		if goTest == nil && (commands == nil || len(commands.Content) == 0) {
+			return Policy{}, commandSchemaError(path, environmentKey, "requires nonempty commands or an explicit test prefix")
 		}
 		var err error
 		policy.Environment, err = parseEnvironment(path, node)
@@ -215,6 +218,16 @@ func parseArgv(path, key string, node *yaml.Node) ([]string, error) {
 
 func commandSchemaError(path, key, reason string) error {
 	return fmt.Errorf("%s: verification schema error at %s: %s", path, key, reason)
+}
+
+func (p Policy) qualifiedPrefix() bool { return p.Environment != nil && len(p.GoTest) > 0 }
+
+func (p Policy) rootModule(root string) (bool, error) {
+	exists, err := rootModuleExists(root)
+	if err == nil && !exists && p.qualifiedPrefix() {
+		return false, commandSchemaError(workflowPolicyPath, goTestKey, "environment requires a root go.mod")
+	}
+	return exists, err
 }
 
 func rootModuleExists(root string) (bool, error) {
