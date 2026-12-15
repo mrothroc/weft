@@ -97,18 +97,36 @@ func (s *ReleaseService) Update(ctx context.Context, id string, p model.UpdateRe
 		}
 		return s.deferralUpdate(ctx, id, p, cfg.intent)
 	}
+	// needsGuard keeps its version 1 shape. The version 2 routing is a
+	// separate condition so a release with no attempt rows takes the unchanged
+	// version 1 transition path (gate then store.UpdateRelease).
 	needsGuard := p.Status != nil && (s.transitionGate != nil || !cfg.intent.IsZero())
-	if needsGuard {
+	deployTarget := p.Status != nil && *p.Status == string(model.ReleaseStatusDeployed)
+	routeV2 := deployTarget && s.deferralUpdate != nil
+	if needsGuard || routeV2 {
 		current, err := s.store.GetRelease(ctx, id)
 		if err != nil {
 			return nil, err
 		}
 		if current.Status != *p.Status {
-			if s.transitionGate != nil {
+			// Only a release with at least one per-reviewer attempt row commits
+			// through the atomic writer, so a version 2 decision lands in the
+			// same transaction as the status change. A release with no attempt
+			// rows falls through to the unchanged version 1 gate.
+			if routeV2 && current.Status == string(model.ReleaseStatusInProgress) {
+				hasAttempts, err := releaseDeployHasAttempts(ctx, s.store, id)
+				if err != nil {
+					return nil, err
+				}
+				if hasAttempts {
+					return s.deferralUpdate(ctx, id, p, cfg.intent)
+				}
+			}
+			if needsGuard && s.transitionGate != nil {
 				if err := s.transitionGate(ctx, id, current.Status, *p.Status, cfg.intent); err != nil {
 					return nil, err
 				}
-			} else {
+			} else if needsGuard {
 				if cfg.intent.BareForceDeployRejected(current.Status, *p.Status) {
 					return nil, fmt.Errorf("release %s: bare force=true is not accepted for in_progress→deployed; use allow_skip_code_review=true with operator + bypass_reason to explicitly bypass the release-scoped code-review gate: %w", id, model.ErrForbidden)
 				}
@@ -117,6 +135,19 @@ func (s *ReleaseService) Update(ctx context.Context, id string, p model.UpdateRe
 		}
 	}
 	return s.store.UpdateRelease(ctx, id, p)
+}
+
+// releaseDeployHasAttempts reports whether the release has any per-reviewer
+// release review attempt row, which commits the deploy to the version 2 atomic
+// writer. The read is a required part of the store, so a failing read refuses
+// the deploy rather than falling back to the version 1 path; there is no
+// "store lacks the read" branch.
+func releaseDeployHasAttempts(ctx context.Context, store storage.ReleaseStore, id string) (bool, error) {
+	attempts, err := store.LatestReleaseReviewAttempts(ctx, id)
+	if err != nil {
+		return false, fmt.Errorf("could not read per-reviewer release review attempts: %w", err)
+	}
+	return len(attempts) != 0, nil
 }
 
 // Delete removes a release by ID.

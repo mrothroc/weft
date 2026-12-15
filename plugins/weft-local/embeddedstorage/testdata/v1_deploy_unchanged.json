@@ -1,0 +1,76 @@
+{
+  "approved/handler": {
+    "deployed": true,
+    "gates": [
+      "release_shipped"
+    ],
+    "transaction_wraps": 0,
+    "decision_rows": 0,
+    "audit_rows": 0
+  },
+  "approved/service": {
+    "deployed": true,
+    "gates": [
+      "release_shipped"
+    ],
+    "transaction_wraps": 0,
+    "decision_rows": 0,
+    "audit_rows": 0
+  },
+  "deferral/handler": {
+    "deployed": true,
+    "gates": [
+      "release_shipped"
+    ],
+    "transaction_wraps": 1,
+    "decision_rows": 0,
+    "audit_rows": 1,
+    "audit_findings": [
+      "1:6900dd5419781e5df76e837324fadb21f852d7d6bfbdeb6e0f1643425d7a1c07"
+    ]
+  },
+  "deferral/service": {
+    "deployed": true,
+    "gates": [
+      "release_shipped"
+    ],
+    "transaction_wraps": 1,
+    "decision_rows": 0,
+    "audit_rows": 1,
+    "audit_findings": [
+      "1:6900dd5419781e5df76e837324fadb21f852d7d6bfbdeb6e0f1643425d7a1c07"
+    ]
+  },
+  "refused/handler": {
+    "deployed": false,
+    "gates": [
+      "release_shipped"
+    ],
+    "transaction_wraps": 0,
+    "decision_rows": 0,
+    "audit_rows": 0,
+    "error_code": "GATE_BLOCKED",
+    "error_markers": [
+      "release_shipped",
+      "code_review",
+      "no release-scoped code review",
+      "source:local:release_shipped"
+    ]
+  },
+  "refused/service": {
+    "deployed": false,
+    "gates": [
+      "release_shipped"
+    ],
+    "transaction_wraps": 0,
+    "decision_rows": 0,
+    "audit_rows": 0,
+    "error_code": "GATE_BLOCKED",
+    "error_markers": [
+      "release_shipped",
+      "code_review",
+      "no release-scoped code review",
+      "source:local:release_shipped"
+    ]
+  }
+}

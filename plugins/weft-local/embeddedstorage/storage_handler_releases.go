@@ -337,6 +337,26 @@ func handleUpdateRelease(store storage.Store) HandlerFunc {
 				return nil, mapStoreError(err, "release")
 			}
 			if *req.Body.Status != current.Status {
+				// Only a release with at least one per-reviewer attempt row
+				// commits through the atomic writer: it is the single place a
+				// version 2 release review decision (and any deferral audit)
+				// lands in the same transaction as the status change. A release
+				// with no attempt rows takes the unchanged version 1 path below
+				// (runReleaseTransition then UpdateRelease). A store that cannot
+				// answer the attempts read refuses instead of falling back.
+				if current.Status == string(model.ReleaseStatusInProgress) && *req.Body.Status == string(model.ReleaseStatusDeployed) {
+					hasAttempts, err := releaseDeployHasAttempts(ctx, store, req.ID)
+					if err != nil {
+						return nil, err
+					}
+					if hasAttempts {
+						release, err := UpdateReleaseWithDeferrals(ctx, store, req.ID, req.Body, intent)
+						if err != nil {
+							return nil, err
+						}
+						return json.Marshal(release)
+					}
+				}
 				if err := runReleaseTransition(ctx, store, req.ID, current.Status, *req.Body.Status, intent); err != nil {
 					return nil, err
 				}
@@ -349,6 +369,19 @@ func handleUpdateRelease(store storage.Store) HandlerFunc {
 		}
 		return json.Marshal(release)
 	}
+}
+
+// releaseDeployHasAttempts reports whether the release has any per-reviewer
+// release review attempt row. The routing uses it to choose the version 2
+// atomic writer; a release with none keeps the unchanged version 1 deploy path.
+// The read is a required part of the store, so a failing read refuses the
+// deploy instead of silently selecting version 1.
+func releaseDeployHasAttempts(ctx context.Context, store storage.Store, releaseID string) (bool, error) {
+	attempts, err := store.LatestReleaseReviewAttempts(ctx, releaseID)
+	if err != nil {
+		return false, &ProtocolError{Code: "GATE_FAILED", Message: fmt.Sprintf("could not read per-reviewer release review attempts: %v; resolve the store failure and retry", err)}
+	}
+	return len(attempts) != 0, nil
 }
 
 // RunReleaseTransitionGate evaluates the release-lifecycle transition gates

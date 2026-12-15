@@ -19,8 +19,10 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"strings"
 
 	coregate "wefthq.dev/weft/core/gate"
+	"wefthq.dev/weft/core/plugin/transport"
 	"wefthq.dev/weft/core/process"
 	releasegate "wefthq.dev/weft/plugins/weft-local/internal/gates"
 	plangate "wefthq.dev/weft/plugins/weft-local/internal/gates/plan"
@@ -165,6 +167,7 @@ func buildReleaseDeployEvidence(ctx context.Context, store storage.Store, releas
 			codeReview.ProviderError = err.Error()
 		}
 		codeReview.ActiveProvider = provider
+		codeReview.ActiveProviderComponent = activeReviewCodeComponent(ctx)
 		if releaseLoadErr != nil {
 			// Fail-open on release-lookup error so a flaky storage hit
 			// doesn't hard-block deploys with a confusing "release not
@@ -196,6 +199,39 @@ func buildReleaseDeployEvidence(ctx context.Context, store storage.Store, releas
 			codeReview.LatestVerdict = latest.Verdict
 			codeReview.LatestSourceSHA = latest.SourceSHA
 			codeReview.LatestReviewedAt = latest.ReviewedAt
+		}
+	}
+
+	// Version 2 path selection. Any per-reviewer attempt row at all commits
+	// this release to the version 2 policy; the version 1 evidence read above
+	// is only consulted when the release has no attempt. The read is a required
+	// part of the store, so there is no "store lacks the read" branch: a failing
+	// read refuses rather than silently downgrading to version 1.
+	attempts, attemptsErr := store.LatestReleaseReviewAttempts(ctx, releaseID)
+	switch {
+	case attemptsErr != nil:
+		codeReview.AttemptsReadError = attemptsErr.Error()
+		slog.WarnContext(ctx, "release_shipped: failed to read per-reviewer release review attempts",
+			"release_id", releaseID, "error", attemptsErr)
+	case len(attempts) != 0:
+		codeReview.HasAttempts = true
+		codeReview.Attempts = attempts
+		codeReview.AttemptResults = make(map[string]*model.ReviewResult, len(attempts))
+		for _, attempt := range attempts {
+			if attempt.ResultID == "" {
+				continue
+			}
+			row, rowErr := store.GetReviewResult(ctx, attempt.ResultID)
+			if rowErr != nil {
+				codeReview.AttemptsReadError = rowErr.Error()
+				break
+			}
+			codeReview.AttemptResults[attempt.ResultID] = row
+		}
+		for _, t := range tasks {
+			if claim := strings.TrimSpace(t.ClaimedBy); claim != "" {
+				codeReview.Claimants = append(codeReview.Claimants, claim)
+			}
 		}
 	}
 
@@ -353,4 +389,20 @@ func runPlanReviewGate(ctx context.Context, evidence coregate.StageOutput) (core
 
 func runReleaseShippedGate(ctx context.Context, evidence coregate.StageOutput) (coregate.GateResult, error) {
 	return releasegate.NewReleaseShippedGate().Check(ctx, evidence)
+}
+
+// activeReviewCodeComponent returns the admitted active review:code provider's
+// component id for the version 2 owner comparison. An absent or ambiguous
+// runtime context yields the empty string, which the version 2 gate treats as
+// an owner mismatch.
+func activeReviewCodeComponent(ctx context.Context) string {
+	snapshot, err := transport.RuntimeContextFromContext(ctx)
+	if err != nil {
+		return ""
+	}
+	providers := snapshot.Capabilities["review:code"]
+	if len(providers) != 1 {
+		return ""
+	}
+	return providers[0].Component
 }
