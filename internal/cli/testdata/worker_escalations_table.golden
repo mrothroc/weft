@@ -1,0 +1,4 @@
+TASK         QUESTION             OPTIONS             AGE   PLACEMENT  RUN        PARKED HEAD
+task-adhoc   Proceed with adhoc?  yes, no             2h5m  adhoc      run-adhoc  dddddddddddddddddddddddddddddddddddddddd
+task-pool    Pick a pool option   alpha, beta, gamma  30m   pool       run-pool   eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee
+task-legacy  Legacy question      -                   30s   -          -          -
