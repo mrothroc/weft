@@ -391,21 +391,14 @@ func validateV2Verdict(evidence releasecode.EvidenceV2, request reviewer.Request
 	}
 }
 
-// v2RowVerdictRefusal refuses a rejected row outright and refuses a structural
-// row whose trust kind cannot produce it. Deferral eligibility is handled by
-// the caller.
+// v2RowVerdictRefusal refuses a rejected row outright. Evidence validation
+// already refuses a structural disposition from a non-deterministic reviewer,
+// and deferral eligibility is handled by the caller.
 func v2RowVerdictRefusal(input ReleaseDeployInput, row v2Row) []gate.Violation {
-	switch row.disposition {
-	case releasecode.DispositionRejected:
+	if row.disposition == releasecode.DispositionRejected {
 		return []gate.Violation{codeReviewRefusal(fmt.Sprintf(
 			"release %s: reviewer %q rejected the deploy commit; fix the findings and re-run the scoped review",
 			input.ReleaseID, row.slot))}
-	case releasecode.DispositionStructural:
-		if row.evidence.TrustKind != "deterministic" {
-			return []gate.Violation{codeReviewRefusal(fmt.Sprintf(
-				"release %s: reviewer %q recorded a structural disposition with trust kind %q; only a deterministic reviewer may produce a structural pass",
-				input.ReleaseID, row.slot, row.evidence.TrustKind))}
-		}
 	}
 	return nil
 }

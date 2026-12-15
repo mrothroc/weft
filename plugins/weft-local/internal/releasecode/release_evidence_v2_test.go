@@ -69,6 +69,10 @@ func TestEvidenceV2Validate(t *testing.T) {
 			e.Findings = []EvidenceFinding{{Severity: "BLOCKER", File: "a.txt", Message: "m"}}
 		}, DispositionStructural, false},
 		{"external_structural", func(e *EvidenceV2) { e.TrustKind = "external" }, DispositionStructural, false},
+		// With judged coverage, the trust-kind rule is the only check that
+		// refuses a structural pass from a non-deterministic reviewer.
+		{"external_structural_judged_coverage", func(e *EvidenceV2) { e.TrustKind = "external"; e.Coverage = Coverage{} }, DispositionStructural, false},
+		{"human_structural_judged_coverage", func(e *EvidenceV2) { e.TrustKind = "human"; e.Coverage = Coverage{} }, DispositionStructural, false},
 		{"structured_cannot_be_unable", func(e *EvidenceV2) {
 			e.Disposition = DispositionUnable
 		}, DispositionUnable, false},
