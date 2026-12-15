@@ -247,10 +247,10 @@ its audit reference to the operation, applied commit, verified tree, review
 and policy digest. The original completion stays in place. Investigate a
 flagged settlement before relying on the task audit.
 
-### Plugin authors — weft-sdlc-cloud
+### Plugin authors — other review and storage providers
 
-For equivalent cloud support, derive the reviewer and submitting principal
-from authenticated tenant context. Enforce separation from the execution
+A provider that supports the same flow should derive the reviewer and
+submitting principal from authenticated tenant context. Enforce separation from the execution
 principal and claimants. Bind the immutable task incarnation, run attempt,
 terminal receipt, repository, base, head, policy and entire file manifest.
 Persist the prerequisite, acknowledged digest and verdict with idempotent retries.
