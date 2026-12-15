@@ -589,15 +589,29 @@ open findings. An approval at the limit can proceed.
 
 In the unified model, an engine escalation is a decision request whose
 subject is the parked run (`subject_kind=run`). The engine supplies the
-choices. Do not file a second project request. The target flow uses
-`{{invoke "decisions" "answer"}}` with the request ID and a stored option key.
-Only a guarded handoff can redirect work. A recorded answer alone does
-not resume it.
+choices. Do not file a second project request. A parked run is a pending
+decision request with its options:
 
-Weft-local currently accepts only project subjects for decision requests.
-Run answers and resume handling are planned. Until then, use the deprecated
-aliases `tasks list_escalations`, `worker escalations` and
-`tasks resolve_escalation` for the existing local inbox.
+```
+{{invoke "decisions" "list" "view" "\"requests\"" "state" "\"pending\"" "project_id" "\"<project_id>\"" "task_id" "\"<task_id>\""}}
+```
+
+Answer it with `{{invoke "decisions" "answer"}}`, using the request ID and the
+key of an option whose effect is `redirected`:
+
+```
+{{invoke "decisions" "answer" "request_id" "\"<request_id>\"" "option" "\"<option_key>\"" "note" "\"<answer>\"" "decided_by" "human"}}
+```
+
+That resumes the task from where it parked: the retained lease head, at the
+interrupted stage, with the answer in the engine's context. No manual redispatch
+is needed. A run parked ad hoc resumes on its ad hoc placement, or on a pool
+worker with `--placement pool`. A run that did not negotiate continuation
+reports `unavailable` and keeps the existing hand-off: its answer is recorded
+and the task and queue are left unchanged, and the deprecated aliases `tasks
+list_escalations`, `worker escalations` and `tasks resolve_escalation` still
+reach the existing local inbox. If the parked branch is gone, the answer is
+refused with a typed recovery error and no fresh run starts.
 
 Inspect the referenced revision and open findings in the owning project.
 For the current commands, see “Inspecting and resolving escalations” in
