@@ -15,6 +15,7 @@ import (
 	"wefthq.dev/weft/core/executor"
 	"wefthq.dev/weft/core/jsonstrict"
 	"wefthq.dev/weft/internal/daemon/maintenance"
+	"wefthq.dev/weft/internal/landqueue/ingress"
 	"wefthq.dev/weft/internal/worker/runtimepath"
 )
 
@@ -23,6 +24,7 @@ const outcomeLimit = 1 << 20
 // RunTerminal is a public display projection. It carries no execution authority
 // and cannot establish delivery for any consumer of a finalizer receipt.
 type RunTerminal struct {
+	EnqueueResult
 	Outcome    string                      `json:"outcome"`
 	Code       int                         `json:"exit_code"`
 	Provider   string                      `json:"provider_terminal"`
@@ -45,18 +47,25 @@ func (out DispatchOutcome) TerminalView(outcome string, code int, err error) Run
 			v.Provider = "unconfirmed"
 		}
 	}
+	v.EnqueueResult = out.EnqueueResult
+	if v.Enqueue == "failed" {
+		v.RunExitCode = &code
+		v.Code = 9
+	}
 	return v
 }
 
 type outcomeRecord struct {
-	Version   int          `json:"version"`
-	Store     string       `json:"store_root"`
-	Source    string       `json:"source_root"`
-	ID        string       `json:"run_id"`
-	Attempt   uint64       `json:"attempt,omitempty"`
-	State     string       `json:"state"`
-	Selection *RunTerminal `json:"selection,omitempty"`
-	Terminal  *RunTerminal `json:"terminal,omitempty"`
+	Candidate   *ingress.Candidate `json:"candidate,omitempty"`
+	AutoEnqueue bool               `json:"auto_enqueue,omitempty"`
+	Version     int                `json:"version"`
+	Store       string             `json:"store_root"`
+	Source      string             `json:"source_root"`
+	ID          string             `json:"run_id"`
+	Attempt     uint64             `json:"attempt,omitempty"`
+	State       string             `json:"state"`
+	Selection   *RunTerminal       `json:"selection,omitempty"`
+	Terminal    *RunTerminal       `json:"terminal,omitempty"`
 }
 
 func outcomeKey(value string) string { return fmt.Sprintf("%x", sha256.Sum256([]byte(value))) }
@@ -98,6 +107,8 @@ func outcomeDirectory(layout runtimepath.Layout, store string, create bool) (*os
 }
 
 type outcomeWriter struct {
+	layout     runtimepath.Layout
+	delivery   *delivery
 	dir        *os.Root
 	key        string
 	record     outcomeRecord
@@ -117,7 +128,7 @@ func (p *PreparedDispatch) beginOutcome(ctx context.Context, id string) (*outcom
 	if err != nil {
 		return nil, err
 	}
-	w := &outcomeWriter{dir: dir, key: outcomeKey(id), record: outcomeRecord{Version: 1, Store: p.storeRoot, Source: p.input.Root, ID: id, State: "running"}}
+	w := &outcomeWriter{layout: layout, dir: dir, key: outcomeKey(id), record: outcomeRecord{Version: 1, Store: p.storeRoot, Source: p.input.Root, ID: id, State: "running"}}
 	lockCtx, cancel := context.WithTimeout(ctx, 250*time.Millisecond)
 	defer cancel()
 	w.unlock, err = maintenance.LockCoordinatorFile(lockCtx, dir, w.key+".lock")
@@ -190,16 +201,23 @@ func syncOutcomeDirectory(dir *os.Root) error {
 
 // selectOutcome runs after the authority and task cleanup defers. Keep the
 // selection separate from the terminal display, which can include CLI errors.
-func (w *outcomeWriter) selectOutcome(out *DispatchOutcome, runErr error) error {
+func (w *outcomeWriter) selectOutcome(ctx context.Context, out *DispatchOutcome, runErr error) error {
 	outcome, code := ClassifyOutcome(*out, runErr)
 	view := out.TerminalView(outcome, code, runErr)
 	w.record.State = "deciding"
 	w.record.Selection = &view
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+	defer cancel()
+	enqueue := w.selectIngress(ctx, out)
+	w.delivery = nil // The foreground publisher never needs the grant.
 	if err := w.save(); err != nil {
 		return errors.Join(err, w.close())
 	}
+	if enqueue != nil {
+		enqueue()
+	}
 	if w.finish == nil {
-		return w.publish(view)
+		return w.publish(out.TerminalView(outcome, code, runErr))
 	}
 	out.publisher = w
 	return nil
@@ -226,6 +244,63 @@ func (out DispatchOutcome) PublishTerminal(view RunTerminal) error {
 // ErrRunUnknown means there is no outcome record in the selected runtime.
 var ErrRunUnknown = errors.New("run_unknown")
 
+func readOutcomeRecord(dir *os.Root, store, id string) (*outcomeRecord, error) {
+	f, err := openOutcomeFile(dir, outcomeKey(id)+".json")
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = f.Close() }()
+	raw, err := io.ReadAll(io.LimitReader(f, outcomeLimit+1))
+	if err != nil {
+		return nil, err
+	}
+	var r outcomeRecord
+	if err := jsonstrict.Decode(raw, &r, jsonstrict.WithMaxBytes(outcomeLimit)); err != nil {
+		return nil, err
+	}
+
+	if r.Version != 1 || r.Store != store || r.ID != id {
+		return nil, errors.New("run outcome binding mismatch")
+	}
+	if !r.valid() {
+		return nil, errors.New("invalid run outcome")
+	}
+	return &r, nil
+}
+
+func (r *outcomeRecord) valid() bool {
+	v, t := r.Selection, r.Terminal
+	if r.State == "running" {
+		return v == nil && t == nil && r.Candidate == nil && !r.AutoEnqueue
+	}
+	if v == nil || v.Enqueue != "" || !v.valid(r.Attempt) {
+		return false
+	}
+	if r.Candidate != nil || r.AutoEnqueue {
+		if v.Outcome != "completed" && v.Outcome != "escalated" {
+			return false
+		}
+		if c := r.Candidate; c != nil && (c.Attempt < 1 || uint64(c.Attempt) != r.Attempt || c.RunID != r.ID || c.Kind != v.Kind || c.SourceRoot != r.Source || c.Project != r.Store) {
+			return false
+		}
+	}
+	if r.State == "deciding" {
+		return t == nil
+	}
+	if r.State != "terminal" || t == nil || !t.valid(r.Attempt) || v.Kind != t.Kind || v.Provider != t.Provider || r.AutoEnqueue != (t.Enqueue != "") {
+		return false
+	}
+	if t.Enqueue == ingress.Pending {
+		c := r.Candidate
+		if c == nil {
+			return false
+		}
+		store := ingress.Store{Project: r.Store, Repository: c.Source.Repository}
+		return t.EnqueueKey == store.Key(r.ID, c.Attempt)
+	}
+	return true
+}
+
 // ReadRunOutcome returns nil while the producer holds its lock. The probe must
 // use only the supplied existing descriptor and leave it open for the reread.
 func ReadRunOutcome(layout runtimepath.Layout, store, source, id string, busy func(*os.File) (bool, error)) (*RunTerminal, error) {
@@ -239,38 +314,14 @@ func ReadRunOutcome(layout runtimepath.Layout, store, source, id string, busy fu
 	defer func() { _ = dir.Close() }()
 	key := outcomeKey(id)
 	read := func() (*RunTerminal, error) {
-		f, err := openOutcomeFile(dir, key+".json")
+		r, err := readOutcomeRecord(dir, store, id)
 		if err != nil {
 			return nil, err
 		}
-		defer func() { _ = f.Close() }()
-		raw, err := io.ReadAll(io.LimitReader(f, outcomeLimit+1))
-		if err != nil {
-			return nil, err
-		}
-		var r outcomeRecord
-		if err := jsonstrict.Decode(raw, &r, jsonstrict.WithMaxBytes(outcomeLimit)); err != nil {
-			return nil, err
-		}
-		if r.Version != 1 || r.ID != id || r.Store != store || r.Source != source {
+		if r.Source != source {
 			return nil, errors.New("run outcome binding mismatch")
 		}
-		switch r.State {
-		case "running":
-			if r.Selection == nil && r.Terminal == nil {
-				return nil, nil
-			}
-		case "deciding":
-			if r.Selection != nil && r.Selection.valid(r.Attempt) && r.Terminal == nil {
-				return nil, nil
-			}
-		case "terminal":
-			if r.Selection != nil && r.Selection.valid(r.Attempt) && r.Terminal != nil && r.Terminal.valid(r.Attempt) &&
-				r.Selection.Provider == r.Terminal.Provider && r.Selection.Kind == r.Terminal.Kind {
-				return r.Terminal, nil
-			}
-		}
-		return nil, errors.New("invalid run outcome")
+		return r.Terminal, nil
 	}
 	view, err := read()
 	if errors.Is(err, os.ErrNotExist) {
@@ -320,6 +371,12 @@ func openOutcomeFile(dir *os.Root, name string) (*os.File, error) {
 }
 
 func (v RunTerminal) valid(attempt uint64) bool {
+	if !v.validEnqueue() {
+		return false
+	}
+	if v.RunExitCode != nil {
+		v.Code = *v.RunExitCode
+	}
 	// These two recovery enums are the only unquoted diagnostic fields.
 	if r := v.Recovery; r != nil {
 		if r.BindingScan != "" && r.BindingScan != "unavailable" {

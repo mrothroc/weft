@@ -77,6 +77,7 @@ type RunOnceFunc func(context.Context, worker.RunInput) (worker.RunObservation, 
 // DispatchOutcome exposes correlation and frozen observation, never grant tokens.
 // Result names the retained local branch and head; dispatch never pushes it.
 type DispatchOutcome struct {
+	EnqueueResult
 	publisher       *outcomeWriter
 	RangeCompletion *RangeCompletion       `json:"range_completion,omitempty"`
 	Placement       string                 `json:"placement"`
@@ -603,7 +604,7 @@ func (p *PreparedDispatch) Submit(ctx context.Context) (out DispatchOutcome, err
 		return out, fmt.Errorf("register run outcome: %w", err)
 	}
 	defer func() {
-		if e := writer.selectOutcome(&out, err); e != nil {
+		if e := writer.selectOutcome(cohortCtx, &out, err); e != nil {
 			err = errors.Join(err, fmt.Errorf("outcome_unavailable: %w", e))
 		}
 	}()
@@ -851,6 +852,9 @@ func (p *PreparedDispatch) Submit(ctx context.Context) (out DispatchOutcome, err
 	if branch := out.LeaseBranchDisposition; branch != nil && branch.State == executor.LeaseBranchRemoved &&
 		out.Result != nil && out.Result.RefName == branch.Ref {
 		out.Result = nil
+	}
+	if p.rangePlan == nil && !resolved.Runtime {
+		writer.delivery = &delivery{grant: grant, binding: taskBinding, executor: p.input.Executor}
 	}
 	return out, err
 }
