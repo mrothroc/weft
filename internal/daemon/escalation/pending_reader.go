@@ -7,6 +7,8 @@ import (
 	"maps"
 	"slices"
 	"time"
+
+	"wefthq.dev/weft/core/executor"
 )
 
 var ErrPendingReaderUnavailable = errors.New("pending escalations unavailable")
@@ -29,6 +31,10 @@ type PendingRecord struct {
 	Options      []string          `json:"options,omitempty"`
 	Metadata     map[string]string `json:"metadata,omitempty"`
 	CreatedAt    time.Time         `json:"created_at"`
+	RunID        string            `json:"run_id,omitempty"`
+	Placement    string            `json:"placement,omitempty"`
+	ParkedHead   string            `json:"parked_head,omitempty"`
+	AgeSeconds   int64             `json:"age_seconds,omitempty"`
 }
 
 type pendingProvider interface {
@@ -40,10 +46,13 @@ type PendingReader struct {
 	provider pendingProvider
 	title    func(context.Context, string) (string, error)
 	validate func(string) error
+	// Now supplies the projection's clock so tests pin age deterministically.
+	// NewPendingReader defaults it to time.Now; a nil value falls back to time.Now.
+	Now func() time.Time
 }
 
 func NewPendingReader(provider pendingProvider, title func(context.Context, string) (string, error), validate func(string) error) *PendingReader {
-	return &PendingReader{provider: provider, title: title, validate: validate}
+	return &PendingReader{provider: provider, title: title, validate: validate, Now: time.Now}
 }
 
 func (r *PendingReader) Read(ctx context.Context) (PendingReport, error) {
@@ -80,6 +89,10 @@ func (r *PendingReader) read(ctx context.Context, enforceTitleBinding bool) (Pen
 		return PendingReport{}, err
 	}
 	report.Escalations = make([]PendingRecord, 0, len(pending))
+	now := time.Now
+	if r.Now != nil {
+		now = r.Now
+	}
 	for _, esc := range pending {
 		row := PendingRecord{
 			ID:           esc.ID,
@@ -91,6 +104,15 @@ func (r *PendingReader) read(ctx context.Context, enforceTitleBinding bool) (Pen
 			Options:      slices.Clone(esc.Options),
 			Metadata:     maps.Clone(esc.Metadata),
 			CreatedAt:    esc.CreatedAt,
+			ParkedHead:   esc.Metadata["lease_head"],
+			RunID:        esc.Metadata["run_id"],
+			AgeSeconds:   int64(now().Sub(esc.CreatedAt) / time.Second),
+		}
+		if raw := esc.Metadata[executor.ParkEvidenceKey]; raw != "" {
+			if evidence, err := executor.ParseParkEvidence(raw); err == nil {
+				row.Placement = evidence.Placement
+				row.RunID = evidence.RunID
+			}
 		}
 		if attempts := esc.Metadata["attempt_count"]; attempts != "" {
 			_, _ = fmt.Sscanf(attempts, "%d", &row.AttemptCount)
