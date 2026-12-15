@@ -59,7 +59,7 @@ func (e *IncompatibleDatabaseError) Error() string {
 // plugin chronology so a host-stamped v33 DB upgrades cleanly to the
 // current plugin version. See the v9.1 storage drift-audit
 // (section 5 item M1) for the full migration-renumbering rationale.
-const SchemaVersion = continuationSchemaVersion
+const SchemaVersion = releaseReviewRequestSchemaVersion
 
 var (
 	releaseStatusDefaultSQL = quoteSQLString(string(model.ReleaseStatusPlanned))
@@ -517,6 +517,9 @@ func (s *SQLiteStore) createFreshSchema(ctx context.Context) error {
 		return err
 	}
 	if err := migrateTmpdirRecoveryDiscards(tx.Tx); err != nil {
+		return err
+	}
+	if err := migrateReleaseReviewRequest(tx.Tx); err != nil {
 		return err
 	}
 

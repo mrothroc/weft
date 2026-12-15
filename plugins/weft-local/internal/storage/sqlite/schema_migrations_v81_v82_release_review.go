@@ -69,6 +69,11 @@ func init() {
 }
 
 func migrateReleaseReview(tx *sql.Tx) error {
+	// A restamped store may already carry the known successor shape added by the
+	// v83->v84 step. Accept it without installing anything; the DDL is unchanged.
+	if known, err := ensureReleaseReviewSuccessorReplay(tx); err != nil || known {
+		return err
+	}
 	err := verifyReleaseReviewSchema(tx)
 	if !errors.Is(err, sql.ErrNoRows) {
 		return err

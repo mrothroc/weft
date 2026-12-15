@@ -26,11 +26,14 @@ type ReleaseReviewAttempt struct {
 	PolicySHA256   string
 	RequestSHA256  string
 	InputDigest    string
-	State          string
-	ResultID       string
-	ReusedFrom     string
-	CreatedAt      time.Time
-	UpdatedAt      time.Time
+	// RequestJSON is the canonical V1 request bytes bound to the attempt. It is
+	// nil for a row admitted before the request was stored: its scope is unknown.
+	RequestJSON []byte
+	State       string
+	ResultID    string
+	ReusedFrom  string
+	CreatedAt   time.Time
+	UpdatedAt   time.Time
 }
 
 // AdmitReleaseReviewAttempt is the immutable admission provenance. The input

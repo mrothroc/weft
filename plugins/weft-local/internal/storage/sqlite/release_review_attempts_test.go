@@ -1,6 +1,7 @@
 package sqlite
 
 import (
+	"bytes"
 	"context"
 	"testing"
 
@@ -29,14 +30,15 @@ func TestReleaseReviewAttemptAdmitBindFinalize(t *testing.T) {
 		t.Fatalf("admitted attempt = %+v", admitted)
 	}
 
-	bound, err := store.BindReleaseReviewAttemptScope(ctx, admitted.AttemptID, "digest-a")
+	raw, digest := canonicalReviewRequest(t, "r1", "first")
+	bound, err := store.BindReleaseReviewAttemptScope(ctx, admitted.AttemptID, raw, digest)
 	if err != nil {
 		t.Fatalf("bind: %v", err)
 	}
-	if bound.State != model.ReleaseReviewAttemptBound || bound.InputDigest != "digest-a" {
+	if bound.State != model.ReleaseReviewAttemptBound || bound.InputDigest != digest || !bytes.Equal(bound.RequestJSON, raw) {
 		t.Fatalf("bound attempt = %+v", bound)
 	}
-	if _, err := store.BindReleaseReviewAttemptScope(ctx, admitted.AttemptID, "digest-b"); err == nil {
+	if _, err := store.BindReleaseReviewAttemptScope(ctx, admitted.AttemptID, raw, digest); err == nil {
 		t.Fatal("second bind was accepted")
 	}
 
@@ -70,7 +72,8 @@ func TestReleaseReviewLatestWinsAndAdmissionBlocksOlderRows(t *testing.T) {
 	ctx := context.Background()
 
 	first := admitTestAttempt(t, store, "r1", "codex")
-	if _, err := store.BindReleaseReviewAttemptScope(ctx, first.AttemptID, "digest-1"); err != nil {
+	raw1, digest1 := canonicalReviewRequest(t, "r1", "first")
+	if _, err := store.BindReleaseReviewAttemptScope(ctx, first.AttemptID, raw1, digest1); err != nil {
 		t.Fatal(err)
 	}
 	firstResult, err := store.FinalizeReleaseReviewAttempt(ctx, model.FinalizeReleaseReviewAttempt{
@@ -81,7 +84,7 @@ func TestReleaseReviewLatestWinsAndAdmissionBlocksOlderRows(t *testing.T) {
 	}
 
 	// The same digest replays the stored refusal.
-	found, err := store.FindCompletedReleaseReviewResult(ctx, "r1", "codex", "digest-1")
+	found, err := store.FindCompletedReleaseReviewResult(ctx, "r1", "codex", digest1)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -98,13 +101,14 @@ func TestReleaseReviewLatestWinsAndAdmissionBlocksOlderRows(t *testing.T) {
 	if latest.AttemptID != second.AttemptID {
 		t.Fatalf("latest attempt = %s, want %s", latest.AttemptID, second.AttemptID)
 	}
-	if blocked, err := store.FindCompletedReleaseReviewResult(ctx, "r1", "codex", "digest-1"); err != nil || blocked != nil {
+	if blocked, err := store.FindCompletedReleaseReviewResult(ctx, "r1", "codex", digest1); err != nil || blocked != nil {
 		t.Fatalf("older row was not blocked by newer admission: %+v err=%v", blocked, err)
 	}
 
 	// Finalizing the newer attempt with a different digest keeps the old digest
 	// unresolved; the newer digest resolves.
-	if _, err := store.BindReleaseReviewAttemptScope(ctx, second.AttemptID, "digest-2"); err != nil {
+	raw2, digest2 := canonicalReviewRequest(t, "r1", "second")
+	if _, err := store.BindReleaseReviewAttemptScope(ctx, second.AttemptID, raw2, digest2); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := store.FinalizeReleaseReviewAttempt(ctx, model.FinalizeReleaseReviewAttempt{
@@ -112,10 +116,10 @@ func TestReleaseReviewLatestWinsAndAdmissionBlocksOlderRows(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	if stale, err := store.FindCompletedReleaseReviewResult(ctx, "r1", "codex", "digest-1"); err != nil || stale != nil {
+	if stale, err := store.FindCompletedReleaseReviewResult(ctx, "r1", "codex", digest1); err != nil || stale != nil {
 		t.Fatalf("superseded digest resolved: %+v err=%v", stale, err)
 	}
-	if fresh, err := store.FindCompletedReleaseReviewResult(ctx, "r1", "codex", "digest-2"); err != nil || fresh == nil {
+	if fresh, err := store.FindCompletedReleaseReviewResult(ctx, "r1", "codex", digest2); err != nil || fresh == nil {
 		t.Fatalf("current digest did not resolve: %+v err=%v", fresh, err)
 	}
 }

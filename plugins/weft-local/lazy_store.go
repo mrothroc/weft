@@ -660,7 +660,7 @@ func (l *lazyStore) AdmitReleaseReviewAttempt(ctx context.Context, p model.Admit
 	return port.AdmitReleaseReviewAttempt(ctx, p)
 }
 
-func (l *lazyStore) BindReleaseReviewAttemptScope(ctx context.Context, attemptID, inputDigest string) (*model.ReleaseReviewAttempt, error) {
+func (l *lazyStore) BindReleaseReviewAttemptScope(ctx context.Context, attemptID string, requestJSON []byte, requestSHA256 string) (*model.ReleaseReviewAttempt, error) {
 	s, err := l.resolveWrite(ctx)
 	if err != nil {
 		return nil, err
@@ -669,7 +669,7 @@ func (l *lazyStore) BindReleaseReviewAttemptScope(ctx context.Context, attemptID
 	if err != nil {
 		return nil, err
 	}
-	return port.BindReleaseReviewAttemptScope(ctx, attemptID, inputDigest)
+	return port.BindReleaseReviewAttemptScope(ctx, attemptID, requestJSON, requestSHA256)
 }
 
 func (l *lazyStore) FinalizeReleaseReviewAttempt(ctx context.Context, p model.FinalizeReleaseReviewAttempt) (*model.ReviewResult, error) {

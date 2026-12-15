@@ -234,7 +234,7 @@ func (s *emptyReadStore) AdmitReleaseReviewAttempt(ctx context.Context, p model.
 	return nil, errEmptyReadMutation
 }
 
-func (s *emptyReadStore) BindReleaseReviewAttemptScope(ctx context.Context, attemptID, inputDigest string) (*model.ReleaseReviewAttempt, error) {
+func (s *emptyReadStore) BindReleaseReviewAttemptScope(ctx context.Context, attemptID string, requestJSON []byte, requestSHA256 string) (*model.ReleaseReviewAttempt, error) {
 	return nil, errEmptyReadMutation
 }
 

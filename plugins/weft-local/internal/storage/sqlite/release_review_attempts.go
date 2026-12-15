@@ -2,7 +2,9 @@ package sqlite
 
 import (
 	"context"
+	"crypto/sha256"
 	"database/sql"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"time"
@@ -15,21 +17,24 @@ import (
 var _ storage.ReleaseReviewStore = (*SQLiteStore)(nil)
 var _ storage.ReleaseReviewStore = (*txStore)(nil)
 
-const releaseReviewAttemptColumns = `sequence, attempt_id, project_id, release_id, slot, owner_plugin_id, owner_source, owner_component, adapter_version, config_sha256, policy_sha256, request_sha256, input_digest, state, result_id, reused_from, created_at, updated_at`
+const releaseReviewAttemptColumns = `sequence, attempt_id, project_id, release_id, slot, owner_plugin_id, owner_source, owner_component, adapter_version, config_sha256, policy_sha256, request_sha256, input_digest, state, result_id, reused_from, created_at, updated_at, request_json`
 
 func scanReleaseReviewAttempt(s scanner) (model.ReleaseReviewAttempt, error) {
 	var a model.ReleaseReviewAttempt
-	var resultID sql.NullString
+	var resultID, requestJSON sql.NullString
 	var createdAt, updatedAt string
 	if err := s.Scan(
 		&a.Sequence, &a.AttemptID, &a.ProjectID, &a.ReleaseID, &a.Slot,
 		&a.OwnerPluginID, &a.OwnerSource, &a.OwnerComponent,
 		&a.AdapterVersion, &a.ConfigSHA256, &a.PolicySHA256, &a.RequestSHA256,
-		&a.InputDigest, &a.State, &resultID, &a.ReusedFrom, &createdAt, &updatedAt,
+		&a.InputDigest, &a.State, &resultID, &a.ReusedFrom, &createdAt, &updatedAt, &requestJSON,
 	); err != nil {
 		return model.ReleaseReviewAttempt{}, err
 	}
 	a.ResultID = resultID.String
+	if requestJSON.Valid {
+		a.RequestJSON = []byte(requestJSON.String)
+	}
 	var err error
 	if a.CreatedAt, err = timefmt.Parse(createdAt); err != nil {
 		return model.ReleaseReviewAttempt{}, fmt.Errorf("parsing release review attempt created_at: %w", err)
@@ -76,16 +81,24 @@ func admitReleaseReviewAttempt(ctx context.Context, q querier, p model.AdmitRele
 
 // bindReleaseReviewAttemptScope resolves the scope exactly once. The CAS
 // requires the admitted, unbound state; a second bind or a missing attempt
-// refuses.
-func bindReleaseReviewAttemptScope(ctx context.Context, q querier, attemptID, inputDigest string) (*model.ReleaseReviewAttempt, error) {
-	if inputDigest == "" {
-		return nil, errors.New("release review attempt scope requires an input digest")
+// refuses. The canonical request JSON is stored verbatim and must hash to the
+// supplied request digest; the store never re-encodes it.
+func bindReleaseReviewAttemptScope(ctx context.Context, q querier, attemptID string, requestJSON []byte, requestSHA256 string) (*model.ReleaseReviewAttempt, error) {
+	if len(requestJSON) == 0 {
+		return nil, errors.New("release review attempt scope requires the canonical request JSON")
+	}
+	if requestSHA256 == "" {
+		return nil, errors.New("release review attempt scope requires a request digest")
+	}
+	sum := sha256.Sum256(requestJSON)
+	if hex.EncodeToString(sum[:]) != requestSHA256 {
+		return nil, errors.New("release review attempt request JSON does not hash to its request digest")
 	}
 	now := formatTime(time.Now())
 	res, err := q.ExecContext(ctx,
-		`UPDATE release_review_attempts SET input_digest = ?, request_sha256 = ?, state = 'bound', updated_at = ?
+		`UPDATE release_review_attempts SET input_digest = ?, request_sha256 = ?, request_json = ?, state = 'bound', updated_at = ?
 		 WHERE attempt_id = ? AND state = 'admitted' AND input_digest = ''`,
-		inputDigest, inputDigest, now, attemptID)
+		requestSHA256, requestSHA256, string(requestJSON), now, attemptID)
 	if err != nil {
 		return nil, fmt.Errorf("binding release review attempt scope: %w", err)
 	}
@@ -191,8 +204,8 @@ func (s *SQLiteStore) AdmitReleaseReviewAttempt(ctx context.Context, p model.Adm
 	return admitReleaseReviewAttempt(ctx, s.db, p)
 }
 
-func (s *SQLiteStore) BindReleaseReviewAttemptScope(ctx context.Context, attemptID, inputDigest string) (*model.ReleaseReviewAttempt, error) {
-	return bindReleaseReviewAttemptScope(ctx, s.db, attemptID, inputDigest)
+func (s *SQLiteStore) BindReleaseReviewAttemptScope(ctx context.Context, attemptID string, requestJSON []byte, requestSHA256 string) (*model.ReleaseReviewAttempt, error) {
+	return bindReleaseReviewAttemptScope(ctx, s.db, attemptID, requestJSON, requestSHA256)
 }
 
 // FinalizeReleaseReviewAttempt runs the link and append in one deferred
@@ -223,8 +236,8 @@ func (t *txStore) AdmitReleaseReviewAttempt(ctx context.Context, p model.AdmitRe
 	return admitReleaseReviewAttempt(ctx, t.tx, p)
 }
 
-func (t *txStore) BindReleaseReviewAttemptScope(ctx context.Context, attemptID, inputDigest string) (*model.ReleaseReviewAttempt, error) {
-	return bindReleaseReviewAttemptScope(ctx, t.tx, attemptID, inputDigest)
+func (t *txStore) BindReleaseReviewAttemptScope(ctx context.Context, attemptID string, requestJSON []byte, requestSHA256 string) (*model.ReleaseReviewAttempt, error) {
+	return bindReleaseReviewAttemptScope(ctx, t.tx, attemptID, requestJSON, requestSHA256)
 }
 
 func (t *txStore) FinalizeReleaseReviewAttempt(ctx context.Context, p model.FinalizeReleaseReviewAttempt) (*model.ReviewResult, error) {
