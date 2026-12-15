@@ -106,7 +106,11 @@ func (r *PendingReader) read(ctx context.Context, enforceTitleBinding bool) (Pen
 			CreatedAt:    esc.CreatedAt,
 			ParkedHead:   esc.Metadata["lease_head"],
 			RunID:        esc.Metadata["run_id"],
-			AgeSeconds:   int64(now().Sub(esc.CreatedAt) / time.Second),
+		}
+		if !esc.CreatedAt.IsZero() {
+			if age := now().Sub(esc.CreatedAt); age > 0 {
+				row.AgeSeconds = int64(age / time.Second)
+			}
 		}
 		if raw := esc.Metadata[executor.ParkEvidenceKey]; raw != "" {
 			if evidence, err := executor.ParseParkEvidence(raw); err == nil {

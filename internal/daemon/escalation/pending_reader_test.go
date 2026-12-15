@@ -167,3 +167,31 @@ func TestPendingReaderRunIDFallsBackToMetadata(t *testing.T) {
 		t.Fatalf("invalid evidence fallback = %+v", report.Escalations[1])
 	}
 }
+
+// TestPendingReaderAgeOmittedForUnknownOrFutureCreation pins that a zero or
+// future created_at yields no age instead of a negative or epoch-sized value.
+func TestPendingReaderAgeOmittedForUnknownOrFutureCreation(t *testing.T) {
+	now := time.Date(2026, 12, 15, 12, 0, 0, 0, time.UTC)
+	provider := pendingRows(func(context.Context) ([]*Escalation, error) {
+		return []*Escalation{
+			{ID: "zero", TaskID: "t1"},
+			{ID: "future", TaskID: "t2", CreatedAt: now.Add(time.Minute)},
+			{ID: "past", TaskID: "t3", CreatedAt: now.Add(-90 * time.Second)},
+		}, nil
+	})
+	reader := NewPendingReader(provider, nil, nil)
+	reader.Now = func() time.Time { return now }
+	report, err := reader.Read(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := report.Escalations[0].AgeSeconds; got != 0 {
+		t.Fatalf("zero created_at age = %d, want 0 (omitted)", got)
+	}
+	if got := report.Escalations[1].AgeSeconds; got != 0 {
+		t.Fatalf("future created_at age = %d, want 0 (omitted)", got)
+	}
+	if got := report.Escalations[2].AgeSeconds; got != 90 {
+		t.Fatalf("past created_at age = %d, want 90", got)
+	}
+}
