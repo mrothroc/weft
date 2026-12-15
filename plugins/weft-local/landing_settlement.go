@@ -28,12 +28,27 @@ func landNamedTask(raw json.RawMessage) (string, error) {
 	return strings.TrimSpace(input.TaskID), nil
 }
 
-// SettleLanding applies a confirmed landing to the named task through the
-// ordinary completion path. An unnamed result is a successful skip. A refused
+// SettleLanding records a pinned landing against its existing completion.
+// Task-only inputs retain the ordinary completion path. An unnamed result is a successful skip. A refused
 // completion is never forced: the refusal is recorded in the task's progress
 // log and returned as a flagged settlement so the queue can continue.
 func (p *Plugin) SettleLanding(ctx context.Context, req wire.LandSettlementRequest, actor string) (wire.LandSettlementResponse, error) {
 	response := wire.LandSettlementResponse{Scope: req.Scope, ItemKey: req.ItemKey, OperationID: req.OperationID}
+	pin, err := service.DecodeLandReviewPin(req.OwnerInput)
+	if err != nil || pin != nil {
+		if pin != nil {
+			response.Task = pin.TaskID
+			response.AuditRef, err = p.services.entity.Tasks.RecordTaskLanding(ctx, req, *pin, actor)
+			if err == nil {
+				response.Disposition = "applied"
+				return response, nil
+			}
+		}
+		response.Disposition = "flagged"
+		response.Reason = "flag-audit-unconfirmed"
+		response.NextStep = "check the pinned approval, completed run and dependencies, then retry settlement for this operation"
+		return response, nil
+	}
 	taskID, err := landNamedTask(req.OwnerInput)
 	if err != nil {
 		return response, err

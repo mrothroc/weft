@@ -70,7 +70,13 @@ func (f *landFixture) recordEvidence() {
 		item.Source = daemonproto.GitLandSource{
 			Repository: run.Ref.RepositoryCommonDir, Ref: run.Ref.Branch, BaseOID: run.Ref.BaseCommit, HeadOID: run.Ref.HeadCommit,
 		}
-		item.ReviewRef = f.recordFixtureReview(provider.transport, taskID, *item)
+		if f.deliveries != nil {
+			// The two-result scenario gets both verdicts through the built CLI
+			// after the provider has released its database connection.
+			f.deliveries[item.Key] = taskID
+		} else {
+			item.ReviewRef = f.recordFixtureReview(provider.transport, taskID, *item)
+		}
 	}
 	if err := provider.transport.Close(); err != nil {
 		f.t.Fatal(err)

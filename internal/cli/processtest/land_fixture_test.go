@@ -50,6 +50,7 @@ verification:
 `
 
 type landFixture struct {
+	deliveries                                       map[string]string
 	t                                                *testing.T
 	dir, root, target, home, initial, base, manifest string
 	items                                            []landqueue.Item
@@ -66,7 +67,16 @@ func newLandFixture(t *testing.T, scenario string) *landFixture {
 	f.write("source/.weft/process.yaml", landProcess, 0600)
 	// Match the initialized project's treatment of the store files and permanent lock.
 	f.write("source/.gitignore", ".weft/*.db*\n/.weft/project-store.lock\n", 0600)
-	f.write("source/check.sh", "exit 0\n", 0600)
+	if scenario == "attested" {
+		f.deliveries = make(map[string]string)
+		f.write("source/check.sh", `set -eu
+test "$(cat target-only)" = seed
+test "$(cat alpha)" = alpha
+if test -e beta; then test "$(cat beta)" = beta; fi
+`, 0600)
+	} else {
+		f.write("source/check.sh", "exit 0\n", 0600)
+	}
 	f.write("home/.gitconfig", "", 0600)
 	cliFixtureGit(t, f.root, "init", "-q", "-b", "operator")
 	cliFixtureGit(t, f.targetDir(), "init", "-q", "--bare")
@@ -74,13 +84,20 @@ func newLandFixture(t *testing.T, scenario string) *landFixture {
 	f.git("config", "user.name", "Land Fixture")
 	f.commit("base")
 	f.base = f.git("rev-parse", "HEAD")
-	if scenario != "empty" {
-		f.git("checkout", "-qb", "result-alpha", f.base)
-		f.write("source/alpha", "alpha\n", 0600)
-		f.commit("alpha")
-		f.items = append(f.items, landqueue.Item{Key: "alpha", Source: daemonproto.GitLandSource{
-			Repository: filepath.Join(f.root, ".git"), Ref: "refs/heads/result-alpha", BaseOID: f.base, HeadOID: f.git("rev-parse", "HEAD"),
+	addResult := func(name string) {
+		branch := "result-" + name
+		f.git("checkout", "-qb", branch, f.base)
+		f.write("source/"+name, name+"\n", 0600)
+		f.commit(name)
+		f.items = append(f.items, landqueue.Item{Key: name, Source: daemonproto.GitLandSource{
+			Repository: filepath.Join(f.root, ".git"), Ref: "refs/heads/" + branch, BaseOID: f.base, HeadOID: f.git("rev-parse", "HEAD"),
 		}})
+	}
+	if scenario != "empty" {
+		addResult("alpha")
+	}
+	if scenario == "attested" {
+		addResult("beta")
 	}
 	f.git("checkout", "-qb", "seed", f.base)
 	f.write("source/target-only", "seed\n", 0600)
@@ -96,14 +113,19 @@ func newLandFixture(t *testing.T, scenario string) *landFixture {
 	default:
 		f.recordEvidence()
 	}
+	f.writeManifest()
+	return f
+}
+
+func (f *landFixture) writeManifest() {
+	f.t.Helper()
 	raw, err := json.Marshal(map[string]any{"version": 1,
 		"scope":        daemonproto.GitLandScope{Project: f.root, Repository: f.target, TargetRef: landRef},
 		"git_provider": "weft-local", "verification_provider": "weft-local", "items": f.items})
 	if err != nil {
-		t.Fatal(err)
+		f.t.Fatal(err)
 	}
 	f.write("queue.json", string(raw), 0600)
-	return f
 }
 
 func (f *landFixture) targetDir() string {
@@ -157,10 +179,15 @@ func (f *landFixture) environment() []string {
 
 func (f *landFixture) cli(args ...string) execproc.Result {
 	f.t.Helper()
+	return f.cliFrom(f.dir, args...)
+}
+
+func (f *landFixture) cliFrom(dir string, args ...string) execproc.Result {
+	f.t.Helper()
 	// The fixture starts only this foreground host. execproc bounds and joins
 	// it, and the host joins its stdio providers before returning.
 	return execproc.Run(f.t.Context(), execproc.Spec{
-		Binary: landCLIHost(f.t), Dir: f.dir, Args: args, Env: f.environment(), ReplaceEnv: true,
+		Binary: landCLIHost(f.t), Dir: dir, Args: args, Env: f.environment(), ReplaceEnv: true,
 		Timeout: 90 * time.Second, WaitDelay: 2 * time.Second,
 	})
 }

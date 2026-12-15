@@ -11,6 +11,8 @@ import (
 	weftlocal "wefthq.dev/weft/plugins/weft-local"
 	"wefthq.dev/weft/plugins/weft-local/internal/model"
 	"wefthq.dev/weft/plugins/weft-local/internal/releasecode"
+	"wefthq.dev/weft/plugins/weft-local/internal/runtimeinit"
+	"wefthq.dev/weft/plugins/weft-local/internal/service"
 )
 
 func registerLandAdmission(r *Registry, p *weftlocal.Plugin) {
@@ -52,7 +54,13 @@ func admitLandReview(ctx context.Context, p *weftlocal.Plugin, req wire.LandAdmi
 	}
 	taskRef := scope.TaskRef
 	result.OwnerSubject = taskRef
-	if len(req.OwnerInput) != 0 {
+	pin, err := service.DecodeLandReviewPin(req.OwnerInput)
+	if err != nil || pin != nil && (pin.TaskID != taskRef || pin.ReviewRef != req.ReviewRef) {
+		result.Detail = "review evidence: owner input does not match the attached task and review"
+		result.NextStep = "supply task_id and the same review_ref as the queue item"
+		return result, nil
+	}
+	if pin == nil && len(req.OwnerInput) != 0 {
 		var input struct {
 			TaskID string `json:"task_id"`
 		}
@@ -94,8 +102,14 @@ func admitLandReview(ctx context.Context, p *weftlocal.Plugin, req wire.LandAdmi
 	if err != nil {
 		return result, err
 	}
-	evidence, err := releasecode.DecodeTaskEvidence(row.EvidenceJSON)
-	if err != nil || evidence.Actor == req.RunEvidence.Actor {
+	var evidence releasecode.TaskEvidence
+	if pin != nil {
+		tasks := runtimeinit.NewRootTaskService(store, req.Scope.Project, false)
+		evidence, err = service.TaskLandEvidence(ctx, store, tasks, req, *row)
+	} else {
+		evidence, err = releasecode.DecodeTaskEvidence(row.EvidenceJSON)
+	}
+	if err != nil || (pin == nil && evidence.Actor == req.RunEvidence.Actor) {
 		return result, nil
 	}
 	if err := evidence.VerifyResult(ctx, task.ProjectID, req.Source.Repository, req.Source.BaseOID, req.Source.HeadOID); err != nil {

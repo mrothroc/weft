@@ -194,6 +194,74 @@ includes the base branch's files. Review and merge stacked changes in order, reb
 each onto `main` after the one below it lands. Plan splits so that each piece is
 reviewable against `main` when its turn comes.
 
+### Attest and land a retained task result on weft-local
+
+Start with a successful, unlocked ad hoc task completion. Use the run that
+produced the retained branch. Keep the checkout at that exact head through
+attestation. Run the static review above with the original base. Save its
+`review_result_id` as `static` and its `input_id` as `digest`. If an old
+review lacks that request digest, rerun `weft code review --task-id` with the
+original scope. Task attestation supports a static check followed by an
+independent attestation.
+
+The independent reviewer checks the full file roster and the actual changes,
+including deletions, against that request. From the project, an approving
+human reviewer runs
+
+```bash
+git -C "$checkout" diff --no-renames "$base" "$head" --
+weft code attest_task --task-id "$task" --run-id "$run" \
+  --static-review-id "$static" --input-id "$digest" \
+  --reviewer-kind human --reviewer-id "$reviewer" \
+  --disposition approved --summary "$judgment"
+```
+
+An agent uses `--reviewer-kind agent --model "$model"`. Use `needs_revision`
+with findings or `rejected` for adverse judgments. The plugin records a
+separate verdict. Repeating the same submission returns the same receipt.
+Reviewer identity is self-declared. Weft-local checks the recorded completing
+actor, claimant and static identities ignoring case and surrounding whitespace,
+and checks declared implementer models. It cannot authenticate a name, detect
+collusion or recognize every model alias.
+
+Save the **independent** result ID as `review_ref`. Restore the operator
+checkout and keep the review root reachable. In each ordered item of the
+[explicit landing queue](result-landing.md), supply the retained source
+(repository common directory, ref, base and head), run ID and attempt, and
+copy the returned task and review IDs into both positions shown here.
+
+```json
+{
+  "review_ref": "<independent-result>",
+  "owner_input": {"task_id": "<task>", "review_ref": "<independent-result>"}
+}
+```
+
+Run `weft land --root "$project" --queue "$queue"`. A task-only input follows
+the original completion path and cannot use this receipt. Admission checks
+the latest review pair and the signed completion. Missing or stale evidence
+yields `missing-review-verdict`. A valid adverse verdict yields
+`review-not-approved`. After each confirmed write, check for an applied
+settlement and use `weft tasks list_work_logs --task-id "$task"` to match
+its audit reference to the operation, applied commit, verified tree, review
+and policy digest. The original completion stays in place. Investigate a
+flagged settlement before relying on the task audit.
+
+### Plugin authors — weft-sdlc-cloud
+
+For equivalent cloud support, derive the reviewer and submitting principal
+from authenticated tenant context. Enforce separation from the execution
+principal and claimants. Bind the immutable task incarnation, run attempt,
+terminal receipt, repository, base, head, policy and entire file manifest.
+Persist the prerequisite, acknowledged digest and verdict with idempotent retries.
+
+Only the policy owner resolves the opaque review reference. Recheck execution
+attribution at admission and distinguish missing evidence from adverse verdicts.
+Attach confirmed land evidence once to the matching completion. Test replay,
+self-review, cross-tenant access, incomplete coverage, stale heads and audit
+failure. Storage layout and repository identity remain provider decisions.
+Core forwards the opaque owner input unchanged.
+
 ## Reviewing code that has already merged: pass `--base-ref`
 
 A release-scoped review at deploy time usually runs on `main` after every PR has
