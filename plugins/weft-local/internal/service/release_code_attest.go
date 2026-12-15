@@ -2,8 +2,6 @@ package service
 
 import (
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -76,37 +74,14 @@ func (s *ReleaseCodeAttestService) Attest(ctx context.Context, cmd CodeAttestCom
 	}
 	projectID := strings.TrimSpace(cmd.ProjectID)
 	releaseID := strings.TrimSpace(cmd.ReleaseID)
-	inputID := strings.TrimSpace(cmd.InputID)
-	reviewerID := strings.TrimSpace(cmd.ReviewerID)
-	reviewerKind := strings.TrimSpace(cmd.ReviewerKind)
-	modelID := strings.TrimSpace(cmd.Model)
-	disposition := strings.ToLower(strings.TrimSpace(cmd.Disposition))
-	summary := strings.TrimSpace(cmd.Summary)
-	submittedBy := strings.TrimSpace(cmd.SubmittedBy)
-
 	if projectID == "" || releaseID == "" {
 		return nil, codeAttestRefusal("scope_required", "project_id and release_id are both required", model.ErrInvalid)
 	}
-	if inputID == "" {
-		return nil, codeAttestRefusal("input_id_required", "input_id is required", model.ErrInvalid)
+	judgment, err := normalizeCodeJudgment(cmd)
+	if err != nil {
+		return nil, err
 	}
-	if reviewerID == "" {
-		return nil, codeAttestRefusal("reviewer_id_required", "reviewer_id is required", model.ErrInvalid)
-	}
-	if reviewerKind != "agent" && reviewerKind != "human" {
-		return nil, codeAttestRefusal("reviewer_kind_invalid", "reviewer_kind must be agent or human", model.ErrInvalid)
-	}
-	switch disposition {
-	case releasecode.DispositionApproved, releasecode.DispositionNeedsRevision, releasecode.DispositionRejected:
-	default:
-		return nil, codeAttestRefusal("disposition_invalid", "disposition must be approved, needs_revision or rejected", model.ErrInvalid)
-	}
-	if summary == "" {
-		return nil, codeAttestRefusal("summary_required", "summary is required", model.ErrInvalid)
-	}
-	if disposition == releasecode.DispositionNeedsRevision && len(cmd.Findings) == 0 {
-		return nil, codeAttestRefusal("findings_required", "needs_revision requires at least one finding", model.ErrInvalid)
-	}
+	inputID, submittedBy, summary, disposition := judgment.InputID, judgment.SubmittedBy, judgment.Summary, judgment.Disposition
 
 	attestSpec, ok := codeAttestSpec(cmd.Policy)
 	if !ok {
@@ -150,15 +125,8 @@ func (s *ReleaseCodeAttestService) Attest(ctx context.Context, cmd CodeAttestCom
 	// none, so its scope is unknown and must never be guessed. The committed
 	// digest, the submitted input id and the stored bytes must all agree before
 	// the request is trusted for the prior-slot comparison.
-	if len(latest.RequestJSON) == 0 {
-		return nil, codeAttestRefusal("pending_scope_unknown", "the pending attestation has no stored request; its scope cannot be established", model.ErrConflict)
-	}
-	if latest.InputDigest != inputID {
-		return nil, codeAttestRefusal("input_id_mismatch", fmt.Sprintf("pending attestation is bound to input %q, not %q", latest.InputDigest, inputID), model.ErrConflict)
-	}
-	sum := sha256.Sum256(latest.RequestJSON)
-	if hex.EncodeToString(sum[:]) != inputID {
-		return nil, codeAttestRefusal("stored_request_digest_mismatch", "the pending attestation's stored request does not hash to the submitted input id", model.ErrConflict)
+	if err := checkCodeInput(latest.RequestJSON, inputID, &latest.InputDigest); err != nil {
+		return nil, err
 	}
 	pending, err := codeAttestDecodeRequest(latest.RequestJSON, inputID)
 	if err != nil {
@@ -206,13 +174,8 @@ func (s *ReleaseCodeAttestService) Attest(ctx context.Context, cmd CodeAttestCom
 	if err != nil {
 		return nil, err
 	}
-	for _, task := range tasks {
-		if strings.EqualFold(strings.TrimSpace(task.ClaimedBy), reviewerID) {
-			return nil, codeAttestRefusal("reviewer_is_claimant", fmt.Sprintf("reviewer %q claimed release task %s", reviewerID, task.ID), model.ErrForbidden)
-		}
-	}
-	if modelID != "" && slices.Contains(cmd.Policy.ImplementerModels, modelID) {
-		return nil, codeAttestRefusal("implementer_model", fmt.Sprintf("reviewer model %q is a declared implementer model", modelID), model.ErrForbidden)
+	if err := checkCodeIndependence(judgment, tasks); err != nil {
+		return nil, err
 	}
 	if err := s.requirePriorSteps(ctx, cmd.Policy, attestSpec, pending, port); err != nil {
 		return nil, err

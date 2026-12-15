@@ -1,4 +1,17 @@
 {
+  "code.attest_task": {
+    "action": true,
+    "disposition": true,
+    "findings": true,
+    "input_id": true,
+    "model": true,
+    "reviewer_id": true,
+    "reviewer_kind": true,
+    "run_id": true,
+    "static_review_id": true,
+    "summary": true,
+    "task_id": true
+  },
   "code.review": {
     "action": true,
     "async": true,

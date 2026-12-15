@@ -2,7 +2,7 @@
   "$schema": "http://json-schema.org/draft-07/schema#",
   "$id": "https://wefthq.dev/schemas/weft-local/code.json",
   "title": "Code Tool",
-  "description": "Deterministic local code review reports review_scope=structural, checks_run, and completion without a content score. For a diagnostic pass code_files, guidance, and an allowed root. Task-scoped reviews use task_id and base_ref, record a full commit-bound result with the static evaluator.",
+  "description": "Deterministic local code review reports review_scope=structural, checks_run, and completion without a content score. For a diagnostic pass code_files, guidance, and an allowed root. Task-scoped reviews use task_id and base_ref, record a full commit-bound result with the static evaluator. Use attest_task to record an independent verdict on the complete task review. This records evidence only.",
   "x-weft-response-schemas": {
     "review": {
       "$schema": "http://json-schema.org/draft-07/schema#",
@@ -105,12 +105,145 @@
         },
         "review_result_id": {
           "type": "string"
+        },
+        "input_id": {
+          "type": "string"
+        },
+        "project_id": {
+          "type": "string"
+        },
+        "repository": {
+          "type": "string"
+        },
+        "base": {
+          "type": "string"
+        },
+        "head": {
+          "type": "string"
+        },
+        "files": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "path": {
+                "type": "string"
+              },
+              "bytes": {
+                "type": "integer"
+              },
+              "sha256": {
+                "type": "string"
+              },
+              "applicable_checks": {
+                "type": "integer"
+              },
+              "completed_checks": {
+                "type": "integer"
+              }
+            }
+          }
+        },
+        "attestation_unavailable": {
+          "type": "string"
         }
       },
       "not": {
         "required": [
           "score"
         ]
+      }
+    },
+    "attest_task": {
+      "$schema": "http://json-schema.org/draft-07/schema#",
+      "type": "object",
+      "required": [
+        "input_id",
+        "project_id",
+        "repository",
+        "base",
+        "head",
+        "files",
+        "task_id",
+        "review_result_id",
+        "static_review_id",
+        "run_id",
+        "verdict",
+        "reviewer_id",
+        "reviewer_kind",
+        "reviewed_at",
+        "attempt",
+        "idempotent"
+      ],
+      "properties": {
+        "input_id": {
+          "type": "string"
+        },
+        "project_id": {
+          "type": "string"
+        },
+        "repository": {
+          "type": "string"
+        },
+        "base": {
+          "type": "string"
+        },
+        "head": {
+          "type": "string"
+        },
+        "files": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "path": {
+                "type": "string"
+              },
+              "bytes": {
+                "type": "integer"
+              },
+              "sha256": {
+                "type": "string"
+              },
+              "applicable_checks": {
+                "type": "integer"
+              },
+              "completed_checks": {
+                "type": "integer"
+              }
+            }
+          }
+        },
+        "task_id": {
+          "type": "string"
+        },
+        "review_result_id": {
+          "type": "string"
+        },
+        "static_review_id": {
+          "type": "string"
+        },
+        "run_id": {
+          "type": "string"
+        },
+        "verdict": {
+          "type": "string"
+        },
+        "reviewer_id": {
+          "type": "string"
+        },
+        "reviewer_kind": {
+          "type": "string"
+        },
+        "reviewed_at": {
+          "type": "string"
+        },
+        "attempt": {
+          "type": "integer"
+        },
+        "idempotent": {
+          "type": "boolean"
+        }
       }
     }
   },
@@ -124,7 +257,8 @@
       "description": "Operation to perform",
       "enum": [
         "review",
-        "status"
+        "status",
+        "attest_task"
       ]
     }
   },
@@ -205,6 +339,114 @@
       "required": [
         "action",
         "session_id"
+      ]
+    },
+    {
+      "properties": {
+        "action": {
+          "const": "attest_task"
+        },
+        "task_id": {
+          "type": "string",
+          "description": "Task completed by this run."
+        },
+        "static_review_id": {
+          "type": "string",
+          "description": "review_result_id from the latest passing static task review."
+        },
+        "input_id": {
+          "type": "string",
+          "description": "Required SHA-256 from that static response. If absent, rerun code review on the original task interval."
+        },
+        "run_id": {
+          "type": "string",
+          "description": "Completing run recorded in the task status history."
+        },
+        "reviewer_id": {
+          "type": "string",
+          "description": "Your independent reviewer identity, distinct from the completing actor and claimant."
+        },
+        "reviewer_kind": {
+          "type": "string",
+          "enum": [
+            "human",
+            "agent"
+          ],
+          "description": "Kind of reviewer asserting the verdict."
+        },
+        "model": {
+          "type": "string",
+          "description": "Required for agents. Omit for humans."
+        },
+        "disposition": {
+          "type": "string",
+          "enum": [
+            "approved",
+            "needs_revision",
+            "rejected"
+          ],
+          "description": "Independent verdict on the entire reviewed change."
+        },
+        "summary": {
+          "type": "string",
+          "description": "Explain the judgment and what you checked."
+        },
+        "findings": {
+          "type": "array",
+          "description": "Ordered findings on reviewed paths. Required for needs_revision. Blocking findings preclude approval.",
+          "items": {
+            "type": "object",
+            "properties": {
+              "severity": {
+                "type": "string",
+                "enum": [
+                  "CRITICAL",
+                  "HIGH",
+                  "MEDIUM",
+                  "LOW",
+                  "INFO"
+                ]
+              },
+              "file": {
+                "type": "string",
+                "description": "Repository-relative reviewed path."
+              },
+              "message": {
+                "type": "string",
+                "description": "Finding detail."
+              },
+              "line": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "category": {
+                "type": "string",
+                "description": "Finding category."
+              },
+              "recommendation": {
+                "type": "string",
+                "description": "Suggested remedy."
+              }
+            },
+            "required": [
+              "severity",
+              "file",
+              "message"
+            ],
+            "additionalProperties": false
+          }
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "action",
+        "task_id",
+        "static_review_id",
+        "run_id",
+        "reviewer_id",
+        "reviewer_kind",
+        "disposition",
+        "summary"
       ]
     }
   ],
