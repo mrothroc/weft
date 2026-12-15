@@ -27,7 +27,7 @@ func (escalationTitleFixture) Get(_ context.Context, id string) (*mcp.DispatchTa
 
 func TestWorkerEscalationsMCPCLIParity(t *testing.T) {
 	created := time.Date(2026, 10, 29, 0, 0, 0, 0, time.UTC)
-	const populated = `{"escalations":[{"id":"decision","task_id":"item","title":"Custom process","executor_name":"fixture","model":"fixture-engine","gate_name":"fixture-gate","attempt_count":2,"question":"Choose","options":["go","wait"],"metadata":{"engine":"fixture-engine","gate_name":"fixture-gate","attempt_count":"2"},"created_at":"2026-10-29T00:00:00Z"}],"count":1}`
+	const populated = `{"escalations":[{"id":"decision","task_id":"item","title":"Custom process","executor_name":"fixture","model":"fixture-engine","gate_name":"fixture-gate","attempt_count":2,"question":"Choose","options":["go","wait"],"metadata":{"engine":"fixture-engine","gate_name":"fixture-gate","attempt_count":"2"},"created_at":"2026-10-29T00:00:00Z","age_seconds":7200}],"count":1}`
 	const empty = `{"escalations":[],"count":0}`
 	for _, name := range []string{"local", "remote", "empty"} {
 		t.Run(name, func(t *testing.T) {
@@ -65,6 +65,7 @@ func TestWorkerEscalationsMCPCLIParity(t *testing.T) {
 			}
 			deps := mcp.DaemonToolDeps{ProjectRoot: root, EscalationProvider: provider, DispatchDeps: &mcp.DispatchDeps{Lifecycle: escalationTitleFixture{}}}
 			deps.PendingEscalations = deps.PendingEscalationReader()
+			deps.PendingEscalations.Now = func() time.Time { return created.Add(2 * time.Hour) }
 			legacy := escalationToolReport(t, mcp.NewDaemonToolWithDeps(nil, deps), "list_escalations")
 			assertEscalationReport(t, legacy, want)
 			worker := escalationToolReport(t, mcp.NewWorkerToolWithDeps(nil, deps, nil), "escalations")
