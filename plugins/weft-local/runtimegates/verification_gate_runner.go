@@ -136,6 +136,9 @@ func evaluatedVerificationOutcome(evaluation verifygate.Evaluation) (string, str
 	if evaluation.Blocked {
 		return review.DispositionNeedsRevision, evaluation.Findings[0].Message, false
 	}
+	if evaluation.EnvironmentSummary != "" {
+		return review.DispositionApproved, evaluation.EnvironmentSummary, true
+	}
 	if evaluation.Declared {
 		return review.DispositionApproved, "Declared verification commands passed", true
 	}

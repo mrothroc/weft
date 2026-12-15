@@ -48,13 +48,14 @@ var ErrNotApplicable = errors.New("no verification commands declared and no go.m
 
 // Evaluation carries findings and whether the command plan completed.
 type Evaluation struct {
-	Findings       []gate.Finding
-	NotApplicable  bool
-	Blocked        bool
-	Declared       bool
-	CheckSucceeded bool
-	DirectFailure  bool
-	Evidence       json.RawMessage
+	Findings           []gate.Finding
+	NotApplicable      bool
+	Blocked            bool
+	Declared           bool
+	CheckSucceeded     bool
+	DirectFailure      bool
+	Evidence           json.RawMessage
+	EnvironmentSummary string
 }
 
 // Check returns findings and reports ErrNotApplicable when there are no checks.
@@ -88,22 +89,39 @@ func (g *BuildTestGate) Evaluate(ctx context.Context, input VerificationInput) (
 		policy, err = loadVerificationPolicy(input.Root)
 	}
 	if err != nil {
+		if input.LandingEnv == nil {
+			return environmentFailure(err)
+		}
 		return Evaluation{}, err
 	}
 	if input.LandingEnv != nil {
 		return g.evaluateLanding(ctx, input, policy)
 	}
 	if len(policy.Commands) != 0 {
-		return g.evaluateDeclared(ctx, input, policy)
+		result, err := g.evaluateDeclared(ctx, input, policy)
+		if err != nil {
+			return environmentFailure(err)
+		}
+		return result, nil
 	}
 	return g.evaluateGo(ctx, input, policy)
 }
 
+func environmentFailure(err error) (Evaluation, error) {
+	var failure *EnvironmentError
+	if !errors.As(err, &failure) {
+		return Evaluation{}, err
+	}
+	finding := gate.Finding{Severity: "HIGH", Category: failure.Kind, Message: failure.Error(), ActionClass: "HUMAN_DECISION", Recommendation: new("")}
+	return Evaluation{Blocked: true, Declared: true, Findings: []gate.Finding{finding}}, nil
+}
+
 func (g *BuildTestGate) evaluateDeclared(ctx context.Context, input VerificationInput, policy Policy) (Evaluation, error) {
+	strict := policy.Source == standalonePolicyPath || policy.Environment != nil
 	eligible := input.ResultRef != nil && policy.bound
 	if eligible {
 		if err := checkBoundCheckout(ctx, input.Root, *input.ResultRef); err != nil {
-			if policy.Source == standalonePolicyPath {
+			if strict {
 				return Evaluation{}, &PolicyBindingError{Path: policy.Source, Head: input.ResultRef.HeadCommit, Err: err}
 			}
 			eligible = false
@@ -111,8 +129,12 @@ func (g *BuildTestGate) evaluateDeclared(ctx context.Context, input Verification
 	}
 	var commands []ReceiptCommand
 	env := declaredCommandEnvironment(input.Root)
-	for _, argv := range policy.Commands {
-		findings, _, raw := executeCommand(ctx, input.Root, commandTimeout, env, argv[0], argv[1:]...)
+	paths, err := policy.Environment.check(ctx, input.Root, env)
+	if err != nil {
+		return Evaluation{}, err
+	}
+	for index, argv := range policy.Commands {
+		findings, _, raw := executeCommand(ctx, input.Root, commandTimeout, env, paths.binary(argv[0]), argv[1:]...)
 		if err := ctx.Err(); err != nil {
 			return Evaluation{}, err
 		}
@@ -122,6 +144,11 @@ func (g *BuildTestGate) evaluateDeclared(ctx context.Context, input Verification
 		}
 		rc := raw.ExitCode()
 		if len(findings) != 0 {
+			if policy.Environment != nil {
+				for i := range findings {
+					findings[i].Message = fmt.Sprintf("declared command %d failed", index+1)
+				}
+			}
 			if rc > 0 && !raw.DeadlineExceeded {
 				status := fmt.Sprintf("exit status %d", rc)
 				if !strings.Contains(findings[0].Message, status) {
@@ -135,6 +162,10 @@ func (g *BuildTestGate) evaluateDeclared(ctx context.Context, input Verification
 		}
 	}
 	result := Evaluation{Declared: true, CheckSucceeded: true}
+	identity := policy.identity()
+	if identity != nil {
+		result.EnvironmentSummary = identity.summary()
+	}
 	if eligible {
 		err := checkBoundCheckout(ctx, input.Root, *input.ResultRef)
 		if err == nil {
@@ -145,13 +176,13 @@ func (g *BuildTestGate) evaluateDeclared(ctx context.Context, input Verification
 			}
 		}
 		if err != nil {
-			if policy.Source == standalonePolicyPath {
+			if strict {
 				return Evaluation{}, &PolicyBindingError{Path: policy.Source, Head: input.ResultRef.HeadCommit, Err: err}
 			}
 			return result, ctx.Err()
 		}
-		result.Evidence, err = encodeReceipt(policy.Source, *input.ResultRef, commands)
-		if err != nil && policy.Source == standalonePolicyPath {
+		result.Evidence, err = encodeReceipt(policy.Source, *input.ResultRef, commands, identity)
+		if err != nil && strict {
 			return Evaluation{}, err
 		}
 	}
@@ -227,8 +258,12 @@ func (g *BuildTestGate) evaluateGo(ctx context.Context, input VerificationInput,
 // evaluateLanding uses the same declared plan and Go package selection, but
 // classifies the command's direct outcome before workflow findings are applied.
 func (g *BuildTestGate) evaluateLanding(ctx context.Context, input VerificationInput, policy Policy) (Evaluation, error) {
+	paths, err := policy.Environment.check(ctx, input.Root, input.LandingEnv)
+	if err != nil {
+		return Evaluation{}, err
+	}
 	run := func(timeout time.Duration, argv []string) (Evaluation, error) {
-		raw, _ := g.runTestProcess(ctx, input.Root, timeout, input.LandingEnv, argv[0], argv[1:])
+		raw, _ := g.runTestProcess(ctx, input.Root, timeout, input.LandingEnv, paths.binary(argv[0]), argv[1:])
 		switch raw.Class {
 		case execproc.Success:
 			return Evaluation{CheckSucceeded: true}, nil

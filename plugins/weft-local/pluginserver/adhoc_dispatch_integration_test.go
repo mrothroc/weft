@@ -32,6 +32,7 @@ import (
 	"wefthq.dev/weft/internal/procidentity"
 	weftlocal "wefthq.dev/weft/plugins/weft-local"
 	"wefthq.dev/weft/plugins/weft-local/internal/model"
+	"wefthq.dev/weft/plugins/weft-local/runtimegates"
 	"wefthq.dev/weft/plugins/weft-local/workflow"
 )
 
@@ -85,6 +86,7 @@ func (p adhocReadPorts) RestoreEscalated(context.Context, string, string) error 
 func (p adhocReadPorts) EscalatedState() string { return "escalated" }
 
 type adhocPolicyEngine struct {
+	deliver     func(string) error
 	fail        bool
 	escalate    bool
 	inspection  bool
@@ -103,6 +105,9 @@ func (e *adhocPolicyEngine) Execute(ctx context.Context, lease executor.TaskLeas
 	}
 	e.root = ws.RootDir
 	e.calls++
+	if e.deliver != nil {
+		return gate.StageOutput{Stage: "work", Data: "local delivery"}, e.deliver(ws.RootDir)
+	}
 	if e.escalate {
 		return gate.StageOutput{}, fixtureEscalation()
 	}
@@ -219,6 +224,34 @@ transitions:
 universal_transitions: [escalated]
 `
 
+func TestVerificationEnvironmentAdhocDispatch(t *testing.T) {
+	t.Setenv("GOTMPDIR", "")
+	testAdhocTaskBackedDispatch(t, true, "missing_environment")
+}
+
+const environmentWorkflow = taskBackedSingleStageWorkflow + `gate_bindings:
+ - {transition: {from: in_progress, to: completed}, gate: verification, auto: true}
+gates: {verification: {}}
+verification: {commands: [[/bin/test, -s, delivery.txt]], environment: {required: [GOTMPDIR]}}
+`
+
+type environmentGate struct{ result *gate.GateResult }
+
+func (g *environmentGate) RunGates(ctx context.Context, names []string, output gate.StageOutput) (*gate.RunResult, error) {
+	input, ok := output.Data.(worker.WorkflowGateInput)
+	if !ok || !input.WorkspaceManaged || !slices.Equal(names, []string{"verification"}) {
+		return nil, errors.New("expected managed verification")
+	}
+	result, err := runtimegates.NewVerificationGateRunner(input.Root).RunLocal(ctx, names[0], output)
+	if err != nil {
+		return nil, err
+	}
+	g.result = result
+	out := &gate.RunResult{Accepted: true}
+	out.Merge(*result)
+	return out, nil
+}
+
 type deliveryGate struct{ calls int }
 
 func (g *deliveryGate) RunGates(_ context.Context, names []string, output gate.StageOutput) (*gate.RunResult, error) {
@@ -272,9 +305,15 @@ func testAdhocTaskBackedDispatchWithRelease(t *testing.T, withWorkflow, planned 
 	if err := f.host.AbandonUnadmitted(t.Context(), f.adapter.Grant, f.adapter.Binding, taskcoord.Operation(old)); err != nil {
 		t.Fatal(err)
 	}
+	var check *environmentGate
 	body := taskBackedSingleStageWorkflow
 	if withWorkflow {
 		body = taskBackedWorkflowFixture
+		if slices.Equal(faults, []string{"missing_environment"}) {
+			body = environmentWorkflow
+			check = &environmentGate{}
+			faults = nil
+		}
 	}
 	if err := os.WriteFile(filepath.Join(f.root, ".weft", "process.yaml"), []byte(body), 0600); err != nil {
 		t.Fatal(err)
@@ -315,6 +354,15 @@ func testAdhocTaskBackedDispatchWithRelease(t *testing.T, withWorkflow, planned 
 	refusedTerminal := failed && faults[0] == "terminal_fail_unconfirmed"
 	escalates := len(faults) > 0 && faults[0] == "engine_escalation"
 	engine := &adhocPolicyEngine{fail: failed, inspection: inspection, escalate: escalates, environment: f.environ(t)}
+	if check != nil {
+		engine.deliver = func(root string) error {
+			if err := os.WriteFile(filepath.Join(root, "delivery.txt"), []byte("local delivery\n"), 0600); err != nil {
+				return err
+			}
+			pruneGit(t, root, "-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", "commit", "-qam", "delivery")
+			return nil
+		}
+	}
 	drainWithheld := false
 	if unknownDrain {
 		// Withhold the durable receipt needed to release the guard after an
@@ -350,6 +398,9 @@ func testAdhocTaskBackedDispatchWithRelease(t *testing.T, withWorkflow, planned 
 	gates := runcomposition.GateRunner(nil)
 	if withWorkflow {
 		gates = delivery
+		if check != nil {
+			gates = check
+		}
 	}
 	deps := dispatch.Deps{ProjectRoot: f.root, ProcessResolver: resolver, WorkflowStartStateResolver: reads, Hydration: &dispatch.DispatchDeps{Lifecycle: reads, Hydrator: reads}, PrerequisitePolicy: func(ctx context.Context, task dispatch.DispatchTask, force bool) (dispatch.PrerequisiteResult, error) {
 		row, err := f.store.GetTask(ctx, task.ID)
@@ -399,7 +450,21 @@ func testAdhocTaskBackedDispatchWithRelease(t *testing.T, withWorkflow, planned 
 			return reply, err
 		}
 	}
+	if check != nil {
+		deps.Adhoc.WorkflowBuilder = func(reporter executor.TaskSource, factory worker.EngineFactory, provisioner executor.Provisioner) *worker.WorkflowRunner {
+			runner := deps.Adhoc.Capabilities.Workflow(reporter, factory, provisioner)
+			runner.SetRetryPolicyProvider(workflow.NewProvider())
+			return runner
+		}
+	}
 	outcome, err := dispatch.NewService(deps).Dispatch(ctx, dispatch.DispatchInput{Placement: "adhoc", EnqueueInput: dispatch.EnqueueInput{TaskID: f.task, Executor: "fixture", Force: !withWorkflow}})
+	if check != nil {
+		result := check.result
+		if engine.calls != 1 || result == nil || result.Passed || len(result.Violations) != 1 || result.Violations[0].Type != "missing_env" || !strings.Contains(result.Violations[0].Description, "GOTMPDIR") {
+			t.Fatalf("calls=%d gate=%+v dispatch=%v", engine.calls, result, err)
+		}
+		return
+	}
 	if planned {
 		var refusal *transport.ProtocolError
 		want := "release " + releaseID + " is still in \"planned\"; pass plan_review and flip to in_progress before starting implementation work: invalid"

@@ -98,3 +98,35 @@ func TestCatalogNotApplicableResultValidation(t *testing.T) {
 		}
 	}
 }
+
+func TestVerificationEnvironmentStdio(t *testing.T) {
+	root := t.TempDir()
+	if err := os.Mkdir(filepath.Join(root, ".weft"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	config := verificationWorkflow + "verification: {commands: [[/bin/test, -n, ok]], environment: {required: [GOTMPDIR], image: build:stable}}\n"
+	if err := os.WriteFile(filepath.Join(root, ".weft", "process.yaml"), []byte(config), 0600); err != nil {
+		t.Fatal(err)
+	}
+	server := servertest.NewServer(t, root)
+	for _, value := range []string{"", "sentinel-value"} {
+		t.Setenv("GOTMPDIR", value)
+		response := servertest.StdioRoundtrip(t, server, "gates", "evaluate", gateEvaluateParamsJSON(t, "verification", root, ""))
+		servertest.AssertNoProtocolError(t, response)
+		wire, err := plugin.DecodeGateResult("verification", "gates", response.Result)
+		if err != nil {
+			t.Fatal(err)
+		}
+		result, _, err := pluginruntime.GateResultFromNeutralResult("verification", wire)
+		if err != nil || len(result.Evidence) != 0 || strings.Contains(string(response.Result), "sentinel-value") {
+			t.Fatalf("unsafe authoring result: %v %+v", err, result)
+		}
+		if value == "" {
+			if result.Passed || len(result.Violations) == 0 || result.Violations[0].Type != "missing_env" || !strings.Contains(result.Violations[0].Description, "GOTMPDIR") || !workflow.NewProvider().ShouldEscalate(result.Violations, result.Annotations) {
+				t.Fatalf("lost refusal: %+v", result)
+			}
+		} else if !result.Passed || !strings.Contains(result.Reason, "image_unverifiable") || !strings.Contains(result.Reason, "build:stable") {
+			t.Fatalf("missing image report: %+v", result)
+		}
+	}
+}

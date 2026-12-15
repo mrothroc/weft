@@ -104,3 +104,22 @@ func committedVerificationFixture(t *testing.T) (string, executor.WorkspaceResul
 		HeadCommit:          selectionGit(t, root, "rev-parse", "HEAD"),
 	}
 }
+
+func TestVerificationBoundEnvironmentCannotBeHidden(t *testing.T) {
+	input := qualifiedFixture(t, workflowPolicyPath)
+	writeFile(t, filepath.Join(input.Root, workflowPolicyPath), commandPolicyWorkflow+"verification: {commands: [[./check]]}\n")
+	if _, err := LoadBoundPolicy(t.Context(), input.Root, input.ResultRef.HeadCommit); err == nil {
+		t.Fatal("live workflow hid committed environment")
+	}
+}
+
+func TestVerificationBoundEnvironmentRejectsPostCommandDrift(t *testing.T) {
+	input := qualifiedFixture(t, workflowPolicyPath)
+	writeFile(t, filepath.Join(input.Root, "check"), "#!/bin/sh\necho changed >> .gitignore\n")
+	runGit(t, input.Root, "commit", "-am", "mutating checker")
+	input.ResultRef.HeadCommit = selectionGit(t, input.Root, "rev-parse", "HEAD")
+	result, err := (&BuildTestGate{}).Evaluate(t.Context(), input)
+	if err == nil || !strings.Contains(err.Error(), "tracked changes") || result.CheckSucceeded || len(result.Evidence) != 0 {
+		t.Fatalf("qualified workflow accepted tracked drift: %+v %v", result, err)
+	}
+}

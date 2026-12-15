@@ -59,7 +59,7 @@ func readPolicyFile(root, path string) ([]byte, error) {
 	return data, nil
 }
 
-// PolicyBindingError identifies a standalone policy that cannot be bound to a result head.
+// PolicyBindingError identifies a policy that cannot be bound to a result head.
 type PolicyBindingError struct {
 	Path string
 	Head string
@@ -80,12 +80,19 @@ func LoadBoundPolicy(ctx context.Context, root, head string) (policy Policy, err
 		return Policy{}, err
 	}
 	standaloneSelected := live.Source == standalonePolicyPath
+	qualified := live.Environment != nil
 	defer func() {
+		if err == nil && qualified && !policy.bound {
+			policy = Policy{}
+			err = errors.New("verification environment differs from the committed plan")
+		}
 		if err == nil || ctx.Err() != nil {
 			return
 		}
 		if standaloneSelected {
 			err = &PolicyBindingError{Path: filepath.Join(root, standalonePolicyPath), Head: head, Err: err}
+		} else if qualified {
+			err = &PolicyBindingError{Path: filepath.Join(root, workflowPolicyPath), Head: head, Err: err}
 		} else if live.Source == workflowPolicyPath {
 			// Binding is optional for legacy workflow plans and only qualifies a receipt.
 			policy, err = live, nil
@@ -104,6 +111,7 @@ func LoadBoundPolicy(ctx context.Context, root, head string) (policy Policy, err
 		return Policy{}, err
 	}
 	if block != nil {
+		qualified = qualified || hasEnvironment(block)
 		if standaloneSelected {
 			return Policy{}, fmt.Errorf("%s: verification policy differs from the committed plan", workflowPath)
 		}

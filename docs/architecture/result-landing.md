@@ -334,8 +334,16 @@ policy, including all commands required by the target in target order. Results
 may add commands and must preserve a required standalone policy. A missing or
 failing command refuses with `missing-engine-evidence` and names the command
 and target OID in the detail.
-An absent target declaration or a tier-one workflow verification block on the
-target has no source-receipt requirement. The queue rechecks admission if the
+When neither committed policy declares an environment, v1 command receipts
+remain valid and an absent or workflow-only target still requires no
+source receipt. When either policy declares an environment, weft-local
+requires a v2 receipt matching the complete result policy, retained ref
+and ordered zero exits. The bounded identity includes the policy digest,
+present names, exact tool versions and any public image expectation and
+status. A qualified target requires the same policy source and preservation
+of all its names, pins, image and command order. An added requirement is
+allowed. Removing the identity or downgrading to v1 blocks admission.
+The queue rechecks admission if the
 target head changes before preparation, including after a preceding item lands.
 `storage/land_settle` delegates to the existing provider operations described
 in Decision 6. The host forwards opaque task and policy data. The raw
@@ -632,6 +640,15 @@ workflow or a gate bypass. This reuses the check the repository declares
 and keeps its policy with the current owner. See
 [verification pipeline](verification-pipeline.md#repository-verification)
 and [gate authoring](gate-authoring-surfaces.md).
+
+For ordered commands, weft-local also resolves `verification.environment`
+from the selected declaration. The prepared candidate repeats the checks
+before any command, even after a qualified source pass. Required names
+must be present in the verifier's isolated environment. Tool probes use
+its search path. Missing prerequisites stop verification with
+`verification-unavailable` when drain is confirmed. A nonzero evaluated
+command remains `verification-red`. An image is advisory and supplies
+no proof of execution in a container.
 
 Bind the admitted workspace to the actual linked checkout, prepared head,
 tree and base before executing. Use the existing allowed linked-worktree

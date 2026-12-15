@@ -4,13 +4,14 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"reflect"
 	"slices"
 	"strings"
 
 	"wefthq.dev/weft/core/executor"
 )
 
-// CheckLandReceipt checks the target's standalone requirements against a
+// CheckLandReceipt checks the target's verification requirements against a
 // receipt bound to the result's own complete policy.
 func CheckLandReceipt(ctx context.Context, ref executor.WorkspaceResultRef, targetOID string, raw []byte) (err error) {
 	repo, head := ref.RepositoryCommonDir, ref.HeadCommit
@@ -23,8 +24,17 @@ func CheckLandReceipt(ctx context.Context, ref executor.WorkspaceResultRef, targ
 	if err != nil {
 		return fmt.Errorf("verification_policy_binding: %s: %w", standalonePolicyPath, err)
 	}
-	if len(target.Commands) == 0 {
+	result, err := loadLandReceiptPolicy(ctx, repo, head, len(target.Commands) > 0)
+	if err != nil {
+		return landPolicyBindingError(head, err)
+	}
+	qualified := target.Environment != nil || result.Environment != nil
+	if len(target.Commands) == 0 && !qualified {
 		return nil
+	}
+	requirement := "verification environment"
+	if !qualified {
+		requirement = strings.Join(target.Commands[0], " ")
 	}
 
 	receipt, err := decodeReceipt(raw)
@@ -37,18 +47,27 @@ func CheckLandReceipt(ctx context.Context, ref executor.WorkspaceResultRef, targ
 		err = fmt.Errorf("receipt ref %q at head %s does not match retained ref %q", receipt.ResultRef.Branch, receipt.ResultRef.HeadCommit, ref.Branch)
 	}
 	if err != nil {
-		return fmt.Errorf("no passing run of %q at result head %s: %w", strings.Join(target.Commands[0], " "), head, err)
+		return fmt.Errorf("no passing run of %q at result head %s: %w", requirement, head, err)
 	}
 
-	result, err := loadLandReceiptPolicy(ctx, repo, head, true)
-	if err != nil {
-		return landPolicyBindingError(head, err)
+	if qualified {
+		if result.Environment == nil || receipt.Version != 2 || !reflect.DeepEqual(receipt.Environment, result.identity()) {
+			return fmt.Errorf("environment receipt does not match result head %s", head)
+		}
+		if err := result.Environment.preserves(target.Environment); err != nil {
+			return err
+		}
+	} else if receipt.Version != 1 {
+		return errors.New("unexpected environment receipt")
 	}
 	if receipt.Source != result.Source {
 		return fmt.Errorf("no passing run of %q at result head %s: receipt policy source %q differs from %q",
-			strings.Join(target.Commands[0], " "), head, receipt.Source, result.Source)
+			requirement, head, receipt.Source, result.Source)
 	}
-	if result.Source != target.Source {
+	if len(target.Commands) > 0 && result.Source != target.Source {
+		if qualified {
+			return errors.New("environment policy source changed")
+		}
 		return fmt.Errorf("result head %s replaces the target's required standalone policy with %q", head, result.Source)
 	}
 	if err := checkResultCommands(result, receipt.Commands, head); err != nil {
@@ -91,10 +110,6 @@ func loadLandReceiptPolicy(ctx context.Context, repo, head string, includeWorkfl
 		return Policy{}, errors.New("verification requires a full commit object ID")
 	}
 	standalone, standaloneErr := committedPolicyFile(ctx, repo, head, standalonePolicyPath)
-	if !includeWorkflowCommands && standalone == nil && standaloneErr == nil {
-		// A legacy-only target has no mandatory source receipt.
-		return Policy{}, nil
-	}
 	workflow, err := committedPolicyFile(ctx, repo, head, workflowPolicyPath)
 	if err != nil {
 		return Policy{}, err
@@ -105,7 +120,7 @@ func loadLandReceiptPolicy(ctx context.Context, repo, head string, includeWorkfl
 	}
 	if block != nil {
 		// The tier-one workflow block wins even if the standalone file is invalid.
-		if !includeWorkflowCommands {
+		if !includeWorkflowCommands && !hasEnvironment(block) {
 			return Policy{}, nil
 		}
 		policy, err := compileWorkflowPolicy(workflowPolicyPath, block)

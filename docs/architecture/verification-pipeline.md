@@ -111,11 +111,66 @@ phase and the base rerun. This setting is available with either Go test prefix
 and is incompatible with `verification.commands`. When there is no configured
 command plan and no root Go module, the gate records a not-applicable result
 and continues through the remaining gates after the audit is acknowledged.
-A required executable that cannot start produces an INFO environment finding
-containing the command and launch error. Its
+A command that cannot start produces an INFO environment finding
+containing the command and launch error for plans without environment requirements. Its
 `HUMAN_DECISION` action routes the rejection to human review without starting
 another engine turn. The check uses the candidate's current declaration and
 root admission establishes permission to evaluate that workspace.
+
+If the tier-one workflow has no verification block, weft-local also reads
+`.weft/verification.yaml`. This file contains one `verification` mapping
+with nonempty `commands` and an optional `environment`. A workflow block
+wins as a whole, even when empty. Both sources support the following form.
+
+```yaml
+verification:
+  commands:
+    - [make, check]
+  environment:
+    required: [PATH, HOME]
+    tools:
+      go: {exact: "go1.27.3"}
+      make: {exact: "4.3"}
+    image: build:stable
+```
+
+Use at least one of the three fields. Environment requirements apply only
+to nonempty ordered commands. Combining them with `go_test` or
+`test_timeout` is invalid. Checks run in the verification gate on the
+executing worker after workspace admission and before command one. Earlier
+engine work can already have run.
+
+* `required` checks for nonblank values in the actual command environment.
+  It accepts names only, from `PATH`, `HOME`, `TMPDIR`, `GOTMPDIR`, `GOCACHE`,
+  `GOPATH`, `GOMODCACHE`, `XDG_CACHE_HOME` and `GOMAXPROCS`. It sets no
+  values and expands no imports. Enforced stdio inheritance passes only
+  `PATH`, `HOME` and `TMPDIR` from that list. Landing uses its own scratch
+  environment. A missing or blank name yields `missing_env`.
+* `tools` compares exact string tokens, including patch components.
+  Only `go version` (one line with `go version goN.N.N system/arch`) and
+  `make --version` (first line with a vendor, make and `N.N` or `N.N.N`)
+  are supported. Other tools fail at policy load with `unsupported_tool`.
+  The gate resolves the first executable on the child search path, rejects
+  unsafe or workspace hits and uses that path for direct bare invocations.
+  Probes run directly outside the checkout with a minimal offline environment,
+  two seconds per tool, four seconds total and 4096 bytes per stream.
+  Absence yields `missing_tool`, an unequal token yields
+  `tool_version_mismatch` and a failed, noisy or unparseable probe yields
+  `tool_unverifiable`. The check observes the installed launcher. A wrapper
+  may select another compiler. The probe assumes trusted installed tools.
+* `image` names a public repository reference of up to 160 ASCII bytes
+  with an optional tag or digest. The gate reports `image_unverifiable`
+  because it has no trusted runtime identity. This expectation alone
+  permits a pass. The gate never pulls, starts or inspects an image.
+
+An unmet prerequisite blocks with a HIGH finding naming the item and
+routes to `HUMAN_DECISION`. A passing summary records present names,
+matched version tokens and any image expectation within 512 bytes.
+A bound managed pass also carries a v2 receipt with the public policy
+digest. Keep credentials out of literal command arguments and public
+declarations. For these plans weft-local omits variable values, probe
+output and command output from findings and evidence. Commands remain
+responsible for their own side effects.
 
 When Go tests produce a correctness failure and a pinned base commit is
 available, the gate reruns the failing packages in a private shared clone at the
