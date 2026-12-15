@@ -15,6 +15,7 @@ import (
 	"wefthq.dev/weft/internal/daemon/adhoclease"
 	"wefthq.dev/weft/internal/landqueue/ingress"
 	"wefthq.dev/weft/internal/storepaths"
+	"wefthq.dev/weft/internal/worker/runtimepath"
 )
 
 // The provider, attachment, terminal receipt and static review are real.
@@ -40,8 +41,18 @@ func TestLandIngressOwnerRejectsFabricatedReview(t *testing.T) {
 		"version": 1, "store_root": f.root, "source_root": f.root, "run_id": run.ID, "attempt": run.Attempt,
 		"state": "terminal", "selection": view, "candidate": candidate, "terminal": view,
 	})
-	runtime := "home/.weft/runtime/"
-	f.write(runtime+"run-outcomes/"+hash(f.root)+"/"+hash(run.ID)+".json", string(raw), 0600)
+	inputs := runtimepath.Inputs{Home: f.home, TempDir: f.dir}
+	layout, err := inputs.Layout()
+	if err != nil {
+		t.Fatal(err)
+	}
+	outcomes := filepath.Join(layout.Root, "run-outcomes", hash(f.root))
+	if err := runtimepath.EnsurePrivateDirectory(outcomes); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(outcomes, hash(run.ID)+".json"), raw, 0600); err != nil {
+		t.Fatal(err)
+	}
 	result := f.cli("land", "enqueue", "--root", f.root, "--run-id", run.ID, "--attempt", "1")
 	var item ingress.Item
 	if result.ExitCode != 0 || json.Unmarshal([]byte(result.Stdout), &item) != nil || item.ReceiptRef != proof.OperationID {
@@ -56,7 +67,7 @@ func TestLandIngressOwnerRejectsFabricatedReview(t *testing.T) {
 			!strings.Contains(report.Failure.NextStep, "record a complete independent task code review") || f.targetOID() != f.initial {
 			t.Fatalf("owner refusal: %s %s", result.Stdout, result.Stderr)
 		}
-		if _, err := os.Stat(filepath.Join(f.dir, runtime, "landing", report.QueueID+".json")); !os.IsNotExist(err) {
+		if _, err := os.Stat(filepath.Join(layout.Landing(), report.QueueID+".json")); !os.IsNotExist(err) {
 			t.Fatal("pre-admission journal", err)
 		}
 	}

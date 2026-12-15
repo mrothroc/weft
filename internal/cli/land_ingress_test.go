@@ -55,9 +55,9 @@ func (e *ingressEngine) Execute(ctx context.Context, l executor.TaskLease, ws *e
 }
 
 type ingressFixture struct {
-	t                                      *testing.T
-	root, id, dir, key, path, branch, head string
-	service                                *dispatch.Service
+	t                                               *testing.T
+	root, id, landing, dir, key, path, branch, head string
+	service                                         *dispatch.Service
 }
 
 func fixtureDigest(parts ...any) string {
@@ -68,10 +68,14 @@ func fixtureDigest(parts ...any) string {
 func newIngressFixture(t *testing.T, mode string) *ingressFixture {
 	t.Helper()
 	root, _, _, a, deps := cliWorkflowFixture(t)
-	f := &ingressFixture{t: t, root: root, id: "fixture-delivery"}
+	layout, err := a.RuntimeInputs.Layout()
+	if err != nil {
+		t.Fatal(err)
+	}
+	f := &ingressFixture{t: t, root: root, id: "fixture-delivery", landing: layout.Landing()}
 	common := filepath.Join(root, ".git")
 	project := fixtureDigest(root, common)
-	f.dir = filepath.Join(os.Getenv("WEFT_RUNTIME_DIR"), "landing", "ingress", project)
+	f.dir = filepath.Join(f.landing, "ingress", project)
 	f.key = fixtureDigest(project, f.id, 1)
 	f.path = filepath.Join(f.dir, "items", f.key+".json")
 	// Seed the opt-in independently. The red test must reach a completed run.
@@ -478,7 +482,7 @@ func TestLandIngressJournalOwnsRepeatImport(t *testing.T) {
 		GitProvider: "weft-local", VerificationProvider: "weft-local",
 		Items: []landqueue.Item{{Key: f.key, Source: item.Source, Run: &landqueue.RunReference{ID: f.id, Attempt: 1}, ReviewRef: "original"}}}
 	journal := landqueue.NewJournal(id, manifest)
-	path := filepath.Join(os.Getenv("WEFT_RUNTIME_DIR"), "landing", id+".json")
+	path := filepath.Join(f.landing, id+".json")
 	before, err := json.Marshal(journal)
 	if err != nil {
 		t.Fatal(err)
