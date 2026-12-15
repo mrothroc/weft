@@ -80,6 +80,14 @@ type ReleaseStore interface {
 	CreateRelease(ctx context.Context, p model.CreateRelease) (*model.Release, error)
 	UpdateRelease(ctx context.Context, id string, p model.UpdateRelease) (*model.Release, error)
 	DeleteRelease(ctx context.Context, id string) error
+
+	// LatestReleaseReviewAttempts lists the highest-sequence attempt per
+	// reviewer slot for one release, ordered by slot. It is a required read:
+	// the deploy path uses it both to render release evidence and to choose the
+	// version 2 review policy, so a release with any attempt row is never
+	// judged by the version 1 path. A read error refuses the deploy; there is
+	// no "store lacks the read" branch.
+	LatestReleaseReviewAttempts(ctx context.Context, releaseID string) ([]model.ReleaseReviewAttempt, error)
 }
 
 // ReleaseCodeDeferralAuditWriter is available on the local transaction store.

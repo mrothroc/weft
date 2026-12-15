@@ -115,6 +115,10 @@ func (s *fakeOpsReleaseStore) ListReleases(_ context.Context, f storage.ReleaseF
 	return out, nil
 }
 
+func (s *fakeOpsReleaseStore) LatestReleaseReviewAttempts(_ context.Context, _ string) ([]model.ReleaseReviewAttempt, error) {
+	return nil, nil
+}
+
 func (s *fakeOpsReleaseStore) DeleteRelease(_ context.Context, id string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()

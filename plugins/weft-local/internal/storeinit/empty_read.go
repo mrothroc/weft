@@ -246,6 +246,13 @@ func (s *emptyReadStore) LatestReleaseReviewAttempt(ctx context.Context, release
 	return nil, nil
 }
 
+// LatestReleaseReviewAttempts reports no rows. The empty read view cannot hold
+// weft-local attempt rows, so the truthful answer is an empty list, not an
+// unavailable read; the deploy path then takes the unchanged version 1 path.
+func (s *emptyReadStore) LatestReleaseReviewAttempts(ctx context.Context, releaseID string) ([]model.ReleaseReviewAttempt, error) {
+	return nil, nil
+}
+
 func (s *emptyReadStore) FindCompletedReleaseReviewResult(ctx context.Context, releaseID, slot, inputDigest string) (*model.ReviewResult, error) {
 	return nil, nil
 }

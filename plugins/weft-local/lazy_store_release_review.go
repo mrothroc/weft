@@ -2,24 +2,18 @@ package weftlocal
 
 import (
 	"context"
-	"fmt"
 
 	"wefthq.dev/weft/plugins/weft-local/internal/model"
 )
 
-// LatestReleaseReviewAttempts exposes the latest attempt per reviewer slot to
-// the releases get view. A resolved store that does not implement the read
-// (for example the absent-store reader) reports it unavailable rather than
-// empty, so the view can tell "no reviews" from "reviews could not be read".
-// It follows lazyAttestationReadPort's typed refusal.
+// LatestReleaseReviewAttempts is a direct forward to the resolved store. The
+// read is a required part of storage.ReleaseStore, so there is no type
+// assertion and no "store lacks the read" branch: a resolved store always
+// answers it, and a read error is returned for the caller to refuse on.
 func (l *lazyStore) LatestReleaseReviewAttempts(ctx context.Context, releaseID string) ([]model.ReleaseReviewAttempt, error) {
 	s, err := l.resolveRead(ctx)
 	if err != nil {
 		return nil, err
 	}
-	reader, ok := s.(releaseReviewAttemptsReader)
-	if !ok {
-		return nil, fmt.Errorf("release review attempt listing is unavailable on this store: %w", model.ErrServiceUnavailable)
-	}
-	return reader.LatestReleaseReviewAttempts(ctx, releaseID)
+	return s.LatestReleaseReviewAttempts(ctx, releaseID)
 }

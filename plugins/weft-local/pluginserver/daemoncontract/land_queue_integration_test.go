@@ -372,7 +372,7 @@ func TestLandQueueVerificationEnvironment(t *testing.T) {
 				t.Fatalf("unexpected verification or write: %+v %v", report.Failure, err)
 			}
 		} else {
-			f.run(landqueue.AllLanded, "")
+			_ = f.run(landqueue.AllLanded, "")
 			if data, err := os.ReadFile(marker); err != nil || strings.Count(string(data), "ran") != 3 {
 				t.Fatalf("commands: %q %v", data, err)
 			}
@@ -422,7 +422,7 @@ func TestPrefixQueueRecheck(t *testing.T) {
 				t.Fatalf("drift verdict %+v %v", report.Failure, err)
 			}
 		} else {
-			f.run(landqueue.AllLanded, "")
+			_ = f.run(landqueue.AllLanded, "")
 			data, err := os.ReadFile(marker)
 			if err != nil || strings.Count(string(data), "build ./...") != 3 || strings.Count(string(data), "test -v") != 3 {
 				t.Fatalf("prepared calls %q %v", data, err)

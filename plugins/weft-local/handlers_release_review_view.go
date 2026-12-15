@@ -33,14 +33,6 @@ const (
 	releaseReviewFindingTextMaxBytes = 2048
 )
 
-// releaseReviewAttemptsReader is the optional read that exposes the latest
-// attempt per reviewer slot. A store that does not implement it, or whose
-// implementation reports model.ErrServiceUnavailable, renders an unavailable
-// Version 2 section rather than empty rows or a failed get.
-type releaseReviewAttemptsReader interface {
-	LatestReleaseReviewAttempts(ctx context.Context, releaseID string) ([]model.ReleaseReviewAttempt, error)
-}
-
 // releaseCodeReviewView is the additive code_review object on releases get.
 // Version 2 lists one entry per reviewer slot; Version 1 carries the latest
 // release-scoped version 1 row. A release with no rows renders empty sections.
@@ -108,10 +100,10 @@ type releaseReviewFinding struct {
 }
 
 // buildReleaseCodeReview renders the code_review object for one release. It
-// never fails on an empty release: absent rows are empty sections. A store that
-// is nil, does not expose the attempt read, or reports a read unavailable
-// renders an explicit unavailable section instead of empty entries; a genuine
-// store failure still surfaces as the get error.
+// never fails on an empty release: absent rows are empty sections. A nil store
+// or a store whose read reports model.ErrServiceUnavailable renders an explicit
+// unavailable section instead of empty entries; a genuine store failure still
+// surfaces as the get error.
 func (p *Plugin) buildReleaseCodeReview(ctx context.Context, releaseID string) (releaseCodeReviewView, error) {
 	attemptsUnavailableReason := "release review attempts are unavailable on this store"
 	resultsUnavailableReason := "release review results are unavailable on this store"
@@ -132,26 +124,20 @@ func (p *Plugin) buildReleaseCodeReview(ctx context.Context, releaseID string) (
 		view.Version1Reason = resultsUnavailableReason
 		return view, nil
 	}
-	reader, ok := p.store.(releaseReviewAttemptsReader)
-	if !ok {
+	attempts, err := p.store.LatestReleaseReviewAttempts(ctx, releaseID)
+	switch {
+	case errors.Is(err, model.ErrServiceUnavailable):
 		view.Version2Available = false
 		view.Version2Reason = attemptsUnavailableReason
-	} else {
-		attempts, err := reader.LatestReleaseReviewAttempts(ctx, releaseID)
-		switch {
-		case errors.Is(err, model.ErrServiceUnavailable):
-			view.Version2Available = false
-			view.Version2Reason = attemptsUnavailableReason
-		case err != nil:
-			return view, fmt.Errorf("listing latest release review attempts: %w", err)
-		default:
-			for _, attempt := range attempts {
-				entry, err := p.releaseReviewerEntry(ctx, attempt)
-				if err != nil {
-					return view, err
-				}
-				view.Version2 = append(view.Version2, entry)
+	case err != nil:
+		return view, fmt.Errorf("listing latest release review attempts: %w", err)
+	default:
+		for _, attempt := range attempts {
+			entry, err := p.releaseReviewerEntry(ctx, attempt)
+			if err != nil {
+				return view, err
 			}
+			view.Version2 = append(view.Version2, entry)
 		}
 	}
 	v1, err := p.releaseVersion1Entry(ctx, releaseID)

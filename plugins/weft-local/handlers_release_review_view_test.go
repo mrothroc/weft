@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -76,16 +77,20 @@ func releaseReviewGetFixtureWithStore(t *testing.T, wrap func(storage.Store) sto
 	return p, release.ID
 }
 
-// storeWithoutAttemptRead hides the optional attempt read: the view's type
-// assertion fails, exactly as for a resolved store that never implemented it.
-type storeWithoutAttemptRead struct{ storage.Store }
-
-// storeWithUnavailableAttemptRead exposes the read but reports it unavailable,
-// mirroring the lazy proxy when the resolved store lacks the read.
+// storeWithUnavailableAttemptRead reports the required read as unavailable,
+// which the view renders as an explicit unavailable section.
 type storeWithUnavailableAttemptRead struct{ storage.Store }
 
 func (storeWithUnavailableAttemptRead) LatestReleaseReviewAttempts(context.Context, string) ([]model.ReleaseReviewAttempt, error) {
 	return nil, model.ErrServiceUnavailable
+}
+
+// storeWithFailingAttemptRead returns a genuine read error, which must fail the
+// get rather than masquerade as an empty or unavailable section.
+type storeWithFailingAttemptRead struct{ storage.Store }
+
+func (storeWithFailingAttemptRead) LatestReleaseReviewAttempts(context.Context, string) ([]model.ReleaseReviewAttempt, error) {
+	return nil, errors.New("attempt read exploded")
 }
 
 func releasesGetRaw(t *testing.T, p *weftlocal.Plugin, releaseID string) json.RawMessage {
@@ -397,21 +402,6 @@ func TestReleasesGetMissingAttemptResultRendersReason(t *testing.T) {
 }
 
 func TestReleasesGetV2UnavailableIsDistinctFromEmpty(t *testing.T) {
-	t.Run("store without the read", func(t *testing.T) {
-		p, release := releaseReviewGetFixtureWithStore(t, func(s storage.Store) storage.Store {
-			return storeWithoutAttemptRead{Store: s}
-		})
-		got := decodeReleasesGetView(t, releasesGetRaw(t, p, release)).CodeReview
-		if got.Version2Available {
-			t.Fatalf("version2 available = true, want false when the store lacks the read")
-		}
-		if got.Version2Reason == "" {
-			t.Fatalf("version2 unavailable without a reason")
-		}
-		if len(got.Version2) != 0 {
-			t.Fatalf("version2 = %+v, want no entries", got.Version2)
-		}
-	})
 	t.Run("read reports unavailable", func(t *testing.T) {
 		p, release := releaseReviewGetFixtureWithStore(t, func(s storage.Store) storage.Store {
 			return storeWithUnavailableAttemptRead{Store: s}
@@ -425,6 +415,18 @@ func TestReleasesGetV2UnavailableIsDistinctFromEmpty(t *testing.T) {
 		}
 		if len(got.Version2) != 0 {
 			t.Fatalf("version2 = %+v, want no entries", got.Version2)
+		}
+	})
+	t.Run("read error fails the get", func(t *testing.T) {
+		p, release := releaseReviewGetFixtureWithStore(t, func(s storage.Store) storage.Store {
+			return storeWithFailingAttemptRead{Store: s}
+		})
+		args, err := json.Marshal(map[string]any{"action": "get", "release_id": release})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := p.HandleRequest(context.Background(), "releases", args); err == nil {
+			t.Fatalf("a genuine attempt read error must fail the get, not render an empty section")
 		}
 	})
 	t.Run("available but empty", func(t *testing.T) {

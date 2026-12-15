@@ -265,6 +265,13 @@ func (s *SQLiteStore) LatestReleaseReviewAttempts(ctx context.Context, releaseID
 	return latestReleaseReviewAttempts(ctx, s.db, releaseID)
 }
 
+// LatestReleaseReviewAttempts is the transaction-store form of the required
+// ReleaseStore read. The deploy path and the releases get view can therefore
+// read attempts from inside an open transaction.
+func (t *txStore) LatestReleaseReviewAttempts(ctx context.Context, releaseID string) ([]model.ReleaseReviewAttempt, error) {
+	return latestReleaseReviewAttempts(ctx, t.tx, releaseID)
+}
+
 func (s *SQLiteStore) FindCompletedReleaseReviewResult(ctx context.Context, releaseID, slot, inputDigest string) (*model.ReviewResult, error) {
 	return findCompletedReleaseReviewResult(ctx, s.db, releaseID, slot, inputDigest)
 }
