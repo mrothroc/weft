@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"log/slog"
 	"path/filepath"
 	"sync"
@@ -28,6 +29,8 @@ import (
 // DispatchInput selects the same dispatch use case's placement. Ad hoc prompts
 // are opaque execution input and never create a task.
 type DispatchInput struct {
+	// Foreground hands final publication to the CLI renderer. It never changes admission identity.
+	Foreground bool `json:"-"`
 	EnqueueInput
 	Placement      string
 	StageRange     *worker.WorkflowRange `json:",omitempty"`
@@ -74,6 +77,7 @@ type RunOnceFunc func(context.Context, worker.RunInput) (worker.RunObservation, 
 // DispatchOutcome exposes correlation and frozen observation, never grant tokens.
 // Result names the retained local branch and head; dispatch never pushes it.
 type DispatchOutcome struct {
+	publisher       *outcomeWriter
 	RangeCompletion *RangeCompletion       `json:"range_completion,omitempty"`
 	Placement       string                 `json:"placement"`
 	AdmissionKey    string                 `json:"admission_key"`
@@ -594,6 +598,15 @@ func (p *PreparedDispatch) Submit(ctx context.Context) (out DispatchOutcome, err
 	if !p.owner {
 		return out, ErrDispatchReplay
 	}
+	writer, err := p.beginOutcome(cohortCtx, out.RunID)
+	if err != nil {
+		return out, fmt.Errorf("register run outcome: %w", err)
+	}
+	defer func() {
+		if e := writer.selectOutcome(&out, err); e != nil {
+			err = errors.Join(err, fmt.Errorf("outcome_unavailable: %w", e))
+		}
+	}()
 	run, err := p.service.journalAt(p.storeRoot).Stamp(ctx, p.admission, p.service.admissionNow())
 	if err != nil {
 		return out, err
@@ -631,6 +644,7 @@ func (p *PreparedDispatch) Submit(ctx context.Context) (out DispatchOutcome, err
 	if err != nil {
 		return out, err
 	}
+	writer.record.Attempt = grant.Run.Attempt
 	var coordination *taskcoord.Adapter
 	var taskBinding *adhoclease.TaskBinding
 	var scoped *rangeReporter

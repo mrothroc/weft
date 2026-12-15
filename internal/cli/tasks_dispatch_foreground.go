@@ -95,7 +95,7 @@ func runTasksForeground(cmd *cobra.Command, args []string, supplied ...runtimepa
 			if service == nil {
 				err = errors.New("foreground dispatch service unavailable")
 			} else {
-				result, err = service.Dispatch(ctx, dispatch.DispatchInput{Placement: "adhoc", StageRange: stageRange, RunTimeout: params.RunTimeout, EnqueueInput: dispatch.EnqueueInput{AdmissionKey: params.AdmissionKey, TaskID: params.TaskID, Prompt: params.Prompt, Executor: params.Executor, Model: params.Model, Root: params.Root, Workflow: params.Workflow, Force: params.Force}})
+				result, err = service.Dispatch(ctx, dispatch.DispatchInput{Foreground: true, Placement: "adhoc", StageRange: stageRange, RunTimeout: params.RunTimeout, EnqueueInput: dispatch.EnqueueInput{AdmissionKey: params.AdmissionKey, TaskID: params.TaskID, Prompt: params.Prompt, Executor: params.Executor, Model: params.Model, Root: params.Root, Workflow: params.Workflow, Force: params.Force}})
 			}
 		}
 	}
@@ -122,9 +122,6 @@ type dispatchFinalWriter struct{ output *dispatchOutput }
 
 func (w dispatchFinalWriter) Write(p []byte) (int, error) {
 	text := string(p)
-	if strings.HasPrefix(text, "outcome=") && w.output.dropped.Load() > 0 {
-		text = strings.TrimSuffix(text, "\n") + fmt.Sprintf(" dropped_live_events=%d display=truncated\n", w.output.dropped.Load())
-	}
 	if err := w.output.write(text); err != nil {
 		return 0, fmt.Errorf("foreground output unavailable (dropped_live_events=%d): %w", w.output.dropped.Load(), err)
 	}

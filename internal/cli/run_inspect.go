@@ -26,7 +26,7 @@ func newRunInspectCommand() *cobra.Command {
 
 func init() {
 	run := &cobra.Command{Use: "run", Short: "Inspect retained execution evidence"}
-	run.AddCommand(runInspectCmd)
+	run.AddCommand(runInspectCmd, runWaitCmd)
 	rootCmd.AddCommand(run)
 }
 

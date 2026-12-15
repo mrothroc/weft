@@ -250,7 +250,7 @@ func formatDisputeDiagnostic(d executor.GateDisputeDiagnostic) string {
 }
 
 func renderDispatchOutcome(out io.Writer, result dispatch.DispatchOutcome, err error) error {
-	if refusal := dispatch.PlacementRefusalForDisplay(err); refusal != nil {
+	if refusal := dispatch.PlacementRefusalForDisplay(err); refusal != nil && result.Placement != "adhoc" {
 		retryable, _ := refusal.Details["retryable"].(bool)
 		line := fmt.Sprintf("%s code=%s placement=%q retryable=%t", refusal.Message, refusal.Code, refusal.Details["placement"], retryable)
 		if owner, _ := refusal.Details["task_owner"].(string); owner != "" {
@@ -269,7 +269,6 @@ func renderDispatchOutcome(out io.Writer, result dispatch.DispatchOutcome, err e
 		return &DispatchExitError{Outcome: "refused", Code: 2, Cause: cause}
 	}
 	outcome, code := classifyDispatch(result, err)
-	provider, kind := "none", ""
 	var writeErr error
 	if result.Observation != nil {
 		observation := result.Observation
@@ -283,17 +282,13 @@ func renderDispatchOutcome(out io.Writer, result dispatch.DispatchOutcome, err e
 			writeErr = dispatchWriteText(out, fmt.Sprintf("mode=%q gates=%s gate_roster_source=%s\n", observation.Mode, roster, source))
 		}
 		t := result.Observation.Terminal
-		kind = string(t.Kind)
 		if t.Confirmed {
-			provider = "confirmed"
 			if t.Kind == executor.TerminalReportFail {
 				writeErr = errors.Join(writeErr, renderConfirmedEngineFailure(out, observation.Events))
 			}
 			if t.Kind == executor.TerminalReportEscalate {
 				writeErr = errors.Join(writeErr, renderConfirmedCompletionEvidence(out, observation.Events))
 			}
-		} else if t.Attempted {
-			provider = "unconfirmed"
 		}
 		writeErr = errors.Join(writeErr, renderUnattributedEffectObservations(out, observation.Events))
 	}
@@ -352,7 +347,14 @@ func renderDispatchOutcome(out io.Writer, result dispatch.DispatchOutcome, err e
 			outcome, code = "infrastructure_error", 2
 		}
 	}
-	terminalErr := dispatchWriteText(out, dispatchDiagnosticLine(dispatchTerminalLine(outcome, code, result.RunID, provider, kind), result, err))
+	view := result.TerminalView(outcome, code, err)
+	if writer, ok := out.(dispatchFinalWriter); ok {
+		view.Dropped = writer.output.dropped.Load()
+	}
+	if publishErr := result.PublishTerminal(view); publishErr != nil {
+		return outcomePublicationError(publishErr, err)
+	}
+	terminalErr := dispatchWriteText(out, runTerminalLine(result.RunID, view))
 	if terminalErr != nil {
 		err = errors.Join(err, terminalErr)
 		if code != 8 && code != 130 {
@@ -400,6 +402,19 @@ func renderConfirmedCompletionEvidence(out io.Writer, events []executor.EventRec
 		}
 	}
 	return nil
+}
+
+func outcomePublicationError(publication, runErr error) error {
+	return &DispatchExitError{Outcome: "infrastructure_error", Code: 2, Cause: fmt.Errorf("outcome_unavailable: %w", errors.Join(publication, runErr))}
+}
+
+func runTerminalLine(id string, v dispatch.RunTerminal) string {
+	line := dispatchTerminalLine(v.Outcome, v.Code, id, v.Provider, string(v.Kind))
+	line = formatDispatchDiagnosticLine(line, v.Diagnostic, v.Recovery)
+	if v.Dropped > 0 {
+		line = strings.TrimSuffix(line, "\n") + fmt.Sprintf(" dropped_live_events=%d display=truncated\n", v.Dropped)
+	}
+	return line
 }
 
 func dispatchTerminalLine(outcome string, code int, runID, provider, kind string) string {
