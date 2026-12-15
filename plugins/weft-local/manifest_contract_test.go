@@ -33,6 +33,51 @@ func TestEmbeddedManifestDeclaresLocalGateTypesWithTypedField(t *testing.T) {
 	}
 }
 
+func TestBundledManifestDeclaresComposableReviewer(t *testing.T) {
+	manifest, err := manifestplugin.ParseManifest(ManifestYAML)
+	if err != nil {
+		t.Fatalf("ParseManifest(ManifestYAML): %v", err)
+	}
+
+	gates := manifest.Components.Get("gates")
+	if gates == nil {
+		t.Fatal("manifest missing gates component")
+	}
+
+	var code, reviewer *coreplugin.CapabilityDecl
+	for i := range gates.Capabilities {
+		switch gates.Capabilities[i].Name {
+		case "review:code":
+			code = &gates.Capabilities[i]
+		case "review:reviewer-v1":
+			reviewer = &gates.Capabilities[i]
+		}
+	}
+
+	if reviewer == nil {
+		t.Fatal("gates component missing review:reviewer-v1 capability")
+	}
+	if !reviewer.Composable {
+		t.Error("review:reviewer-v1 must declare composable: true")
+	}
+	if reviewer.Category != "review" || reviewer.Trust != "local" {
+		t.Errorf("review:reviewer-v1 category=%q trust=%q; want review/local", reviewer.Category, reviewer.Trust)
+	}
+	if reviewer.Label == "" {
+		t.Error("review:reviewer-v1 label is empty")
+	}
+
+	if code == nil {
+		t.Fatal("gates component missing review:code capability")
+	}
+	if code.Composable {
+		t.Error("review:code must stay non-composable")
+	}
+	if code.Category != "review" || code.Trust != "local" {
+		t.Errorf("review:code category=%q trust=%q; want review/local", code.Category, code.Trust)
+	}
+}
+
 func TestBundledSoftwareEngineeringPlanReviewUsesCloudReviewerSeverityCap(t *testing.T) {
 	// software-engineering YAML lives in wefthq.dev/weft/sdlc-contract.
 	// Source via the plugin's workflows package, which re-exports
