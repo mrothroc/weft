@@ -3,7 +3,8 @@
 The local design-review pipeline runs deterministic structural and security
 heuristic checks. It judges no content, supplies no quality score and never
 changes a task or design. A passing result is a prerequisite for independent
-review, not permission to implement. Code-review attestation is deferred.
+review, not permission to implement. For retained task results, see
+[independent code review and landing](code-review-invocation.md#attest-and-land-a-retained-task-result-on-weft-local).
 
 ## Reviewer of record and tool surface
 
