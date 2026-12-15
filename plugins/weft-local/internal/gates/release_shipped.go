@@ -118,26 +118,43 @@ type ReleaseDependencyEvidence struct {
 //   - AllowSkipOperator and AllowSkipReason populate the advisory's
 //     description so reviewers see WHO and WHY in the gate output.
 type CodeReviewEvidence struct {
-	ActiveProvider     transport.PluginIdentity
-	ProviderError      string
-	ProjectID          string
-	LatestEvidenceJSON string
-	DeployRoot         string
-	DeployCommit       string
-	ReadError          string
-	Required           bool
-	ReleaseSourceSHA   string
-	LatestVerdict      string
-	LatestReviewID     string
-	LatestFindingsJSON string
-	DeferralOperator   string
-	Deferrals          []releasecode.Deferral
-	DeferralTasks      map[string]DeferralTaskEvidence
-	LatestSourceSHA    string
-	LatestReviewedAt   time.Time
-	AllowSkipFlag      bool
-	AllowSkipOperator  string
-	AllowSkipReason    string
+	ActiveProvider transport.PluginIdentity
+	// ActiveProviderComponent is the active review:code provider's component
+	// id. Version 2 rows stamp the owner component and the deploy gate compares
+	// it; the version 1 path does not use it.
+	ActiveProviderComponent string
+	ProviderError           string
+	ProjectID               string
+	LatestEvidenceJSON      string
+	DeployRoot              string
+	DeployCommit            string
+	ReadError               string
+	Required                bool
+	ReleaseSourceSHA        string
+	LatestVerdict           string
+	LatestReviewID          string
+	LatestFindingsJSON      string
+	DeferralOperator        string
+	Deferrals               []releasecode.Deferral
+	DeferralTasks           map[string]DeferralTaskEvidence
+	LatestSourceSHA         string
+	LatestReviewedAt        time.Time
+	AllowSkipFlag           bool
+	AllowSkipOperator       string
+	AllowSkipReason         string
+
+	// Version 2 (per-reviewer) fields. When the release has ANY
+	// release_review_attempts row the handler sets HasAttempts and
+	// populates these; the version 1 path is then never consulted. A
+	// failed attempts read sets AttemptsReadError and the gate refuses
+	// (it never falls back to version 1). AttemptResults carries the
+	// linked review_results row per attempt result id so the gate stays
+	// pure over its DTO.
+	HasAttempts       bool
+	AttemptsReadError string
+	Attempts          []model.ReleaseReviewAttempt
+	AttemptResults    map[string]*model.ReviewResult
+	Claimants         []string
 }
 
 // ReleaseShippedGate verifies that a release is actually shipped:
@@ -276,7 +293,7 @@ func (g *ReleaseShippedGate) Check(ctx context.Context, output gate.StageOutput)
 	// blocking-vs-advisory distinction is encoded in Severity, then
 	// res.Passed is computed by counting only blocking severities so
 	// stale-SHA WARNINGs and bypass advisories don't fail the gate.
-	reviewViolations, deferrals := runCodeReviewEvidenceCheck(input)
+	reviewViolations, deferrals, decision := runCodeReviewEvidenceChecks(ctx, input)
 	for i, v := range reviewViolations {
 		res.Violations = append(res.Violations, v)
 		if i < len(deferrals) {
@@ -284,6 +301,18 @@ func (g *ReleaseShippedGate) Check(ctx context.Context, output gate.StageOutput)
 		} else {
 			res.Annotations = append(res.Annotations, workflow.ViolationPolicy{ActionClass: workflow.ActionHumanDecision})
 		}
+	}
+	// The accepted version 2 decision rides as an info advisory with its
+	// annotation so the RunResult annotation slice stays aligned-by-index with
+	// the violations (Merge drops a mismatched pair). The advisory is
+	// non-blocking; it only makes the decision visible in the deploy record.
+	if decision != nil {
+		res.Violations = append(res.Violations, gate.Violation{
+			Type:        "code_review_decision",
+			Severity:    "info",
+			Description: fmt.Sprintf("release %s recorded a release review decision (%s)", input.ReleaseID, decision.Outcome),
+		})
+		res.Annotations = append(res.Annotations, *decision)
 	}
 
 	// 4. Release-dependency subcheck. A release cannot deploy while a release
