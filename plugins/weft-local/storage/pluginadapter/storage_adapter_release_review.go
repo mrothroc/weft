@@ -38,3 +38,12 @@ func (s *StorageAdapter) FindCompletedReleaseReviewResult(context.Context, strin
 func (s *StorageAdapter) AcquireReleaseProducerLock(context.Context, string) (func(), error) {
 	return nil, ErrReleaseReviewUnavailable
 }
+
+// LatestReleaseReviewAttempts reports no rows. The cross-process storage route
+// carries no weft-local release-review attempt entity, so the truthful answer
+// is an empty list rather than an unavailable read: the deploy path then takes
+// the unchanged version 1 path instead of degrading onto an attempt policy it
+// cannot serve.
+func (s *StorageAdapter) LatestReleaseReviewAttempts(context.Context, string) ([]model.ReleaseReviewAttempt, error) {
+	return nil, nil
+}

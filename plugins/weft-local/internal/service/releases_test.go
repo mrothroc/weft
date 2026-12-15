@@ -11,11 +11,12 @@ import (
 
 // mockReleaseStore is a test double for storage.ReleaseStore.
 type mockReleaseStore struct {
-	listFn   func(ctx context.Context, filter storage.ReleaseFilter) ([]model.Release, error)
-	getFn    func(ctx context.Context, id string) (*model.Release, error)
-	createFn func(ctx context.Context, p model.CreateRelease) (*model.Release, error)
-	updateFn func(ctx context.Context, id string, p model.UpdateRelease) (*model.Release, error)
-	deleteFn func(ctx context.Context, id string) error
+	listFn           func(ctx context.Context, filter storage.ReleaseFilter) ([]model.Release, error)
+	getFn            func(ctx context.Context, id string) (*model.Release, error)
+	createFn         func(ctx context.Context, p model.CreateRelease) (*model.Release, error)
+	updateFn         func(ctx context.Context, id string, p model.UpdateRelease) (*model.Release, error)
+	deleteFn         func(ctx context.Context, id string) error
+	latestAttemptsFn func(ctx context.Context, id string) ([]model.ReleaseReviewAttempt, error)
 }
 
 func (m *mockReleaseStore) ListReleases(ctx context.Context, filter storage.ReleaseFilter) ([]model.Release, error) {
@@ -51,6 +52,13 @@ func (m *mockReleaseStore) DeleteRelease(ctx context.Context, id string) error {
 		return m.deleteFn(ctx, id)
 	}
 	return nil
+}
+
+func (m *mockReleaseStore) LatestReleaseReviewAttempts(ctx context.Context, id string) ([]model.ReleaseReviewAttempt, error) {
+	if m.latestAttemptsFn != nil {
+		return m.latestAttemptsFn(ctx, id)
+	}
+	return nil, nil
 }
 
 func TestReleaseCreateSuccess(t *testing.T) {

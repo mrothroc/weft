@@ -2,8 +2,10 @@ package storage
 
 import (
 	"context"
+	"time"
 
 	"wefthq.dev/weft/plugins/weft-local/internal/model"
+	"wefthq.dev/weft/plugins/weft-local/internal/releasecode"
 )
 
 // ReleaseReviewStore is the narrow port for per-reviewer release review
@@ -33,4 +35,14 @@ type ReleaseReviewStore interface {
 	LatestReleaseReviewAttempt(ctx context.Context, releaseID, slot string) (*model.ReleaseReviewAttempt, error)
 	FindCompletedReleaseReviewResult(ctx context.Context, releaseID, slot, inputDigest string) (*model.ReviewResult, error)
 	AcquireReleaseProducerLock(ctx context.Context, releaseID string) (func(), error)
+}
+
+// ReleaseReviewDecisionWriter records the accepted deploy-time release review
+// decision. It is transaction-only and implemented by the SQLite transaction
+// store alone, like ReleaseCodeDeferralAuditWriter: the deploy path must write
+// the row in the same transaction as the status change, so an aborted deploy
+// leaves no decision and a failed decision leaves the release undeployed. The
+// writer stamps DecidedAt from at and the store assigns Sequence.
+type ReleaseReviewDecisionWriter interface {
+	AppendReleaseReviewDecision(ctx context.Context, decision releasecode.ReleaseReviewDecision, at time.Time) error
 }

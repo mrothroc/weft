@@ -77,6 +77,9 @@ func (s *fakeReleaseStore) UpdateRelease(_ context.Context, _ string, _ model.Up
 func (s *fakeReleaseStore) DeleteRelease(_ context.Context, _ string) error {
 	return nil
 }
+func (s *fakeReleaseStore) LatestReleaseReviewAttempts(_ context.Context, _ string) ([]model.ReleaseReviewAttempt, error) {
+	return nil, nil
+}
 
 func defaultStr(v, fallback string) string {
 	if v == "" {
