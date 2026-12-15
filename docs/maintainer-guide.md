@@ -145,6 +145,18 @@ branches and re-measuring failures that were already understood (KB 202d85fe).
 
 ## Verification traps
 
+- **A change that touches prose runs the prose lints before it is pushed.** The scoped
+  checks for a code change do not include them, so a doc section added alongside code
+  first fails in CI. Run `make lint-oss-product-refs lint-docs-vocab lint-comment-id-leak
+  lint-mirror-doc-links verify-doc-regions` for any change to a `.md` file, a help string
+  or a comment. One PR passed its whole scoped gate and failed CI on a section heading
+  that named a specific provider.
+- **No lint reads a commit message.** Every commit pushed to a public branch stays
+  reachable from its pull request after a squash merge, and a name or identifier in
+  its body can only be removed by rewriting the branch, which needs operator approval.
+  Check each commit body against the same rules as the files before the first push.
+  Task text is an input too: sanitise names and identifiers out of a prompt before an
+  engine sees it, because it will repeat them in commit bodies and prose.
 - **Doc-region generation builds local Go packages before running generators.**
   The Make targets enable `--build-go-generators` in weft-local's internal
   docregions CLI for simple `go run ./package [args...]` registry commands.
@@ -538,6 +550,20 @@ hashes in the release note, rather than asserting "checked on the merged commit"
 rebase, compare the PR's diff against its old and new bases; if the patch is byte-identical,
 the earlier review verdicts still describe it.
 
+**When `main` has moved since the PR's checks ran, predict the merged tree instead of
+merging `main` in again.** `git merge-tree --write-tree origin/main <PR head>` prints
+the tree a squash will produce and reports conflicts without touching any ref. If it
+is clean, squash with `gh pr merge --squash --match-head-commit <PR head>`, then
+confirm `main`'s tree equals the predicted one. Merging `main` into the branch
+instead moves its head, which voids the checks and the review bound to it. This is
+sound only when the commits that landed in between do not touch what the PR's checks
+exercised; say which files they changed when you record the two hashes.
+
+**Send a merge hold before the PR's checks finish, not when they turn green.** A
+message reaches a busy agent only when its turn ends, so a hold sent at "green" can
+arrive after the merge. If you need a completed `main` run, name the run and the
+commit in the hold, and lift it explicitly.
+
 ## Worktrees and parallel agents
 
 - **All worktrees share one git common dir, including the stash stack.** Never bare
@@ -593,6 +619,10 @@ the earlier review verdicts still describe it.
 - **A message to an agent that is busy arrives only when it next waits.** Rulings and status
   reports therefore cross, and an agent can report "still waiting" after the answer was sent.
   Put the ruling in the message's first line, and ask the agent to acknowledge it.
+- **Push by SHA with the variable in braces: `git push origin "${SHA}:refs/heads/<branch>"`.**
+  In zsh, `"$SHA:refs/..."` applies the `:r` modifier to the variable and pushes a
+  different refspec, or nothing. Confirm with `git ls-remote origin refs/heads/<branch>`
+  before reporting the push.
 - **Tear a worktree down when its work is done** (`git worktree remove`, then
   `git worktree prune`); an abandoned one keeps its build cache forever.
 

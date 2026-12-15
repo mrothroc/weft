@@ -18,6 +18,10 @@ sessions, worker adapters, stdio and scheduler hydration).
   (idempotently) for every managed run, pool and ad hoc alike. It keeps engines from
   starting detached load generators, using `pkill`/`killall`, leaking processes, or
   writing scratch files to `/tmp`.
+- **A successful process always ends in a `complete` event here.** Engine-requested
+  escalation is produced only by the foreground `claude` stream parser, so the
+  worker-surface adapters cannot escalate on the engine's request:
+  [executor-adapters.md § Built-in Adapters](../../mcp/docs/executor-adapters.md#built-in-adapters).
 - **Prompt goldens change deliberately.** Update the golden in the same commit as the
   rendering change and say why; other adapters' goldens stay byte-identical.
 

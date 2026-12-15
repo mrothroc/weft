@@ -104,6 +104,21 @@ and those commands reach state outside your file.
   passed. Rerun under a runner that permits the instruments the test needs, with an
   unmutated positive control under the same runner.
 
+- **A passing control is not a detection.** A mutant counts as caught only when
+  someone ran the test with the mutation applied and saw it fail on the intended
+  assertion. A mutant the runner could not conclude (a sandbox denial, a timeout)
+  is *unproven*, even when the same test passes on unmodified code: that pass shows
+  the test runs, nothing more. Report it as unproven, or run it yourself and quote
+  the failing assertion. One land-admission check was first reported as covered on
+  exactly that inference; applying the mutation by hand took a minute and produced
+  the real evidence.
+- **A fixture that claims "unchanged" must be captured before the edit.** A golden
+  written from the edited code agrees with it by construction. Capture it by running
+  the existing inputs at the base commit, and say in the change how it was captured.
+  A golden over a pure function also says nothing about the path that calls it: one
+  change kept its gate-level golden green while rerouting every caller through a
+  different transaction. Pin the path as well (which functions run, in which order).
+
 ## Instruments that have given confident wrong answers here
 
 - **Substring probes.** `verify-x` matches inside `verify-x-selftest`; use an
