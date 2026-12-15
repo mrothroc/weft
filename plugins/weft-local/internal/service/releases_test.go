@@ -478,3 +478,121 @@ func TestReleaseArchiveUnarchiveGateHappyPath(t *testing.T) {
 		})
 	}
 }
+
+// TestNonDeployReleaseUpdateUnchanged pins the store-call shape of a rename,
+// a description edit and a planned->in_progress transition: they take the
+// unchanged version 1 path, never the atomic deploy writer, so they write no
+// release review decision row.
+func TestNonDeployReleaseUpdateUnchanged(t *testing.T) {
+	inProgress := string(model.ReleaseStatusInProgress)
+	rename := "renamed"
+	description := "new description"
+	cases := []struct {
+		name          string
+		patch         model.UpdateRelease
+		currentStatus string
+		wantGets      int
+		wantGates     int
+	}{
+		{"rename", model.UpdateRelease{Name: &rename}, "planned", 0, 0},
+		{"description", model.UpdateRelease{Description: &description}, "planned", 0, 0},
+		{"planned to in_progress", model.UpdateRelease{Status: &inProgress}, "planned", 1, 1},
+	}
+	for _, tc := range cases {
+		tc := tc
+		t.Run(tc.name, func(t *testing.T) {
+			var gets, gates, updates, atomic int
+			store := &mockReleaseStore{
+				getFn: func(_ context.Context, id string) (*model.Release, error) {
+					gets++
+					return &model.Release{ID: id, Status: tc.currentStatus}, nil
+				},
+				updateFn: func(_ context.Context, id string, _ model.UpdateRelease) (*model.Release, error) {
+					updates++
+					return &model.Release{ID: id, Status: tc.currentStatus}, nil
+				},
+			}
+			svc := NewReleaseService(store, WithReleaseTransitionGate(func(context.Context, string, string, string, ReleaseTransitionIntent) error {
+				gates++
+				return nil
+			}))
+			svc.SetDeferralUpdate(func(context.Context, string, model.UpdateRelease, ReleaseTransitionIntent) (*model.Release, error) {
+				atomic++
+				return nil, errors.New("the atomic deploy writer must not run for a non-deploy update")
+			})
+			if _, err := svc.Update(context.Background(), "rel1", tc.patch); err != nil {
+				t.Fatalf("Update: %v", err)
+			}
+			if gets != tc.wantGets {
+				t.Fatalf("GetRelease calls = %d, want %d", gets, tc.wantGets)
+			}
+			if gates != tc.wantGates {
+				t.Fatalf("transition gate calls = %d, want %d", gates, tc.wantGates)
+			}
+			if updates != 1 {
+				t.Fatalf("UpdateRelease calls = %d, want 1", updates)
+			}
+			if atomic != 0 {
+				t.Fatalf("atomic deploy writer called %d times for a non-deploy update", atomic)
+			}
+		})
+	}
+}
+
+// TestReleaseServiceV2DeployWritesDecisionAtomically pins the service-path
+// routing for a version 2 deploy: a release with at least one per-reviewer
+// attempt row goes through the atomic deploy writer, never the plain store
+// update, so the decision and the status change commit together. A failed
+// atomic write leaves the release undeployed (UpdateRelease is never called);
+// a release with no attempt rows keeps the unchanged plain path.
+func TestReleaseServiceV2DeployWritesDecisionAtomically(t *testing.T) {
+	deployed := string(model.ReleaseStatusDeployed)
+	cases := []struct {
+		name       string
+		attempts   []model.ReleaseReviewAttempt
+		writerErr  error
+		wantAtomic int
+		wantPlain  int
+		wantErr    bool
+	}{
+		{"attempt row routes to atomic writer", []model.ReleaseReviewAttempt{{Slot: "static"}}, nil, 1, 0, false},
+		{"failed decision write leaves release undeployed", []model.ReleaseReviewAttempt{{Slot: "static"}}, errors.New("decision write failed"), 1, 0, true},
+		{"no attempt row keeps the plain path", nil, nil, 0, 1, false},
+	}
+	for _, tc := range cases {
+		tc := tc
+		t.Run(tc.name, func(t *testing.T) {
+			var atomic, plain int
+			store := &mockReleaseStore{
+				getFn: func(_ context.Context, id string) (*model.Release, error) {
+					return &model.Release{ID: id, Status: string(model.ReleaseStatusInProgress)}, nil
+				},
+				updateFn: func(_ context.Context, id string, _ model.UpdateRelease) (*model.Release, error) {
+					plain++
+					return &model.Release{ID: id, Status: deployed}, nil
+				},
+				latestAttemptsFn: func(context.Context, string) ([]model.ReleaseReviewAttempt, error) {
+					return tc.attempts, nil
+				},
+			}
+			svc := NewReleaseService(store)
+			svc.SetDeferralUpdate(func(context.Context, string, model.UpdateRelease, ReleaseTransitionIntent) (*model.Release, error) {
+				atomic++
+				if tc.writerErr != nil {
+					return nil, tc.writerErr
+				}
+				return &model.Release{ID: "rel1", Status: deployed}, nil
+			})
+			_, err := svc.Update(context.Background(), "rel1", model.UpdateRelease{Status: &deployed})
+			if (err != nil) != tc.wantErr {
+				t.Fatalf("Update err = %v, wantErr %v", err, tc.wantErr)
+			}
+			if atomic != tc.wantAtomic {
+				t.Fatalf("atomic writer calls = %d, want %d", atomic, tc.wantAtomic)
+			}
+			if plain != tc.wantPlain {
+				t.Fatalf("plain UpdateRelease calls = %d, want %d", plain, tc.wantPlain)
+			}
+		})
+	}
+}

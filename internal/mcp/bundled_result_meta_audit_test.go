@@ -45,7 +45,8 @@ func classifyResponseFixture(path string) (string, error) {
 	case "pluginserver/testdata/task_queue_read.golden.json":
 		return "response", nil
 	case "internal/gates/plan/testdata/cross_repo_corpus/golden.json",
-		"internal/gates/testdata/v1_approved.json", "internal/gates/testdata/v1_deferrals.json":
+		"internal/gates/testdata/v1_approved.json", "internal/gates/testdata/v1_deferrals.json",
+		"embeddedstorage/testdata/v1_deploy_unchanged.json":
 		return "gate expectations", nil
 	case "internal/gates/plan/testdata/cross_repo_corpus/01_trivial.json", "internal/gates/plan/testdata/cross_repo_corpus/02_typical.json", "internal/gates/plan/testdata/cross_repo_corpus/03_high_fan_out.json", "internal/gates/plan/testdata/cross_repo_corpus/04_missing_acceptance.json", "internal/gates/plan/testdata/cross_repo_corpus/05_circular_dep.json", "internal/gates/plan/testdata/cross_repo_corpus/06_no_wiring.json", "internal/gates/plan/testdata/cross_repo_corpus/07_complex_mixed.json":
 		return "input", nil
