@@ -53,7 +53,8 @@ fleet-control client and there is no `weft c2` command. Full matrix:
   [architecture.md](docs/architecture.md) § "Which definition a dispatch actually runs".
 - **Gates:** bindings are validated against static declarations (`allow_unresolved`
   tolerates absence, it does not skip the check); an absent `on_unavailable` means
-  escalate; the worker fails closed per binding; declaration ≠ callable handler:
+  escalate; the worker fails closed per binding; declaration ≠ callable handler; a gate
+  cannot refuse before the first engine execution:
   [gate-authoring-surfaces.md](docs/architecture/gate-authoring-surfaces.md).
 - **Compared SQLite timestamps use `core/timefmt.Format`, never `RFC3339Nano`**:
   [timestamp-encoding.md](docs/architecture/timestamp-encoding.md).
@@ -120,7 +121,8 @@ fleet-control client and there is no `weft c2` command. Full matrix:
   [bundled-plugins.md § bundled staging](docs/architecture/bundled-plugins.md#bundled-staging-the-drift-you-can-merge).
 - **A check nobody has watched fail is not proven**:
   [mutation-proof-method.md](docs/architecture/mutation-proof-method.md),
-  [guard-proof-inventory.md](docs/architecture/guard-proof-inventory.md). A panic probe
+  [guard-proof-inventory.md](docs/architecture/guard-proof-inventory.md). A passing
+  control is not a detection. A panic probe
   measures "reached by a test", not "reachable":
   [reachability-proof-method.md](docs/architecture/reachability-proof-method.md).
 - **A test never writes into the checked-out tree or the operator's `~/.weft`**: probe a

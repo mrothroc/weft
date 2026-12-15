@@ -376,6 +376,24 @@ Provider activation, gate inventory and unavailable policy still follow the
 normal binding rules.
 See [delegated gate requests](../plugins/environment-and-transport.md#delegated-gate-requests).
 
+## A gate cannot refuse before the engine runs
+
+A gate evaluates a transition, and the first transition a run reaches comes after
+its first engine execution. The only check before that execution is the worker's
+run preflight (`core/worker/run_once_preflight.go`), which reports a closed set of
+evidence-compatibility reasons and takes no plugin-defined refusal. The foreground
+readiness probe is earlier still, and it answers one question: whether the engine
+CLI is logged in.
+
+So a prerequisite a plugin can evaluate (a declared tool is missing, a pinned
+toolchain cannot be obtained) is refused at the gate, after one engine execution
+has been spent. Design for that: make the prerequisite check the first thing the
+gate does, before it runs any declared command; give it a typed reason that names
+the missing item; and make sure the gate cannot pass and the result cannot land.
+Do not put the check in dispatch or the worker to save the engine run. That would
+give core knowledge of a plugin's domain, and a generic pre-run hook for plugins
+does not exist.
+
 ## Managed completion evidence
 
 Before a full managed run of a workflow with gate bindings can complete, at

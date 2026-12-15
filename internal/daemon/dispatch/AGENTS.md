@@ -18,6 +18,9 @@ placement) and [ADR 0021](../../../docs/adr/0021-run-event-log-and-resume.md)
   (`internal/daemon/adhoclease`). Task-backed runs coordinate plugin policy through
   `internal/daemon/taskcoord` receipts before any effect.
 - **A run's result is a named, retained local branch; runs never push.**
+- **What a prompt must ask for, and why a taskless run cannot park**, are in
+  [executor-adapters.md § Writing a prompt for a managed run](../../mcp/docs/executor-adapters.md#writing-a-prompt-for-a-managed-run).
+  `--timeout` caps each engine execution, not the whole run.
 - **Tests:** give every test a private project root (`t.TempDir()`), because `daemon.db`
   lives under it and a shared path couples unrelated test runs. This package's
   `TestMain` uses `internal/testutil/runtimeenv`; keep it, so tests never write into the

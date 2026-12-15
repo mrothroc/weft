@@ -11,6 +11,8 @@ Keep this file an index; put details in the focused document for the owning surf
 - Check the relevant [ADR](adr/) status and the implementation before changing a
   runtime claim. Proposed records are not ratified policy. Preserve historical
   decisions; correct current guidance without rewriting their history.
+- Run the prose lints before pushing any `.md` change, and check commit bodies by hand,
+  since no lint reads them: [maintainer-guide § Verification traps](maintainer-guide.md#verification-traps).
 - Keep tracker IDs and transient backlog status out of enduring guidance. Use
   concrete examples and links to contracts; maintainer-private notes stay local.
 - No internal 17-or-more-digit work-item ID in any tracked text file, `.md` and

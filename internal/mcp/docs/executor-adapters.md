@@ -45,7 +45,10 @@ path with `--prompt-file PATH`, or read it from stdin with `--prompt-file -`
 (ad hoc only, mutually exclusive with `--prompt`). The
 selected executor's `execution_timeout` in `daemon.yaml` applies, falling back
 to the top-level `execution_timeout` when the executor has no override. A
-workflow stage can set its own timeout. Dispatch has no per-run timeout flag.
+workflow stage can set its own timeout. For one ad hoc run, `--timeout` overrides
+both (see `weft tasks dispatch --help`). It caps each engine execution in the run. It
+is not a deadline for the whole run: gate evaluation and automatic revisions add to
+the wall time.
 
 Before any admission effect, foreground dispatch runs an optional, bounded
 engine readiness preflight. An adapter that implements
@@ -68,6 +71,39 @@ weft tasks dispatch "$task_id" --placement adhoc --executor codex --root "$PWD"
 ```
 
 A taskless prompt creates no task and needs no SDLC plugin or `--project-id`.
+
+### Writing a prompt for a managed run
+
+A managed run ends `completed` only when its gates pass on a committed result.
+These follow from that, and each one has cost a real run:
+
+- **Ask for the change and its tests in one green commit.** The run's verification
+  gate rejects a commit whose tests fail, and each rejection spends one revision
+  from the run's bounded budget (`RevisionBudget` in the lease contract). A prompt
+  that asks for a failing-test commit first cannot complete; it runs until the
+  budget is exhausted. Keep red-first work inside the engine's turn, not in the
+  retained history.
+- **Say "commit locally".** An uncommitted result has no completion evidence and
+  the run escalates. See [Local-only managed execution](#local-only-managed-execution).
+- **Install the repository's Git hooks in the source root first.** The run's
+  workspace derives from that root, and a clone has no hooks until they are
+  installed. Without them the engine's commits skip every pre-commit check, and
+  what the hooks would have caught reaches whoever integrates the branch.
+- **The engine's commits carry the source root's Git identity.** Set the identity
+  you want on that root, or re-author when you integrate the retained branch.
+- **The declared verification command runs in the gate's environment, not a login
+  shell.** The gate owner decides which variables pass through. With the bundled
+  weft-local plugin that is a fixed allowlist which includes `PATH`
+  (`plugins/weft-local/internal/gates/verification/command_policy.go::declaredCommandEnvironment`),
+  so the first matching tool on the launching `PATH` is the one that runs. A
+  repository that pins a tool version should select it inside its own declared
+  command, as this repository's `tools/verification-go-test` does for Go.
+- **A taskless run cannot park for a decision.** Escalation capture needs a task
+  (`CapturePark` in `internal/daemon/dispatch/dispatch.go`). A taskless run that
+  escalates leaves a retained workspace and its local branch for inspection, with
+  no pending decision to answer. Inspect it with `weft workspace recovery-list`;
+  [runner-contract.md](../../../docs/architecture/runner-contract.md) covers
+  disposal.
 `--root` selects the source repository. The engine works in a separate
 provisioned checkout, outside the live source checkout. The CLI composes
 the same dispatch service as MCP in process. Foreground dispatch needs no
@@ -360,6 +396,15 @@ corresponding factory in `internal/executor/builtins/builtins.go::Register`.
 Use `weft init add-executor <name>` to select an `enabled_executors` preset.
 `internal/daemon/config_file.go::ExecutorPreset` defines which names are eligible
 and which settings each preset supplies.
+
+Only the foreground `claude` adapter can turn an engine's own request for a human
+into an escalation: its stream parser is the one producer of an engine-requested
+escalate event (`internal/executor/claude/parser.go`). The worker-surface adapters
+run the engine through `internal/executor/cliexec`, whose terminal event for a
+successful process is always `complete`. On the pool, therefore, a run reaches
+`escalated` through a gate's rejection policy or a runner failure, never because
+the engine asked. Read both factories in `builtins.go::Register` before relying on
+engine-requested escalation for a placement.
 
 Any other adapter name cannot run: the worker skips that executor when it loads
 `daemon.yaml` (logged as `skipping executor: adapter not registered`) and carries
