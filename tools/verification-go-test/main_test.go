@@ -9,12 +9,23 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strconv"
 	"strings"
 	"testing"
 	"time"
+
+	"wefthq.dev/weft/internal/testutil/runtimeenv"
 )
+
+func TestMain(m *testing.M) {
+	// The gate fixture re-execs this binary as the wrapper and its copied Go shim.
+	if os.Getenv("VERIFICATION_WRAPPER_FIXTURE") == "1" {
+		main()
+	}
+	os.Exit(runtimeenv.Run(m.Run))
+}
 
 func TestRunStagesBeforeDelegatingTestArguments(t *testing.T) {
 	for _, separator := range [][]string{nil, {"--"}} {
@@ -98,14 +109,15 @@ func TestRunReportsStagingFailure(t *testing.T) {
 func TestRunRefusesToolchainMismatchBeforeStaging(t *testing.T) {
 	root := repoRoot(t)
 	t.Chdir(root)
-	pin := readToolchainPin(t, root)
+	isolateGo(t)
+	pin := runtime.Version()
 	build := bumpPatch(t, pin)
 	seedSupportWindowCache(t, pin)
 	installFakeGo(t, pin, build)
 
 	var stderr bytes.Buffer
 	staged := false
-	status := run("verification-go-test", []string{"--", "test", "./..."}, &stderr, checkBuildToolchain,
+	status := run("verification-go-test", []string{"--", "test", "./..."}, &stderr, prepareBuildToolchain,
 		func() error {
 			staged = true
 			return nil
@@ -133,13 +145,14 @@ func TestRunRefusesToolchainMismatchBeforeStaging(t *testing.T) {
 func TestRunProceedsWithPinnedToolchain(t *testing.T) {
 	root := repoRoot(t)
 	t.Chdir(root)
-	pin := readToolchainPin(t, root)
+	isolateGo(t)
+	pin := runtime.Version()
 	seedSupportWindowCache(t, pin)
 	installFakeGo(t, pin, pin)
 
 	var stderr bytes.Buffer
 	staged := false
-	status := run("verification-go-test", []string{"--", "test"}, &stderr, checkBuildToolchain,
+	status := run("verification-go-test", []string{"--", "test"}, &stderr, prepareBuildToolchain,
 		func() error {
 			staged = true
 			return nil
@@ -167,22 +180,18 @@ func repoRoot(t *testing.T) string {
 	return strings.TrimSpace(string(out))
 }
 
-// readToolchainPin reads the version from go.work, the same place the shared
-// resolver reads it; the test restates no version of its own.
-func readToolchainPin(t *testing.T, root string) string {
+func isolateGo(t *testing.T) {
 	t.Helper()
-	data, err := os.ReadFile(filepath.Join(root, "go.work"))
-	if err != nil {
-		t.Fatalf("read go.work: %v", err)
+	for _, name := range []string{"HOME", "GOCACHE", "GOMODCACHE", "GOPATH", "TMPDIR", "XDG_CACHE_HOME"} {
+		t.Setenv(name, t.TempDir())
 	}
-	for _, line := range strings.Split(string(data), "\n") {
-		fields := strings.Fields(line)
-		if len(fields) == 2 && fields[0] == "toolchain" {
-			return fields[1]
-		}
-	}
-	t.Fatalf("go.work declares no toolchain directive")
-	return ""
+	t.Setenv("GIT_CONFIG_GLOBAL", os.DevNull)
+	t.Setenv("GIT_CONFIG_NOSYSTEM", "1")
+	t.Setenv("GOENV", "off")
+	t.Setenv("GOPROXY", "off")
+	t.Setenv("GOFLAGS", "")
+	t.Setenv("GOWORK", "")
+	t.Setenv("GOTOOLCHAIN", "auto")
 }
 
 func bumpPatch(t *testing.T, pin string) string {
@@ -247,15 +256,19 @@ func seedSupportWindowCache(t *testing.T, pin string) {
 
 func installFakeGo(t *testing.T, pin, version string) {
 	t.Helper()
-	dir := t.TempDir()
+	dir := filepath.Join(t.TempDir(), "fake root", "bin")
+	if err := os.MkdirAll(dir, 0700); err != nil {
+		t.Fatal(err)
+	}
 	script := fmt.Sprintf(`#!/bin/sh
 case "$1 $2" in
+  "env GOROOT") test "$GOTOOLCHAIN" = "%s" || exit 2; dirname "$(dirname "$0")" ;;
   "env GOWORK") echo "off" ;;
   "mod edit") echo "toolchain %s" ;;
   "env GOVERSION") echo "%s" ;;
   *) echo "fake go: unsupported invocation: $*" >&2; exit 1 ;;
 esac
-`, pin, version)
+`, pin, pin, version)
 	if err := os.WriteFile(filepath.Join(dir, "go"), []byte(script), 0o755); err != nil {
 		t.Fatalf("write fake go: %v", err)
 	}

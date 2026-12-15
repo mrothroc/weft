@@ -17,7 +17,7 @@ func main() {
 		fmt.Fprintf(os.Stderr, "verification-go-test: resolve executable: %v\n", err)
 		os.Exit(2)
 	}
-	os.Exit(run(executable, os.Args[1:], os.Stderr, checkBuildToolchain, buildTestBinaries, cliartifact.RunGoCommand))
+	os.Exit(run(executable, os.Args[1:], os.Stderr, prepareBuildToolchain, buildTestBinaries, cliartifact.RunGoCommand))
 }
 
 func run(executable string, args []string, stderr io.Writer, preflight func(io.Writer) error, stage func() error, runGo func([]string) int) int {
@@ -32,6 +32,7 @@ func run(executable string, args []string, stderr io.Writer, preflight func(io.W
 		_, _ = fmt.Fprintln(stderr, "usage: verification-go-test -- test [flags/packages]")
 		return 2
 	}
+	defer restoreBuildEnvironment()()
 	if err := preflight(stderr); err != nil {
 		_, _ = fmt.Fprintf(stderr, "verification-go-test: build toolchain preflight failed: %v\n", err)
 		return 1
@@ -43,12 +44,7 @@ func run(executable string, args []string, stderr io.Writer, preflight func(io.W
 	return runGo(args)
 }
 
-// checkBuildToolchain refuses before make build when the ambient Go is not the
-// exact go.work/go.mod pin. make build only runs check-supported-build-toolchain
-// (the support window), so an ambient Go newer than the pin wins the automatic
-// toolchain switch and the run later fails with binary_toolchain_mismatch. The
-// default check-build-toolchain mode enforces exact-pin equality; the shared
-// resolver owns the version, so this command restates none.
+// Make checks support only. Verify exact equality independently after selection.
 func checkBuildToolchain(stderr io.Writer) error {
 	// The verification gate invokes this command from the repository root.
 	cmd := exec.Command("internal/scripts/check-build-toolchain")
