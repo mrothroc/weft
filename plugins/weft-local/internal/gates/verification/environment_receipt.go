@@ -34,6 +34,10 @@ func (p Policy) identity() *EnvironmentIdentity {
 		TimeoutNS    int64
 		Environment  Environment
 	}{2, p.Source, "commands", p.Commands, int64(p.TestTimeout), *e}
+	if p.qualifiedPrefix() {
+		public.Plan = "go_test"
+		public.Commands = [][]string{p.GoTest}
+	}
 	data, _ := json.Marshal(public) // Only strings, integers and collections of strings.
 	id := &EnvironmentIdentity{Plan: public.Plan, Present: e.Required, Tools: e.Tools, Image: e.Image, PolicyDigest: fmt.Sprintf("%x", sha256.Sum256(data))}
 	if e.Image != "" {
@@ -45,6 +49,9 @@ func (p Policy) identity() *EnvironmentIdentity {
 func (id *EnvironmentIdentity) summary() string {
 	// The closed name set and token bounds keep this below 512 bytes.
 	parts := []string{"Declared verification commands passed"}
+	if id.Plan == "go_test" {
+		parts[0] = "Build passed"
+	}
 	if len(id.Present) > 0 {
 		parts = append(parts, "present="+strings.Join(id.Present, ","))
 	}
@@ -62,7 +69,7 @@ func (r Receipt) validIdentity(raw json.RawMessage) bool {
 		return raw == nil
 	}
 	id := r.Environment
-	if r.Version != 2 || id == nil || len(raw) > 1024 || len(r.Commands) == 0 || (len(id.Present) == 0 && len(id.Tools) == 0 && id.Image == "") {
+	if r.Version != 2 || id == nil || len(raw) > 1024 || (r.Build == nil && len(r.Commands) == 0) || (len(id.Present) == 0 && len(id.Tools) == 0 && id.Image == "") {
 		return false
 	}
 	// Optional fields are absent when unused. Reject nulls and empty
@@ -87,6 +94,11 @@ func (r Receipt) validIdentity(raw json.RawMessage) bool {
 		if probe, ok := toolProbes[name]; !ok || !probe.validVersion(token) {
 			return false
 		}
+	}
+	if r.Build != nil {
+		// The public prefix and timeout are bound through the digest. Admission
+		// recomputes it from the retained commit without trusting receipt argv.
+		return id.Plan == "go_test" && len(id.PolicyDigest) == 64 && verificationOID(id.PolicyDigest) && (id.Image == "" || id.ImageStatus == "image_unverifiable")
 	}
 	policy := Policy{Source: r.Source, Environment: &Environment{Required: id.Present, Tools: id.Tools, Image: id.Image}}
 	for _, cmd := range r.Commands {

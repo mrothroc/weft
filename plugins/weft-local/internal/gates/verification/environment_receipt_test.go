@@ -203,3 +203,88 @@ func TestVerificationEnvironmentPolicyDigest(t *testing.T) {
 		t.Fatalf("legacy policy encoding changed: %s %v", raw, err)
 	}
 }
+
+func TestPrefixManagedReceipt(t *testing.T) {
+	for _, tc := range []struct{ change, selection, calls string }{
+		{"note", "no_packages", ""},
+		{"pkg/change.go", "tested", "test -count=1 -v ./pkg\n"},
+		{"go.sum", "tested", "test -count=1 -v ./...\n"},
+	} {
+		t.Run(tc.change, func(t *testing.T) {
+			input, bin := prefixFixture(t, tc.change)
+			prefixLauncher(t, bin, "go1.2.3", `test "$GOCACHE" = cache-sentinel && test -z "$FIXTURE_OUTSIDE" || exit 3
+ echo "$GOCACHE"`)
+			ev, err := (&BuildTestGate{}).Evaluate(t.Context(), input)
+			if err != nil || !ev.CheckSucceeded || len(ev.Evidence) == 0 || !strings.Contains(ev.EnvironmentSummary, tc.selection) || strings.Contains(ev.EnvironmentSummary+string(ev.Evidence), "cache-sentinel") {
+				t.Fatalf("missing qualified identity: %+v %v", ev, err)
+			}
+			if got := prefixCalls(t, bin); got != "version\nbuild ./...\n"+tc.calls {
+				t.Fatalf("calls %q", got)
+			}
+			receipt, err := DecodeReceipt(ev.Evidence)
+			if err != nil || receipt.Version != 2 || receipt.Environment.Plan != "go_test" || receipt.ResultRef != *input.ResultRef || len(receipt.Commands) != 0 {
+				t.Fatalf("invalid receipt %+v %v", receipt, err)
+			}
+			var fields map[string]json.RawMessage
+			if err := json.Unmarshal(ev.Evidence, &fields); err != nil {
+				t.Fatal(err)
+			}
+			var build map[string]json.RawMessage
+			if err := json.Unmarshal(fields["build"], &build); err != nil {
+				t.Fatal(err)
+			}
+			if fields["commands"] != nil || string(build["rc"]) != "0" || string(build["selection"]) != fmt.Sprintf("%q", tc.selection) || (tc.selection == "tested" && string(build["test_rc"]) != "0") || (tc.selection == "no_packages" && build["test_rc"] != nil) {
+				t.Fatalf("wrong build evidence %s", ev.Evidence)
+			}
+			ref := *input.ResultRef
+			if err := CheckLandReceipt(t.Context(), ref, ref.HeadCommit, ev.Evidence); err != nil {
+				t.Fatal(err)
+			}
+			for _, bad := range []string{`null`, `{}`, `{"selection":"tested","test_rc":0}`, `{"rc":1,"selection":"no_packages"}`, `{"rc":0,"selection":"no_packages","test_rc":0}`, `{"rc":0,"selection":"no_packages","test_rc":null}`, `{"rc":0,"selection":"tested"}`, `{"rc":0,"selection":"tested","test_rc":2}`, `{"rc":0,"selection":"unknown"}`} {
+				invalid := bytes.Replace(ev.Evidence, fields["build"], []byte(bad), 1)
+				if _, err := DecodeReceipt(invalid); err == nil {
+					t.Errorf("accepted %s", bad)
+				}
+			}
+			for _, bad := range []string{`"commands":null,`, `"commands":[],`, `"commands":[{"argv":["go"],"rc":0}],`} {
+				if _, err := DecodeReceipt(append([]byte("{"+bad), ev.Evidence[1:]...)); err == nil {
+					t.Error("accepted mixed evidence")
+				}
+			}
+		})
+	}
+}
+
+func TestPrefixAdmissionDigest(t *testing.T) {
+	input, _ := prefixFixture(t, "note")
+	ev, err := (&BuildTestGate{}).Evaluate(t.Context(), input)
+	if err != nil || !ev.CheckSucceeded {
+		t.Fatalf("delivery %v", err)
+	}
+	ref := *input.ResultRef
+	for _, replacement := range []string{strings.Replace(qualifiedPrefixPolicy, "7s", "8s", 1), strings.Replace(qualifiedPrefixPolicy, "-count=1", "-count=2", 1), "verification: {commands: [[./check]], environment: {required: [GOCACHE]}}\n"} {
+		writeFile(t, filepath.Join(input.Root, workflowPolicyPath), commandPolicyWorkflow+replacement)
+		runGit(t, input.Root, "commit", "-am", "change target")
+		target := selectionGit(t, input.Root, "rev-parse", "HEAD")
+		if err := CheckLandReceipt(t.Context(), ref, target, ev.Evidence); err == nil || !strings.Contains(err.Error(), target) {
+			t.Fatalf("target mismatch accepted: %v", err)
+		}
+		policy, err := loadVerificationPolicy(input.Root)
+		if err != nil {
+			t.Fatal(err)
+		}
+		wrong := bytes.Replace(ev.Evidence, []byte(mustPrefixDigest(t, ev.Evidence)), []byte(policy.identity().PolicyDigest), 1)
+		if err := CheckLandReceipt(t.Context(), ref, ref.HeadCommit, wrong); err == nil {
+			t.Fatal("accepted substituted policy digest")
+		}
+	}
+}
+
+func mustPrefixDigest(t *testing.T, raw []byte) string {
+	t.Helper()
+	r, err := DecodeReceipt(raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return r.Environment.PolicyDigest
+}

@@ -113,3 +113,99 @@ func TestVerificationGoTestPolicy(t *testing.T) {
 		})
 	}
 }
+
+const qualifiedPrefixPolicy = "verification: {go_test: [go, test, -count=1], test_timeout: 7s, environment: {required: [GOCACHE], tools: {go: {exact: go1.2.3}}}}\n"
+
+// Keep the module in the base so a source edit selects exactly one package.
+func prefixFixture(t *testing.T, change string) (VerificationInput, string) {
+	t.Helper()
+	root, ref := committedVerificationFixture(t)
+	writeFile(t, filepath.Join(root, "go.mod"), "module fixture\n")
+	writeFile(t, filepath.Join(root, "pkg", "code.go"), "package pkg\n")
+	writeFile(t, filepath.Join(root, workflowPolicyPath), commandPolicyWorkflow+qualifiedPrefixPolicy)
+	runGit(t, root, "add", "-f", "go.mod", "pkg", workflowPolicyPath)
+	runGit(t, root, "commit", "-m", "prefix base")
+	ref.BaseCommit = selectionGit(t, root, "rev-parse", "HEAD")
+	writeFile(t, filepath.Join(root, change), "// result\n")
+	runGit(t, root, "add", change)
+	runGit(t, root, "commit", "-m", "delivery")
+	ref.HeadCommit = selectionGit(t, root, "rev-parse", "HEAD")
+	bin, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", bin+string(filepath.ListSeparator)+os.Getenv("PATH"))
+	t.Setenv("GOCACHE", "cache-sentinel")
+	t.Setenv("FIXTURE_OUTSIDE", "outside")
+	prefixLauncher(t, bin, "go1.2.3", "exit 0")
+	return VerificationInput{Root: root, BaseCommit: ref.BaseCommit, ResultRef: &ref}, bin
+}
+
+func prefixLauncher(t *testing.T, bin, version, body string) {
+	t.Helper()
+	writeFile(t, filepath.Join(bin, "go"), "#!/bin/sh\necho \"$*\" >> '"+filepath.Join(bin, "calls")+"'\nif [ \"$1\" = version ]; then echo go version "+version+" system/arch; exit 0; fi\n"+body+"\n")
+}
+
+func prefixCalls(t *testing.T, bin string) string {
+	t.Helper()
+	data, err := os.ReadFile(filepath.Join(bin, "calls"))
+	if err != nil && !os.IsNotExist(err) {
+		t.Fatal(err)
+	}
+	return string(data)
+}
+
+func TestPrefixLauncherRefusal(t *testing.T) {
+	input, bin := prefixFixture(t, "pkg/change.go")
+	prefixLauncher(t, bin, "go1.2.4", "exit 0")
+	expectRefusal(t, input, "tool_version_mismatch", "go")
+	if got := prefixCalls(t, bin); got != "version\n" {
+		t.Fatalf("unexpected calls %q", got)
+	}
+	t.Setenv("GOCACHE", "")
+	expectRefusal(t, input, "missing_env", "GOCACHE")
+	if got := prefixCalls(t, bin); got != "version\n" {
+		t.Fatalf("unexpected calls %q", got)
+	}
+}
+
+func TestPrefixLegacyFallback(t *testing.T) {
+	input, bin := prefixFixture(t, "pkg/change.go")
+	writeFile(t, filepath.Join(input.Root, workflowPolicyPath), commandPolicyWorkflow+"verification: {go_test: [go, test]}\n")
+	runGit(t, input.Root, "commit", "-am", "legacy")
+	input.ResultRef.HeadCommit = selectionGit(t, input.Root, "rev-parse", "HEAD")
+	prefixLauncher(t, bin, "go1.2.4", `case "$1" in
+ build) test "$FIXTURE_OUTSIDE" = outside ;;
+ test) test -z "$FIXTURE_OUTSIDE" ;;
+ esac`)
+	result, err := (&BuildTestGate{}).Evaluate(t.Context(), input)
+	if err != nil || !result.CheckSucceeded || len(result.Evidence) != 0 || result.EnvironmentSummary != "" || prefixCalls(t, bin) != "build ./...\ntest -v ./pkg\n" {
+		t.Fatalf("legacy verdict %+v %v %q", result, err, prefixCalls(t, bin))
+	}
+	if err := CheckLandReceipt(t.Context(), *input.ResultRef, input.ResultRef.HeadCommit, nil); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestPrefixSchema(t *testing.T) {
+	input, _ := prefixFixture(t, "note")
+	if _, err := loadVerificationPolicy(input.Root); err != nil {
+		t.Fatal(err)
+	}
+	for _, invalid := range []string{"go_test: []", "go_test: [go, test], commands: [[check]]", "go_test: [go, test], test_timeout: 0s", "test_timeout: 2s"} {
+		writeFile(t, filepath.Join(input.Root, workflowPolicyPath), commandPolicyWorkflow+"verification: {"+invalid+", environment: {required: [HOME]}}\n")
+		if _, err := loadVerificationPolicy(input.Root); err == nil {
+			t.Errorf("accepted %s", invalid)
+		}
+	}
+	if _, err := compileStandalonePolicy(standalonePolicyPath, []byte(qualifiedPrefixPolicy)); err == nil {
+		t.Fatal("accepted standalone prefix")
+	}
+	writeFile(t, filepath.Join(input.Root, workflowPolicyPath), commandPolicyWorkflow+qualifiedPrefixPolicy)
+	if err := os.Remove(filepath.Join(input.Root, "go.mod")); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := loadVerificationPolicy(input.Root); err == nil {
+		t.Fatal("accepted missing root module")
+	}
+}

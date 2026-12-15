@@ -44,6 +44,11 @@ func TestLandAdmissionSettledVerification(t *testing.T) {
 		{name: "no-declaration"},
 		{name: "legacy-workflow"},
 		{name: "environment"},
+		{name: "prefix"},
+		{name: "prefix-selected"},
+		{name: "prefix-stripped", detail: "environment"},
+		{name: "prefix-mismatch", detail: "prefix"},
+		{name: "prefix-timeout", detail: "timeout"},
 		{name: "environment-workflow"},
 		{name: "environment-result-only"},
 		{name: "environment-stripped", detail: "environment"},
@@ -148,7 +153,16 @@ func verificationDelivery(t *testing.T, f *coordFixture, scenario string) (execu
 		targetPolicy = qualified
 	}
 	write("check", "#!/bin/sh\nexit 0\n", 0o700)
+	const prefix = "verification: {go_test: [go, test], test_timeout: 5s, environment: {required: [HOME]}}\n"
 	switch scenario {
+	case "prefix", "prefix-selected", "prefix-stripped", "prefix-mismatch", "prefix-timeout":
+		bin := t.TempDir()
+		if err := os.WriteFile(filepath.Join(bin, "go"), []byte("#!/bin/sh\nexit 0\n"), 0700); err != nil {
+			t.Fatal(err)
+		}
+		t.Setenv("PATH", bin+string(filepath.ListSeparator)+os.Getenv("PATH"))
+		write("go.mod", "module fixture\n", 0600)
+		write(".weft/process.yaml", coordinationFixtureProcess+prefix, 0600)
 	case "environment-workflow", "environment-workflow-stripped":
 		write(".weft/process.yaml", coordinationFixtureProcess+qualified, 0600)
 	case "no-declaration", "environment-result-only", "environment-result-only-stripped":
@@ -183,6 +197,12 @@ func verificationDelivery(t *testing.T, f *coordFixture, scenario string) (execu
 	switch scenario {
 	case "environment-result-only", "environment-result-only-stripped":
 		write(policyPath, qualified, 0600)
+	case "prefix-selected":
+		write("changed.go", "package fixture\n", 0600)
+	case "prefix-mismatch":
+		write(".weft/process.yaml", coordinationFixtureProcess+strings.Replace(prefix, "go, test", "go, other", 1), 0600)
+	case "prefix-timeout":
+		write(".weft/process.yaml", coordinationFixtureProcess+strings.Replace(prefix, "5s", "7s", 1), 0600)
 	case "environment-weakened":
 		write(policyPath, strings.Replace(qualified, "required: [PATH], ", "", 1), 0600)
 	case "environment-shadowed":
@@ -210,7 +230,7 @@ func verificationDelivery(t *testing.T, f *coordFixture, scenario string) (execu
 	switch scenario {
 	case "no-declaration", "legacy-workflow", "no-receipt", "invalid-policy", "result-deletes-policy", "result-shadows-policy":
 	default:
-		evaluation, err := (&verification.BuildTestGate{}).Evaluate(t.Context(), verification.VerificationInput{Root: f.root, ResultRef: &ref})
+		evaluation, err := (&verification.BuildTestGate{}).Evaluate(t.Context(), verification.VerificationInput{Root: f.root, BaseCommit: ref.BaseCommit, ResultRef: &ref})
 		if err != nil || !evaluation.CheckSucceeded {
 			t.Fatalf("real verification gate did not pass: %+v, %v", evaluation, err)
 		}
@@ -235,6 +255,15 @@ func verificationDelivery(t *testing.T, f *coordFixture, scenario string) (execu
 		raw, err = json.Marshal(receipt)
 		if err != nil {
 			t.Fatal(err)
+		}
+		if strings.HasPrefix(scenario, "prefix") {
+			want := "no_packages"
+			if scenario == "prefix-selected" {
+				want = "tested"
+			}
+			if receipt.Version != 2 || receipt.Build == nil || receipt.Build.Selection != want {
+				t.Fatalf("missing %s receipt: %s", want, raw)
+			}
 		}
 		if strings.HasPrefix(scenario, "environment") && receipt.Version != 2 {
 			t.Fatal("gate did not produce v2")

@@ -16,6 +16,7 @@ import (
 	"wefthq.dev/weft/core/executor"
 	"wefthq.dev/weft/core/gate"
 	coreworker "wefthq.dev/weft/core/worker"
+	"wefthq.dev/weft/plugins/weft-local/gates/verification"
 	"wefthq.dev/weft/plugins/weft-local/pluginserver/internal/evidencefixture"
 	"wefthq.dev/weft/plugins/weft-local/runtimegates"
 )
@@ -294,6 +295,45 @@ func TestVerificationStandaloneDirtyWork(t *testing.T) {
 			}
 			if !strings.Contains(commands(), "\ttest -v ./...\n") || !strings.Contains(fmt.Sprint(result.Violations), "standalone-dirty-marker") {
 				t.Fatalf("standalone dirty failure did not execute full suite: commands=%s result=%+v", commands(), result)
+			}
+		})
+	}
+}
+
+func TestPrefixManagedPlacements(t *testing.T) {
+	runEvidenceEnvironment(t)
+	bin := t.TempDir()
+	t.Setenv("PATH", bin+string(filepath.ListSeparator)+os.Getenv("PATH"))
+	for _, placement := range []string{"adhoc", "pool"} {
+		t.Run(placement, func(t *testing.T) {
+			for _, version := range []string{"go1.2.4", "go1.2.3"} {
+				marker := filepath.Join(t.TempDir(), "build")
+				body := "#!/bin/sh\nif [ \"$1\" = version ]; then echo go version " + version + " system/arch; else echo \"$*\" >> '" + marker + "'; fi\n"
+				if err := os.WriteFile(filepath.Join(bin, "go"), []byte(body), 0700); err != nil {
+					t.Fatal(err)
+				}
+				run, err := runEvidenceManagedWithSource(t, placement, "verification", "", true, func(root string) {
+					runEvidenceWrite(t, root, ".weft/process.yaml", `process: {name: fixture}
+initial: work
+states: [{name: work}, {name: done, terminal: true, terminal_kind: success}]
+transitions: [{from: work, to: [done]}]
+verification: {go_test: [go, test], environment: {tools: {go: {exact: go1.2.3}}}}
+`)
+				})
+				data, readErr := os.ReadFile(marker)
+				if version == "go1.2.4" {
+					if !os.IsNotExist(readErr) || run.complete.Success || len(run.result.Violations) != 1 || run.result.Violations[0].Type != "tool_version_mismatch" || len(run.result.Evidence) != 0 {
+						t.Fatalf("launcher mismatch: %+v %v", run.result, err)
+					}
+					continue
+				}
+				if err != nil || !run.complete.Success || len(run.complete.GateResults) != 1 || string(data) != "build ./...\n" || len(run.evaluations) != 1 || !strings.Contains(run.evaluations[0].GateReason, "no_packages") {
+					t.Fatalf("managed build %q %+v %v", data, run.result, err)
+				}
+				receipt, err := verification.DecodeReceipt(run.complete.GateResults[0].Evidence)
+				if err != nil || receipt.Version != 2 || receipt.Environment.Plan != "go_test" || receipt.ResultRef != *run.complete.WorkspaceResultRef {
+					t.Fatalf("receipt %+v %v", receipt, err)
+				}
 			}
 		})
 	}

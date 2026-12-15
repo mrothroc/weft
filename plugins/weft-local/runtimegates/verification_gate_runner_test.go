@@ -4,6 +4,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	coreGate "wefthq.dev/weft/core/gate"
@@ -233,5 +234,42 @@ func TestVerificationOutcome_RespectsSeverity(t *testing.T) {
 				t.Errorf("summary = %q, want %q", summary, tt.wantSummary)
 			}
 		})
+	}
+}
+
+func TestPrefixRuntimeIdentity(t *testing.T) {
+	root, bin := t.TempDir(), t.TempDir()
+	if err := os.Mkdir(filepath.Join(root, ".weft"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	for file, body := range map[string]string{"go.mod": "module fixture\n", ".weft/process.yaml": `process: {name: fixture}
+initial: work
+states: [{name: work}, {name: done, terminal: true, terminal_kind: success}]
+transitions: [{from: work, to: [done]}]
+verification: {go_test: [go, test], environment: {required: [GOCACHE]}}
+`} {
+		if err := os.WriteFile(filepath.Join(root, file), []byte(body), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	t.Setenv("PATH", bin)
+	t.Setenv("GOCACHE", "cache-sentinel")
+	runner := NewVerificationGateRunner(root)
+	for _, fail := range []bool{false, true} {
+		body := "#!/bin/sh\nexit 0\n"
+		if fail {
+			body = "#!/bin/sh\necho \"$GOCACHE\" >&2\nexit 2\n"
+		}
+		if err := os.WriteFile(filepath.Join(bin, "go"), []byte(body), 0700); err != nil {
+			t.Fatal(err)
+		}
+		local, err := runner.RunLocal(t.Context(), "verification", coreGate.StageOutput{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		neutral, handled, err := runner.AsLocalGateFunc()(t.Context(), "verification", nil)
+		if err != nil || !handled || local.Passed == fail || neutral.Passed != local.Passed || neutral.Reason != local.Reason || len(local.Evidence)+len(neutral.Evidence) != 0 || strings.Contains(local.Reason, "cache-sentinel") || (!fail && !strings.Contains(local.Reason, "tested")) {
+			t.Fatalf("runtime verdict %+v %+v %v", local, neutral, err)
+		}
 	}
 }

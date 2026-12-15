@@ -113,3 +113,89 @@ func (c verificationTestDeadline) Err() error {
 	}
 	return err
 }
+
+func TestPrefixBindingAndFailures(t *testing.T) {
+	for _, mode := range []string{"dirty", "mutate", "build", "test"} {
+		t.Run(mode, func(t *testing.T) {
+			input, bin := prefixFixture(t, "pkg/change.go")
+			switch mode {
+			case "dirty":
+				writeFile(t, filepath.Join(input.Root, "go.mod"), "module changed\n")
+			case "mutate":
+				prefixLauncher(t, bin, "go1.2.3", "echo changed >> .weft/process.yaml")
+			default:
+				prefixLauncher(t, bin, "go1.2.3", "if [ \"$1\" = "+mode+" ]; then echo \"$GOCACHE\" >&2; exit 2; fi")
+			}
+			ev, err := (&BuildTestGate{}).Evaluate(t.Context(), input)
+			if ev.CheckSucceeded || len(ev.Evidence) != 0 || ev.EnvironmentSummary != "" {
+				t.Fatalf("false pass %+v", ev)
+			}
+			if mode == "dirty" || mode == "mutate" {
+				if err == nil || (mode == "dirty" && prefixCalls(t, bin) != "") {
+					t.Fatalf("binding %v calls %q", err, prefixCalls(t, bin))
+				}
+				return
+			}
+			if err != nil || !ev.Blocked || len(ev.Findings) == 0 || !isCorrectnessFailure(ev.Findings[0]) || strings.Contains(ev.Findings[0].Message, "cache-sentinel") {
+				t.Fatalf("failed %s: %+v %v", mode, ev, err)
+			}
+			if mode == "build" && strings.Contains(prefixCalls(t, bin), "test ") {
+				t.Fatal("test after failed build")
+			}
+		})
+	}
+}
+
+func TestPrefixLanding(t *testing.T) {
+	input, bin := prefixFixture(t, "pkg/change.go")
+	policy, err := LoadBoundPolicy(t.Context(), input.Root, input.ResultRef.HeadCommit)
+	if err != nil {
+		t.Fatal(err)
+	}
+	input.LandingPolicy = &policy
+	input.ResultRef = nil
+	input.LandingEnv = []string{"PATH=" + bin}
+	gate := &BuildTestGate{}
+	if _, err := gate.Evaluate(t.Context(), input); err == nil || !strings.Contains(err.Error(), "missing_env") || prefixCalls(t, bin) != "" {
+		t.Fatalf("ambient input leaked: %v", err)
+	}
+	input.LandingEnv = append(input.LandingEnv, "GOCACHE=inside")
+	prefixLauncher(t, bin, "go1.2.4", "exit 0")
+	if _, err := gate.Evaluate(t.Context(), input); err == nil || !strings.Contains(err.Error(), "tool_version_mismatch") || prefixCalls(t, bin) != "version\n" {
+		t.Fatalf("landing drift: %v", err)
+	}
+	prefixLauncher(t, bin, "go1.2.3", `test "$GOCACHE" = inside`)
+	result, err := gate.Evaluate(t.Context(), input)
+	if err != nil || !result.CheckSucceeded || len(result.Evidence) > 0 || prefixCalls(t, bin) != "version\nversion\nbuild ./...\ntest -count=1 -v ./pkg\n" {
+		t.Fatalf("landing %+v %v %q", result, err, prefixCalls(t, bin))
+	}
+}
+
+func TestPrefixPassingBuildNeedsIdentity(t *testing.T) {
+	input, bin := prefixFixture(t, "pkg/change.go")
+	got, err := (&BuildTestGate{}).Evaluate(t.Context(), input)
+	if err != nil || !got.CheckSucceeded {
+		t.Fatalf("expected pass: %+v %v", got, err)
+	}
+	if len(got.Evidence) == 0 || !strings.Contains(got.EnvironmentSummary, "go1.2.3") {
+		t.Fatalf("pass without identity: %+v calls %q", got, prefixCalls(t, bin))
+	}
+}
+
+func TestPrefixWrapperTimeout(t *testing.T) {
+	input, bin := prefixFixture(t, "pkg/change.go")
+	config := strings.Replace(qualifiedPrefixPolicy, "go, test, -count=1", "./check, custom", 1)
+	config = strings.Replace(config, "7s", "250ms", 1)
+	writeFile(t, filepath.Join(input.Root, workflowPolicyPath), commandPolicyWorkflow+config)
+	writeFile(t, filepath.Join(input.Root, "check"), `#!/bin/sh
+test "$*" = "custom -v ./pkg" && test "$GOCACHE" = cache-sentinel || exit 3
+echo "$GOCACHE" >&2
+exec /bin/sleep 10
+`)
+	runGit(t, input.Root, "commit", "-am", "wrapper")
+	input.ResultRef.HeadCommit = selectionGit(t, input.Root, "rev-parse", "HEAD")
+	result, err := (&BuildTestGate{}).Evaluate(t.Context(), input)
+	if err != nil || result.CheckSucceeded || !result.Blocked || len(result.Evidence) > 0 || len(result.Findings) != 1 || result.Findings[0].ActionClass != "HUMAN_DECISION" || !strings.Contains(result.Findings[0].Message, "timed out") || strings.Contains(result.Findings[0].Message, "cache-sentinel") || prefixCalls(t, bin) != "version\nbuild ./...\n" {
+		t.Fatalf("wrapper timeout: %+v %v", result, err)
+	}
+}

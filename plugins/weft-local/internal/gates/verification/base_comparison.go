@@ -80,20 +80,28 @@ func isCorrectnessFailure(f gate.Finding) bool {
 	return f.Severity == "CRITICAL" && f.Category == "correctness" && f.ActionClass == "AUTO_FIX"
 }
 
-func (g *BuildTestGate) compareBaseTestFailures(ctx context.Context, input VerificationInput, policy Policy, fullSuite bool, candidate execcore.ExecResult, findings []gate.Finding) []gate.Finding {
+func (g *BuildTestGate) compareBaseTestFailures(ctx context.Context, input VerificationInput, policy Policy, fullSuite bool, candidate execcore.ExecResult, findings []gate.Finding) ([]gate.Finding, error) {
 	if !slices.ContainsFunc(findings, isCorrectnessFailure) {
-		return findings
+		return findings, nil
 	}
 	// Match changedGoPackages' pinned object-ID check even when its Git diff failed.
 	object, err := hex.DecodeString(input.BaseCommit)
 	if err != nil || (len(object) != 20 && len(object) != 32) {
-		return findings
+		return findings, nil
 	}
 	candidateReport := goTestReport(candidate.Stdout, candidate.Stderr)
 	base, argv, err := g.rerunBaseTests(ctx, input, policy, fullSuite, candidateReport)
 	if err != nil {
-		message := fmt.Sprintf("Test comparison against base %s could not be completed: %v", input.BaseCommit, err)
-		return append(findings, gate.Finding{Severity: "INFO", Category: "environment", Message: message, ActionClass: "HUMAN_DECISION", Recommendation: new("")})
+		if _, observed := errors.AsType[*execproc.ProcessObservationError](err); policy.qualifiedPrefix() && observed {
+			return nil, err
+		}
+		message := "Test comparison against the base could not be completed"
+		if !policy.qualifiedPrefix() {
+			message = fmt.Sprintf("Test comparison against base %s could not be completed: %v", input.BaseCommit, err)
+		} else if failure, ok := errors.AsType[*EnvironmentError](err); ok {
+			message += ": " + failure.Error()
+		}
+		return append(findings, gate.Finding{Severity: "INFO", Category: "environment", Message: message, ActionClass: "HUMAN_DECISION", Recommendation: new("")}), nil
 	}
 	var shared []testFailure
 	for failure := range candidateReport.failures {
@@ -102,26 +110,32 @@ func (g *BuildTestGate) compareBaseTestFailures(ctx context.Context, input Verif
 		}
 	}
 	if len(shared) == 0 {
-		return findings
+		return findings, nil
 	}
 	if len(shared) != len(candidateReport.failures) {
-		message := fmt.Sprintf("Test failures shared with base %s: %s", input.BaseCommit, summarizeTestFailures(slices.Values(shared)))
-		return append(findings, gate.Finding{Severity: "INFO", Category: "environment", Message: message, ActionClass: "HUMAN_DECISION", Recommendation: new("")})
-	}
-	message := fmt.Sprintf("Test failures reproduce on the base %s and are not attributed to the change. Base command: `%s`\nCandidate failures: %s\nBase failures: %s",
-		input.BaseCommit, argv, summarizeTestFailures(slices.Values(shared)), summarizeTestFailures(maps.Keys(base.failures)))
-	for _, finding := range findings {
-		if isCorrectnessFailure(finding) {
-			message += "\nCandidate diagnostics:\n" + finding.Message
-			break
+		message := "Some test failures reproduce on the base"
+		if !policy.qualifiedPrefix() {
+			message = fmt.Sprintf("Test failures shared with base %s: %s", input.BaseCommit, summarizeTestFailures(slices.Values(shared)))
 		}
+		return append(findings, gate.Finding{Severity: "INFO", Category: "environment", Message: message, ActionClass: "HUMAN_DECISION", Recommendation: new("")}), nil
 	}
-	if base.diagnostics != "" {
-		message += "\nBase diagnostics:\n" + base.diagnostics
+	message := "Test failures reproduce on the base"
+	if !policy.qualifiedPrefix() {
+		message = fmt.Sprintf("Test failures reproduce on the base %s and are not attributed to the change. Base command: `%s`\nCandidate failures: %s\nBase failures: %s",
+			input.BaseCommit, argv, summarizeTestFailures(slices.Values(shared)), summarizeTestFailures(maps.Keys(base.failures)))
+		for _, finding := range findings {
+			if isCorrectnessFailure(finding) {
+				message += "\nCandidate diagnostics:\n" + finding.Message
+				break
+			}
+		}
+		if base.diagnostics != "" {
+			message += "\nBase diagnostics:\n" + base.diagnostics
+		}
 	}
 	return append(slices.DeleteFunc(findings, isCorrectnessFailure), gate.Finding{
 		Severity: "CRITICAL", Category: "environment", ActionClass: "HUMAN_DECISION", Message: message, Recommendation: new(""),
-	})
+	}), nil
 }
 
 func summarizeTestFailures(failures iter.Seq[testFailure]) string {
@@ -186,6 +200,10 @@ func (g *BuildTestGate) rerunBaseTests(ctx context.Context, input VerificationIn
 	if len(policy.GoTest) > 0 {
 		env = declaredCommandEnvironment(dir)
 	}
+	paths, err := policy.Environment.check(ctx, dir, env)
+	if err != nil {
+		return testReport{}, argv, err
+	}
 	timeout := scaleTimeout(len(selectors))
 	if fullSuite {
 		timeout = wildcardTimeout()
@@ -193,7 +211,10 @@ func (g *BuildTestGate) rerunBaseTests(ctx context.Context, input VerificationIn
 	if policy.TestTimeout > 0 {
 		timeout = policy.TestTimeout
 	}
-	raw, result := g.runTestProcess(ctx, dir, timeout, env, name, args)
+	raw, result := g.runTestProcess(ctx, dir, timeout, env, paths.binary(name), args)
+	if _, observed := errors.AsType[*execproc.ProcessObservationError](raw.Err); policy.qualifiedPrefix() && observed {
+		return testReport{}, argv, raw.Err
+	}
 	if result.DeadlineExceeded {
 		return testReport{}, argv, fmt.Errorf("`%s` timed out", argv)
 	}
@@ -208,7 +229,7 @@ func (g *BuildTestGate) rerunBaseTests(ctx context.Context, input VerificationIn
 				truncateOutput(combineOutputs(result.Stdout, result.Stderr), 500))
 		}
 	}
-	if err := excludeAbsentBasePackages(ctx, dir, env, candidate.failures, report.failures); err != nil {
+	if err := excludeAbsentBasePackages(ctx, dir, paths.binary("go"), env, candidate.failures, report.failures); err != nil {
 		return testReport{}, argv, err
 	}
 	return report, argv, nil
@@ -238,7 +259,7 @@ func baseGit(ctx context.Context, root string, args ...string) (string, error) {
 // Go prints [setup failed] for missing packages as well as real setup failures,
 // and an inherited Go workspace can resolve an import path outside the checkout.
 // Confirm each shared failure belongs to a package in the base tree.
-func excludeAbsentBasePackages(ctx context.Context, root string, env []string, candidate, base map[testFailure]struct{}) error {
+func excludeAbsentBasePackages(ctx context.Context, root, launcher string, env []string, candidate, base map[testFailure]struct{}) error {
 	sharedPackages := make(map[string]struct{})
 	for failure := range candidate {
 		if _, ok := base[failure]; ok {
@@ -249,7 +270,7 @@ func excludeAbsentBasePackages(ctx context.Context, root string, env []string, c
 		return nil
 	}
 	packages := slices.Sorted(maps.Keys(sharedPackages))
-	result := execproc.Run(ctx, execproc.Spec{Dir: root, Binary: "go",
+	result := execproc.Run(ctx, execproc.Spec{Dir: root, Binary: launcher,
 		Args: append([]string{"list", "-e", "-find", "-json=ImportPath,Dir"}, packages...), Env: env, ReplaceEnv: env != nil,
 		Timeout: commandTimeout, WaitDelay: execproc.CLIWaitDelay})
 	if result.Err != nil {

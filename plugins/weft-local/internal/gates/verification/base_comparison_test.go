@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -310,4 +311,41 @@ func TestVerificationBaseComparisonLinkedCheckoutWithUnreferencedBase(t *testing
 	selectionGit(t, root, "-c", "core.hooksPath="+os.DevNull, "worktree", "add", "-q", "--detach", linked, original)
 	writeFile(t, filepath.Join(linked, "changed", "code.go"), "package changed\nconst Candidate = true\n")
 	requireSharedBaseComparison(t, evaluateBaseComparison(t, linked, base), base)
+}
+
+func TestPrefixBaseRecheck(t *testing.T) {
+	for _, drift := range []bool{false, true} {
+		input, bin := prefixFixture(t, "pkg/change.go")
+		prefixLauncher(t, bin, "go1.2.3", `if [ "$1" = list ]; then printf '{"ImportPath":"fixture/pkg","Dir":"%s/pkg"}\n' "$PWD"; fi`)
+		calls := 0
+		g := &BuildTestGate{testRunner: func(ctx context.Context, spec execproc.Spec) execproc.Result {
+			calls++
+			if spec.Timeout != 7*time.Second || !spec.ReplaceEnv || !slices.Contains(spec.Env, "PWD="+spec.Dir) || !slices.Contains(spec.Env, "GOCACHE=cache-sentinel") || spec.Binary != filepath.Join(bin, "go") {
+				t.Fatal("base comparison lost the checked environment, launcher or timeout")
+			}
+			if calls == 2 && (spec.Dir == input.Root || !slices.Equal(spec.Args, []string{"test", "-count=1", "-v", "fixture/pkg"})) {
+				t.Fatalf("wrong base rerun %q", spec.Args)
+			}
+			if drift {
+				prefixLauncher(t, bin, "go1.2.4", "exit 0")
+			}
+			return execproc.Result{Class: execproc.ExitError, ExitCode: 1, Err: errors.New("exit"), Stdout: "--- FAIL: TestFixture (0.00s)\nFAIL\tfixture/pkg\t0.01s\n", Stderr: "cache-sentinel"}
+		}}
+		ev, err := g.Evaluate(t.Context(), input)
+		if err != nil || ev.CheckSucceeded || len(ev.Evidence) != 0 || len(ev.Findings) == 0 || strings.Count(prefixCalls(t, bin), "version\n") != 2 {
+			t.Fatalf("base comparison: %+v %v %q", ev, err, prefixCalls(t, bin))
+		}
+		for _, f := range ev.Findings {
+			if strings.Contains(f.Message, "cache-sentinel") {
+				t.Fatal("comparison leaked output")
+			}
+		}
+		if drift {
+			if calls != 1 || !isCorrectnessFailure(ev.Findings[0]) || len(ev.Findings) != 2 || !strings.Contains(ev.Findings[1].Message, "tool_version_mismatch: go") {
+				t.Fatalf("lost candidate failure %+v", ev)
+			}
+		} else if calls != 2 || ev.Findings[0].ActionClass != "HUMAN_DECISION" || ev.Findings[0].Category != "environment" {
+			t.Fatalf("shared failure %+v", ev)
+		}
+	}
 }
