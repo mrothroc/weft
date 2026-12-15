@@ -48,11 +48,39 @@ func TestLoadPolicyConfirmedAbsenceUsesDefault(t *testing.T) {
 	if err != nil {
 		t.Fatalf("LoadPolicy: %v", err)
 	}
-	if len(p.Reviewers) != 2 || p.Reviewers[0].Kind != KindStatic || p.Reviewers[1].Kind != KindAttest {
-		t.Fatalf("default policy = %+v", p)
+	checkDefaultPolicy(t, p)
+}
+
+func TestLoadPolicyRefusesDeclaredStaticOnly(t *testing.T) {
+	checkMissingJudge(t, `version: 1
+reviewers:
+  - {id: static, kind: static}
+  - {id: attest, kind: attest}
+required: [static]
+`)
+}
+
+func TestLoadPolicyRefusesDeclaredDefaultEquivalent(t *testing.T) {
+	// Commit the exact canonical JSON as a YAML document.
+	const doc = `{"version":1,"reviewers":[{"id":"static","kind":"static"},{"id":"attest","kind":"attest"}],"required":["static"]}`
+	checkMissingJudge(t, doc)
+
+	// A parsed policy must also keep the file rule when revalidated for hashing.
+	declared, err := ParsePolicy([]byte(strings.Replace(doc, `["static"]`, `["static","attest"]`, 1)))
+	if err != nil {
+		t.Fatal(err)
 	}
-	if len(p.Required) != 2 {
-		t.Fatalf("default required = %v", p.Required)
+	declared.Required = []string{"static"}
+	if _, err := declared.Digest(); err == nil || !strings.Contains(err.Error(), "required must include at least one judge") {
+		t.Fatalf("digest accepted the default shape from a file or used the wrong rule: %v", err)
+	}
+}
+
+func checkMissingJudge(t *testing.T, doc string) {
+	t.Helper()
+	root, head := gitRepo(t, map[string]string{PolicyPath: doc})
+	if _, err := LoadPolicy(t.Context(), root, head); err == nil || !strings.Contains(err.Error(), "required must include at least one judge") {
+		t.Fatalf("want missing judge refusal, got %v", err)
 	}
 }
 

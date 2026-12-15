@@ -45,6 +45,7 @@ type codeStatusParams struct {
 const scopedWouldVetoNotice = "A release-scoped review would be refused because HIGH/CRITICAL findings veto scoped approval, regardless of the diagnostic disposition."
 
 func (p *Plugin) registerCodeHandlers() {
+	registerHandler(p, "code", "attest", "code_review", p.codeAttest)
 	registerHandler(p, "code", "attest_task", "code_review", p.codeAttestTask)
 	// code.review: run deterministic local static checks on the provided files.
 	registerHandler(p, "code", "review", "code_review", func(ctx context.Context, req codeReviewParams) (HandlerResult, error) {

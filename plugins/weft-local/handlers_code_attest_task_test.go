@@ -80,8 +80,16 @@ func newTaskAttest(t *testing.T) *taskAttestFixture {
 	if err != nil {
 		t.Fatal(err)
 	}
+	fixture := &taskAttestFixture{adhocCompletionFixture: f, p: p, ctx: ctx, root: root}
+	fixture.cmd = service.TaskCodeAttestCommand{TaskID: f.taskID, RunID: completion.Run.RunID, CodeAttestCommand: service.CodeAttestCommand{ReviewerID: "reader", ReviewerKind: "human", Disposition: "approved", Summary: "Reviewed all changed blobs"}}
+	fixture.review(t, base)
+	return fixture
+}
+
+func (f *taskAttestFixture) review(t *testing.T, base string) {
+	t.Helper()
 	params, _ := json.Marshal(map[string]string{"action": "review", "task_id": f.taskID, "base_ref": base, "guidance": "Inspect all changes"})
-	raw, err := p.HandleRequest(ctx, "code", params)
+	raw, err := f.p.HandleRequest(f.ctx, "code", params)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -92,7 +100,7 @@ func newTaskAttest(t *testing.T) *taskAttestFixture {
 	if err := json.Unmarshal(raw, &reply); err != nil {
 		t.Fatal(err)
 	}
-	row, err := f.store.GetReviewResult(ctx, reply.ID)
+	row, err := f.store.GetReviewResult(f.ctx, reply.ID)
 	if err != nil || row.Verdict != "approved" {
 		t.Fatalf("static review %s: %v", raw, err)
 	}
@@ -100,9 +108,46 @@ func newTaskAttest(t *testing.T) *taskAttestFixture {
 	if reply.Digest != digest {
 		t.Errorf("missing or incorrect static input_id: %q", reply.Digest)
 	}
-	cmd := service.TaskCodeAttestCommand{TaskID: f.taskID, StaticReviewID: row.ID, RunID: completion.Run.RunID, CodeAttestCommand: service.CodeAttestCommand{InputID: digest, ReviewerID: "reader", ReviewerKind: "human", Disposition: "approved", Summary: "Reviewed all changed blobs"}}
-	return &taskAttestFixture{f, p, ctx, cmd, row, root}
+	f.static = row
+	f.cmd.StaticReviewID, f.cmd.InputID = row.ID, reply.Digest
 }
+
+func TestAttestTaskAcceptsDefaultPolicy(t *testing.T) {
+	f := newTaskAttest(t)
+	result, err := f.submit(f.store, f.cmd)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := result.Evidence.Attestation.PolicyDigest; got != "d050e4116f8ad32076a92f0f5dc8e76f2fcbd50fc601ee0fee1d7f9c2f4befe9" {
+		t.Fatalf("attestation used unexpected policy %s", got)
+	}
+}
+
+func TestAttestTaskRefusesOldDefaultDigest(t *testing.T) {
+	f := newTaskAttest(t)
+	e, err := releasecode.DecodeTaskEvidence(f.static.EvidenceJSON)
+	if err != nil {
+		t.Fatal(err)
+	}
+	e.Request.PolicyDigest = "dd29674a5f1ee6d20e889c4fe80fb42183eb02ba5de21b3b1e26efff8743be19"
+	old, err := f.p.recordTaskCodeReview(f.ctx, f.taskID, e, f.static.Verdict, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cmd := f.cmd
+	cmd.StaticReviewID, cmd.InputID = old.ID, releasecode.Hash([]byte(old.EvidenceJSON))
+	f.refuse(t, cmd, "policy_mismatch", model.ErrConflict)
+
+	f.review(t, e.Base)
+	fresh, err := f.submit(f.store, f.cmd)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if fresh.Evidence.Review.Commit != e.Commit || fresh.Evidence.Attestation.PolicyDigest == e.Request.PolicyDigest {
+		t.Fatal("expected a new policy digest at the original head")
+	}
+}
+
 func (f *taskAttestFixture) submit(store storage.Store, cmd service.TaskCodeAttestCommand) (*service.TaskCodeAttestResult, error) {
 	return service.NewReleaseCodeAttestService(store).AttestTask(f.ctx, f.p.services.entity.Tasks, f.root, f.p.reviewRootResolvedIfAllowed, cmd)
 }

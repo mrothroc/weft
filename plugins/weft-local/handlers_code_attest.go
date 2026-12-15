@@ -4,19 +4,15 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"strings"
 
 	"wefthq.dev/weft/plugins/weft-local/internal/gates"
 	"wefthq.dev/weft/plugins/weft-local/internal/model"
 	"wefthq.dev/weft/plugins/weft-local/internal/releasecode"
-	pluginreview "wefthq.dev/weft/plugins/weft-local/internal/review"
 	"wefthq.dev/weft/plugins/weft-local/internal/reviewchain"
 	"wefthq.dev/weft/plugins/weft-local/internal/service"
 )
 
-// codeAttestParams is the `code attest` request shape. It is intentionally not
-// wired into registerHandler or any schema in this prep PR; the registration
-// and the shipped schema land separately.
+// codeAttestParams carries only the release identity and reviewer submission.
 type codeAttestParams struct {
 	Action       string          `json:"action"`
 	ProjectID    string          `json:"project_id"`
@@ -31,17 +27,11 @@ type codeAttestParams struct {
 }
 
 // codeAttest records an independent human or agent verdict against a pending
-// attestation attempt. It is intentionally unreachable in this PR: the action
-// is not registered and appears in no schema. The provider tuple, file list and
-// trust label are never accepted from the request.
+// attestation attempt. The service derives the provider and trust label.
 func (p *Plugin) codeAttest(ctx context.Context, req codeAttestParams) (HandlerResult, error) {
-	findings := []pluginreview.Finding{}
-	if strings.TrimSpace(string(req.Findings)) != "" {
-		decoded, err := decodeAttestationFindings(req.Findings)
-		if err != nil {
-			return HandlerResult{}, err
-		}
-		findings = decoded
+	findings, err := p.attestationFindings(req.Findings, nil)
+	if err != nil {
+		return HandlerResult{}, err
 	}
 	release, err := p.store.GetRelease(ctx, req.ReleaseID)
 	if err != nil {

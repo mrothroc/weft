@@ -18,6 +18,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"reflect"
 	"regexp"
 	"slices"
 	"strings"
@@ -73,10 +74,12 @@ type Policy struct {
 	Reviewers         []ReviewerSpec
 	Required          []string
 	ImplementerModels []string
+	builtIn           bool // Only confirmed absence selects the built-in validation rule.
 }
 
 // DefaultPolicy is the effective policy when the tracked file is confirmed
-// absent: static then attest, both required.
+// absent. Keep attest available for task review. Only static is required
+// for release deployment.
 func DefaultPolicy() Policy {
 	return Policy{
 		Version: PolicyVersion,
@@ -84,7 +87,8 @@ func DefaultPolicy() Policy {
 			{ID: DefaultStaticID, Kind: KindStatic},
 			{ID: DefaultAttestID, Kind: KindAttest},
 		},
-		Required: []string{DefaultAttestID, DefaultStaticID},
+		Required: []string{DefaultStaticID},
+		builtIn:  true,
 	}
 }
 
@@ -155,7 +159,13 @@ func ParsePolicy(raw []byte) (Policy, error) {
 // args default applied, so an explicit `args: []` and an omitted args hash the
 // same and required order does not matter.
 func (p Policy) Digest() (string, error) {
-	if err := validatePolicy(&p); err != nil {
+	if p.builtIn {
+		// The built-in policy is fixed. Reject any change to the roster,
+		// required set or version before hashing it.
+		if !reflect.DeepEqual(p, DefaultPolicy()) {
+			return "", errors.New("altered built-in review policy")
+		}
+	} else if err := validatePolicy(&p); err != nil {
 		return "", err
 	}
 	normalizePolicy(&p)
