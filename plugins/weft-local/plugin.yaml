@@ -39,10 +39,11 @@ tools:
     schema: schemas/ping.json
 
   - name: code
-    description: "Deterministic local code review reports review_scope=structural, checks_run, and completion without a content score. For a diagnostic pass code_files, guidance, and an allowed root. Task-scoped reviews use task_id and base_ref, record a full commit-bound result with the static evaluator."
+    description: "Deterministic local code review reports review_scope=structural, checks_run, and completion without a content score. For a diagnostic pass code_files, guidance, and an allowed root. Task-scoped reviews use task_id and base_ref, record a full commit-bound result with the static evaluator. Use attest_task to record an independent verdict on the complete task review. This records evidence only."
     actions:
       - review
       - status
+      - attest_task
     schema: schemas/code.json
 
   - name: tasks
@@ -329,6 +330,7 @@ bundle:
       # requirements so unavailable review actions remain hidden.
       code.review: "review:code"
       code.status: "review:code"
+      code.attest_task: "review:code"
       # Human decision mutations and waits require the selected owner.
       decisions.request: "storage:human-decisions-v1"
       decisions.answer: "storage:human-decisions-v1"
@@ -527,7 +529,7 @@ bundle:
 
   tools:
     - name: code
-      description: "Deterministic local code review reports review_scope=structural, checks_run, and completion without a content score. For a diagnostic pass code_files, guidance, and an allowed root. Task-scoped reviews use task_id and base_ref, record a full commit-bound result with the static evaluator."
+      description: "Deterministic local code review reports review_scope=structural, checks_run, and completion without a content score. For a diagnostic pass code_files, guidance, and an allowed root. Task-scoped reviews use task_id and base_ref, record a full commit-bound result with the static evaluator. Use attest_task to record an independent verdict on the complete task review. This records evidence only."
       schema_path: schemas/code.json
       timeout: 15m
     - name: decisions

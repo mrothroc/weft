@@ -146,7 +146,7 @@ func embeddedToolCatalog() map[string][]string {
 			"decide", "get", "search", "relate", "context", "history",
 		},
 		"code": {
-			"review", "status",
+			"review", "status", "attest_task",
 		},
 		"doc-regions": {
 			"list", "verify", "sync",

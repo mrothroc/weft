@@ -22,7 +22,8 @@ var ErrReviewRepositoryIdentityUnavailable = errors.New("reviewed repository ide
 // reviewer. The evaluator and actor fields identify the issuer.
 type TaskEvidence struct {
 	Evidence
-	Base string `json:"reviewed_base_sha"`
+	Request *TaskRequest `json:"task_request,omitempty"`
+	Base    string       `json:"reviewed_base_sha"`
 }
 
 func DecodeTaskEvidence(raw string) (TaskEvidence, error) {

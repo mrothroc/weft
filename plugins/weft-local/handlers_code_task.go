@@ -6,10 +6,13 @@ import (
 	"path/filepath"
 	"strings"
 
+	"wefthq.dev/weft/core/executor"
+	"wefthq.dev/weft/core/plugin/transport"
 	codegate "wefthq.dev/weft/plugins/weft-local/gates/code"
 	"wefthq.dev/weft/plugins/weft-local/internal/model"
 	"wefthq.dev/weft/plugins/weft-local/internal/releasecode"
 	"wefthq.dev/weft/plugins/weft-local/internal/review"
+	"wefthq.dev/weft/plugins/weft-local/internal/reviewchain"
 )
 
 func (p *Plugin) reviewTaskCode(ctx context.Context, req codeReviewParams) (HandlerResult, error) {
@@ -63,6 +66,26 @@ func (p *Plugin) reviewTaskCode(ctx context.Context, req codeReviewParams) (Hand
 	e.Provider = releasecode.Provider{ID: "weft-local", Source: "bundled", Evaluator: "static", EvaluatorVersion: "1", PolicyVersion: "2"}
 	e.Actor, e.Complete = "evaluator/system", true
 	e.Reason = "completed static checks of the base-to-head result"
+	e.Guidance, e.Focus = req.Guidance, "all"
+	var diagnostic string
+	snapshot, ctxErr := transport.RuntimeContextFromContext(ctx)
+	if ctxErr != nil {
+		diagnostic = ctxErr.Error()
+	} else {
+		recipient, err := releasecode.ReviewRecipient(ctx)
+		if err != nil || recipient.PluginID != "weft-local" {
+			return invalid("task review must use the active weft-local review:code provider")
+		}
+		e.Source = recipient.DiscoverySource
+		if verdict == model.ReviewVerdictApproved {
+			request, err := taskReviewRequest(ctx, root, head, task.ID, snapshot.Capabilities["review:code"][0])
+			if err != nil {
+				diagnostic = err.Error()
+			} else {
+				e.Request = request
+			}
+		}
+	}
 	head, err = releasecode.Head(ctx, root)
 	if err != nil || head != e.Commit {
 		return invalid("review HEAD changed before recording the verdict")
@@ -77,6 +100,13 @@ func (p *Plugin) reviewTaskCode(ctx context.Context, req codeReviewParams) (Hand
 	response := map[string]any{
 		"status": row.Verdict, "disposition": disposition, "review_result_id": row.ID,
 		"findings": evaluation.Findings, "review_kind": e.Evaluator,
+	}
+	if e.Request != nil {
+		response["input_id"] = releasecode.Hash([]byte(row.EvidenceJSON))
+		response["project_id"], response["repository"] = e.ProjectID, e.Request.Repository
+		response["base"], response["head"], response["files"] = e.Base, e.Commit, e.Files
+	} else if diagnostic != "" {
+		response["attestation_unavailable"] = diagnostic
 	}
 	newStructuralReviewReport(evaluation.CheckResults, codeReviewLimitation, structuralPolicySummary("The result files", disposition)).addTo(response)
 	if req.Async {
@@ -101,4 +131,19 @@ func (p *Plugin) recordTaskCodeReview(ctx context.Context, taskID string, e rele
 		TaskID: taskID, ReviewType: model.ReviewTypeCode, Verdict: verdict, AgentName: e.Actor,
 		EvidenceJSON: string(evidence), FindingsJSON: string(raw), Score: e.Score,
 	})
+}
+func taskReviewRequest(ctx context.Context, root, head, task string, owner transport.CapabilityProvider) (*releasecode.TaskRequest, error) {
+	repository, err := executor.WorktreeCommonDirectory(ctx, root)
+	if err != nil {
+		return nil, err
+	}
+	policy, err := reviewchain.LoadPolicy(ctx, root, head)
+	if err != nil {
+		return nil, err
+	}
+	digest, err := policy.Digest()
+	if err != nil {
+		return nil, err
+	}
+	return &releasecode.TaskRequest{Version: 1, TaskID: task, Repository: repository, Owner: owner, PolicyDigest: digest}, nil
 }
