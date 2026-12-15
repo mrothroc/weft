@@ -19,7 +19,7 @@ func (s *StorageAdapter) AdmitReleaseReviewAttempt(context.Context, model.AdmitR
 	return nil, ErrReleaseReviewUnavailable
 }
 
-func (s *StorageAdapter) BindReleaseReviewAttemptScope(context.Context, string, string) (*model.ReleaseReviewAttempt, error) {
+func (s *StorageAdapter) BindReleaseReviewAttemptScope(context.Context, string, []byte, string) (*model.ReleaseReviewAttempt, error) {
 	return nil, ErrReleaseReviewUnavailable
 }
 

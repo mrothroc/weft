@@ -118,7 +118,7 @@ func TestReleaseReviewMigrationUpgrade(t *testing.T) {
 	// The new tables match the fresh schema DDL exactly.
 	fresh := newTestStore(t)
 	for _, table := range []struct{ name, want string }{
-		{"release_review_attempts", releaseReviewAttemptsTableDDL},
+		{"release_review_attempts", currentReleaseReviewAttemptsTableDDL()},
 		{"release_review_decisions", releaseReviewDecisionsTableDDL},
 	} {
 		var upgradeDDL, freshDDL string
