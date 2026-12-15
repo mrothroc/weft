@@ -104,6 +104,10 @@ func dispatchDisputeDiagnostics(result dispatch.DispatchOutcome) []executor.Gate
 
 func renderDispatchJSON(out io.Writer, result dispatch.DispatchOutcome, err error) error {
 	status, code := classifyDispatch(result, err)
+	view := result.TerminalView(status, code, err)
+	if publishErr := result.PublishTerminal(view); publishErr != nil {
+		return outcomePublicationError(publishErr, err)
+	}
 	observation := struct {
 		Outcome          string                      `json:"outcome"`
 		ExitCode         int                         `json:"exit_code"`
@@ -135,7 +139,7 @@ func renderDispatchJSON(out io.Writer, result dispatch.DispatchOutcome, err erro
 	}{
 		Outcome: status, ExitCode: code, Placement: "adhoc", RunID: result.RunID,
 		AdmissionKey: result.AdmissionKey, DispatchedAt: result.DispatchedAt,
-		ProviderTerminal: "none", Result: result.Result, Range: result.RangeCompletion,
+		ProviderTerminal: view.Provider, ReportKind: view.Kind, Result: result.Result, Range: result.RangeCompletion,
 		Gates: dispatchGateRoster(result.Observation), GateRosterSource: dispatchGateRosterSource(result.Observation),
 		SnapshotStatus: result.SnapshotStatus, SnapshotDeadline: result.SnapshotDeadline,
 		LeaseBranchDisposition: result.LeaseBranchDisposition,
@@ -144,16 +148,9 @@ func renderDispatchJSON(out io.Writer, result dispatch.DispatchOutcome, err erro
 		GateDiagnostics:        result.GateDiagnostics(),
 		DisputeDiagnostics:     dispatchDisputeDiagnostics(result),
 		GateEvaluationsCommand: gateEvaluationsCommand(result.TaskID),
-		AdhocDiagnostic:        dispatch.DiagnoseAdhoc(result, err),
+		AdhocDiagnostic:        view.Diagnostic,
 	}
 	if result.Observation != nil {
-		t := result.Observation.Terminal
-		observation.ReportKind = t.Kind
-		if t.Confirmed {
-			observation.ProviderTerminal = "confirmed"
-		} else if t.Attempted {
-			observation.ProviderTerminal = "unconfirmed"
-		}
 		observation.GateEvaluations = gateEvaluationProjection(result.Observation.Events)
 	}
 	raw, writeErr := json.Marshal(observation)

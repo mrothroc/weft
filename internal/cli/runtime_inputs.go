@@ -119,6 +119,8 @@ func (i invocation) bind(root *cobra.Command) func() {
 			bind(cmd, func(c *cobra.Command, a []string) error { return runGate(c, a, i.inputs) })
 		case cmd == tasksDispatchCmd:
 			bind(cmd, func(c *cobra.Command, a []string) error { return runTasksDispatchCommand(c, a, i.inputs) })
+		case cmd == runWaitCmd:
+			bind(cmd, func(c *cobra.Command, a []string) error { return runWait(c, a, i.inputs) })
 		case cmd == runInspectCmd:
 			bind(cmd, func(c *cobra.Command, a []string) error { return runInspect(c, a, i.inputs) })
 		case cmd == recoverBindingCmd:
