@@ -57,6 +57,54 @@ fresh verification. The dispatched job would retain its existing run
 authority and report a verdict for the coordinator to consume. Its workflow,
 scheduling and artifact contract are outside this train.
 
+### Collecting ad hoc results for review
+
+Use `weft land auto-enqueue on --root ROOT` to collect future terminal
+deliveries in this runtime. The default is off. Use `status` to inspect
+the setting and `off` to stop collection. The scope is the initialized
+project store and its Git common directory. Linked sources sharing that
+store use the same setting. Runtime-only sources have no landing inbox.
+
+After cleanup, full ad hoc dispatch selects a confirmed completion with a
+validated branch or a confirmed `HUMAN_REVIEW_REQUESTED` escalation with
+a clean committed result. Failed, refused, unconfirmed and stage-range runs
+never enter the inbox. Neither snapshots nor recovery material qualify.
+The producer freezes the selection, result and policy choice in the run's
+`deciding` record before attempting insertion once. Only the enrolled host
+writes these private records under the effective runtime root.
+
+`weft land inbox --root ROOT` lists immutable `pending_review` records from
+`landing/ingress/<project-key>/items/` in key order. Each key binds the
+project, run and attempt. Evidence includes the task attachment when present,
+engine, accepted terminal event identity and digest, physical source and
+exact Git tuple. Completion also requires the finalizer receipt, attribution
+checks and live branch validation. Review stops carry execution evidence
+only. They show `requires_successful_completion` and always refuse import
+with `missing-engine-evidence`. A new successful run is required.
+
+On success the outcome line includes `enqueue=pending_review` and
+`enqueue_key`. If collection fails, dispatch and `weft run wait` preserve
+the run outcome and report `exit_code=9`, the original `run_exit_code`,
+`enqueue=failed` and an `enqueue_reason` of `queue-busy`,
+`admission-refused` or `store-error`. There is no automatic retry.
+After resolving contention, checking the recorded evidence and branch,
+or repairing the store, use
+`weft land enqueue --root ROOT --run-id ID --attempt N`. This also works
+when collection was off. Manual insertion rechecks the frozen delivery,
+accepts identical evidence under the same key and refuses conflicts. It
+leaves the published outcome unchanged.
+
+After independent review, import a completed result with
+`weft land --root ROOT --from-ingress KEY --review-ref R --repository REPO --target-ref REF --git-provider G --verification-provider V`.
+The original source must be the landing project. A linked source remains
+visible without being relabeled. The host compares the frozen selection
+and live receipt, then constructs a fresh one-item manifest. The storage
+owner must admit the independent verdict under Decision 5 before the first
+journal save or Git preparation. Raw inbox records fail `--queue` validation.
+Each key maps to one journal ID. A repeat names the existing journal for
+`land resume` and conflicting inputs are refused. The inbox preserves the
+delivery and reports journal progress separately.
+
 ## Decision 2 — Ordered queue, recovery and exit status
 
 The manifest is a closed, versioned object with a canonical project, a

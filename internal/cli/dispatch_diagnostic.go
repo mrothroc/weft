@@ -105,10 +105,12 @@ func dispatchDisputeDiagnostics(result dispatch.DispatchOutcome) []executor.Gate
 func renderDispatchJSON(out io.Writer, result dispatch.DispatchOutcome, err error) error {
 	status, code := classifyDispatch(result, err)
 	view := result.TerminalView(status, code, err)
+	code = view.Code
 	if publishErr := result.PublishTerminal(view); publishErr != nil {
 		return outcomePublicationError(publishErr, err)
 	}
 	observation := struct {
+		dispatch.EnqueueResult
 		Outcome          string                      `json:"outcome"`
 		ExitCode         int                         `json:"exit_code"`
 		Placement        string                      `json:"placement"`
@@ -137,7 +139,7 @@ func renderDispatchJSON(out io.Writer, result dispatch.DispatchOutcome, err erro
 		EngineProvenance       *executor.EngineProvenance       `json:"engine_provenance,omitempty"`
 		*dispatch.AdhocDiagnostic
 	}{
-		Outcome: status, ExitCode: code, Placement: "adhoc", RunID: result.RunID,
+		EnqueueResult: view.EnqueueResult, Outcome: status, ExitCode: code, Placement: "adhoc", RunID: result.RunID,
 		AdmissionKey: result.AdmissionKey, DispatchedAt: result.DispatchedAt,
 		ProviderTerminal: view.Provider, ReportKind: view.Kind, Result: result.Result, Range: result.RangeCompletion,
 		Gates: dispatchGateRoster(result.Observation), GateRosterSource: dispatchGateRosterSource(result.Observation),

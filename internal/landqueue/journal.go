@@ -14,6 +14,7 @@ import (
 	wire "wefthq.dev/weft/core/plugin/daemonproto"
 	"wefthq.dev/weft/core/timefmt"
 	"wefthq.dev/weft/internal/daemon/maintenance"
+	"wefthq.dev/weft/internal/landqueue/record"
 )
 
 const journalLimit = 8 << 20
@@ -152,29 +153,5 @@ func (j *Journal) Save(dir *os.Root) error {
 }
 
 func saveRecord(dir *os.Root, name, tempPrefix string, data []byte) error {
-	id, err := NewID()
-	if err != nil {
-		return err
-	}
-	temp := tempPrefix + id
-	file, err := dir.OpenFile(temp, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
-	if err != nil {
-		return err
-	}
-	defer func() { _ = dir.Remove(temp) }()
-	_, err = file.Write(data)
-	if err == nil {
-		err = file.Sync()
-	}
-	if err = errors.Join(err, file.Close()); err != nil {
-		return err
-	}
-	if err = dir.Rename(temp, name); err != nil {
-		return err
-	}
-	fd, err := dir.Open(".")
-	if err != nil {
-		return err
-	}
-	return errors.Join(fd.Sync(), fd.Close())
+	return record.Save(dir, name, tempPrefix, data)
 }

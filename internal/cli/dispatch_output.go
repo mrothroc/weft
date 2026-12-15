@@ -348,6 +348,7 @@ func renderDispatchOutcome(out io.Writer, result dispatch.DispatchOutcome, err e
 		}
 	}
 	view := result.TerminalView(outcome, code, err)
+	code = view.Code
 	if writer, ok := out.(dispatchFinalWriter); ok {
 		view.Dropped = writer.output.dropped.Load()
 	}
@@ -411,6 +412,12 @@ func outcomePublicationError(publication, runErr error) error {
 func runTerminalLine(id string, v dispatch.RunTerminal) string {
 	line := dispatchTerminalLine(v.Outcome, v.Code, id, v.Provider, string(v.Kind))
 	line = formatDispatchDiagnosticLine(line, v.Diagnostic, v.Recovery)
+	switch v.Enqueue {
+	case "failed":
+		line = strings.TrimSuffix(line, "\n") + fmt.Sprintf(" run_exit_code=%d enqueue=failed enqueue_reason=%s\n", *v.RunExitCode, v.EnqueueReason)
+	case "pending_review":
+		line = strings.TrimSuffix(line, "\n") + " enqueue=pending_review enqueue_key=" + v.EnqueueKey + "\n"
+	}
 	if v.Dropped > 0 {
 		line = strings.TrimSuffix(line, "\n") + fmt.Sprintf(" dropped_live_events=%d display=truncated\n", v.Dropped)
 	}

@@ -78,7 +78,7 @@ work is excluded; successful bounded execution reports outcome=range_completed.
 The primary script contract is outcome=<typed-name>; exit codes are secondary:
  completed=0; range_completed=0; gate_refused=1; refused/infrastructure_error=2; escalated=3;
  4=unassigned; failed/environment_problem/execution_timeout/engine_rate_limited/engine_unauthenticated=5; lease_lost=6; recovery_required=7;
- delivery_unconfirmed=8; interrupted=130.
+ delivery_unconfirmed=8; automatic enqueue failure=9 (run_exit_code retains the run status); interrupted=130.
 Pool returns queue acceptance; adhoc waits for the run's terminal observation.`,
 		Args:          cobra.MaximumNArgs(1),
 		SilenceUsage:  true,

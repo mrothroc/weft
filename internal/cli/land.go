@@ -12,10 +12,12 @@ import (
 	"syscall"
 
 	"github.com/spf13/cobra"
+	"wefthq.dev/weft/core/executor"
 	wire "wefthq.dev/weft/core/plugin/daemonproto"
 	"wefthq.dev/weft/internal/app"
 	"wefthq.dev/weft/internal/daemon/maintenance"
 	"wefthq.dev/weft/internal/landqueue"
+	"wefthq.dev/weft/internal/landqueue/ingress"
 	"wefthq.dev/weft/internal/worker/runtimepath"
 )
 
@@ -44,7 +46,7 @@ func init() {
 	rootCmd.AddCommand(landCmd)
 }
 
-func runLand(cmd *cobra.Command, inputs runtimepath.Inputs) (resultErr error) {
+func runLand(cmd *cobra.Command, args []string, inputs runtimepath.Inputs) (resultErr error) {
 	root, _ := cmd.Flags().GetString("root")
 	if canonical, err := filepath.EvalSymlinks(root); err != nil || !filepath.IsAbs(root) || canonical != root {
 		return errors.New("--root must be a canonical absolute project directory")
@@ -54,6 +56,19 @@ func runLand(cmd *cobra.Command, inputs runtimepath.Inputs) (resultErr error) {
 		return errors.New("--root must identify an initialized project")
 	}
 	resume := cmd == landResumeCmd
+	key, _ := cmd.Flags().GetString("from-ingress")
+	if cmd == landCmd {
+		if cmd.Flags().Changed("queue") == cmd.Flags().Changed("from-ingress") {
+			return errors.New("specify exactly one of --queue or --from-ingress")
+		}
+		if key == "" {
+			for _, name := range []string{"from-ingress", "review-ref", "repository", "target-ref", "git-provider", "verification-provider"} {
+				if cmd.Flags().Changed(name) {
+					return errors.New("--" + name + " requires a nonempty --from-ingress key")
+				}
+			}
+		}
+	}
 	var id string
 	var manifest landqueue.Manifest
 	if resume {
@@ -61,7 +76,7 @@ func runLand(cmd *cobra.Command, inputs runtimepath.Inputs) (resultErr error) {
 		if id == "" {
 			return errors.New("--queue-id is required")
 		}
-	} else {
+	} else if cmd == landCmd && key == "" {
 		queue, _ := cmd.Flags().GetString("queue")
 		if queue == "" {
 			return errors.New("--queue is required")
@@ -98,6 +113,26 @@ func runLand(cmd *cobra.Command, inputs runtimepath.Inputs) (resultErr error) {
 		return landError(cmd, id, landqueue.Stopped, landqueue.JournalUnavailable, err, "inspect the journal directory")
 	}
 	defer func() { _ = dir.Close() }()
+	var store ingress.Store
+	if !resume && (cmd != landCmd || key != "") {
+		repo, err := executor.WorktreeCommonDirectory(ctx, root)
+		if err != nil {
+			return landIngressError(cmd, err)
+		}
+		store = ingress.Store{Layout: layout, Project: root, Repository: repo}
+		if cmd != landCmd {
+			return runIngress(ctx, cmd, args, inputs, dir, store)
+		}
+		if manifest, err = importManifest(cmd, store, key); err != nil {
+			return err
+		}
+		id = store.JournalID(key)
+		release, err := ingress.Lock(ctx, dir, "import-"+id)
+		if err != nil {
+			return landIngressError(cmd, err)
+		}
+		defer release()
+	}
 	j := landqueue.NewJournal(id, manifest)
 	if resume {
 		if j, err = landqueue.Load(dir, id, root); err != nil {
@@ -116,6 +151,11 @@ func runLand(cmd *cobra.Command, inputs runtimepath.Inputs) (resultErr error) {
 		}
 	}
 	defer unlock()
+	if key != "" {
+		if err := checkImport(ctx, cmd, inputs, dir, store, j); err != nil {
+			return err
+		}
+	}
 	if resume {
 		if j, err = landqueue.Load(dir, id, root); err != nil {
 			return landError(cmd, id, landqueue.Stopped, landqueue.JournalUnavailable, err, "inspect the recorded queue")

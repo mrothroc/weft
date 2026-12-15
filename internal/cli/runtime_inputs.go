@@ -111,8 +111,8 @@ func (i invocation) bind(root *cobra.Command) func() {
 			bind(cmd, func(c *cobra.Command, a []string) error { return runWorkerFleetReenroll(c, a, i.inputs.Paths) })
 		case cmd == schedulerStartCmd:
 			bind(cmd, func(c *cobra.Command, a []string) error { return runSchedulerStart(c, a, i.inputs.Paths) })
-		case cmd == landCmd || cmd == landResumeCmd:
-			bind(cmd, func(c *cobra.Command, _ []string) error { return runLand(c, i.inputs.Paths) })
+		case cmd == landCmd || cmd == landResumeCmd || cmd == landAutoCmd || cmd == landInboxCmd || cmd == landEnqueueCmd:
+			bind(cmd, func(c *cobra.Command, args []string) error { return runLand(c, args, i.inputs.Paths) })
 		case cmd == landHoldCmd || cmd == landHoldSetCmd || cmd == landHoldStatusCmd || cmd == landHoldReleaseCmd:
 			bind(cmd, func(c *cobra.Command, _ []string) error { return runLandHold(c, i.inputs.Paths) })
 		case cmd == gateRunCmd:
