@@ -762,7 +762,14 @@ func (p *Plugin) registerReleaseCRUDHandlers() {
 		if err != nil {
 			return HandlerResult{}, fmt.Errorf("getting release tasks: %w", err)
 		}
-		return result(releaseWithTaskScores{Release: release, TaskScores: releaseTaskScores(tasks)}), nil
+		codeReview, err := p.buildReleaseCodeReview(ctx, release.ID)
+		if err != nil {
+			return HandlerResult{}, fmt.Errorf("building release code review view: %w", err)
+		}
+		return result(releaseWithCodeReview{
+			releaseWithTaskScores: releaseWithTaskScores{Release: release, TaskScores: releaseTaskScores(tasks)},
+			CodeReview:            codeReview,
+		}), nil
 	}, func(req releaseParams) error {
 		return requireFields(field("release_id", coalesceID(req.ReleaseID, req.ID)))
 	})

@@ -228,6 +228,43 @@ func (s *SQLiteStore) LatestReleaseReviewAttempt(ctx context.Context, releaseID,
 	return latestReleaseReviewAttempt(ctx, s.db, releaseID, slot)
 }
 
+// latestReleaseReviewAttempts returns the highest-sequence attempt for each
+// slot of one release, ordered by slot. It is the read half of the releases get
+// view: one row per reviewer slot, including an unfinished latest attempt.
+func latestReleaseReviewAttempts(ctx context.Context, q querier, releaseID string) ([]model.ReleaseReviewAttempt, error) {
+	if releaseID == "" {
+		return []model.ReleaseReviewAttempt{}, nil
+	}
+	rows, err := q.QueryContext(ctx,
+		`SELECT `+releaseReviewAttemptColumns+` FROM release_review_attempts
+		 WHERE release_id = ? AND sequence IN (
+		     SELECT MAX(sequence) FROM release_review_attempts WHERE release_id = ? GROUP BY slot
+		 )
+		 ORDER BY slot`, releaseID, releaseID)
+	if err != nil {
+		return nil, fmt.Errorf("listing latest release review attempts: %w", err)
+	}
+	defer func() { _ = rows.Close() }()
+	out := []model.ReleaseReviewAttempt{}
+	for rows.Next() {
+		a, err := scanReleaseReviewAttempt(rows)
+		if err != nil {
+			return nil, fmt.Errorf("scanning latest release review attempt: %w", err)
+		}
+		out = append(out, a)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("listing latest release review attempts: %w", err)
+	}
+	return out, nil
+}
+
+// LatestReleaseReviewAttempts returns the highest-sequence attempt for each
+// slot of one release, ordered by slot.
+func (s *SQLiteStore) LatestReleaseReviewAttempts(ctx context.Context, releaseID string) ([]model.ReleaseReviewAttempt, error) {
+	return latestReleaseReviewAttempts(ctx, s.db, releaseID)
+}
+
 func (s *SQLiteStore) FindCompletedReleaseReviewResult(ctx context.Context, releaseID, slot, inputDigest string) (*model.ReviewResult, error) {
 	return findCompletedReleaseReviewResult(ctx, s.db, releaseID, slot, inputDigest)
 }
