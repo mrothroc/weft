@@ -12,6 +12,7 @@ import (
 	coreplugin "wefthq.dev/weft/core/plugin"
 	"wefthq.dev/weft/core/plugin/transport"
 	"wefthq.dev/weft/internal/capability"
+	"wefthq.dev/weft/internal/plugin/bundled"
 )
 
 type stampEcho struct{ routerMockTransport }
@@ -107,6 +108,71 @@ func checkStamp(t *testing.T, order string, multi bool) {
 	got, ok := router.ComponentForCapability("sample")
 	if !ok || got != want[0].Component || len(reg.All()) != 1 || reg.All()[0].Component != got {
 		t.Fatalf("route %q, primary %v", got, reg.All())
+	}
+}
+
+// TestRuntimeContextListsBothReviewerProviders publishes review:reviewer-v1
+// from the real bundled weft-local gates component and a user-installed
+// command-reviewer component. Both opt in with composable: true, so the runtime
+// context must carry both providers in precedence order, user before bundled.
+func TestRuntimeContextListsBothReviewerProviders(t *testing.T) {
+	data, err := bundled.FS.ReadFile("staged/weft-local/plugin.yaml")
+	if err != nil {
+		t.Fatalf("read staged weft-local manifest: %v", err)
+	}
+	weftLocal, err := ParseManifest(data)
+	if err != nil {
+		t.Fatalf("ParseManifest(weft-local): %v", err)
+	}
+
+	const commandReviewerYAML = `name: command-reviewer
+version: v1
+transport: stdio
+binary: bin/p
+components:
+  command_review:
+    enabled: true
+    capabilities:
+      - name: review:reviewer-v1
+        category: review
+        trust: cloud
+        label: Operator-configured command reviewer
+        composable: true
+`
+	commandReviewer, err := ParseManifest([]byte(commandReviewerYAML))
+	if err != nil {
+		t.Fatalf("ParseManifest(command-reviewer): %v", err)
+	}
+
+	pm := NewPluginManager()
+	pm.LoadDiscoveredWithTransport(DiscoveredPlugin{Manifest: weftLocal, Source: SourceBundled}, &stampEcho{})
+	pm.LoadDiscoveredWithTransport(DiscoveredPlugin{Manifest: commandReviewer, Source: SourceUser}, &stampEcho{})
+	if _, err := pm.Reconcile(coreplugin.ConfigSnapshot{}); err != nil {
+		t.Fatal(err)
+	}
+
+	router := NewComponentRouter(pm)
+	component, ok := router.ComponentForCapability("review:reviewer-v1")
+	if !ok {
+		t.Fatal("no component owns review:reviewer-v1")
+	}
+	resp, err := router.RouteComponent(t.Context(), component, &Request{Method: "probe"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	stamp, err := transport.DecodeRuntimeContext(resp.Result)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := stamp.Capabilities["review:reviewer-v1"]
+	if len(got) != 2 {
+		t.Fatalf("providers = %v, want command-reviewer and weft-local", got)
+	}
+	if got[0].PluginID != "command-reviewer" || got[0].Component != "command_review" {
+		t.Fatalf("primary provider = %v, want command-reviewer/command_review", got[0])
+	}
+	if got[1].PluginID != "weft-local" || got[1].Component != "gates" {
+		t.Fatalf("secondary provider = %v, want weft-local/gates", got[1])
 	}
 }
 

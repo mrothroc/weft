@@ -215,6 +215,11 @@ components:
         category: review
         trust: local
         label: "Complete deterministic static checks of declared code files"
+      - name: review:reviewer-v1
+        category: review
+        trust: local
+        label: "Local structural checks and recorded attestations"
+        composable: true
   patterns:
     enabled: true
     config:
@@ -524,6 +529,7 @@ bundle:
     - name: code
       description: "Deterministic local code review reports review_scope=structural, checks_run, and completion without a content score. For a diagnostic pass code_files, guidance, and an allowed root. Task-scoped reviews use task_id and base_ref, record a full commit-bound result with the static evaluator."
       schema_path: schemas/code.json
+      timeout: 15m
     - name: decisions
       description: "Manage decision records and human requests. List pending questions with view=requests."
       schema_path: schemas/decisions.json
