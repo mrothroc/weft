@@ -12,6 +12,7 @@ import (
 	"wefthq.dev/weft/internal/landqueue"
 	"wefthq.dev/weft/internal/worker/runtimepath"
 	weftlocal "wefthq.dev/weft/plugins/weft-local"
+	"wefthq.dev/weft/plugins/weft-local/gates/verification"
 	"wefthq.dev/weft/plugins/weft-local/internal/storage/sqlite"
 	"wefthq.dev/weft/plugins/weft-local/model"
 	"wefthq.dev/weft/plugins/weft-local/pluginserver"
@@ -42,6 +43,7 @@ verification:
 
 type landQueueFixture struct {
 	*gitLandFixture
+	marker      string
 	initial     string
 	manifest    landqueue.Manifest
 	coordinator landqueue.Coordinator
@@ -50,9 +52,17 @@ type landQueueFixture struct {
 func newLandQueueFixture(t *testing.T, scenario string) *landQueueFixture {
 	t.Helper()
 	f := &landQueueFixture{gitLandFixture: newGitLandRepository(t)}
-	f.write(".weft/process.yaml", landQueueWorkflow)
+	config := landQueueWorkflow
+	if scenario == "environment" {
+		config += "  environment: {tools: {make: {exact: '4.3'}}}\n"
+	}
+	f.write(".weft/process.yaml", config)
 	f.write(".gitignore", ".weft/*.db*\n")
 	f.write("check.sh", "test ! -f incompatible || test ! -f alpha\n")
+	if scenario == "environment" {
+		f.marker = filepath.Join(t.TempDir(), "observed")
+		f.write("check.sh", "echo ran >> '"+f.marker+"'\n")
+	}
 	f.write("shared", "base\n")
 	f.commit("base")
 	base := f.git(f.root, "rev-parse", "HEAD")
@@ -321,4 +331,41 @@ func TestLandQueueConflictSecondOfThree(t *testing.T) {
 		t.Fatalf("conflict must preserve just the first landing: %+v", report)
 	}
 	f.assertClean()
+}
+
+func TestLandQueueVerificationEnvironment(t *testing.T) {
+	bin := t.TempDir()
+	t.Setenv("PATH", bin+string(filepath.ListSeparator)+os.Getenv("PATH"))
+	setVersion := func(version string) {
+		t.Helper()
+		if err := os.WriteFile(filepath.Join(bin, "make"), []byte("#!/bin/sh\necho Fixture make "+version+"\n"), 0700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, version := range []string{"4.2", "4.3"} {
+		f := newLandQueueFixture(t, "environment")
+		setVersion("4.3")
+		f.git(f.root, "checkout", "-q", "result-alpha")
+		result, err := (&verification.BuildTestGate{}).Evaluate(t.Context(), verification.VerificationInput{Root: f.root})
+		if err != nil || !result.CheckSucceeded {
+			t.Fatalf("source did not pass: %+v %v", result, err)
+		}
+		f.git(f.root, "checkout", "-q", "operator")
+		marker := f.marker
+		if err := os.Remove(marker); err != nil {
+			t.Fatal(err)
+		}
+		setVersion(version)
+		if version == "4.2" {
+			report := f.run(landqueue.Stopped, landqueue.VerificationUnavailable)
+			if _, err := os.Stat(marker); !os.IsNotExist(err) || f.targetHead() != f.initial || report.BlockingItem != "alpha" || report.Failure == nil || !strings.Contains(report.Failure.Detail, "tool_version_mismatch") {
+				t.Fatalf("unexpected verification or write: %+v %v", report.Failure, err)
+			}
+		} else {
+			f.run(landqueue.AllLanded, "")
+			if data, err := os.ReadFile(marker); err != nil || strings.Count(string(data), "ran") != 3 {
+				t.Fatalf("commands: %q %v", data, err)
+			}
+		}
+	}
 }

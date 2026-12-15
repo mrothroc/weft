@@ -43,6 +43,15 @@ func TestLandAdmissionSettledVerification(t *testing.T) {
 		{name: "invalid-policy", detail: "verification_policy_binding: .weft/verification.yaml"},
 		{name: "no-declaration"},
 		{name: "legacy-workflow"},
+		{name: "environment"},
+		{name: "environment-workflow"},
+		{name: "environment-result-only"},
+		{name: "environment-stripped", detail: "environment"},
+		{name: "environment-workflow-stripped", detail: "environment"},
+		{name: "environment-result-only-stripped", detail: "environment"},
+		{name: "environment-downgraded", detail: "environment"},
+		{name: "environment-weakened", detail: "environment"},
+		{name: "environment-shadowed", detail: "environment"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			f := newCoordFixture(t)
@@ -133,10 +142,16 @@ func verificationDelivery(t *testing.T, f *coordFixture, scenario string) (execu
 	git("config", "commit.gpgSign", "false")
 	write(".gitignore", "/.weft/*.db*\n/.weft/project-store.lock\n", 0o600)
 	const policyPath = ".weft/verification.yaml"
-	const targetPolicy = "verification: {commands: [[./check, first], [./check, second]]}\n"
+	targetPolicy := "verification: {commands: [[./check, first], [./check, second]]}\n"
+	qualified := strings.Replace(targetPolicy, "]]}", "]], environment: {required: [PATH], image: build:stable}}", 1)
+	if strings.HasPrefix(scenario, "environment") && !strings.HasPrefix(scenario, "environment-result-only") {
+		targetPolicy = qualified
+	}
 	write("check", "#!/bin/sh\nexit 0\n", 0o700)
 	switch scenario {
-	case "no-declaration":
+	case "environment-workflow", "environment-workflow-stripped":
+		write(".weft/process.yaml", coordinationFixtureProcess+qualified, 0600)
+	case "no-declaration", "environment-result-only", "environment-result-only-stripped":
 	case "invalid-policy":
 		write(policyPath, "verification: {commands: []}\n", 0o600)
 	default:
@@ -166,6 +181,12 @@ func verificationDelivery(t *testing.T, f *coordFixture, scenario string) (execu
 	git("checkout", "-qb", "weft/lease/fixture-delivery", base)
 	write("delivery", "delivery\n", 0o600)
 	switch scenario {
+	case "environment-result-only", "environment-result-only-stripped":
+		write(policyPath, qualified, 0600)
+	case "environment-weakened":
+		write(policyPath, strings.Replace(qualified, "required: [PATH], ", "", 1), 0600)
+	case "environment-shadowed":
+		write(".weft/process.yaml", coordinationFixtureProcess+qualified, 0600)
 	case "result-deletes-policy":
 		git("rm", "--", policyPath)
 	case "result-shadows-policy":
@@ -214,6 +235,23 @@ func verificationDelivery(t *testing.T, f *coordFixture, scenario string) (execu
 		raw, err = json.Marshal(receipt)
 		if err != nil {
 			t.Fatal(err)
+		}
+		if strings.HasPrefix(scenario, "environment") && receipt.Version != 2 {
+			t.Fatal("gate did not produce v2")
+		}
+		if strings.HasSuffix(scenario, "-stripped") || scenario == "environment-downgraded" {
+			var fields map[string]json.RawMessage
+			if err := json.Unmarshal(raw, &fields); err != nil {
+				t.Fatal(err)
+			}
+			delete(fields, "environment")
+			if scenario == "environment-downgraded" {
+				fields["version"] = json.RawMessage("1")
+			}
+			raw, err = json.Marshal(fields)
+			if err != nil {
+				t.Fatal(err)
+			}
 		}
 	}
 	git("checkout", "-q", "operator")

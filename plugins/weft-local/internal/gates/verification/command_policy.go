@@ -16,6 +16,7 @@ import (
 )
 
 const (
+	environmentKey       = "verification.environment"
 	commandsKey          = "verification.commands"
 	goTestKey            = "verification.go_test"
 	testTimeoutKey       = "verification.test_timeout"
@@ -29,6 +30,7 @@ type Policy struct {
 	Commands    [][]string
 	GoTest      []string
 	TestTimeout time.Duration
+	Environment *Environment `json:",omitempty"`
 	bound       bool
 }
 
@@ -66,12 +68,17 @@ func workflowVerificationBlock(path string, data []byte) (*yaml.Node, error) {
 		return nil, fmt.Errorf("%s: YAML syntax error reading %s: %w", path, commandsKey, err)
 	}
 	if len(doc.Content) > 0 && doc.Content[0].Kind == yaml.MappingNode {
+		var block *yaml.Node
 		top := doc.Content[0].Content
 		for i := 0; i < len(top); i += 2 {
 			if top[i].Value == "verification" {
-				return top[i+1], nil
+				if block != nil {
+					return nil, commandSchemaError(path, "verification", "duplicate key")
+				}
+				block = top[i+1]
 			}
 		}
+		return block, nil
 	}
 	return nil, nil
 }
@@ -88,16 +95,21 @@ func compileStandalonePolicy(path string, data []byte) (Policy, error) {
 		}
 		return Policy{}, commandSchemaError(path, "verification", "expected one YAML document")
 	}
-	if len(doc.Content) != 1 || !singleYAMLField(doc.Content[0], "verification") ||
-		!singleYAMLField(doc.Content[0].Content[1], "commands") {
-		return Policy{}, commandSchemaError(path, commandsKey, "expected a verification mapping containing only commands")
+	if len(doc.Content) != 1 || !singleYAMLField(doc.Content[0], "verification") {
+		return Policy{}, commandSchemaError(path, commandsKey, "expected a verification mapping")
 	}
-	commands := doc.Content[0].Content[1].Content[1]
-	if commands.Kind != yaml.SequenceNode || len(commands.Content) == 0 {
+	block := doc.Content[0].Content[1]
+	for i := 0; i < len(block.Content); i += 2 {
+		if key := block.Content[i].Value; key != "commands" && key != "environment" {
+			return Policy{}, commandSchemaError(path, commandsKey, "expected commands and optional environment")
+		}
+	}
+	policy, err := compileWorkflowPolicy(path, block)
+	if err == nil && len(policy.Commands) == 0 {
 		return Policy{}, commandSchemaError(path, commandsKey, "expected a nonempty sequence of argv lists")
 	}
-	plan, err := parseCommandList(path, commands)
-	return Policy{Source: standalonePolicyPath, Commands: plan}, err
+	policy.Source = standalonePolicyPath
+	return policy, err
 }
 
 func singleYAMLField(node *yaml.Node, key string) bool {
@@ -116,7 +128,7 @@ func compileWorkflowPolicy(path string, block *yaml.Node) (Policy, error) {
 			return Policy{}, commandSchemaError(path, "verification", "expected a commands key")
 		}
 		keyPath := "verification." + key.Value
-		if keyPath != commandsKey && keyPath != goTestKey && keyPath != testTimeoutKey {
+		if keyPath != commandsKey && keyPath != goTestKey && keyPath != testTimeoutKey && keyPath != environmentKey {
 			return Policy{}, commandSchemaError(path, keyPath, "unknown key")
 		}
 		if entries[keyPath] != nil {
@@ -129,6 +141,16 @@ func compileWorkflowPolicy(path string, block *yaml.Node) (Policy, error) {
 		return Policy{}, commandSchemaError(path, "verification", "declare either "+commandsKey+" or "+goTestKey+", not both")
 	}
 	var policy Policy
+	if node := entries[environmentKey]; node != nil {
+		if commands == nil || len(commands.Content) == 0 {
+			return Policy{}, commandSchemaError(path, environmentKey, "requires nonempty commands")
+		}
+		var err error
+		policy.Environment, err = parseEnvironment(path, node)
+		if err != nil {
+			return Policy{}, err
+		}
+	}
 	if timeout := entries[testTimeoutKey]; timeout != nil {
 		if commands != nil {
 			return Policy{}, commandSchemaError(path, testTimeoutKey, "cannot be used with "+commandsKey)
@@ -212,9 +234,11 @@ func rootModuleExists(root string) (bool, error) {
 	return true, nil
 }
 
+var declaredImports = []string{"PATH", "HOME", "TMPDIR", "GOTMPDIR", "GOCACHE", "GOPATH", "GOMODCACHE", "XDG_CACHE_HOME", "GOMAXPROCS"}
+
 func declaredCommandEnvironment(root string) []string {
 	env := []string{"LANG=C", "LC_ALL=C", "TZ=UTC", "NO_COLOR=1", "GIT_TERMINAL_PROMPT=0", "PWD=" + root}
-	for _, key := range []string{"PATH", "HOME", "TMPDIR", "GOTMPDIR", "GOCACHE", "GOPATH", "GOMODCACHE", "XDG_CACHE_HOME", "GOMAXPROCS"} {
+	for _, key := range declaredImports {
 		if value, ok := os.LookupEnv(key); ok {
 			env = append(env, key+"="+value)
 		}

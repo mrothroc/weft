@@ -14,10 +14,11 @@ const maxReceiptBytes = 512 << 10
 
 // Receipt is the passing declared-command evidence carried by a managed gate.
 type Receipt struct {
-	Version   int                         `json:"version"`
-	Source    string                      `json:"source"`
-	ResultRef executor.WorkspaceResultRef `json:"result_ref"`
-	Commands  []ReceiptCommand            `json:"commands"`
+	Environment *EnvironmentIdentity        `json:"environment,omitempty"`
+	Version     int                         `json:"version"`
+	Source      string                      `json:"source"`
+	ResultRef   executor.WorkspaceResultRef `json:"result_ref"`
+	Commands    []ReceiptCommand            `json:"commands"`
 }
 
 type ReceiptCommand struct {
@@ -25,8 +26,12 @@ type ReceiptCommand struct {
 	RC   *int     `json:"rc"`
 }
 
-func encodeReceipt(source string, ref executor.WorkspaceResultRef, commands []ReceiptCommand) (json.RawMessage, error) {
-	raw, err := json.Marshal(Receipt{Version: 1, Source: source, ResultRef: ref, Commands: commands})
+func encodeReceipt(source string, ref executor.WorkspaceResultRef, commands []ReceiptCommand, identity *EnvironmentIdentity) (json.RawMessage, error) {
+	version := 1
+	if identity != nil {
+		version = 2
+	}
+	raw, err := json.Marshal(Receipt{Version: version, Environment: identity, Source: source, ResultRef: ref, Commands: commands})
 	if err != nil {
 		return nil, err
 	}
@@ -61,7 +66,13 @@ func decodeReceipt(raw []byte) (Receipt, error) {
 		return Receipt{}, err
 	}
 	ref := receipt.ResultRef
-	if receipt.Version != 1 || (receipt.Source != standalonePolicyPath && receipt.Source != workflowPolicyPath) ||
+	var fields struct {
+		Environment json.RawMessage `json:"environment"`
+	}
+	if err := json.Unmarshal(raw, &fields); err != nil || !receipt.validIdentity(fields.Environment) {
+		return Receipt{}, errors.New("invalid verification receipt version or environment")
+	}
+	if (receipt.Source != standalonePolicyPath && receipt.Source != workflowPolicyPath) ||
 		ref.RepositoryCommonDir == "" || ref.Branch == "" || !verificationOID(ref.BaseCommit) || !verificationOID(ref.HeadCommit) ||
 		receipt.Commands == nil {
 		return Receipt{}, errors.New("invalid declared verification receipt")
