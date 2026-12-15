@@ -204,6 +204,17 @@ If the linter reports a Go version older than the pin, or fails to load packages
 rebuild with `make install-golangci-lint` after putting the pinned Go first on PATH. Once installed, a new shell needs the
 same pin resolution and PATH setup, with automatic selection retained.
 
+This repository's `verification.go_test` command selects the pin for you.
+The weft-local gate still needs a working Go on PATH for its initial build
+and for `go run ./tools/verification-go-test`. The wrapper resolves the active
+directive and puts the selected bin first for the exact check, Make and tests.
+On a cold cache, its one-command `GOTOOLCHAIN="$pin" go env GOROOT` lookup
+may download that toolchain under Go's effective proxy policy. If you see
+`pinned_toolchain_unavailable`, provision the named compiler in the gate's
+environment or restore download access. For `toolchain_pin_unresolved`, check
+the active workspace or module directive. Both failures stop verification
+before staging. Plain `make check` still requires the shell setup above.
+
 Do not globally set `GOTOOLCHAIN=local` or export a fixed toolchain version.
 Those settings prevent child modules from requesting a newer compiler. The
 verification fixtures currently declare Go 1.25 and no longer prove an upgrade
