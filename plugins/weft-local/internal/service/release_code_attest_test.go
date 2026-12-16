@@ -28,7 +28,6 @@ const (
 	// attestInputID is the fallback input id used before an attest attempt is
 	// bound; a bound attempt supplies its own canonical request digest.
 	attestInputID  = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
-	attestPolicySH = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
 	attestConfigSH = "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
 )
 
@@ -43,6 +42,7 @@ type attestFixture struct {
 	policy       reviewchain.Policy
 	scope        reviewchain.ReleaseScope
 	identities   map[string]reviewer.Reviewer
+	policySHA    string
 	attestDigest string
 	staticDigest string
 }
@@ -78,6 +78,10 @@ func newAttestFixture(t *testing.T) *attestFixture {
 		Reviewers: []reviewchain.ReviewerSpec{{ID: staticSlotID, Kind: reviewchain.KindStatic}, {ID: attestSlotID, Kind: reviewchain.KindAttest}},
 		Required:  []string{attestSlotID, staticSlotID},
 	}
+	policySHA, err := policy.Digest()
+	if err != nil {
+		t.Fatalf("digest fixture policy: %v", err)
+	}
 	scope := reviewchain.ReleaseScope{
 		ProjectID:    project.ID,
 		ReleaseID:    release.ID,
@@ -88,7 +92,7 @@ func newAttestFixture(t *testing.T) *attestFixture {
 		Files:        []reviewer.File{{Path: "a.go", Status: "M", Bytes: 0, SHA256: strings.Repeat("e", 64)}},
 		Guidance:     "Check bounds",
 		Focus:        "all",
-		PolicySHA256: attestPolicySH,
+		PolicySHA256: policySHA,
 	}
 	identities := map[string]reviewer.Reviewer{
 		staticSlotID: {
@@ -101,7 +105,7 @@ func newAttestFixture(t *testing.T) *attestFixture {
 			ReviewerID: "second-model-reader", Model: "second-model",
 		},
 	}
-	return &attestFixture{ctx: ctx, store: store, native: native, port: port, svc: service.NewReleaseCodeAttestService(store), project: project, release: release, policy: policy, scope: scope, identities: identities}
+	return &attestFixture{ctx: ctx, store: store, native: native, port: port, svc: service.NewReleaseCodeAttestService(store), project: project, release: release, policy: policy, scope: scope, identities: identities, policySHA: policySHA}
 }
 
 func attestRuntimeContext(t *testing.T, parent context.Context) context.Context {
@@ -168,7 +172,7 @@ func (f *attestFixture) admitOnly(t *testing.T, slot string) *model.ReleaseRevie
 	attempt, err := f.port.AdmitReleaseReviewAttempt(f.ctx, model.AdmitReleaseReviewAttempt{
 		ProjectID: f.project.ID, ReleaseID: f.release.ID, Slot: slot,
 		OwnerPluginID: "weft-local", OwnerSource: "bundled", OwnerComponent: "code_review",
-		AdapterVersion: "1", ConfigSHA256: attestConfigSH, PolicySHA256: attestPolicySH,
+		AdapterVersion: "1", ConfigSHA256: attestConfigSH, PolicySHA256: f.policySHA,
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -199,7 +203,7 @@ func (f *attestFixture) admitBoundWithOwner(t *testing.T, slot, pluginID, source
 	attempt, err := f.port.AdmitReleaseReviewAttempt(f.ctx, model.AdmitReleaseReviewAttempt{
 		ProjectID: f.project.ID, ReleaseID: f.release.ID, Slot: slot,
 		OwnerPluginID: pluginID, OwnerSource: source, OwnerComponent: component,
-		AdapterVersion: "1", ConfigSHA256: attestConfigSH, PolicySHA256: attestPolicySH,
+		AdapterVersion: "1", ConfigSHA256: attestConfigSH, PolicySHA256: f.policySHA,
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -212,6 +216,19 @@ func (f *attestFixture) admitBoundWithOwner(t *testing.T, slot, pluginID, source
 	}
 	f.attestDigest = digest
 	return bound
+}
+
+// useImplementerModels installs an implementer-model set on the fixture policy
+// and re-binds the shared digest so the attempt and the submission agree.
+func (f *attestFixture) useImplementerModels(t *testing.T, models []string) {
+	t.Helper()
+	f.policy.ImplementerModels = models
+	digest, err := f.policy.Digest()
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.policySHA = digest
+	f.scope.PolicySHA256 = digest
 }
 
 // completePriorStatic records a completed structural static reviewer row so the
@@ -229,7 +246,7 @@ func (f *attestFixture) completePriorStaticWith(t *testing.T, mutate func(*revie
 	evidence := releasecode.EvidenceV2{
 		Version: releasecode.Version2, AttemptID: attempt.AttemptID, Slot: staticSlotID,
 		ProjectID: f.project.ID, ReleaseID: f.release.ID,
-		RequestSHA256: f.staticDigest, PolicySHA256: attestPolicySH,
+		RequestSHA256: f.staticDigest, PolicySHA256: f.policySHA,
 		Owner:      releasecode.Tuple{PluginID: "weft-local", DiscoverySource: "bundled", Component: "code_review"},
 		Provider:   releasecode.Tuple{PluginID: "weft-local", DiscoverySource: "bundled", Component: "code_review"},
 		Adapter:    releasecode.Adapter{Version: "1", ConfigSHA256: attestConfigSH},
@@ -321,7 +338,7 @@ func TestCodeAttestRecordsV2Row(t *testing.T) {
 	if evidence.Version != releasecode.Version2 || evidence.Slot != attestSlotID {
 		t.Fatalf("evidence identity = %+v", evidence)
 	}
-	if evidence.RequestSHA256 != f.attestDigest || evidence.PolicySHA256 != attestPolicySH {
+	if evidence.RequestSHA256 != f.attestDigest || evidence.PolicySHA256 != f.policySHA {
 		t.Fatalf("evidence digests = %+v", evidence)
 	}
 	if evidence.TrustKind != "human" || evidence.ReviewerKind != "agent" {
@@ -461,8 +478,8 @@ func TestCodeAttestRefusesClaimantOfAnyReleaseTask(t *testing.T) {
 
 func TestCodeAttestRefusesDeclaredImplementerModel(t *testing.T) {
 	f := newAttestFixture(t)
+	f.useImplementerModels(t, []string{"author-model"})
 	f.completePriorStatic(t)
-	f.policy.ImplementerModels = []string{"author-model"}
 	f.admitBound(t, attestSlotID, nil)
 	_, err := f.attest(t, service.CodeAttestCommand{Model: "author-model"})
 	requireAttestRule(t, err, "implementer_model")
@@ -539,6 +556,32 @@ func TestCodeAttestRefusesPriorSlotDifferentPolicy(t *testing.T) {
 	f.admitBound(t, attestSlotID, nil)
 	_, err := f.attest(t, service.CodeAttestCommand{})
 	requireAttestRule(t, err, "prior_step_scope_mismatch")
+}
+
+// TestReleaseCodeAttestRefusesPriorStepFromAnotherRoot pins the HIGH seam: a
+// pending attestation opened from root A must never accept a finalized prior
+// step completed from root B at the same head. The shared comparator must
+// compare Root; dropping it lets this submission finalize.
+func TestReleaseCodeAttestRefusesPriorStepFromAnotherRoot(t *testing.T) {
+	f := newAttestFixture(t)
+	f.completePriorStaticWith(t, func(r *reviewer.Request) { r.Root = "/project-elsewhere" })
+	f.admitBound(t, attestSlotID, nil)
+	_, err := f.attest(t, service.CodeAttestCommand{})
+	requireAttestRule(t, err, "prior_step_scope_mismatch")
+}
+
+// TestReleaseCodeAttestRefusesPolicyDigestMismatch pins the MEDIUM seam: the
+// submitted policy must be the one the pending attempt was bound to, refused
+// before the prior-step and independence checks consume it.
+func TestReleaseCodeAttestRefusesPolicyDigestMismatch(t *testing.T) {
+	f := newAttestFixture(t)
+	// No prior static row: absent the digest check the submission would be
+	// refused as prior_step_required, so this asserts the check runs first.
+	f.admitBound(t, attestSlotID, nil)
+	other := f.policy
+	other.ImplementerModels = []string{"author-model"}
+	_, err := f.attest(t, service.CodeAttestCommand{Policy: other})
+	requireAttestRule(t, err, "policy_mismatch")
 }
 
 func TestCodeAttestRefusesScopeUnknownPriorSlot(t *testing.T) {
