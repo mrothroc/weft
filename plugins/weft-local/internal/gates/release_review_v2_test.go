@@ -491,3 +491,93 @@ func TestReleaseShippedV2RefusesNoVerdictRow(t *testing.T) {
 		t.Fatalf("refusal did not come from the no-verdict check: %q", violations[0].Description)
 	}
 }
+
+func attestFixture(t *testing.T, required bool) v2Fixture {
+	t.Helper()
+	f := v2PassFixture(t)
+	if required {
+		doc := strings.ReplaceAll(v2PolicyYAML, "judge", "attest")
+		if err := os.WriteFile(filepath.Join(f.root, reviewchain.PolicyPath), []byte(doc), 0600); err != nil {
+			t.Fatal(err)
+		}
+	} else if err := os.Remove(filepath.Join(f.root, reviewchain.PolicyPath)); err != nil {
+		t.Fatal(err)
+	}
+	cmd := exec.Command("git", "-C", f.root, "commit", "-am", "attest policy")
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("commit: %v %s", err, out)
+	}
+	ev := &f.input.CodeReview
+	ev.DeployCommit = gitHead(t, f.root)
+	policy, err := reviewchain.LoadPolicy(t.Context(), f.root, ev.DeployCommit)
+	if err != nil {
+		t.Fatal(err)
+	}
+	digest, err := policy.Digest()
+	if err != nil {
+		t.Fatal(err)
+	}
+	ev.Attempts[1].Slot = "attest"
+	for i := range ev.Attempts {
+		a := &ev.Attempts[i]
+		a.PolicySHA256 = digest
+		mutateV2RequestScope(t, &f, a.ResultID, func(q *reviewer.Request) {
+			q.PolicySHA256 = digest
+			q.HeadCommit = ev.DeployCommit
+			q.Reviewer.ID = a.Slot
+		})
+		row := ev.AttemptResults[a.ResultID]
+		e, err := releasecode.DecodeReviewEvidence(row.EvidenceJSON)
+		if err != nil {
+			t.Fatal(err)
+		}
+		e.Slot, e.PolicySHA256 = a.Slot, digest
+		raw, _ := json.Marshal(e)
+		row.EvidenceJSON = string(raw)
+	}
+	return f
+}
+func TestReleaseShippedV2PassesOnStaticAloneByDefault(t *testing.T) {
+	f := attestFixture(t, false)
+	f.input.CodeReview.Attempts = f.input.CodeReview.Attempts[:1]
+	delete(f.input.CodeReview.AttemptResults, "result-judge")
+	v, _, d := runCodeReviewEvidenceChecks(t.Context(), f.input)
+	if len(v) != 0 || d == nil || d.Outcome != releasecode.ReleaseReviewDecisionApproved || len(d.SelectedResultIDs) != 1 || d.SelectedResultIDs[0] != "result-static" {
+		t.Fatalf("static alone: violations=%v decision=%+v", v, d)
+	}
+}
+
+func TestReleaseShippedV2RefusesMissingRequiredAttest(t *testing.T) {
+	f := attestFixture(t, true)
+	if v, _, d := runCodeReviewEvidenceChecks(t.Context(), f.input); len(v) != 0 || d == nil || len(d.SelectedResultIDs) != 2 {
+		t.Fatalf("independent approval failed: %v", v)
+	}
+	f.input.CodeReview.Attempts = f.input.CodeReview.Attempts[:1]
+	delete(f.input.CodeReview.AttemptResults, "result-judge")
+	v, _, d := runCodeReviewEvidenceChecks(t.Context(), f.input)
+	if d != nil || len(v) != 1 || !strings.Contains(v[0].Description, `required reviewer "attest"`) {
+		t.Fatalf("missing attest: violations=%v decision=%+v", v, d)
+	}
+}
+
+func TestReleaseShippedV2RefusesUndeferredHighFromOptionalAttest(t *testing.T) {
+	f := attestFixture(t, false)
+	if v, _, d := runCodeReviewEvidenceChecks(t.Context(), f.input); len(v) != 0 || d == nil || len(d.SelectedResultIDs) != 1 {
+		t.Fatalf("clean optional review: %v", v)
+	}
+	addV2HighFinding(t, &f, "attest", "attempt-judge", "result-judge")
+	row := f.input.CodeReview.AttemptResults["result-judge"]
+	for _, severity := range []string{"HIGH", "CRITICAL"} {
+		row.EvidenceJSON = strings.ReplaceAll(row.EvidenceJSON, "HIGH", severity)
+		row.FindingsJSON = strings.ReplaceAll(row.FindingsJSON, "HIGH", severity)
+		v, _, d := runCodeReviewEvidenceChecks(t.Context(), f.input)
+		if d != nil || len(v) != 1 || !strings.Contains(v[0].Description, "v2:attest:") || !strings.Contains(v[0].Description, severity) {
+			t.Fatalf("optional %s: violations=%v decision=%+v", severity, v, d)
+		}
+	}
+	f.input.CodeReview.Attempts[1].State = model.ReleaseReviewAttemptBound
+	v, _, d := runCodeReviewEvidenceChecks(t.Context(), f.input)
+	if d != nil || len(v) != 1 || !strings.Contains(v[0].Description, "not finalized") {
+		t.Fatalf("unfinished optional: %v", v)
+	}
+}

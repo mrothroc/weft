@@ -22,9 +22,7 @@ import (
 // transport frame limits rather than review-rendering budgets. Version 2
 // entries come from the slot's latest release_review_attempts row (including an
 // unfinished attempt); Version 1 comes from the latest release-scoped code
-// review_results row that still carries evidence_version 1. Version 1 is the
-// current production evidence and is deliberately not labelled historical or
-// legacy: that label lands with the later provider switch.
+// review_results row that still carries evidence_version 1. Version 1 is historical.
 const (
 	// releaseReviewFindingCap bounds the findings rendered in one section entry.
 	releaseReviewFindingCap = 20
@@ -78,6 +76,7 @@ type releaseReviewerEntry struct {
 
 // releaseVersion1Entry is the latest release-scoped version 1 evidence row.
 type releaseVersion1Entry struct {
+	Historical        bool                   `json:"historical,omitempty"`
 	EvidenceVersion   int                    `json:"evidence_version"`
 	Present           bool                   `json:"present"`
 	Verdict           string                 `json:"verdict,omitempty"`
@@ -111,7 +110,7 @@ func (p *Plugin) buildReleaseCodeReview(ctx context.Context, releaseID string) (
 		Version2:          []releaseReviewerEntry{},
 		Version2Available: true,
 		Version1: releaseVersion1Entry{
-			EvidenceVersion: releasecode.Version,
+			EvidenceVersion: releasecode.Version1,
 			Findings:        []releaseReviewFinding{},
 			SeverityCounts:  emptySeverityCounts(),
 		},
@@ -177,7 +176,7 @@ func (p *Plugin) releaseReviewerEntry(ctx context.Context, attempt model.Release
 	entry.Findings, entry.FindingsTotal, entry.FindingsTruncated, entry.SeverityCounts =
 		boundEvidenceFindings(attempt.Slot, attempt.AttemptID, attempt.ResultID, row.FindingsJSON)
 	evidence, err := releasecode.DecodeReviewEvidence(row.EvidenceJSON)
-	if err != nil {
+	if err != nil || evidence.Validate(attempt.ProjectID, attempt.ReleaseID, row.Verdict) != nil || evidence.AttemptID != attempt.AttemptID || evidence.Slot != attempt.Slot || evidence.RequestSHA256 != attempt.RequestSHA256 || evidence.PolicySHA256 != attempt.PolicySHA256 {
 		entry.Reason = "no decodable verdict recorded"
 		return entry, nil
 	}
@@ -196,7 +195,7 @@ func (p *Plugin) releaseReviewerEntry(ctx context.Context, attempt model.Release
 // Version 2 row is skipped rather than decoded as Version 1.
 func (p *Plugin) releaseVersion1Entry(ctx context.Context, releaseID string) (releaseVersion1Entry, error) {
 	entry := releaseVersion1Entry{
-		EvidenceVersion: releasecode.Version,
+		EvidenceVersion: releasecode.Version1,
 		Findings:        []releaseReviewFinding{},
 		SeverityCounts:  emptySeverityCounts(),
 	}
@@ -209,7 +208,7 @@ func (p *Plugin) releaseVersion1Entry(ctx context.Context, releaseID string) (re
 	}
 	for _, row := range rows {
 		evidence, err := releasecode.Decode(row.EvidenceJSON)
-		if err != nil || evidence.Version != releasecode.Version {
+		if err != nil || evidence.Version != releasecode.Version1 {
 			continue
 		}
 		findings, err := releasecode.DecodeFindings(row.ID, row.FindingsJSON)
@@ -217,6 +216,7 @@ func (p *Plugin) releaseVersion1Entry(ctx context.Context, releaseID string) (re
 			return entry, fmt.Errorf("decoding version 1 release findings: %w", err)
 		}
 		entry.Present = true
+		entry.Historical = true
 		entry.Verdict = row.Verdict
 		entry.Findings, entry.FindingsTotal, entry.FindingsTruncated, entry.SeverityCounts = boundStoredFindings(findings)
 		return entry, nil

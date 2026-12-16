@@ -201,6 +201,13 @@ func finalizeV2(t *testing.T, store *sqlite.SQLiteStore, projectID, releaseID, s
 	evidence.ReleaseID = releaseID
 	evidence.RequestSHA256 = digest
 	evidence.PolicySHA256 = strings.Repeat("b", 64)
+	evidence.Owner = releasecode.Tuple{PluginID: "weft-local", DiscoverySource: "bundled", Component: "gates"}
+	evidence.Provider = evidence.Owner
+	evidence.Adapter = releasecode.Adapter{Version: "1", ConfigSHA256: strings.Repeat("a", 64)}
+	if evidence.TrustKind == "deterministic" {
+		evidence.Model = ""
+		evidence.Coverage = releasecode.Coverage{Structural: true, Applicable: 1, Completed: 1}
+	}
 	evidence.Normalize()
 	findingsJSON, err := json.Marshal(evidence.Findings)
 	if err != nil {
@@ -266,7 +273,7 @@ func TestReleasesGetRendersV2ReviewerRows(t *testing.T) {
 
 func TestReleasesGetRendersV1EvidenceWithVersion(t *testing.T) {
 	p, store, _, release := releaseReviewGetFixture(t)
-	evidenceJSON, err := json.Marshal(releasecode.Evidence{Version: releasecode.Version, Reason: "complete evaluation"})
+	evidenceJSON, err := json.Marshal(releasecode.Evidence{Version: 1, Reason: "complete evaluation"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -298,8 +305,8 @@ func TestReleasesGetRendersV1EvidenceWithVersion(t *testing.T) {
 		t.Fatalf("version1 findings = %+v", got.Version1.Findings)
 	}
 	lower := strings.ToLower(string(raw))
-	if strings.Contains(lower, "historical") || strings.Contains(lower, "legacy") {
-		t.Fatalf("version 1 evidence was labelled historical/legacy: %s", raw)
+	if !strings.Contains(lower, `"historical":true`) {
+		t.Fatalf("version 1 evidence was not labelled historical: %s", raw)
 	}
 }
 
@@ -310,7 +317,7 @@ func TestReleasesGetBoundsFindings(t *testing.T) {
 	for i := 1; i < 25; i++ {
 		findings = append(findings, review.Finding{Severity: "LOW", Category: "style", File: "f.go", Message: "small"})
 	}
-	evidenceJSON, err := json.Marshal(releasecode.Evidence{Version: releasecode.Version, Reason: "complete evaluation"})
+	evidenceJSON, err := json.Marshal(releasecode.Evidence{Version: 1, Reason: "complete evaluation"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -486,6 +493,21 @@ func TestReleasesGetExistingShapeUnchanged(t *testing.T) {
 		}
 		if _, err := time.Parse(time.RFC3339Nano, ts); err != nil {
 			t.Fatalf("%s not an RFC3339 timestamp: %q", key, ts)
+		}
+	}
+}
+
+func TestReleasesGetCorruptV2IsSlotLocal(t *testing.T) {
+	p, store, project, release := releaseReviewGetFixture(t)
+	finalizeV2(t, store, project, release, "static", v2Evidence(release, "rules", "", "", "deterministic", releasecode.DispositionStructural, nil))
+	row := finalizeV2(t, store, project, release, "attest", v2Evidence(release, "reader", "human", "", "human", "approved", nil))
+	for _, raw := range []string{"{", `{"evidence_version":2,"complete":true,"disposition":"approved"}`} {
+		if _, err := store.DB().Exec("UPDATE review_results SET evidence_json=? WHERE id=?", raw, row.ID); err != nil {
+			t.Fatal(err)
+		}
+		rows := decodeReleasesGetView(t, releasesGetRaw(t, p, release)).CodeReview.Version2
+		if len(rows) != 2 || rows[0].Slot != "attest" || rows[0].Reason == "" || rows[0].Complete || !rows[1].Complete {
+			t.Fatalf("corrupt slot not isolated: %+v", rows)
 		}
 	}
 }
