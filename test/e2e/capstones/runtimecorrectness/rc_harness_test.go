@@ -251,7 +251,7 @@ func rcSeedProject(t *testing.T, root, processYAML string) {
 	// .weft/plugins holds a project-local plugin installation: it is an input to
 	// the run, not work the run produced, so it must not read as an untracked
 	// change in the provisioned workspace.
-	rcWrite(t, filepath.Join(root, ".gitignore"), ".weft/*.db\n.weft/*.db-*\n.weft/run-sessions/\n.weft/plugins/\n", 0600)
+	rcWrite(t, filepath.Join(root, ".gitignore"), ".weft/*.db\n.weft/*.db-*\n.weft/run-sessions/\n.weft/plugins/\n.weft/artifacts/\n", 0600)
 	rcWrite(t, filepath.Join(root, ".weft", "process.yaml"), processYAML, 0600)
 	rcWrite(t, filepath.Join(root, ".weft", "daemon.yaml"), e2eutil.OrchestrationDaemonConfig, 0600)
 

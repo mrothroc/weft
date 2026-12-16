@@ -104,7 +104,9 @@ func aoSeedProject(t *testing.T, root, processYAML string) {
 	// .weft/plugins holds a project-local plugin installation: it is an input to
 	// the run, not work the run produced, so it must not read as an untracked
 	// change in the provisioned workspace.
-	aoWrite(t, filepath.Join(root, ".gitignore"), ".weft/*.db\n.weft/*.db-*\n.weft/run-sessions/\n.weft/plugins/\n", 0600)
+	aoWrite(t, filepath.Join(root, ".gitignore"), ".weft/*.db\n.weft/*.db-*\n.weft/run-sessions/\n.weft/plugins/\n.weft/artifacts/\n", 0600)
+	// The real hook needs these two Make targets for non-Go commits.
+	aoWrite(t, filepath.Join(root, "Makefile"), "print-golangci-lint-version:\n\t@echo v1.0.0\nlint-comment-id-leak:\n\t@true\n", 0600)
 	if processYAML != "" {
 		aoWrite(t, filepath.Join(root, ".weft", "process.yaml"), processYAML, 0600)
 	}

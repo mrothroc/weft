@@ -108,6 +108,7 @@ func TestGolangciConfigConsumers(t *testing.T) {
 		toolchainWrite(t, filepath.Join(f.root, "bin/git"), `#!/bin/sh
 case "$*" in
  'rev-parse --show-toplevel') echo "$FIXTURE_ROOT" ;;
+ 'symbolic-ref -q HEAD') echo refs/heads/main ;;
  'diff --cached --name-only --diff-filter=d -- *.go') echo probe.go ;;
  'diff --cached --name-only --diff-filter=d -z -- *.go') exit 0 ;;
  *) echo "unexpected fixture git: $*" >&2; exit 91 ;;

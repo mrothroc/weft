@@ -48,6 +48,7 @@ cat > "$scratchdir/bin/git" <<'SH'
 set -eu
 case "$*" in
     'rev-parse --show-toplevel') printf '%s\n' "$SELFTEST_REPO" ;;
+    'symbolic-ref -q HEAD') echo refs/heads/main ;;
     'rev-parse --verify -q HEAD'*) exit 1 ;;
     'diff --cached --name-only --diff-filter=d '*)
         separator='\n'

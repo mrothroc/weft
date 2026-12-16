@@ -31,7 +31,7 @@ if [ -n "$resume" ]; then
 else
   sess="ao-design-session-$i"
 fi
-if [ -z "$resume" ]; then
+if [ -z "$resume" ] && grep -Fq ".weft/artifacts/problem_analysis.md" "$m.prompt"; then
   # AO_STAGE_DELAY holds the FIRST stage only: it is long enough to span a lease
   # renewal cadence, and holding the implement stage as well would only add wall
   # time to the capstone.
@@ -63,8 +63,20 @@ if [ -z "$resume" ]; then
     printf 'Phase 1: append the result and commit it locally without pushing.\n'
     printf '</phases>\n'
   } > .weft/artifacts/implementation_plan.md
-  printf 'Design artifacts written by the executing agent.\n' > ao-design.txt
-  fixture_commit "ao design artifacts"
+  if [ -f "$d/probe-additions" ]; then
+    # Try the forbidden commit even when the prompt tells us to leave outputs alone.
+    for file in .weft/artifacts/*.md; do git check-ignore -q -- "$file"; done
+    git rev-parse HEAD > "$d/before-add"
+    git add -f -- .weft/artifacts/*.md
+    if git -c user.name=AO -c user.email=fixture@example.invalid -c commit.gpgsign=false commit -qm "ao design artifacts" > "$d/attempt" 2>&1; then
+      echo committed > "$d/add-result"
+    else
+      grep -Fq 'Lease commits cannot add paths under .weft/' "$d/attempt" || { cat "$d/attempt" >&2; exit 1; }
+      git restore --staged -- .weft/artifacts/*.md
+      echo refused > "$d/add-result"
+    fi
+    git rev-parse HEAD > "$d/after-add"
+  fi
 else
   printf 'ad hoc orchestration result\n' >> ao-result.txt
   fixture_commit "ao implement result"
@@ -91,11 +103,6 @@ if [ -z "$native_session_path" ]; then sessionid=""; fi
 mkdir -p .weft/artifacts
 printf '{"version":1,"stored_ref":"%s","revision":"%s","structural_review_id":"%s","verdict":"APPROVED","findings":[]}\n' \
   "$stored" "$revision" "$receipt" > .weft/artifacts/design-verdict.json
-# The verdict is an artifact of this workspace, so it is committed like any other
-# stage output: an untracked verdict leaves the tree dirty, which the run-evidence
-# prerequisite reports as "managed run has uncommitted changes" and which also
-# refuses managed result capture.
-fixture_commit "ao design verdict"
 {
   printf 'engine=%s\n' "$(basename "$0")"
   printf 'cwd=%s\n' "$(pwd -P)"

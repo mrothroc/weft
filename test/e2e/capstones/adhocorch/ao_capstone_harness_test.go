@@ -163,7 +163,7 @@ func newAOFixture(t *testing.T, o aoOptions) aoFixture {
 	if o.acceptance == "" {
 		// Path-free on purpose: the happy-path arms assert that a path-free
 		// acceptance check lets its edge continue without evaluated credit, and the
-		// non-design arm's single stage never writes the implement result file.
+		// non-design arm exercises the same path-free contract.
 		// Naming any file here, root-level included, makes the check compare it.
 		o.acceptance = "The ad hoc orchestration result is recorded and committed"
 	}
@@ -586,6 +586,8 @@ type aoSession struct {
 }
 
 type aoVisit struct {
+	Output struct{ Content string } `json:"output"`
+
 	Number         uint64 `json:"number"`
 	Stage          string `json:"stage"`
 	ActorRef       string `json:"actor_ref"`
