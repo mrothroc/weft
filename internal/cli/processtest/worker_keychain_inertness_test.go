@@ -83,9 +83,11 @@ func TestPlainHostIgnoresWorkerTestEnvironment(t *testing.T) {
 			t.Fatalf("recorded backend (marked=%t): %v", marked, err)
 		}
 		calls := strings.Split(strings.TrimSpace(string(raw)), "\n")
-		if !strings.Contains(string(raw), "Set weft-worker/"+wantID+"\n") ||
-			!strings.Contains(string(raw), "Delete weft-worker/weft-worker-probe\n") {
-			t.Fatalf("plain registration did not select the recording keychain: %v", calls)
+		const probe = "weft-worker/weft-probe/keychain\n"
+		if !strings.Contains(string(raw), "Set "+probe+"Get "+probe+"Delete "+probe) ||
+			!strings.Contains(string(raw), "Set weft-worker/"+wantID+"\n") ||
+			strings.Contains(string(raw), "Delete weft-worker/"+wantID+"\n") {
+			t.Fatalf("registration did not keep the probe separate from the credential: %v", calls)
 		}
 		if marked && !reflect.DeepEqual(calls, backendCalls) {
 			t.Fatalf("environment changed keychain operations: before %v, after %v", backendCalls, calls)

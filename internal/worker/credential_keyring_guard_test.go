@@ -17,16 +17,17 @@ import (
 // memoryKeyring is a fixture-local raw backend. Tests bind it to one source or
 // chain, so no test mutates process-wide keyring state.
 type memoryKeyring struct {
-	items map[string]string
-	err   error
-	calls []string
+	items  map[string]string
+	err    error
+	failOp string
+	calls  []string
 }
 
 func newMemoryKeyring() *memoryKeyring { return &memoryKeyring{items: map[string]string{}} }
 
 func (m *memoryKeyring) set(service, account, secret string) error {
 	m.calls = append(m.calls, "Set "+account)
-	if m.err != nil {
+	if m.err != nil && (m.failOp == "" || m.failOp == "Set") {
 		return m.err
 	}
 	m.items[service+"/"+account] = secret
@@ -35,7 +36,7 @@ func (m *memoryKeyring) set(service, account, secret string) error {
 
 func (m *memoryKeyring) get(service, account string) (string, error) {
 	m.calls = append(m.calls, "Get "+account)
-	if m.err != nil {
+	if m.err != nil && (m.failOp == "" || m.failOp == "Get") {
 		return "", m.err
 	}
 	secret, ok := m.items[service+"/"+account]
@@ -47,7 +48,7 @@ func (m *memoryKeyring) get(service, account string) (string, error) {
 
 func (m *memoryKeyring) delete(service, account string) error {
 	m.calls = append(m.calls, "Delete "+account)
-	if m.err != nil {
+	if m.err != nil && (m.failOp == "" || m.failOp == "Delete") {
 		return m.err
 	}
 	if _, ok := m.items[service+"/"+account]; !ok {
@@ -96,7 +97,7 @@ func TestGuardRefusesEveryOperationInTestModeBeforeTheRawBackend(t *testing.T) {
 		call    func(keyringPort)
 	}{
 		{"Set", keychainProbeAccount, "probe", func(k keyringPort) { _ = k.set(keychainCredentialService, keychainProbeAccount, "probe") }},
-		{"Get", "worker-a", "worker", func(k keyringPort) { _, _ = k.get(keychainCredentialService, "worker-a") }},
+		{"Get", "weft-worker-probe", "worker", func(k keyringPort) { _, _ = k.get(keychainCredentialService, "weft-worker-probe") }},
 		{"Delete", "worker-a", "worker", func(k keyringPort) { _ = k.delete(keychainCredentialService, "worker-a") }},
 	} {
 		t.Run(tc.op, func(t *testing.T) {
