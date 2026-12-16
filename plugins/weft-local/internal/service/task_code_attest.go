@@ -107,9 +107,6 @@ func checkTaskReviewer(c CodeAttestCommand, task model.Task, actor string) error
 			return codeAttestRefusal("reviewer_is_static", "the static evaluator cannot attest", model.ErrForbidden)
 		}
 	}
-	if (c.ReviewerKind == "agent") != (c.Model != "") {
-		return codeAttestRefusal("reviewer_model_invalid", "only agents must supply a model", model.ErrInvalid)
-	}
 	return checkCodeIndependence(c, []model.Task{task})
 }
 
