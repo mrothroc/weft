@@ -5,11 +5,14 @@ import (
 	"fmt"
 	"log/slog"
 	"os"
+	"strings"
 )
 
 const (
 	keychainCredentialService = "weft-worker"
-	keychainProbeAccount      = "weft-worker-probe"
+	// The probe is outside the host ID prefix and contains a slash,
+	// which worker files and default pointers reject.
+	keychainProbeAccount = "weft-probe/keychain"
 
 	// WorkerKeychainEnv disables OS keychain storage when set to "off".
 	WorkerKeychainEnv = "WEFT_WORKER_KEYCHAIN"
@@ -52,6 +55,10 @@ func newKeychainCredentialSource(workerID string, fallback Source, backend keyri
 	if backend == nil && os.Getenv(WorkerKeychainEnv) == "off" {
 		return fallback
 	}
+	if validateKeychainAccount(workerID) != nil {
+		// Let the source report the invalid ID without probing or falling back.
+		return source
+	}
 	if err := source.probe(); err != nil {
 		slog.Warn("worker credential keychain unavailable, using file credential source", "error", err)
 		if fallback != nil {
@@ -63,14 +70,18 @@ func newKeychainCredentialSource(workerID string, fallback Source, backend keyri
 
 // Load reads and decodes the worker credential from the OS keychain.
 func (s KeychainCredentialSource) Load() (Credential, error) {
+	account := s.account()
+	if err := validateKeychainAccount(account); err != nil {
+		return Credential{}, err
+	}
 	if err := s.probe(); err != nil {
 		return s.loadFallback(err)
 	}
 
-	raw, err := s.port().get(keychainCredentialService, s.account())
+	raw, err := s.port().get(keychainCredentialService, account)
 	if err != nil {
 		if err == errKeyringNotFound {
-			return Credential{}, fmt.Errorf("worker credential not found in keychain for worker %q", s.account())
+			return Credential{}, fmt.Errorf("worker credential not found in keychain for worker %q", account)
 		}
 		return Credential{}, fmt.Errorf("load worker credential from keychain: %w", err)
 	}
@@ -87,6 +98,10 @@ func (s KeychainCredentialSource) Save(credential Credential) error {
 	if err := credential.Admit(); err != nil {
 		return err
 	}
+	account := s.accountFor(credential)
+	if err := validateKeychainAccount(account); err != nil {
+		return err
+	}
 	if err := s.probe(); err != nil {
 		return s.saveFallback(credential, err)
 	}
@@ -95,7 +110,7 @@ func (s KeychainCredentialSource) Save(credential Credential) error {
 	if err != nil {
 		return fmt.Errorf("encode worker credential for keychain: %w", err)
 	}
-	if err := s.port().set(keychainCredentialService, s.accountFor(credential), string(raw)); err != nil {
+	if err := s.port().set(keychainCredentialService, account, string(raw)); err != nil {
 		return fmt.Errorf("save worker credential to keychain: %w", err)
 	}
 	return nil
@@ -103,12 +118,23 @@ func (s KeychainCredentialSource) Save(credential Credential) error {
 
 // Delete removes the worker credential from the OS keychain.
 func (s KeychainCredentialSource) Delete() error {
+	account := s.account()
+	if err := validateKeychainAccount(account); err != nil {
+		return err
+	}
 	if err := s.probe(); err != nil {
 		return s.deleteFallback(err)
 	}
 
-	if err := s.port().delete(keychainCredentialService, s.account()); err != nil && err != errKeyringNotFound {
+	if err := s.port().delete(keychainCredentialService, account); err != nil && err != errKeyringNotFound {
 		return fmt.Errorf("delete worker credential from keychain: %w", err)
+	}
+	return nil
+}
+
+func validateKeychainAccount(account string) error {
+	if strings.EqualFold(account, keychainProbeAccount) {
+		return fmt.Errorf("worker ID is reserved for the keychain probe")
 	}
 	return nil
 }
