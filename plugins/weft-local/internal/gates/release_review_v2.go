@@ -59,6 +59,9 @@ func runCodeReviewEvidenceChecks(ctx context.Context, input ReleaseDeployInput) 
 			input.ReleaseID, ev.AttemptsReadError))}, nil, nil
 	}
 	if !ev.HasAttempts {
+		if !ev.AllowSkipFlag && ev.ReadError == "" && ev.LatestVerdict != "" {
+			return []gate.Violation{codeReviewRefusal(fmt.Sprintf("release %s: release_review_required: version 1 evidence (%s) is historical; re-run the release review with weft code review --release-id %s --base-ref <base> at the deploy commit", input.ReleaseID, ev.LatestVerdict, input.ReleaseID))}, nil, nil
+		}
 		violations, drafts := runCodeReviewEvidenceCheck(input)
 		return violations, drafts, nil
 	}
@@ -266,7 +269,8 @@ func runReleaseReviewV2Check(ctx context.Context, input ReleaseDeployInput) ([]g
 		SelectedResultIDs: selected,
 		Outcome:           releasecode.ReleaseReviewDecisionApproved,
 	}
-	return violations, drafts, decision
+	ev.LatestSourceSHA = canonical.result.SourceSHA
+	return appendSourceAdvisory(violations, ev), drafts, decision
 }
 
 func v2BypassDecision(input ReleaseDeployInput) ([]gate.Violation, []releasecode.DeferralAuditDraft, *releasecode.ReleaseReviewDecisionDraft) {

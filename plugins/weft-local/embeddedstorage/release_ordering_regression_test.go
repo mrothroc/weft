@@ -64,13 +64,13 @@ func TestDeployGate_UserReport_CancelledLowerPhaseDoesNotBlockDeploy(t *testing.
 	}
 	setTaskStatusForDeployGate(t, transport, task.ID, model.TaskStatusCompleted)
 
-	// The deploy gate evaluates a pass with no violation: no label ordering and
+	// The only advisory is the accepted review decision: no label ordering and
 	// no release-dependency refusal.
 	res, err := deployVerdict(t, store, phase2)
 	if err != nil {
 		t.Fatalf("deploy evidence for the untangled phase-2 release: %v", err)
 	}
-	if !res.Passed || len(res.Violations) != 0 {
+	if !res.Passed || len(res.Violations) != 1 || res.Violations[0].Type != "code_review_decision" || res.Violations[0].Severity != "info" {
 		t.Fatalf("phase-2 deploy behind a cancelled phase-1 sibling must pass cleanly; passed=%v violations=%+v", res.Passed, res.Violations)
 	}
 	if err := deployRelease(t, transport, phase2); err != nil {

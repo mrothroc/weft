@@ -137,7 +137,7 @@ func BuildTaskEvidence(ctx context.Context, root, baseRef, head, project, attemp
 	if !validHex(head, 40, 64) {
 		return e, nil, errors.New("invalid task review head")
 	}
-	e.Version, e.Root, e.ProjectID, e.AttemptID, e.Commit = Version, root, project, attempt, head
+	e.Version, e.Root, e.ProjectID, e.AttemptID, e.Commit = Version1, root, project, attempt, head
 	if _, err := Git(ctx, root, 256, "merge-base", "--is-ancestor", e.Base, e.Commit); err != nil {
 		return e, nil, errors.New("task review base must be an ancestor of HEAD")
 	}

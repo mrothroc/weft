@@ -58,7 +58,7 @@ func reviewRootFreshness(ctx context.Context, root, baseRef string) (string, *Pr
 	}
 	name := strings.TrimSpace(string(branch))
 
-	upstreamOut, err := releasecode.Git(ctx, root, 256, "rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{upstream}")
+	upstreamOut, err := reviewUpstream(ctx, root)
 	if err != nil {
 		return fmt.Sprintf("review root %q is on branch %q, which has no upstream configured; review root freshness was not verified against a remote. Set one with `git -C %q branch --set-upstream-to=<remote>/%s`, or pass base_ref, then re-run.", root, name, root, name), nil
 	}
@@ -72,6 +72,10 @@ func reviewRootFreshness(ctx context.Context, root, baseRef string) (string, *Pr
 		return "", &ProtocolError{Code: "REVIEW_ROOT_BEHIND_UPSTREAM", Message: fmt.Sprintf("review root %q is on branch %q, which is %d commit(s) behind its upstream %q. The comparison uses the last fetch, not the remote's current state. Fetch and update the checkout before reviewing (`git -C %q pull --ff-only`, or fetch and rebase), then re-run.", root, name, behind, upstream, root)}
 	}
 	return "", nil
+}
+
+func reviewUpstream(ctx context.Context, root string) ([]byte, error) {
+	return releasecode.Git(ctx, root, 256, "rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{upstream}")
 }
 
 // commitsBehind counts the commits reachable from ref but not from HEAD. A

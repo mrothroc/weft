@@ -161,7 +161,7 @@ func TestOpenSQLite_PreV56ReleaseReviewUpgrade(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			e := releasecode.Evidence{Version: releasecode.Version, Provider: releasecode.Provider{ID: "weft-local", Source: "bundled", Evaluator: "static", EvaluatorVersion: "1", PolicyVersion: "1"}, ProjectID: "project", ReleaseID: "release", Declared: []string{"review.txt"}, Guidance: "complete historical upgrade fixture"}
+			e := releasecode.Evidence{Version: releasecode.Version1, Provider: releasecode.Provider{ID: "weft-local", Source: "bundled", Evaluator: "static", EvaluatorVersion: "1", PolicyVersion: "1"}, ProjectID: "project", ReleaseID: "release", Declared: []string{"review.txt"}, Guidance: "complete historical upgrade fixture"}
 			svc := service.NewReleaseCodeReviewService(store)
 			marker, err := svc.BeginReleaseCodeReview(ctx, e)
 			if err != nil {

@@ -58,6 +58,8 @@ type Runner struct {
 	Bind   Binder
 	Ports  map[string]Port
 	Replay ReplaySource
+	// Publish makes each fresh outcome durable before the next reviewer runs.
+	Publish func(reviewer.Request, reviewer.Outcome) error
 }
 
 // Run evaluates the chain for one release scope. A no-verdict is retryable and
@@ -95,6 +97,11 @@ func (r *Runner) Run(ctx context.Context, policy Policy, scope ReleaseScope, fil
 				return result, fmt.Errorf("reviewchain: no port for reviewer kind %q", spec.Kind)
 			}
 			outcome = port.Review(ctx, spec, request, files)
+			if r.Publish != nil {
+				if err := r.Publish(request, outcome); err != nil {
+					return result, err
+				}
+			}
 		}
 		result.Steps = append(result.Steps, StepResult{ReviewerID: spec.ID, Kind: spec.Kind, Outcome: outcome})
 		switch {

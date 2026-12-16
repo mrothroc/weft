@@ -304,7 +304,7 @@ func TestReviewRootFreshnessReleaseScoped(t *testing.T) {
 		git(t, root, "checkout", "-q", "main")
 		git(t, root, "branch", "--set-upstream-to=fixture-upstream")
 
-		_, err := scopedReview(t, p, root, project, release, `["review.txt"]`)
+		_, err := reviewFromBase(t, p, root, project, release, `["review.txt"]`, "")
 		if pe := requireProtocolCode(t, err, "REVIEW_ROOT_BEHIND_UPSTREAM"); !strings.Contains(pe.Message, "1 commit(s) behind") {
 			t.Fatalf("refusal %q does not name %q", pe.Message, "1 commit(s) behind")
 		}
@@ -314,7 +314,7 @@ func TestReviewRootFreshnessReleaseScoped(t *testing.T) {
 		p, _, root, project, release := scopedFixture(t)
 		git(t, root, "checkout", "-q", "--detach", "HEAD")
 
-		_, err := scopedReview(t, p, root, project, release, `["review.txt"]`)
+		_, err := reviewFromBase(t, p, root, project, release, `["review.txt"]`, "")
 		if pe := requireProtocolCode(t, err, "REVIEW_ROOT_DETACHED"); !strings.Contains(pe.Message, "detached HEAD") {
 			t.Fatalf("refusal %q does not name %q", pe.Message, "detached HEAD")
 		}

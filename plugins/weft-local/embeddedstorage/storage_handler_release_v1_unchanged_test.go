@@ -175,7 +175,7 @@ func v1ErrorMarkers(err error) []string {
 		return nil
 	}
 	var markers []string
-	for _, marker := range []string{"release_shipped", "code_review", "no release-scoped code review", "needs_revision"} {
+	for _, marker := range []string{"release_shipped", "code_review", "no release-scoped code review", "needs_revision", "release_review_required"} {
 		if strings.Contains(err.Error(), marker) {
 			markers = append(markers, marker)
 		}
@@ -212,7 +212,7 @@ func v1ApprovedFixture(t *testing.T) (storage.Store, string) {
 	transport, store, projectID := newTestTransport(t)
 	withCleanPushedGitCwd(t)
 	releaseID := createReleaseWithCompletedTasksForGate(t, transport, store, projectID, "v1-approved")
-	recordApprovedFixture(t, store, releaseID, "")
+	recordHistoricalApproval(t, store, releaseID, "")
 	return store, releaseID
 }
 
@@ -282,14 +282,14 @@ func v1DeferralIntent(t *testing.T, params []byte) service.ReleaseTransitionInte
 
 // TestV1DeployTransitionPathUnchanged pins the version 1 deploy behaviour
 // against a fixture captured from e899d4726. A release with NO attempt rows
-// must take the unchanged version 1 path in both handleUpdateRelease and
+// must refuse historical evidence in both handleUpdateRelease and
 // ReleaseService.Update: the same transition gates run, the same audit rows
 // commit, the same error maps out, and no release review decision row is ever
 // written. Drive the capture with WEFT_CAPTURE_V1_DEPLOY=<dir>.
 func TestV1DeployTransitionPathUnchanged(t *testing.T) {
 	got := map[string]v1DeployOutcome{}
 
-	// APPROVED: a release with an approved version 1 review deploys.
+	// APPROVED: a historical approval now requires re-review.
 	func() {
 		store, releaseID := v1ApprovedFixture(t)
 		got["approved/handler"] = v1RunHandler(t, store, releaseID, v1DeployParams(t, releaseID), "fixture-provider")
@@ -311,11 +311,11 @@ func TestV1DeployTransitionPathUnchanged(t *testing.T) {
 
 	// DEFERRAL: a needs_revision HIGH finding covered by an audited deferral.
 	func() {
-		f := newDeployDeferralFixture(t, 1, "Add `TestDeferredBehavior` to cover the behavior.")
+		f := deployDeferrals(t, 1, "Add `TestDeferredBehavior` to cover the behavior.", true)
 		got["deferral/handler"] = v1RunHandler(t, f.store, f.release, f.params, f.evidence.ID)
 	}()
 	func() {
-		f := newDeployDeferralFixture(t, 1, "Add `TestDeferredBehavior` to cover the behavior.")
+		f := deployDeferrals(t, 1, "Add `TestDeferredBehavior` to cover the behavior.", true)
 		got["deferral/service"] = v1RunService(t, f.store, f.release, v1DeferralIntent(t, f.params), f.evidence.ID)
 	}()
 

@@ -1,5 +1,11 @@
 {
-  "passed": true,
-  "violations": null,
+  "passed": false,
+  "violations": [
+    {
+      "type": "code_review",
+      "severity": "critical",
+      "description": "release release: release_review_required: version 1 evidence (approved) is historical; re-run the release review with weft code review --release-id release --base-ref \u003cbase\u003e at the deploy commit"
+    }
+  ],
   "deferrals": null
 }

@@ -7,11 +7,10 @@ import (
 	"strings"
 
 	"wefthq.dev/weft/core/jsonstrict"
+	"wefthq.dev/weft/plugins/weft-local/internal/review"
 )
 
-// Version2 is the per-reviewer release evidence contract. Version stays 1 for
-// the retained V1 release evidence and the task-result contract; a V1 row is
-// never promoted to V2.
+// Version2 is the per-reviewer release evidence contract. A V1 row is never promoted.
 const Version2 = 2
 
 // Stored verdict values for a V2 per-reviewer row. They mirror the
@@ -99,6 +98,8 @@ type EvidenceV2 struct {
 	Reason        string            `json:"inability_reason,omitempty"`
 	ReusedFrom    string            `json:"reused_from,omitempty"`
 	Findings      []EvidenceFinding `json:"findings"`
+
+	Checks []review.StructuralCheck `json:"checks,omitempty"`
 }
 
 // DecodeReviewEvidence parses a stored V2 row. It normalizes absent finding

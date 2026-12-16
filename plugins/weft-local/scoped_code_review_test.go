@@ -25,6 +25,7 @@ func scopedFixture(t *testing.T) (*weftlocal.Plugin, *sqlite.SQLiteStore, string
 	git(t, root, "init", "-b", "main")
 	git(t, root, "config", "user.name", "Fixture")
 	git(t, root, "config", "user.email", "fixture@example.invalid")
+	git(t, root, "commit", "--allow-empty", "-m", "base")
 	if err := os.WriteFile(filepath.Join(root, "review.txt"), []byte("Harmless text.\n"), 0600); err != nil {
 		t.Fatal(err)
 	}
@@ -42,6 +43,9 @@ func scopedFixture(t *testing.T) (*weftlocal.Plugin, *sqlite.SQLiteStore, string
 	if err != nil {
 		t.Fatal(err)
 	}
+	if _, err := store.CreateTask(t.Context(), model.CreateTask{ProjectID: project.ID, ReleaseID: release.ID, Title: "review task"}); err != nil {
+		t.Fatal(err)
+	}
 	p, err := weftlocal.New("", weftlocal.WithStore(store), weftlocal.WithProjectRoot(root))
 	if err != nil {
 		t.Fatal(err)
@@ -51,7 +55,14 @@ func scopedFixture(t *testing.T) (*weftlocal.Plugin, *sqlite.SQLiteStore, string
 }
 func scopedReview(t *testing.T, p *weftlocal.Plugin, root, project, release, files string) (json.RawMessage, error) {
 	t.Helper()
-	args, _ := json.Marshal(map[string]any{"action": "review", "project_id": project, "release_id": release, "code_files": files, "root": root, "guidance": "certify full fixture"})
+	return reviewFromBase(t, p, root, project, release, files, "HEAD^")
+}
+func reviewFromBase(t *testing.T, p *weftlocal.Plugin, root, project, release, files, base string) (json.RawMessage, error) {
+	params := map[string]any{"action": "review", "project_id": project, "release_id": release, "code_files": files, "root": root, "guidance": "certify full fixture"}
+	if base != "" {
+		params["base_ref"] = base
+	}
+	args, _ := json.Marshal(params)
 	return p.HandleRequest(scopedReviewContext(t), "code", args)
 }
 
@@ -75,32 +86,28 @@ func TestScopedCodeReviewCompleteAndFailureSupersedesApproval(t *testing.T) {
 		t.Fatal(err)
 	}
 	var resp struct {
-		Status   string               `json:"status"`
-		Evidence releasecode.Evidence `json:"evidence"`
+		Status   string                 `json:"status"`
+		Evidence releasecode.EvidenceV2 `json:"evidence"`
 	}
 	if err := json.Unmarshal(raw, &resp); err != nil {
 		t.Fatal(err)
 	}
-	if resp.Status != "approved" || !resp.Evidence.Complete || resp.Evidence.ID != "weft-local" || resp.Evidence.Source != "project" || len(resp.Evidence.Files) != 1 {
+	if resp.Status != "approved" || !resp.Evidence.Complete || resp.Evidence.Owner.PluginID != "weft-local" || resp.Evidence.Owner.DiscoverySource != "project" || !resp.Evidence.Coverage.Structural {
 		t.Fatalf("complete review not approved/auditable: %s", raw)
 	}
-	if err := resp.Evidence.Validate(project, release); err != nil {
+	if err := resp.Evidence.Validate(project, release, releasecode.DispositionStructural); err != nil {
 		t.Fatal(err)
 	}
 	latest, err := store.GetLatestReviewResult(context.Background(), release, "code")
-	if err != nil || latest.Verdict != "approved" || latest.TaskID != "" {
+	if err != nil || latest.Verdict != releasecode.DispositionStructural || latest.TaskID != "" {
 		t.Fatalf("approved taskless row missing: %+v/%v", latest, err)
 	}
 	if _, err := scopedReview(t, p, root, project, release, `["missing.txt"]`); err == nil {
 		t.Fatal("missing file review passed")
 	}
-	latest, err = store.GetLatestReviewResult(context.Background(), release, "code")
-	if err != nil || latest.Verdict != "escalate" {
-		t.Fatalf("older approval resurrected after failed attempt: %+v/%v", latest, err)
-	}
-	evidence, err := releasecode.Decode(latest.EvidenceJSON)
-	if err != nil || evidence.Complete {
-		t.Fatalf("failed attempt must stay incomplete: %+v/%v", evidence, err)
+	latestAttempt, err := store.LatestReleaseReviewAttempt(t.Context(), release, "static")
+	if err != nil || latestAttempt == nil || latestAttempt.State != model.ReleaseReviewAttemptAdmitted || latestAttempt.ResultID != "" {
+		t.Fatalf("failed admission did not supersede approval: %+v/%v", latestAttempt, err)
 	}
 }
 func TestScopedCodeReviewInabilityAndBlockers(t *testing.T) {
@@ -137,8 +144,15 @@ func TestScopedCodeReviewInabilityAndBlockers(t *testing.T) {
 					t.Fatalf("blocker approved: %s", raw)
 				}
 			}
-			latest, err := store.GetLatestReviewResult(context.Background(), release, "code")
-			if err != nil || latest == nil || latest.Verdict == "approved" {
+			latest, err := store.LatestReleaseReviewAttempt(t.Context(), release, "static")
+			if err != nil || latest == nil {
+				t.Fatalf("no attempt: %v", err)
+			}
+			if latest.ResultID == "" && tc.wantError {
+				return
+			}
+			row, err := store.GetReviewResult(t.Context(), latest.ResultID)
+			if err != nil || row == nil || row.Verdict != releasecode.DispositionUnable && row.Verdict != releasecode.DispositionNeedsRevision {
 				t.Fatalf("inability/blocker stored approval: %+v/%v", latest, err)
 			}
 		})
@@ -191,7 +205,7 @@ func TestScopedCodeReviewLosingRecipientCannotSupersedeApproval(t *testing.T) {
 		t.Fatal(err)
 	}
 	before, err := store.GetLatestReviewResult(t.Context(), release, "code")
-	if err != nil || before == nil || before.Verdict != "approved" {
+	if err != nil || before == nil || before.Verdict != releasecode.DispositionStructural {
 		t.Fatalf("expected approval, got %+v, %v", before, err)
 	}
 	ctx, err := transport.WithRequestRuntimeContext(t.Context(), json.RawMessage(`{
@@ -213,5 +227,14 @@ func TestScopedCodeReviewLosingRecipientCannotSupersedeApproval(t *testing.T) {
 	after, err := store.GetLatestReviewResult(t.Context(), release, "code")
 	if err != nil || after == nil || after.ID != before.ID {
 		t.Fatalf("losing evaluator replaced approval: %+v, %v", after, err)
+	}
+}
+
+func TestReleaseReviewRefusesWhenNoBaseDerivable(t *testing.T) {
+	p, _, root, project, release := scopedFixture(t)
+	_, err := reviewFromBase(t, p, root, project, release, "review.txt", "")
+	pe := requireProtocolCode(t, err, "INVALID_PARAMS")
+	if !strings.Contains(pe.Message, "no base could be derived") || !strings.Contains(pe.Message, "pass --base-ref") {
+		t.Fatalf("missing base recovery guidance: %s", pe.Message)
 	}
 }

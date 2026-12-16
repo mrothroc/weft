@@ -15,6 +15,7 @@ import (
 	"wefthq.dev/weft/internal/plugin"
 	"wefthq.dev/weft/plugins/weft-local/internal/model"
 	"wefthq.dev/weft/plugins/weft-local/internal/releasecode"
+	"wefthq.dev/weft/plugins/weft-local/internal/reviewchain/reviewtest"
 	"wefthq.dev/weft/plugins/weft-local/internal/service"
 	"wefthq.dev/weft/plugins/weft-local/internal/storage"
 )
@@ -111,6 +112,7 @@ func TestExternalProviderStorageAndGateContract(t *testing.T) {
 	if err != nil || saved.ID != "external-provider" {
 		t.Fatalf("admission provenance replaced: %+v/%v", saved, err)
 	}
+	reviewtest.Record(t, store, saved, "example-a", "", nil)
 	// Exercise the same storage update handler that invokes the deploy gate.
 	params, err := json.Marshal(plugin.EntityRequest{
 		Entity: "releases", ID: release, Body: map[string]string{"status": "deployed"},
@@ -138,7 +140,7 @@ func TestExternalProviderStorageAndGateContract(t *testing.T) {
 		t.Fatal(err)
 	}
 	_, err = router.RouteStorage(t.Context(), request)
-	if err == nil || !strings.Contains(err.Error(), "active review:code provider") {
+	if err == nil || !strings.Contains(err.Error(), "active review:code owner") {
 		t.Fatalf("previous approval remained usable: %v", err)
 	}
 	unchanged, err := store.GetRelease(t.Context(), release)
@@ -181,6 +183,7 @@ func TestExternalProviderStorageAndGateContract(t *testing.T) {
 	if err != nil || current.Commit != saved.Commit || current.ID != "new-provider" {
 		t.Fatalf("wrong fresh evidence: %+v/%v", current, err)
 	}
+	reviewtest.Record(t, store, current, "example-b", "", nil)
 	if _, err := router.RouteStorage(t.Context(), request); err != nil {
 		t.Fatalf("fresh review from active provider refused: %v", err)
 	}
@@ -253,6 +256,11 @@ func TestReleaseCodeMarkerFinalizeInterleaving(t *testing.T) {
 
 func recordApprovedFixture(t *testing.T, store storage.Store, releaseID, sourceSHA string) {
 	t.Helper()
+	e := recordHistoricalApproval(t, store, releaseID, sourceSHA)
+	reviewtest.Record(t, store, e, "example", sourceSHA, nil)
+}
+func recordHistoricalApproval(t *testing.T, store storage.Store, releaseID, sourceSHA string) releasecode.Evidence {
+	t.Helper()
 	ctx := context.Background()
 	root, err := os.Getwd()
 	if err != nil {
@@ -293,6 +301,7 @@ func recordApprovedFixture(t *testing.T, store storage.Store, releaseID, sourceS
 	if _, err := svc.CompleteReleaseCodeReview(ctx, e, "approved", "[]", sourceSHA); err != nil {
 		t.Fatal(err)
 	}
+	return e
 }
 
 func TestReleaseCodePublicationRefusesInvalidEvidence(t *testing.T) {
