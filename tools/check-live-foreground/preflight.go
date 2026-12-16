@@ -167,11 +167,7 @@ func (e *enginePreflight) probe(ctx context.Context, timeout time.Duration) {
 	e.Binary = binaryCheck{check{ready, "executable_found"}, &path}
 	e.binaryInfo = info
 
-	versionTimeout := timeout
-	if e.Engine == "codex" {
-		versionTimeout = min(versionTimeout, codex.VersionProbeBudget)
-	}
-	metadata := runProbe(ctx, path, versionTimeout, e.Engine == "codex", "--version")
+	metadata := runProbe(ctx, path, timeout, e.Engine == "codex", "--version")
 	e.readVersion(metadata)
 	e.Credentials = probeCredentials(ctx, e.Engine, path, timeout)
 	if !e.sameBinary() {
