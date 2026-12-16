@@ -27,6 +27,9 @@ func normalizeCodeJudgment(cmd CodeAttestCommand) (CodeAttestCommand, error) {
 	if cmd.ReviewerKind != "agent" && cmd.ReviewerKind != "human" {
 		return cmd, codeAttestRefusal("reviewer_kind_invalid", "reviewer_kind must be agent or human", model.ErrInvalid)
 	}
+	if (cmd.ReviewerKind == "agent") != (cmd.Model != "") {
+		return cmd, codeAttestRefusal("reviewer_model_invalid", "only agents must supply a model", model.ErrInvalid)
+	}
 	switch cmd.Disposition {
 	case releasecode.DispositionApproved, releasecode.DispositionNeedsRevision, releasecode.DispositionRejected:
 	default:

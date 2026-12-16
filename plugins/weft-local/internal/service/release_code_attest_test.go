@@ -288,7 +288,7 @@ func (f *attestFixture) attest(t *testing.T, cmd service.CodeAttestCommand) (*se
 		cmd.ReviewerID = "independent-reader"
 	}
 	if cmd.ReviewerKind == "" {
-		cmd.ReviewerKind = "agent"
+		cmd.ReviewerKind = "human"
 	}
 	if cmd.Disposition == "" {
 		cmd.Disposition = "APPROVED"
@@ -481,8 +481,60 @@ func TestCodeAttestRefusesDeclaredImplementerModel(t *testing.T) {
 	f.useImplementerModels(t, []string{"author-model"})
 	f.completePriorStatic(t)
 	f.admitBound(t, attestSlotID, nil)
-	_, err := f.attest(t, service.CodeAttestCommand{Model: "author-model"})
+	_, err := f.attest(t, service.CodeAttestCommand{ReviewerKind: "agent", Model: "author-model"})
 	requireAttestRule(t, err, "implementer_model")
+}
+
+// requireNoAttestEvidence refuses a submission and asserts the pending
+// attempt is untouched: still bound, no result linked, no evidence row added.
+func requireNoAttestEvidence(t *testing.T, f *attestFixture, cmd service.CodeAttestCommand) {
+	t.Helper()
+	attempt, err := f.port.LatestReleaseReviewAttempt(f.ctx, f.release.ID, attestSlotID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	before, err := f.store.ListReviewResults(f.ctx, storage.ReviewResultFilter{ReleaseID: f.release.ID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = f.attest(t, cmd)
+	requireAttestRule(t, err, "reviewer_model_invalid")
+	if !errors.Is(err, model.ErrInvalid) {
+		t.Fatalf("refusal cause = %v, want model.ErrInvalid", err)
+	}
+	after, err := f.store.ListReviewResults(f.ctx, storage.ReviewResultFilter{ReleaseID: f.release.ID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(after) != len(before) {
+		t.Fatalf("refusal wrote an evidence row: %d -> %d", len(before), len(after))
+	}
+	latest, err := f.port.LatestReleaseReviewAttempt(f.ctx, f.release.ID, attestSlotID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if latest.AttemptID != attempt.AttemptID || latest.State != model.ReleaseReviewAttemptBound || latest.ResultID != "" {
+		t.Fatalf("refusal changed the pending attempt: %+v", latest)
+	}
+}
+
+// TestReleaseCodeAttestRefusesAgentWithoutModel pins the HIGH seam: an agent
+// reviewer that omits its model must not skip the implementer-model
+// independence check by naming no model at all.
+func TestReleaseCodeAttestRefusesAgentWithoutModel(t *testing.T) {
+	f := newAttestFixture(t)
+	f.completePriorStatic(t)
+	f.admitBound(t, attestSlotID, nil)
+	requireNoAttestEvidence(t, f, service.CodeAttestCommand{ReviewerKind: "agent", Model: ""})
+}
+
+// TestReleaseCodeAttestRefusesHumanWithModel pins the converse: a human
+// reviewer must not name a model.
+func TestReleaseCodeAttestRefusesHumanWithModel(t *testing.T) {
+	f := newAttestFixture(t)
+	f.completePriorStatic(t)
+	f.admitBound(t, attestSlotID, nil)
+	requireNoAttestEvidence(t, f, service.CodeAttestCommand{ReviewerKind: "human", Model: "second-model"})
 }
 
 func TestCodeAttestRefusesMissingPriorSlot(t *testing.T) {
@@ -498,7 +550,11 @@ func TestCodeAttestRecordsHumanTrustKind(t *testing.T) {
 			f := newAttestFixture(t)
 			f.completePriorStatic(t)
 			f.admitBound(t, attestSlotID, nil)
-			result, err := f.attest(t, service.CodeAttestCommand{ReviewerKind: reviewerKind})
+			cmd := service.CodeAttestCommand{ReviewerKind: reviewerKind}
+			if reviewerKind == "agent" {
+				cmd.Model = "independent-model"
+			}
+			result, err := f.attest(t, cmd)
 			if err != nil {
 				t.Fatal(err)
 			}
