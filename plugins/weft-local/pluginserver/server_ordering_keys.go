@@ -94,7 +94,7 @@ var requestOrders = func() map[handlerKey]orderExtractor {
 	add("decisions", globalOrder, "list", "get", "create", "search", "request")
 	add("decisions", decisionToolOrder, "await", "answer", "cancel")
 	add("knowledge", globalOrder, "decide", "get", "search", "relate", "context", "history")
-	add("code", globalOrder, "review", "status", "attest_task")
+	add("code", globalOrder, "review", "status", "attest", "attest_task")
 	add("doc-regions", globalOrder, "list", "verify", "sync")
 	add("tools", decisionToolOrder, "handle")
 	add("storage", keylessOrder, daemonproto.MethodLandAdmit)

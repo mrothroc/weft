@@ -3,6 +3,8 @@ package reviewchain
 import (
 	"os"
 	"path/filepath"
+	"reflect"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -54,18 +56,41 @@ func TestParsePolicyWalkthrough(t *testing.T) {
 }
 
 func TestDefaultPolicy(t *testing.T) {
-	p := DefaultPolicy()
-	if p.Version != 1 || len(p.Reviewers) != 2 {
-		t.Fatalf("default = %+v", p)
+	checkDefaultPolicy(t, DefaultPolicy())
+}
+
+func checkDefaultPolicy(t *testing.T, p Policy) {
+	t.Helper()
+	want := []ReviewerSpec{{ID: "static", Kind: "static"}, {ID: "attest", Kind: "attest"}}
+	if p.Version != 1 || !reflect.DeepEqual(p.Reviewers, want) || !slices.Equal(p.Required, []string{"static"}) {
+		t.Fatalf("unexpected default: %+v", p)
 	}
-	if p.Reviewers[0].Kind != KindStatic || p.Reviewers[1].Kind != KindAttest {
-		t.Fatalf("default reviewers = %+v", p.Reviewers)
+	const digest = "d050e4116f8ad32076a92f0f5dc8e76f2fcbd50fc601ee0fee1d7f9c2f4befe9"
+	if got, err := p.Digest(); err != nil || got != digest {
+		t.Fatalf("default digest = %q, %v, want %s", got, err, digest)
 	}
-	if len(p.Required) != 2 || p.Required[0] != DefaultAttestID || p.Required[1] != DefaultStaticID {
-		t.Fatalf("default required = %v", p.Required)
-	}
-	if _, err := p.Digest(); err != nil {
-		t.Fatalf("default digest: %v", err)
+}
+
+func TestDefaultPolicyRuleRejectsAlteredDefault(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		change func(*Policy)
+	}{
+		{"version", func(p *Policy) { p.Version++ }},
+		{"missing attest", func(p *Policy) { p.Reviewers = p.Reviewers[:1] }},
+		{"order", func(p *Policy) { slices.Reverse(p.Reviewers) }},
+		{"id", func(p *Policy) { p.Reviewers[0].ID = "other" }},
+		{"kind", func(p *Policy) { p.Reviewers[1].Kind = KindCommand }},
+		{"required judge", func(p *Policy) { p.Required = []string{"attest", "static"} }},
+		{"wrong required", func(p *Policy) { p.Required = []string{"attest"} }},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			p := DefaultPolicy()
+			tc.change(&p)
+			if _, err := p.Digest(); err == nil {
+				t.Fatalf("hashed altered default: %+v", p)
+			}
+		})
 	}
 }
 

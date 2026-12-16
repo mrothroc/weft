@@ -1,4 +1,16 @@
 {
+  "code.attest": {
+    "action": true,
+    "disposition": true,
+    "findings": true,
+    "input_id": true,
+    "model": true,
+    "project_id": true,
+    "release_id": true,
+    "reviewer_id": true,
+    "reviewer_kind": true,
+    "summary": true
+  },
   "code.attest_task": {
     "action": true,
     "disposition": true,

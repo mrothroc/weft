@@ -2,7 +2,7 @@
   "$schema": "http://json-schema.org/draft-07/schema#",
   "$id": "https://wefthq.dev/schemas/weft-local/code.json",
   "title": "Code Tool",
-  "description": "Deterministic local code review reports review_scope=structural, checks_run, and completion without a content score. For a diagnostic pass code_files, guidance, and an allowed root. Task-scoped reviews use task_id and base_ref, record a full commit-bound result with the static evaluator. Use attest_task to record an independent verdict on the complete task review. This records evidence only.",
+  "description": "Deterministic local code review reports review_scope=structural, checks_run, and completion without a content score. For a diagnostic pass code_files, guidance, and an allowed root. Task-scoped reviews use task_id and base_ref, record a full commit-bound result with the static evaluator. Use attest for a pending release review and attest_task to record an independent verdict on the complete task review. This records evidence only.",
   "x-weft-response-schemas": {
     "review": {
       "$schema": "http://json-schema.org/draft-07/schema#",
@@ -154,6 +154,26 @@
         ]
       }
     },
+    "attest": {
+      "$schema": "http://json-schema.org/draft-07/schema#",
+      "type": "object",
+      "required": [
+        "result",
+        "evidence",
+        "idempotent"
+      ],
+      "properties": {
+        "result": {
+          "type": "object"
+        },
+        "evidence": {
+          "type": "object"
+        },
+        "idempotent": {
+          "type": "boolean"
+        }
+      }
+    },
     "attest_task": {
       "$schema": "http://json-schema.org/draft-07/schema#",
       "type": "object",
@@ -258,6 +278,7 @@
       "enum": [
         "review",
         "status",
+        "attest",
         "attest_task"
       ]
     }
@@ -339,6 +360,110 @@
       "required": [
         "action",
         "session_id"
+      ]
+    },
+    {
+      "properties": {
+        "action": {
+          "const": "attest"
+        },
+        "project_id": {
+          "type": "string",
+          "description": "Project owning the release."
+        },
+        "release_id": {
+          "type": "string",
+          "description": "Release with a pending attestation."
+        },
+        "input_id": {
+          "type": "string",
+          "description": "SHA-256 of the pending release review request."
+        },
+        "reviewer_id": {
+          "type": "string",
+          "description": "Independent reviewer identity, distinct from release task claimants."
+        },
+        "reviewer_kind": {
+          "type": "string",
+          "enum": [
+            "human",
+            "agent"
+          ],
+          "description": "Kind of reviewer asserting the verdict."
+        },
+        "model": {
+          "type": "string",
+          "description": "Model used by the reviewing agent."
+        },
+        "disposition": {
+          "type": "string",
+          "enum": [
+            "approved",
+            "needs_revision",
+            "rejected"
+          ],
+          "description": "Independent verdict on the reviewed release."
+        },
+        "summary": {
+          "type": "string",
+          "description": "Explain the judgment and what you checked."
+        },
+        "findings": {
+          "type": "array",
+          "description": "Ordered findings. Omit or pass null for none. A revision requires at least one finding.",
+          "items": {
+            "type": "object",
+            "properties": {
+              "severity": {
+                "type": "string",
+                "enum": [
+                  "CRITICAL",
+                  "HIGH",
+                  "MEDIUM",
+                  "LOW",
+                  "INFO"
+                ]
+              },
+              "file": {
+                "type": "string",
+                "description": "Repository-relative reviewed path."
+              },
+              "message": {
+                "type": "string",
+                "description": "Finding detail."
+              },
+              "line": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "category": {
+                "type": "string",
+                "description": "Finding category."
+              },
+              "recommendation": {
+                "type": "string",
+                "description": "Suggested remedy."
+              }
+            },
+            "required": [
+              "severity",
+              "file",
+              "message"
+            ],
+            "additionalProperties": false
+          }
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "action",
+        "project_id",
+        "release_id",
+        "input_id",
+        "reviewer_id",
+        "reviewer_kind",
+        "disposition",
+        "summary"
       ]
     },
     {
