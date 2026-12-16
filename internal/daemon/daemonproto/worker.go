@@ -27,9 +27,14 @@ const (
 	MethodWorkerDeriveRootCredential = "worker_derive_root_credential"
 )
 
-// WorkerRegisterParams is the worker_register request.
+// WorkerRegisterParams is the worker_register request. ScopeID carries the
+// selected operator scope so the provider registers the worker under the same
+// scope that worker_mint_credential later mints. It is omitempty for a
+// strict-decode rollout: a receiver must accept its absence, and an old
+// provider that ignores it keeps its existing registration semantics.
 type WorkerRegisterParams struct {
 	Identity worker.WorkerIdentity `json:"identity"`
+	ScopeID  string                `json:"scope_id,omitempty"`
 }
 
 // WorkerMintCredentialParams is the worker_mint_credential request.

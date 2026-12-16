@@ -279,7 +279,7 @@ func TestWorkerRegistrationCrashChild(t *testing.T) {
 	t.Chdir(root)
 	capacityTestIdentity(t, root, id)
 	stubWorkerOperators(t, workerOperatorStubs{
-		register: func(context.Context, coreworker.WorkerIdentity) (string, error) { return id, nil },
+		register: func(context.Context, coreworker.WorkerIdentity, string) (string, error) { return id, nil },
 		mint: func(context.Context, string, string) (workercred.Credential, error) {
 			return registrationStoredCredential(id, "new-access"), nil
 		},
@@ -438,12 +438,12 @@ func TestWorkerRegister_ProviderIdentityAndScopeValidated(t *testing.T) {
 				if err := os.WriteFile(path, []byte(f.a+"\n"), 0600); err != nil {
 					t.Fatal(err)
 				}
-				operatorRegisterWorker = func(context.Context, coreworker.WorkerIdentity) (string, error) {
+				operatorRegisterWorker = func(context.Context, coreworker.WorkerIdentity, string) (string, error) {
 					f.calls = append(f.calls, "register")
 					return id, nil
 				}
 			case "returned-invalid":
-				operatorRegisterWorker = func(context.Context, coreworker.WorkerIdentity) (string, error) {
+				operatorRegisterWorker = func(context.Context, coreworker.WorkerIdentity, string) (string, error) {
 					f.calls = append(f.calls, "register")
 					return "../worker", nil
 				}

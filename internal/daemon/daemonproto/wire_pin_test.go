@@ -251,6 +251,27 @@ func assertKeys(t *testing.T, v any, want []string) {
 	}
 }
 
+// TestWorkerRegisterParamsEmptyScopeOmitsKey proves the omitempty rollout
+// contract: a WorkerRegisterParams with no selected scope marshals without the
+// scope_id key, so an unscoped registration stays wire-compatible with a
+// receiver that predates the field.
+func TestWorkerRegisterParamsEmptyScopeOmitsKey(t *testing.T) {
+	raw, err := json.Marshal(WorkerRegisterParams{})
+	if err != nil {
+		t.Fatalf("marshal: %v", err)
+	}
+	var object map[string]json.RawMessage
+	if err := json.Unmarshal(raw, &object); err != nil {
+		t.Fatalf("unmarshal: %v", err)
+	}
+	if _, present := object["scope_id"]; present {
+		t.Fatalf("empty scope_id emitted a wire key: %s", raw)
+	}
+	if _, present := object["identity"]; !present {
+		t.Fatalf("identity key missing: %s", raw)
+	}
+}
+
 // TestWireStructKeySetsArePinned populates every omitempty field so the FULL
 // key set is asserted (a fully-populated value emits every contract key).
 func TestWireStructKeySetsArePinned(t *testing.T) {
@@ -291,7 +312,7 @@ func TestWireStructKeySetsArePinned(t *testing.T) {
 	// Worker cluster.
 	assertKeys(t, WorkerListParams{IncludeProcessDrains: true, IncludeProcessRecovery: true}, []string{"include_process_drains", "include_process_recovery"})
 	assertKeys(t, daemonproto.WorkerLeaseLostParams{Loss: executor.LeaseLoss{}, ProcessDrain: &daemonproto.ProcessDrain{}}, []string{"loss", "process_drain"})
-	assertKeys(t, WorkerRegisterParams{}, []string{"identity"})
+	assertKeys(t, WorkerRegisterParams{ScopeID: "scope"}, []string{"identity", "scope_id"})
 	assertKeys(t, WorkerMintCredentialParams{WorkerID: "worker", ScopeID: "tenant"}, []string{"worker_id", "scope_id"})
 	assertKeys(t, WorkerMintCredentialResult{}, []string{"credential"})
 	assertKeys(t, WorkerRevokeCredentialParams{}, []string{"worker_id"})

@@ -255,7 +255,7 @@ func TestWorkerRegisterConfiguredCapacity(t *testing.T) {
 				}
 			}
 			sentinel := errors.New("registration captured")
-			stubWorkerOperators(t, workerOperatorStubs{register: func(_ context.Context, id coreworker.WorkerIdentity) (string, error) {
+			stubWorkerOperators(t, workerOperatorStubs{register: func(_ context.Context, id coreworker.WorkerIdentity, _ string) (string, error) {
 				if id.MaxParallel != tc.want {
 					t.Errorf("%s registered max_parallel = %d, want %d", tc.name, id.MaxParallel, tc.want)
 				}
@@ -283,7 +283,7 @@ func TestWorkerRegisterRequiresProjectBeforePinOrProvider(t *testing.T) {
 	previous := activeProjectLocation
 	activeProjectLocation = &projectLocation{}
 	t.Cleanup(func() { activeProjectLocation = previous })
-	stubWorkerOperators(t, workerOperatorStubs{register: func(context.Context, coreworker.WorkerIdentity) (string, error) {
+	stubWorkerOperators(t, workerOperatorStubs{register: func(context.Context, coreworker.WorkerIdentity, string) (string, error) {
 		t.Fatal("empty root reached provider registration")
 		return "", nil
 	}})
@@ -404,7 +404,7 @@ func TestWorkerSetupValidationBoundary(t *testing.T) {
 	if ready {
 		t.Fatal("invalid configuration reached readiness")
 	}
-	stubWorkerOperators(t, workerOperatorStubs{register: func(context.Context, coreworker.WorkerIdentity) (string, error) {
+	stubWorkerOperators(t, workerOperatorStubs{register: func(context.Context, coreworker.WorkerIdentity, string) (string, error) {
 		t.Fatal("invalid configuration reached registration")
 		return "", nil
 	}})

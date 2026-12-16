@@ -54,13 +54,17 @@ func registrationProbeBinary(t *testing.T) string {
 }
 
 func writeRegistrationProbeControl(t *testing.T, binary string, fail bool, claims map[string]any) string {
+	return writeRegistrationProbeControlWithMintScope(t, binary, fail, claims, "")
+}
+
+func writeRegistrationProbeControlWithMintScope(t *testing.T, binary string, fail bool, claims map[string]any, mintScope string) string {
 	t.Helper()
 	events := filepath.Join(filepath.Dir(binary), "events.jsonl")
 	var deriveError any
 	if fail {
 		deriveError = "derive root credential failed with status 403"
 	}
-	raw, err := json.Marshal(map[string]any{"events_path": events, "derive_error": deriveError, "tenant_claims": claims})
+	raw, err := json.Marshal(map[string]any{"events_path": events, "derive_error": deriveError, "tenant_claims": claims, "mint_scope": mintScope})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -263,12 +267,14 @@ func TestWorkerRegister_TenantSessionStdio(t *testing.T) {
 	}
 	for _, tc := range []struct {
 		name   string
+		arg    string
 		claims map[string]any
 		want   string
 	}{
-		{"single", map[string]any{"tenant_id": "test-scope"}, ""},
-		{"missing", map[string]any{}, "--tenant is required"},
-		{"multiple", map[string]any{"tenant_ids": []string{"scope-b", "scope-a"}}, "multiple tenants"},
+		{"explicit", "test-scope", map[string]any{"tenant_id": "session-tenant"}, ""},
+		{"single", "", map[string]any{"tenant_id": "test-scope"}, ""},
+		{"missing", "", map[string]any{}, "--tenant is required"},
+		{"multiple", "", map[string]any{"tenant_ids": []string{"scope-b", "scope-a"}}, "multiple tenants"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			events := writeRegistrationProbeControl(t, binary, true, tc.claims)
@@ -278,16 +284,70 @@ func TestWorkerRegister_TenantSessionStdio(t *testing.T) {
 			cmd.Flags().Bool("rebind-project-root", false, "")
 			cmd.Flags().String("config", "", "")
 			bindProcessProject(t)
-			err := runWorkerRegister(cmd, "")
+			err := runWorkerRegister(cmd, tc.arg)
 			if tc.want == "" {
 				if err != nil {
-					t.Fatalf("omitted tenant with claim: %v", err)
+					t.Fatalf("selected scope %q: %v", tc.arg, err)
 				}
 				assertScopedStdioRegistration(t, events)
-			} else if err == nil || !strings.Contains(err.Error(), tc.want) {
-				t.Fatalf("omitted tenant: %v, want %s", err, tc.want)
+				return
+			}
+			if err == nil || !strings.Contains(err.Error(), tc.want) {
+				t.Fatalf("scope selection: %v, want %s", err, tc.want)
+			}
+			if got := registrationProbeCalls(t, events, daemonproto.MethodWorkerRegister); got != 0 {
+				t.Fatalf("worker_register calls on unresolved scope = %d, want 0", got)
+			}
+			if got := registrationProbeCalls(t, events, daemonproto.MethodWorkerMintCredential); got != 0 {
+				t.Fatalf("worker_mint_credential calls on unresolved scope = %d, want 0", got)
 			}
 		})
+	}
+}
+
+// TestWorkerRegister_ConflictingMintScopeRefusedBeforePersistence proves a
+// successful mint whose returned scope disagrees with the selected scope is
+// refused before any credential or pin write. The probe records both the
+// register and mint requests so the test also witnesses that the same selected
+// scope reached each.
+func TestWorkerRegister_ConflictingMintScopeRefusedBeforePersistence(t *testing.T) {
+	binary := registrationProbeBinary(t)
+	realSource := newWorkerCredentialSource
+	_ = newRegistrationFixture(t)
+	newWorkerCredentialSource = realSource
+	oldRouter := newOneShotDaemonRouter
+	t.Cleanup(func() { newOneShotDaemonRouter = oldRouter })
+	newOneShotDaemonRouter = func(root, _, _ string) (*plugin.ComponentRouter, func(), error) {
+		router, close := registrationProbeRouter(t, binary, root)
+		return router, close, nil
+	}
+	operatorRegisterWorker = routeOperatorRegisterWorker
+	operatorMintCredential = routeOperatorMintCredential
+
+	events := writeRegistrationProbeControlWithMintScope(t, binary, true, map[string]any{"tenant_id": "test-scope"}, "conflicting-scope")
+	clearRegistrationProbeEvents(t, events)
+	cmd := &cobra.Command{}
+	cmd.SetContext(context.Background())
+	cmd.Flags().Bool("rebind-project-root", false, "")
+	cmd.Flags().String("config", "", "")
+	bindProcessProject(t)
+	err := runWorkerRegister(cmd, "test-scope")
+	if err == nil || !strings.Contains(err.Error(), "scope does not match registration") {
+		t.Fatalf("conflicting mint scope: %v", err)
+	}
+	if got := registrationProbeCalls(t, events, daemonproto.MethodWorkerRegister); got != 1 {
+		t.Fatalf("worker_register calls = %d, want 1", got)
+	}
+	if got := registrationProbeCalls(t, events, daemonproto.MethodWorkerMintCredential); got != 1 {
+		t.Fatalf("worker_mint_credential calls = %d, want 1", got)
+	}
+	scope := os.Getenv(workerscope.ScopeEnv)
+	want := "weft-test-worker-" + scope
+	if _, loadErr := workercred.NewFileCredentialSource(want).Load(); loadErr == nil {
+		t.Fatal("conflicting mint scope persisted a worker credential")
+	}
+	if id, _ := workercred.ReadDefaultWorkerID(); id != "" {
+		t.Fatalf("conflicting mint scope wrote default worker pointer %q", id)
 	}
 }
 
@@ -321,6 +381,9 @@ func assertScopedStdioRegistration(t *testing.T, events string) {
 			calls++
 			if event["worker_id"] != want {
 				t.Fatalf("%s worker ID = %v, want %q", method, event["worker_id"], want)
+			}
+			if event["scope_id"] != "test-scope" {
+				t.Fatalf("%s scope_id = %v, want %q", method, event["scope_id"], "test-scope")
 			}
 		}
 		if calls != 1 {

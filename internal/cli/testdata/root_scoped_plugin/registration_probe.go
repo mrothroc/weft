@@ -27,6 +27,7 @@ type registrationProbeControl struct {
 	DeriveError  *string        `json:"derive_error"`
 	TenantClaims map[string]any `json:"tenant_claims"`
 	WorkerID     string         `json:"worker_id,omitempty"`
+	MintScope    string         `json:"mint_scope,omitempty"`
 }
 
 func registrationProbeControlPath() (string, error) {
@@ -50,11 +51,11 @@ func registrationProbeCredential(id, scope string) workercred.Credential {
 	c.SetScope(scope)
 	return c
 }
-func registrationProbeEvent(control registrationProbeControl, method, event, id, root string) error {
+func registrationProbeEvent(control registrationProbeControl, method, event, id, root, scope string) error {
 	if control.EventsPath == "" {
 		return fmt.Errorf("probe event path is required")
 	}
-	raw, err := json.Marshal(map[string]string{"method": method, "event": event, "worker_id": id, "project_root": root})
+	raw, err := json.Marshal(map[string]string{"method": method, "event": event, "worker_id": id, "project_root": root, "scope_id": scope})
 	if err != nil {
 		return err
 	}
@@ -129,6 +130,7 @@ func serveRegistrationProbe(path string) error {
 func registrationProbeRequest(control registrationProbeControl, request transport.Request, held *workercred.Credential) (any, *transport.ProtocolError, error) {
 	root := os.Getenv("WEFT_PROJECT_ROOT")
 	id := held.WorkerID
+	scope := held.GetScope()
 	event := "request"
 	var value any = map[string]any{}
 	var refusal *transport.ProtocolError
@@ -155,6 +157,7 @@ func registrationProbeRequest(control registrationProbeControl, request transpor
 				return nil, nil, err
 			}
 			id = params.Identity.WorkerID
+			scope = params.ScopeID
 			if control.WorkerID != "" {
 				id = control.WorkerID
 			}
@@ -166,7 +169,11 @@ func registrationProbeRequest(control registrationProbeControl, request transpor
 				return nil, nil, err
 			}
 			id = params.WorkerID
-			value = daemonproto.WorkerMintCredentialResult{Credential: registrationProbeCredential(id, params.ScopeID)}
+			scope = params.ScopeID
+			if control.MintScope != "" {
+				scope = control.MintScope
+			}
+			value = daemonproto.WorkerMintCredentialResult{Credential: registrationProbeCredential(id, scope)}
 		case daemonproto.MethodWorkerDeriveRootCredential:
 			var params daemonproto.WorkerDeriveRootCredentialParams
 			if err := json.Unmarshal(request.Params, &params); err != nil {
@@ -209,7 +216,7 @@ func registrationProbeRequest(control registrationProbeControl, request transpor
 	default:
 		refusal = &transport.ProtocolError{Code: "METHOD_NOT_FOUND", Message: "unsupported fixture component"}
 	}
-	if err := registrationProbeEvent(control, request.Method, event, id, root); err != nil {
+	if err := registrationProbeEvent(control, request.Method, event, id, root, scope); err != nil {
 		return nil, nil, err
 	}
 	return value, refusal, nil
