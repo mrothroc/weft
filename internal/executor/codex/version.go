@@ -2,6 +2,7 @@ package codex
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -72,16 +73,22 @@ func sameCodexExecutable(first, second os.FileInfo) bool {
 	return os.SameFile(first, second) && first.ModTime().Equal(second.ModTime()) && first.Size() == second.Size()
 }
 
-// VersionProbeBudget bounds the metadata probe even when the launch has no
-// wall-clock deadline (an injected timeout source drives the engine instead).
-const VersionProbeBudget = 2 * time.Second
+// versionProbeCeiling bounds the metadata probe; an earlier launch deadline in
+// ctx still wins. It matches the launch Git verification ceiling. A launch
+// deadline alone is not enough: it is the whole engine attempt, so a hung
+// binary would hold the launch for that long. The previous 2s cut-off refused a
+// healthy Codex whose first exec stalled for 2.3s on a loaded host.
+const versionProbeCeiling = 5 * time.Second
 
 func probeCodexVersion(ctx context.Context, path string, runtimeEnv []string) (string, error) {
 	result := execproc.Run(execproc.WithoutValues(ctx), execproc.Spec{
 		Binary: path, Args: []string{"--version"}, Env: runtimeEnv, ReplaceEnv: true,
-		Timeout: VersionProbeBudget, WaitDelay: 100 * time.Millisecond, MaxCaptureBytes: 256,
+		Timeout: versionProbeCeiling, WaitDelay: 100 * time.Millisecond, MaxCaptureBytes: 256,
 	})
 	if err := ctx.Err(); err != nil {
+		if errors.Is(err, context.DeadlineExceeded) {
+			return "", codexVersionRefusal("unknown", "version probe timed out")
+		}
 		return "", err
 	}
 	if result.Class == execproc.Timeout {
