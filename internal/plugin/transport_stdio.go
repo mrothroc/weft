@@ -19,8 +19,10 @@ import (
 	"time"
 	"wefthq.dev/weft/internal/redaction"
 
+	"wefthq.dev/weft/core/execproc"
 	coreplugin "wefthq.dev/weft/core/plugin"
 	coretransport "wefthq.dev/weft/core/plugin/transport"
+	"wefthq.dev/weft/internal/executor"
 	"wefthq.dev/weft/internal/plugin/initdiag"
 )
 
@@ -450,11 +452,20 @@ func (t *StdioTransport) startReaperLocked() {
 	}
 	done := t.waitDone
 	stderrDone := t.stderrDone
+	stderr := t.stderr
+	pluginName := t.pluginName
+	var pid int
+	if t.cmd != nil && t.cmd.Process != nil {
+		pid = t.cmd.Process.Pid
+	}
 
 	go func() {
 		t.reapOnce.Do(func() {
-			if stderrDone != nil {
-				<-stderrDone
+			if stderrDone != nil && waitPluginExitOrStderrDrain(pid, stderrDone) {
+				if executor.AwaitStderrDrain(context.Background(), stderrDone, stderr, execproc.StdioWaitDelay) {
+					slog.Warn("plugin stdio: stderr stayed open past the stdio wait delay and was closed unread",
+						"plugin", pluginName)
+				}
 			}
 			t.mu.Lock()
 			stdoutDone := t.stdoutDone
@@ -474,6 +485,41 @@ func (t *StdioTransport) startReaperLocked() {
 			close(done)
 		})
 	}()
+}
+
+const pluginExitPollInterval = 250 * time.Millisecond
+
+// waitPluginExitOrStderrDrain waits for the stderr drain to finish naturally or
+// for the direct child to exit without reaping it the way cmd.Wait would. It
+// returns true only when the child exited while stderr was still open, which is
+// the point from which closing stderr is safe: a live plugin, however quiet,
+// must keep its stderr open. If non-reaping exit readiness is unsupported, it
+// preserves the old unbounded drain wait.
+func waitPluginExitOrStderrDrain(pid int, stderrDone <-chan struct{}) bool {
+	if pid <= 0 {
+		<-stderrDone
+		return false
+	}
+	// Stderr normally closes with the plugin and ends the wait directly. The
+	// poll only finds the rare held pipe, so it can be slow: it runs for the
+	// plugin's whole life.
+	tick := time.NewTicker(pluginExitPollInterval)
+	defer tick.Stop()
+	for {
+		ready, err := pluginProcessExited(pid)
+		if err == nil && ready {
+			return true
+		}
+		if err != nil {
+			<-stderrDone
+			return false
+		}
+		select {
+		case <-stderrDone:
+			return false
+		case <-tick.C:
+		}
+	}
 }
 
 // StartReadLoop begins reading responses from the plugin's stdout in the
