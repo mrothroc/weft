@@ -28,12 +28,26 @@ func TestReleaseShippedV2DefaultAndRequiredAttest(t *testing.T) {
 		}
 	}
 }
+func TestReleaseReviewScopesDeclaredFilesWithoutBase(t *testing.T) {
+	testReleaseDeploy(t, "handler", "local")
+}
+
+func TestReleaseReviewScopesDeclaredFilesOnEmptyInterval(t *testing.T) {
+	testReleaseDeploy(t, "service", "synced")
+}
+
 func testReleaseDeploy(t *testing.T, path, policy string) {
 	p, store, root, project, release := scopedFixture(t)
 	ctx := scopedReviewContext(t)
 	t.Chdir(root)
-	if _, err := store.DB().Exec("UPDATE tasks SET status='completed',completed_at=? WHERE release_id=?", timefmt.Format(time.Now()), release); err != nil {
-		t.Fatal(err)
+	declared := policy == "local" || policy == "synced"
+	if !declared {
+		if _, err := store.CreateTask(t.Context(), model.CreateTask{ProjectID: project, ReleaseID: release, Title: "review task"}); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := store.DB().Exec("UPDATE tasks SET status='completed',completed_at=? WHERE release_id=?", timefmt.Format(time.Now()), release); err != nil {
+			t.Fatal(err)
+		}
 	}
 	files := `["review.txt"]`
 	if policy == "required" {
@@ -51,8 +65,15 @@ required: [static, attest]
 		files = `["review.txt","weft-review.yaml"]`
 	}
 	git(t, root, "branch", "fixture-upstream")
-	git(t, root, "branch", "--set-upstream-to=fixture-upstream")
-	raw, err := scopedReview(t, p, root, project, release, files)
+	track := func() { git(t, root, "branch", "--set-upstream-to=fixture-upstream") }
+	if policy != "local" {
+		track()
+	}
+	base := "HEAD^"
+	if declared {
+		base = ""
+	}
+	raw, err := reviewFromBase(t, p, root, project, release, files, base)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -68,6 +89,15 @@ required: [static, attest]
 	static, err := store.LatestReleaseReviewAttempt(ctx, release, "static")
 	if err != nil || static == nil || static.ResultID != reply.ID || static.State != model.ReleaseReviewAttemptFinalized {
 		t.Fatalf("static result: %+v %v", static, err)
+	}
+	if declared {
+		var q reviewer.Request
+		if err := json.Unmarshal(static.RequestJSON, &q); err != nil || q.BaseRef != q.HeadCommit || len(q.Roster.Files) != 1 || q.Roster.Files[0].Path != "review.txt" || q.Roster.Files[0].Status != "C" || q.Roster.TaskIDs == nil || len(q.Roster.TaskIDs) != 0 {
+			t.Fatalf("declared scope: %+v %v", q, err)
+		}
+		if policy == "local" {
+			track() // Deployment independently requires a synchronized upstream.
+		}
 	}
 	a, err := store.LatestReleaseReviewAttempt(ctx, release, "attest")
 	if err != nil {
@@ -120,7 +150,7 @@ required: [static, attest]
 			t.Fatalf("expected status %s: %+v %v", want, r, err)
 		}
 	}
-	if policy == "default" {
+	if policy == "default" || declared {
 		check("")
 		return
 	}

@@ -82,7 +82,7 @@ func (r Reviewer) valid() bool {
 }
 
 func (r Roster) validate() error {
-	if len(r.TaskIDs) == 0 || len(r.Files) == 0 {
+	if r.TaskIDs == nil || len(r.Files) == 0 {
 		return errors.New("empty roster")
 	}
 	for i, id := range r.TaskIDs {
@@ -121,8 +121,12 @@ func (q Request) validate() error {
 		return errors.New("missing release scope")
 	}
 	n := len(q.BaseRef)
-	if n != 40 && n != 64 || len(q.HeadCommit) != n || q.HeadCommit == q.BaseRef || !lowerHex(q.HeadCommit) || !lowerHex(q.BaseRef) {
+	if n != 40 && n != 64 || len(q.HeadCommit) != n || !lowerHex(q.HeadCommit) || !lowerHex(q.BaseRef) {
 		return errors.New("invalid commit pair")
+	}
+	// A release may review only declared HEAD files, without an interval.
+	if q.HeadCommit == q.BaseRef && (q.Run != nil || slices.ContainsFunc(q.Roster.Files, func(f File) bool { return f.Status != "C" })) {
+		return errors.New("invalid declared-file scope")
 	}
 	if !identifier(q.Root) || !filepath.IsAbs(q.Root) || filepath.Clean(q.Root) != q.Root {
 		return errors.New("invalid absolute root")

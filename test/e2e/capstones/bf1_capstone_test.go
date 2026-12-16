@@ -25,7 +25,7 @@ func TestBF1Capstone(t *testing.T) {
 
 // bf1SecretNames drives a release-scoped review over secret NAME references
 // (fix 44ff76383 / policy "2"): the review records no HIGH/CRITICAL and the
-// evidence row carries policy_version "2". A real-looking credential literal
+// static adapter digest binds policy "2". A real-looking credential literal
 // in a later commit still vetoes, proving the rule is value-based.
 func bf1SecretNames(t *testing.T, binary string) {
 	f := e2eutil.NewCLIFixture(t, binary)
@@ -41,16 +41,18 @@ func bf1SecretNames(t *testing.T, binary string) {
 		t.Errorf("secret-name scoped review status=%q, want approved", status)
 	}
 	verdict, evidence, raw := bf1ReadEvidence(t, f, release)
-	if verdict != "approved" {
-		t.Errorf("secret-name evidence verdict=%q, want approved", verdict)
+	if verdict != "structural_precondition_passed" {
+		t.Errorf("secret-name evidence verdict=%q, want structural_precondition_passed", verdict)
 	}
-	if !evidence.Complete || evidence.Version != 1 || evidence.Provider != "weft-local" {
+	if !evidence.Complete || evidence.Version != 2 || evidence.Slot != "static" || evidence.Provider.ID != "weft-local" {
 		t.Errorf("secret-name evidence incomplete/foreign: %+v", evidence)
 	}
-	if evidence.Policy != "2" {
-		t.Errorf("secret-name evidence policy_version=%q, want \"2\"", evidence.Policy)
+	// Default release policy and static adapter with secret policy revision 2.
+	if evidence.Policy != "d050e4116f8ad32076a92f0f5dc8e76f2fcbd50fc601ee0fee1d7f9c2f4befe9" ||
+		evidence.Adapter.Config != "7e311dea9fc9d331d7c65e2b54b5a643c8197c33111232709ae3c5de00478d97" {
+		t.Errorf("unexpected secret-name policy: %+v", evidence)
 	}
-	t.Logf("arm1 secret-name evidence: verdict=%s policy_version=%s raw=%s", verdict, evidence.Policy, raw)
+	t.Logf("arm1 secret-name evidence: verdict=%s raw=%s", verdict, raw)
 
 	// Positive control: a credential-looking literal still vetoes.
 	bf1CommitFile(t, f, "cred.tf", bf1CredentialContent)

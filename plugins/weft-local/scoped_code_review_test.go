@@ -43,9 +43,6 @@ func scopedFixture(t *testing.T) (*weftlocal.Plugin, *sqlite.SQLiteStore, string
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := store.CreateTask(t.Context(), model.CreateTask{ProjectID: project.ID, ReleaseID: release.ID, Title: "review task"}); err != nil {
-		t.Fatal(err)
-	}
 	p, err := weftlocal.New("", weftlocal.WithStore(store), weftlocal.WithProjectRoot(root))
 	if err != nil {
 		t.Fatal(err)
@@ -55,7 +52,7 @@ func scopedFixture(t *testing.T) (*weftlocal.Plugin, *sqlite.SQLiteStore, string
 }
 func scopedReview(t *testing.T, p *weftlocal.Plugin, root, project, release, files string) (json.RawMessage, error) {
 	t.Helper()
-	return reviewFromBase(t, p, root, project, release, files, "HEAD^")
+	return reviewFromBase(t, p, root, project, release, files, "")
 }
 func reviewFromBase(t *testing.T, p *weftlocal.Plugin, root, project, release, files, base string) (json.RawMessage, error) {
 	params := map[string]any{"action": "review", "project_id": project, "release_id": release, "code_files": files, "root": root, "guidance": "certify full fixture"}
@@ -227,14 +224,5 @@ func TestScopedCodeReviewLosingRecipientCannotSupersedeApproval(t *testing.T) {
 	after, err := store.GetLatestReviewResult(t.Context(), release, "code")
 	if err != nil || after == nil || after.ID != before.ID {
 		t.Fatalf("losing evaluator replaced approval: %+v, %v", after, err)
-	}
-}
-
-func TestReleaseReviewRefusesWhenNoBaseDerivable(t *testing.T) {
-	p, _, root, project, release := scopedFixture(t)
-	_, err := reviewFromBase(t, p, root, project, release, "review.txt", "")
-	pe := requireProtocolCode(t, err, "INVALID_PARAMS")
-	if !strings.Contains(pe.Message, "no base could be derived") || !strings.Contains(pe.Message, "pass --base-ref") {
-		t.Fatalf("missing base recovery guidance: %s", pe.Message)
 	}
 }

@@ -99,7 +99,7 @@ func (p *Plugin) reviewReleaseCode(ctx context.Context, req codeReviewParams) (H
 		}
 		rawBase, err = releasecode.Git(ctx, root, 256, "merge-base", head, targetRef)
 		if err != nil {
-			return fail(errors.New("release review: no base could be derived; pass --base-ref"))
+			rawBase = []byte(head)
 		}
 	}
 	base := strings.TrimSpace(string(rawBase))
@@ -111,7 +111,8 @@ func (p *Plugin) reviewReleaseCode(ctx context.Context, req codeReviewParams) (H
 		return fail(err)
 	}
 	if len(changed) == 0 {
-		return fail(errors.New("release review requires a nonempty commit interval"))
+		// Equal commits and an all-C roster bind only the declared HEAD files.
+		base = head
 	}
 	status := map[string]string{}
 	for _, f := range changed {

@@ -111,24 +111,29 @@ func TestLocalReleaseReviewDeploy(t *testing.T) {
 				t.Errorf("close db: %v", err)
 			}
 		}()
-		var verdict, raw, id string
+		var verdict, raw, id, commit string
+		var count int
 		var taskID *string
-		if err := db.QueryRow("SELECT id,task_id,verdict,evidence_json FROM review_results WHERE release_id=? AND review_type='code' ORDER BY rowid DESC LIMIT 1", release).Scan(&id, &taskID, &verdict, &raw); err != nil {
+		if err := db.QueryRow(`SELECT r.id,r.task_id,r.verdict,r.evidence_json,
+			json_extract(a.request_json,'$.head_commit'),json_array_length(a.request_json,'$.roster.files')
+			FROM review_results r JOIN release_review_attempts a ON a.result_id=r.id
+			WHERE r.release_id=? AND r.review_type='code' AND a.slot='static' ORDER BY a.sequence DESC LIMIT 1`, release).Scan(&id, &taskID, &verdict, &raw, &commit, &count); err != nil {
 			t.Fatal(err)
 		}
 		var evidence struct {
 			Version  int    `json:"evidence_version"`
 			Complete bool   `json:"complete"`
-			Provider string `json:"provider_id"`
 			Project  string `json:"project_id"`
 			Release  string `json:"release_id"`
-			Commit   string `json:"reviewed_commit_sha"`
-			Files    []any  `json:"evaluated_files"`
+			Slot     string
+			Provider struct {
+				ID string `json:"plugin_id"`
+			}
 		}
 		if err := json.Unmarshal([]byte(raw), &evidence); err != nil {
 			t.Fatal(err)
 		}
-		if verdict != "approved" || taskID != nil || evidence.Version != 1 || !evidence.Complete || evidence.Provider != "weft-local" || evidence.Project != project || evidence.Release != release || len(evidence.Files) != 1 || evidence.Commit == "" {
+		if verdict != "structural_precondition_passed" || taskID != nil || evidence.Version != 2 || !evidence.Complete || evidence.Slot != "static" || evidence.Provider.ID != "weft-local" || evidence.Project != project || evidence.Release != release || count != 1 || commit == "" {
 			t.Fatalf("persisted local evidence invalid: verdict=%s task=%v %s", verdict, taskID, raw)
 		}
 		t.Logf("immutable evidence readback: id=%s verdict=%s evidence=%s", id, verdict, raw)

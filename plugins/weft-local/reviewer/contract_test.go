@@ -1,6 +1,7 @@
 package reviewer_test
 
 import (
+	"crypto/sha256"
 	"encoding/json"
 	"fmt"
 	"os"
@@ -32,6 +33,38 @@ func wire(t *testing.T, v any) []byte {
 	}
 	return raw
 }
+func TestDecodeReleaseScope(t *testing.T) {
+	for _, tc := range []struct {
+		name, scope, status string
+		sameCommit          bool
+		tasks               []string
+		accept              bool
+	}{
+		{"declared", "release", "C", true, []string{"t1"}, true},
+		{"taskless", "release", "M", false, []string{}, true},
+		{"workflow", "run", "C", true, nil, false},
+		{"changed", "release", "M", true, []string{"t1"}, false},
+		{"null", "release", "M", false, nil, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			q := vector(t, tc.scope)
+			if q.Run == nil {
+				q.Roster.TaskIDs = tc.tasks
+			}
+			if tc.sameCommit {
+				q.BaseRef = q.HeadCommit
+			}
+			q.Roster.Files[0].Status = tc.status
+			// Hash even invalid scopes so a stale digest cannot cause the refusal.
+			q.InputID = ""
+			q.InputID = fmt.Sprintf("%x", sha256.Sum256(wire(t, q)))
+			if _, err := reviewer.DecodeRequest(wire(t, q)); (err == nil) != tc.accept {
+				t.Fatalf("want accepted=%t, got %v", tc.accept, err)
+			}
+		})
+	}
+}
+
 func TestRequestScopesAndDigest(t *testing.T) {
 	// Independent SHA-256 vectors over compact V1 bytes without input_id.
 	for scope, want := range map[string]string{

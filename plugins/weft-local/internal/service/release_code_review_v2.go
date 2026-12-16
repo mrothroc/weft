@@ -136,7 +136,7 @@ func reviewTasks(ctx context.Context, store storage.Store, release string) ([]st
 	if err != nil {
 		return nil, err
 	}
-	var ids []string
+	ids := []string{}
 	for _, task := range tasks {
 		if task.Status != model.TaskStatusCancelled {
 			ids = append(ids, task.ID)
