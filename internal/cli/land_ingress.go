@@ -140,10 +140,21 @@ func importManifest(cmd *cobra.Command, s ingress.Store, key string) (landqueue.
 	if strings.TrimSpace(review) == "" {
 		return none, landError(cmd, "", landqueue.Refused, landqueue.MissingReviewVerdict, nil, "supply --review-ref for an independent review")
 	}
+	entry := landqueue.Item{Key: key, Source: item.Source, Run: &landqueue.RunReference{ID: item.RunID, Attempt: item.Attempt}, ReviewRef: review}
+	// A task result reviewed by an independent task-scoped attestation is only
+	// admitted when the item pins the attested task and review. Items without a
+	// task keep their owner-free shape.
+	if item.TaskID != "" {
+		pin, err := json.Marshal(map[string]string{"task_id": item.TaskID, "review_ref": review})
+		if err != nil {
+			return none, landError(cmd, "", landqueue.Refused, landqueue.Invalid, err, "check the task and review identifiers")
+		}
+		entry.OwnerInput = pin
+	}
 	m := landqueue.Manifest{
 		Version: 1, Scope: wire.GitLandScope{Project: s.Project, Repository: get("repository"), TargetRef: get("target-ref")},
 		GitProvider: get("git-provider"), VerificationProvider: get("verification-provider"),
-		Items: []landqueue.Item{{Key: key, Source: item.Source, Run: &landqueue.RunReference{ID: item.RunID, Attempt: item.Attempt}, ReviewRef: review}},
+		Items: []landqueue.Item{entry},
 	}
 	raw, err := json.Marshal(m)
 	if err == nil {

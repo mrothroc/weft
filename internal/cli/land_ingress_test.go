@@ -478,9 +478,15 @@ func TestLandIngressJournalOwnsRepeatImport(t *testing.T) {
 	repo := filepath.Join(f.root, ".git")
 	store := ingress.Store{Project: f.root, Repository: repo}
 	id := store.JournalID(f.key)
+	// The importer pins a task-bearing item's review as owner input, so a
+	// previous import of the same result carries the same pin.
+	ownerInput, err := json.Marshal(map[string]string{"task_id": item.TaskID, "review_ref": "original"})
+	if err != nil {
+		t.Fatal(err)
+	}
 	manifest := landqueue.Manifest{Version: 1, Scope: wire.GitLandScope{Project: f.root, Repository: repo, TargetRef: "refs/heads/main"},
 		GitProvider: "weft-local", VerificationProvider: "weft-local",
-		Items: []landqueue.Item{{Key: f.key, Source: item.Source, Run: &landqueue.RunReference{ID: f.id, Attempt: 1}, ReviewRef: "original"}}}
+		Items: []landqueue.Item{{Key: f.key, Source: item.Source, Run: &landqueue.RunReference{ID: f.id, Attempt: 1}, ReviewRef: "original", OwnerInput: ownerInput}}}
 	journal := landqueue.NewJournal(id, manifest)
 	path := filepath.Join(f.landing, id+".json")
 	before, err := json.Marshal(journal)
