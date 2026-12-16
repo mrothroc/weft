@@ -65,7 +65,7 @@ func TestWorkerWorkspaceAdmission(t *testing.T) {
 				}
 				t.Cleanup(func() { spawnHeadlessWorker = oldSpawn })
 				registered := false
-				stubWorkerOperators(t, workerOperatorStubs{register: func(context.Context, coreworker.WorkerIdentity) (string, error) {
+				stubWorkerOperators(t, workerOperatorStubs{register: func(context.Context, coreworker.WorkerIdentity, string) (string, error) {
 					registered = true
 					return "", errors.New("unexpected registration")
 				}})

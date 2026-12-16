@@ -83,7 +83,7 @@ func newRegistrationFixture(t *testing.T) *registrationFixture {
 		return &registrationTestSource{f: f}
 	}
 	stubWorkerOperators(t, workerOperatorStubs{
-		register: func(_ context.Context, identity coreworker.WorkerIdentity) (string, error) {
+		register: func(_ context.Context, identity coreworker.WorkerIdentity, _ string) (string, error) {
 			f.calls = append(f.calls, "register")
 			if identity.Labels[coreworker.ProjectRootLabel] != f.b {
 				t.Fatalf("registration root = %q", identity.Labels[coreworker.ProjectRootLabel])

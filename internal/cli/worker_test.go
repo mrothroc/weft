@@ -72,7 +72,7 @@ func TestWorkerRegisterViaOperatorBackend(t *testing.T) {
 	Version = "test-version"
 
 	stubWorkerOperators(t, workerOperatorStubs{
-		register: func(_ context.Context, identity coreworker.WorkerIdentity) (string, error) {
+		register: func(_ context.Context, identity coreworker.WorkerIdentity, _ string) (string, error) {
 			if identity.WorkerID == "" {
 				t.Fatal("register identity missing worker_id")
 			}
@@ -173,7 +173,7 @@ func TestWorkerRegisterStdoutCompatibility(t *testing.T) {
 		}}, func() {}, nil
 	}
 	stubWorkerOperators(t, workerOperatorStubs{
-		register: func(context.Context, coreworker.WorkerIdentity) (string, error) {
+		register: func(context.Context, coreworker.WorkerIdentity, string) (string, error) {
 			return "worker-stdout", nil
 		},
 		mint: func(_ context.Context, workerID, scopeID string) (workercred.Credential, error) {
@@ -490,7 +490,7 @@ func (s *capturingWorkerCredentialSource) Delete() error {
 }
 
 type workerOperatorStubs struct {
-	register      func(context.Context, coreworker.WorkerIdentity) (string, error)
+	register      func(context.Context, coreworker.WorkerIdentity, string) (string, error)
 	mint          func(context.Context, string, string) (workercred.Credential, error)
 	list          func(context.Context) ([]daemonproto.WorkerListItem, error)
 	revoke        func(context.Context, string) error
@@ -555,7 +555,7 @@ func TestWorkerRegister_DefaultsTenantFromJWTTokenClaim(t *testing.T) {
 
 	var sawTenant string
 	stubWorkerOperators(t, workerOperatorStubs{
-		register: func(context.Context, coreworker.WorkerIdentity) (string, error) {
+		register: func(context.Context, coreworker.WorkerIdentity, string) (string, error) {
 			return "w-default", nil
 		},
 		mint: func(_ context.Context, workerID, scopeID string) (workercred.Credential, error) {
@@ -616,7 +616,7 @@ func TestWorkerRegister_DefaultsTenantFromJWTClaim(t *testing.T) {
 
 	var sawTenant string
 	stubWorkerOperators(t, workerOperatorStubs{
-		register: func(context.Context, coreworker.WorkerIdentity) (string, error) {
+		register: func(context.Context, coreworker.WorkerIdentity, string) (string, error) {
 			return "w-claim", nil
 		},
 		mint: func(_ context.Context, workerID, scopeID string) (workercred.Credential, error) {
@@ -671,7 +671,7 @@ func TestWorkerRegister_ExplicitTenantOverridesSession(t *testing.T) {
 
 	var sawTenant string
 	stubWorkerOperators(t, workerOperatorStubs{
-		register: func(context.Context, coreworker.WorkerIdentity) (string, error) {
+		register: func(context.Context, coreworker.WorkerIdentity, string) (string, error) {
 			return "w-x", nil
 		},
 		mint: func(_ context.Context, workerID, scopeID string) (workercred.Credential, error) {

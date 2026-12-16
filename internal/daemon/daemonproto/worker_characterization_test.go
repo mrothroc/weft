@@ -80,7 +80,7 @@ func TestDaemonprotoCharacterization_WorkerRequests(t *testing.T) {
 		valid string
 		keys  []string
 	}{
-		{"register", func() any { return &WorkerRegisterParams{} }, `{"identity":{"worker_id":"worker","engines":["engine"],"max_parallel":1,"version":"v"}}`, []string{"identity"}},
+		{"register", func() any { return &WorkerRegisterParams{} }, `{"identity":{"worker_id":"worker","engines":["engine"],"max_parallel":1,"version":"v"},"scope_id":"scope"}`, []string{"identity"}},
 		{"ack", func() any { return &LeaseTokenParams{} }, `{"lease_token":"token"}`, []string{"lease_token"}},
 		{"progress", func() any { return &WorkerProgressParams{} }, `{"lease_token":"token","percentage":25,"message":"running"}`, []string{"lease_token", "message", "percentage"}},
 		{"output", func() any { return &WorkerOutputParams{} }, `{"lease_token":"token","output":"line"}`, []string{"lease_token", "output"}},
@@ -144,8 +144,8 @@ func TestDaemonprotoCharacterization_WorkerRequests(t *testing.T) {
 				}
 				switch p := out.(type) {
 				case *WorkerRegisterParams:
-					if p.Identity.WorkerID != "worker" || !reflect.DeepEqual(p.Identity.Engines, []string{"engine"}) || p.Identity.MaxParallel != 1 || p.Identity.Version != "v" {
-						t.Fatalf("identity = %+v", p.Identity)
+					if p.Identity.WorkerID != "worker" || !reflect.DeepEqual(p.Identity.Engines, []string{"engine"}) || p.Identity.MaxParallel != 1 || p.Identity.Version != "v" || p.ScopeID != "scope" {
+						t.Fatalf("identity = %+v scope_id = %q", p.Identity, p.ScopeID)
 					}
 				case *LeaseTokenParams:
 					if p.LeaseToken != "token" {

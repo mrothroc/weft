@@ -19,7 +19,10 @@ var (
 	operatorRefreshStoredCredential = routeOperatorRefreshStoredCredential
 )
 
-func routeOperatorRegisterWorker(ctx context.Context, identity coreworker.WorkerIdentity) (string, error) {
+// routeOperatorRegisterWorker sends the selected scope alongside the worker
+// identity so the provider registers the worker under the same scope that
+// routeOperatorMintCredential mints into the credential.
+func routeOperatorRegisterWorker(ctx context.Context, identity coreworker.WorkerIdentity, scopeID string) (string, error) {
 	router, cleanup, err := newOneShotDaemonRouter(projectRoot(), "worker register", daemonproto.MethodWorkerRegister)
 	if err != nil {
 		return "", err
@@ -32,7 +35,7 @@ func routeOperatorRegisterWorker(ctx context.Context, identity coreworker.Worker
 		router,
 		"worker-operator",
 		daemonproto.MethodWorkerRegister,
-		daemonproto.WorkerRegisterParams{Identity: identity},
+		daemonproto.WorkerRegisterParams{Identity: identity, ScopeID: scopeID},
 		&out,
 		mapPluginOperatorWorkerError(daemonproto.MethodWorkerRegister),
 	); err != nil {

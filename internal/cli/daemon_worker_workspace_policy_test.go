@@ -150,7 +150,7 @@ func TestWorkerWorkspacePolicyRefusalBoundaries(t *testing.T) {
 					return nil, errors.New("unexpected spawn")
 				}
 				t.Cleanup(func() { spawnHeadlessWorker = oldSpawn })
-				stubWorkerOperators(t, workerOperatorStubs{register: func(context.Context, coreworker.WorkerIdentity) (string, error) {
+				stubWorkerOperators(t, workerOperatorStubs{register: func(context.Context, coreworker.WorkerIdentity, string) (string, error) {
 					t.Error("refused policy reached registration")
 					return "", errors.New("unexpected registration")
 				}})

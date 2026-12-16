@@ -39,7 +39,7 @@ func TestM0WorkerRelativeHomeRefusesBeforeEffects(t *testing.T) {
 			defer cancel()
 			command.SetContext(ctx)
 			registered := false
-			stubWorkerOperators(t, workerOperatorStubs{register: func(context.Context, coreworker.WorkerIdentity) (string, error) {
+			stubWorkerOperators(t, workerOperatorStubs{register: func(context.Context, coreworker.WorkerIdentity, string) (string, error) {
 				registered = true
 				return "", errors.New("unexpected registration")
 			}})

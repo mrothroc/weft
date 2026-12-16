@@ -277,11 +277,11 @@ func TestOneShotDaemonOperatorCommandsResolveWithDependencyOwners(t *testing.T) 
 			switch family {
 			case "register":
 				identity := coreworker.WorkerIdentity{WorkerID: oneShotWorkerID, Engines: []string{"fixture-engine"}, MaxParallel: 2, Labels: map[string]string{coreworker.ProjectRootLabel: root}}
-				workerID, err := routeOperatorRegisterWorker(ctx, identity)
+				workerID, err := routeOperatorRegisterWorker(ctx, identity, oneShotScopeID)
 				if err != nil || workerID != identity.WorkerID {
 					t.Fatalf("register worker=%q: %v", workerID, err)
 				}
-				method, params = daemonproto.MethodWorkerRegister, daemonproto.WorkerRegisterParams{Identity: identity}
+				method, params = daemonproto.MethodWorkerRegister, daemonproto.WorkerRegisterParams{Identity: identity, ScopeID: oneShotScopeID}
 			case "mint":
 				credential, err := routeOperatorMintCredential(ctx, oneShotWorkerID, oneShotScopeID)
 				assertOneShotCredential(t, credential, "minted", err)

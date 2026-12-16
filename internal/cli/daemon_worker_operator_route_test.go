@@ -137,7 +137,7 @@ func TestRouteOperatorRegisterWorker_RoutesWorkerRegister(t *testing.T) {
 		Labels:      map[string]string{coreworker.ProjectRootLabel: "/tmp/project"},
 	}
 
-	workerID, err := routeOperatorRegisterWorker(context.Background(), identity)
+	workerID, err := routeOperatorRegisterWorker(context.Background(), identity, "scope-abc")
 	if err != nil {
 		t.Fatalf("routeOperatorRegisterWorker: %v", err)
 	}
@@ -149,6 +149,9 @@ func TestRouteOperatorRegisterWorker_RoutesWorkerRegister(t *testing.T) {
 	var got daemonproto.WorkerRegisterParams
 	if err := json.Unmarshal(params, &got); err != nil {
 		t.Fatalf("decode worker_register params: %v", err)
+	}
+	if got.ScopeID != "scope-abc" {
+		t.Fatalf("register params scope_id = %q, want scope-abc", got.ScopeID)
 	}
 	if got.Identity.WorkerID != "worker-xyz" {
 		t.Fatalf("identity.worker_id = %q, want worker-xyz", got.Identity.WorkerID)
