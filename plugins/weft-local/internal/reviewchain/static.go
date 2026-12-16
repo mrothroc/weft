@@ -16,15 +16,18 @@ const StaticReviewerID = "weft-local-static"
 // StaticAdapter wraps StaticGate.EvaluateComplete and ScopedDisposition into a
 // deterministic V1 response. A complete pass is a structural success; an
 // incomplete evaluation is a retryable no-verdict, never an approval.
-type StaticAdapter struct{}
+type StaticAdapter struct{ Capture func(*codegate.Evaluation) }
 
-func (StaticAdapter) Review(ctx context.Context, _ ReviewerSpec, req reviewer.Request, files []codegate.CodeFile) reviewer.Outcome {
+func (a StaticAdapter) Review(ctx context.Context, _ ReviewerSpec, req reviewer.Request, files []codegate.CodeFile) reviewer.Outcome {
 	evaluation, err := codegate.NewStaticGate().EvaluateComplete(ctx, codegate.CodeInput{Files: files, Focus: req.Focus, Guidance: req.Guidance})
 	if err != nil {
 		return reviewer.Outcome{Reason: "static evaluation did not complete"}
 	}
 	if err := evaluation.Validate(len(files)); err != nil {
 		return reviewer.Outcome{Reason: "static evaluation did not complete"}
+	}
+	if a.Capture != nil {
+		a.Capture(evaluation)
 	}
 	score := codegate.Score(evaluation.Findings, codegate.CodeDimensions)
 	disposition := codegate.ScopedDisposition(evaluation.Findings, score)

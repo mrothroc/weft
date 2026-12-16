@@ -14,9 +14,9 @@ import (
 	"strings"
 )
 
-const Version = 1
-
-// Version1 names the original file-level release and task evidence encoding.
+// Version is the deployed release contract. Legacy evidence and task
+// results share the original file-level encoding.
+const Version = Version2
 const Version1 = 1
 
 type Provider struct {
@@ -72,7 +72,7 @@ func validReviewRoot(root string) bool {
 }
 
 func (e Evidence) Validate(project, release string) error {
-	if e.Version != Version {
+	if e.Version != Version1 {
 		return fmt.Errorf("unsupported evidence version %d", e.Version)
 	}
 	if err := e.Provider.Validate(); err != nil {

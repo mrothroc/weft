@@ -10,6 +10,7 @@ import (
 	"wefthq.dev/weft/core/gate"
 	"wefthq.dev/weft/internal/plugin"
 	"wefthq.dev/weft/plugins/weft-local/internal/model"
+	"wefthq.dev/weft/plugins/weft-local/internal/reviewchain/reviewtest"
 	"wefthq.dev/weft/plugins/weft-local/internal/service"
 	"wefthq.dev/weft/plugins/weft-local/internal/storage"
 )
@@ -56,6 +57,7 @@ func TestReleaseShipped_ReportsOperatorOverride(t *testing.T) {
 	if _, err := providerStorageCall(t, router, "complete_release_code_review", completeFromMarker(t, marker, review)); err != nil {
 		t.Fatal(err)
 	}
+	reviewtest.Record(t, store, review, "example", "", nil)
 	evidence, err = buildReleaseDeployEvidence(fixtureReviewContext(t, review.ID), store, release, service.ReleaseTransitionIntent{})
 	if err != nil {
 		t.Fatal(err)

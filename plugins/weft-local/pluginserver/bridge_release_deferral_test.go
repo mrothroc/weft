@@ -13,7 +13,7 @@ import (
 	weftlocal "wefthq.dev/weft/plugins/weft-local"
 	"wefthq.dev/weft/plugins/weft-local/internal/model"
 	"wefthq.dev/weft/plugins/weft-local/internal/releasecode"
-	"wefthq.dev/weft/plugins/weft-local/internal/service"
+	"wefthq.dev/weft/plugins/weft-local/internal/reviewchain/reviewtest"
 	"wefthq.dev/weft/plugins/weft-local/internal/storage/sqlite"
 )
 
@@ -67,25 +67,11 @@ func TestStdioReleaseUpdateAuditedDeferral(t *testing.T) {
 		t.Fatal(err)
 	}
 	e := releasecode.Evidence{
-		Version: releasecode.Version, Provider: releasecode.Provider{ID: "fixture", Source: "installed", Evaluator: "test", EvaluatorVersion: "1", PolicyVersion: "1"},
+		Version: releasecode.Version1, Provider: releasecode.Provider{ID: "fixture", Source: "installed", Evaluator: "test", EvaluatorVersion: "1", PolicyVersion: "1"},
 		ProjectID: project.ID, ReleaseID: release.ID, Root: root, Commit: head, Complete: true,
 		Declared: []string{"review.txt"}, Files: []releasecode.File{{Path: "review.txt", Bytes: int64(len(content)), SHA256: releasecode.Hash(content), ApplicableChecks: 1, CompletedChecks: 1}},
 	}
-	reviewer := service.NewReleaseCodeReviewService(store)
-	marker, err := reviewer.BeginReleaseCodeReview(ctx, e)
-	if err != nil {
-		t.Fatal(err)
-	}
-	admitted, err := releasecode.Decode(marker.EvidenceJSON)
-	if err != nil {
-		t.Fatal(err)
-	}
-	e.AttemptID = admitted.AttemptID
-	_, err = reviewer.CompleteReleaseCodeReview(ctx, e, "needs_revision", `[{"severity":"HIGH","category":"Testing","message":"Add a regression check"}]`, "")
-	if err != nil {
-		t.Fatal(err)
-	}
-
+	reviewtest.Record(t, store, e, "sample", "", []releasecode.EvidenceFinding{{Severity: "HIGH", File: "review.txt", Category: "Testing", Message: "Add a regression check"}})
 	id := transport.PluginIdentity{PluginID: e.ID, DiscoverySource: e.Source}
 	runtimeContext, err := json.Marshal(transport.RuntimeContext{
 		Version:         transport.RuntimeContextVersion,
@@ -116,7 +102,7 @@ func TestStdioReleaseUpdateAuditedDeferral(t *testing.T) {
 	if err == nil {
 		t.Fatal("deploy unexpectedly passed without the deferral")
 	}
-	ref := regexp.MustCompile(`v1:[^ :]+:1:[a-f0-9]{64}`).FindString(err.Error())
+	ref := regexp.MustCompile(`v2:static:[^ :]+:v1:[^ :]+:1:[a-f0-9]{64}`).FindString(err.Error())
 	if ref == "" {
 		t.Fatalf("deploy refusal has no finding reference: %v", err)
 	}

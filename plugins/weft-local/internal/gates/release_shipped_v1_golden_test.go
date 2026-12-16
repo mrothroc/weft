@@ -13,9 +13,7 @@ import (
 
 // The version 1 golden fixtures pin the exact deploy-gate result and audited
 // deferral rows of the two version 1 scenarios. They were captured at the base
-// commit before the version 2 policy was added. The current gate must
-// reproduce them byte for byte when a release has no release_review_attempts
-// row.
+// commit before the version 2 policy was added. Both historical cases now require a fresh review.
 //
 // Set WEFT_CAPTURE_V1_GOLDEN=<dir> to rewrite the fixtures. The capture path
 // exists only for the historical base-commit capture; normal runs assert.
@@ -38,7 +36,7 @@ func captureV1Golden(t *testing.T, in ReleaseDeployInput) v1Golden {
 	if err != nil {
 		t.Fatalf("gate check: %v", err)
 	}
-	_, drafts := runCodeReviewEvidenceCheck(in)
+	_, drafts, _ := runCodeReviewEvidenceChecks(t.Context(), in)
 	out := v1Golden{Passed: res.Passed, Deferrals: drafts}
 	for _, v := range res.Violations {
 		out.Violations = append(out.Violations, v1GoldenViolation{Type: v.Type, Severity: v.Severity, Description: v.Description})

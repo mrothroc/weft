@@ -159,7 +159,7 @@ func TestStructuralCodeReviewContract(t *testing.T) {
 		t.Run(fmt.Sprintf("scoped async=%t", async), func(t *testing.T) {
 			obj := reviewCall(t, p, "code", map[string]any{
 				"action": "review", "code_files": "review.txt", "root": root, "guidance": "inspect",
-				"project_id": project, "release_id": release, "async": async,
+				"project_id": project, "release_id": release, "async": async, "base_ref": "HEAD^",
 			})
 			assertStructuralReview(t, obj, textChecks, nil)
 			if obj["disposition"] != "APPROVED" || obj["status"] != "approved" {
@@ -173,15 +173,15 @@ func TestStructuralCodeReviewContract(t *testing.T) {
 				t.Error("public evidence contains score")
 			}
 			latest, err := store.GetLatestReviewResult(t.Context(), release, model.ReviewTypeCode)
-			if err != nil || latest == nil || latest.Verdict != model.ReviewVerdictApproved {
+			if err != nil || latest == nil || latest.Verdict != "structural_precondition_passed" {
 				t.Fatalf("approved deploy evidence was not stored: %v, %v", latest, err)
 			}
 			var stored map[string]any
 			if err := json.Unmarshal([]byte(latest.EvidenceJSON), &stored); err != nil {
 				t.Fatal(err)
 			}
-			if _, ok := stored["score"].(float64); !ok {
-				t.Error("stored evidence lost its internal policy score")
+			if stored["evidence_version"] != float64(2) || stored["coverage"] == nil {
+				t.Error("missing stored V2 coverage")
 			}
 			if async {
 				assertReviewSession(t, obj, "code_review")

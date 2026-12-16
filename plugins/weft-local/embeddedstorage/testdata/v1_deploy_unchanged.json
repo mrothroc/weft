@@ -1,44 +1,68 @@
 {
   "approved/handler": {
-    "deployed": true,
+    "deployed": false,
     "gates": [
       "release_shipped"
     ],
     "transaction_wraps": 0,
     "decision_rows": 0,
-    "audit_rows": 0
+    "audit_rows": 0,
+    "error_code": "GATE_BLOCKED",
+    "error_markers": [
+      "release_shipped",
+      "code_review",
+      "release_review_required",
+      "source:local:release_shipped"
+    ]
   },
   "approved/service": {
-    "deployed": true,
+    "deployed": false,
     "gates": [
       "release_shipped"
     ],
     "transaction_wraps": 0,
     "decision_rows": 0,
-    "audit_rows": 0
+    "audit_rows": 0,
+    "error_code": "GATE_BLOCKED",
+    "error_markers": [
+      "release_shipped",
+      "code_review",
+      "release_review_required",
+      "source:local:release_shipped"
+    ]
   },
   "deferral/handler": {
-    "deployed": true,
+    "deployed": false,
     "gates": [
       "release_shipped"
     ],
     "transaction_wraps": 1,
     "decision_rows": 0,
-    "audit_rows": 1,
-    "audit_findings": [
-      "1:6900dd5419781e5df76e837324fadb21f852d7d6bfbdeb6e0f1643425d7a1c07"
+    "audit_rows": 0,
+    "error_code": "GATE_BLOCKED",
+    "error_markers": [
+      "release_shipped",
+      "code_review",
+      "needs_revision",
+      "release_review_required",
+      "source:local:release_shipped"
     ]
   },
   "deferral/service": {
-    "deployed": true,
+    "deployed": false,
     "gates": [
       "release_shipped"
     ],
     "transaction_wraps": 1,
     "decision_rows": 0,
-    "audit_rows": 1,
-    "audit_findings": [
-      "1:6900dd5419781e5df76e837324fadb21f852d7d6bfbdeb6e0f1643425d7a1c07"
+    "audit_rows": 0,
+    "error_code": "GATE_BLOCKED",
+    "error_markers": [
+      "release_shipped",
+      "code_review",
+      "needs_revision",
+      "release_review_required",
+      "source:local:release_shipped"
     ]
   },
   "refused/handler": {

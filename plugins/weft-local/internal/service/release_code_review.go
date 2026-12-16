@@ -34,7 +34,7 @@ func validateCodeScope(ctx context.Context, store storage.Store, project, releas
 	return nil
 }
 func (s *ReleaseCodeReviewService) BeginReleaseCodeReview(ctx context.Context, e releasecode.Evidence) (*model.ReviewResult, error) {
-	if e.Version != releasecode.Version {
+	if e.Version != releasecode.Version1 {
 		return nil, errors.New("unsupported evidence version")
 	}
 	if err := e.Provider.Validate(); err != nil {

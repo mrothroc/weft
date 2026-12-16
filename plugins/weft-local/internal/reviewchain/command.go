@@ -3,8 +3,10 @@ package reviewchain
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"fmt"
+	"io"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -185,4 +187,39 @@ func commandCompletion(result execproc.Result) reviewer.Completion {
 	default:
 		return reviewer.ExitFailed
 	}
+}
+
+// AdapterDigest binds the normalized spec and executable bytes to replay.
+// The static evaluator's secret policy is revision 2.
+func AdapterDigest(spec ReviewerSpec) (string, error) {
+	h := sha256.New()
+	if err := json.NewEncoder(h).Encode(spec); err != nil {
+		return "", err
+	}
+	if spec.Kind == KindStatic {
+		h.Write([]byte("static-policy-2"))
+	}
+	if spec.Kind == KindCommand {
+		for _, path := range []string{filepath.Join(spec.Provider.DiscoverySource, spec.Provider.PluginID, spec.Provider.Component), spec.ScriptPath} {
+			resolved, err := validateCommandPath(path)
+			if err != nil {
+				return "", err
+			}
+			f, err := os.Open(resolved)
+			if err != nil {
+				return "", err
+			}
+			sum := sha256.New()
+			_, err = io.Copy(sum, f)
+			closeErr := f.Close()
+			if err != nil {
+				return "", err
+			}
+			if closeErr != nil {
+				return "", closeErr
+			}
+			h.Write(sum.Sum(nil))
+		}
+	}
+	return fmt.Sprintf("%x", h.Sum(nil)), nil
 }

@@ -81,18 +81,20 @@ func bf1CommitFile(t *testing.T, f e2eutil.CLIFixture, name, body string) {
 	bf1Git(t, f, "-c", "commit.gpgsign=false", "commit", "-q", "-m", name)
 }
 
-// bf1Evidence is the subset of the persisted release-review evidence this
-// capstone asserts. Provider fields are promoted (embedded), so policy_version
-// is top-level in evidence_json.
+// bf1Evidence reads the static slot's V2 policy and evaluator identity.
 type bf1Evidence struct {
-	Version  int    `json:"evidence_version"`
-	Complete bool   `json:"complete"`
-	Policy   string `json:"policy_version"`
-	Provider string `json:"provider_id"`
+	Version  int `json:"evidence_version"`
+	Complete bool
+	Slot     string
+	Policy   string `json:"policy_sha256"`
+	Provider struct {
+		ID string `json:"plugin_id"`
+	}
+	Adapter struct {
+		Config string `json:"config_sha256"`
+	}
 }
 
-// bf1ReadEvidence reads the LATEST release-scoped code-review row. Copy of the
-// read shape in test/e2e/runtime/release_review_deploy_test.go.
 func bf1ReadEvidence(t *testing.T, f e2eutil.CLIFixture, release string) (verdict string, ev bf1Evidence, raw string) {
 	t.Helper()
 	db := e2eutil.OpenCapstoneDBReadOnly(t, filepath.Join(f.Root, ".weft", "sdlc.db"))

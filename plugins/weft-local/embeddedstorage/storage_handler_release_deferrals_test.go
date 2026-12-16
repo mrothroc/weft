@@ -15,7 +15,8 @@ import (
 	"wefthq.dev/weft/core/timefmt"
 	"wefthq.dev/weft/plugins/weft-local/internal/model"
 	"wefthq.dev/weft/plugins/weft-local/internal/releasecode"
-	"wefthq.dev/weft/plugins/weft-local/internal/service"
+	"wefthq.dev/weft/plugins/weft-local/internal/reviewchain/reviewtest"
+
 	"wefthq.dev/weft/plugins/weft-local/internal/storage"
 	"wefthq.dev/weft/plugins/weft-local/internal/storage/sqlite"
 )
@@ -29,6 +30,9 @@ type deployDeferralFixture struct {
 }
 
 func newDeployDeferralFixture(t *testing.T, findings int, criteria string) deployDeferralFixture {
+	return deployDeferrals(t, findings, criteria, false)
+}
+func deployDeferrals(t *testing.T, findings int, criteria string, historical bool) deployDeferralFixture {
 	t.Helper()
 	withCleanGitCwd(t)
 	root, err := os.Getwd()
@@ -74,7 +78,7 @@ func newDeployDeferralFixture(t *testing.T, findings int, criteria string) deplo
 		t.Fatal(err)
 	}
 	e := releasecode.Evidence{
-		Version: releasecode.Version, Provider: releasecode.Provider{ID: "fixture", Source: "installed", Evaluator: "test", EvaluatorVersion: "1", PolicyVersion: "1"},
+		Version: releasecode.Version1, Provider: releasecode.Provider{ID: "fixture", Source: "installed", Evaluator: "test", EvaluatorVersion: "1", PolicyVersion: "1"},
 		ProjectID: project.ID, ReleaseID: release.ID, Root: root, Commit: head, Complete: true,
 		Declared: []string{file}, Files: []releasecode.File{{Path: file, Bytes: int64(len(body)), SHA256: releasecode.Hash(body), ApplicableChecks: 1, CompletedChecks: 1}},
 	}
@@ -103,10 +107,26 @@ func newDeployDeferralFixture(t *testing.T, findings int, criteria string) deplo
 	if err := json.Unmarshal(complete, &row); err != nil {
 		t.Fatal(err)
 	}
+	prefix := ""
+	if !historical {
+		var items []releasecode.EvidenceFinding
+		if err := json.Unmarshal(raw, &items); err != nil {
+			t.Fatal(err)
+		}
+		for i := range items {
+			items[i].File = file
+		}
+		result, attempt := reviewtest.Record(t, store, e, "example", "", items)
+		row, e.AttemptID = *result, attempt
+		if err := json.Unmarshal([]byte(row.FindingsJSON), &rawFindings); err != nil {
+			t.Fatal(err)
+		}
+		prefix = "v2:static:" + attempt + ":"
+	}
 	deferrals := []map[string]string{}
 	for i, item := range rawFindings {
 		deferrals = append(deferrals, map[string]string{
-			"finding": "v1:" + row.ID + ":" + strconv.Itoa(i+1) + ":" + releasecode.Hash(item),
+			"finding": prefix + "v1:" + row.ID + ":" + strconv.Itoa(i+1) + ":" + releasecode.Hash(item),
 			"task_id": task.ID, "named_test": "TestDeferredBehavior", "reason": "Track regression in the backlog",
 		})
 	}
@@ -119,7 +139,7 @@ func newDeployDeferralFixture(t *testing.T, findings int, criteria string) deplo
 
 func TestDeployGate_PersistsAcceptedDeferral(t *testing.T) {
 	f := newDeployDeferralFixture(t, 1, "Add TestDeferredBehavior.")
-	if _, err := handleUpdateRelease(f.store)(fixtureReviewContext(t, "inactive-fixture"), f.params); err == nil || !strings.Contains(err.Error(), "active review:code provider") {
+	if _, err := handleUpdateRelease(f.store)(fixtureReviewContext(t, "inactive-fixture"), f.params); err == nil || !strings.Contains(err.Error(), "active review:code owner") {
 		t.Fatalf("inactive provider deferral was not refused: %v", err)
 	}
 	assertDeferralStoreAfterReopen(t, f, "in_progress", 0)
@@ -149,7 +169,7 @@ func TestDeployGate_BurndownDeferralEndToEnd(t *testing.T) {
 	if err == nil {
 		t.Fatal("deployment without deferrals succeeded")
 	}
-	ref := regexp.MustCompile(`v1:[^ :]+:1:[a-f0-9]{64}`).FindString(err.Error())
+	ref := regexp.MustCompile(`v2:static:[^ :]+:v1:[^ :]+:1:[a-f0-9]{64}`).FindString(err.Error())
 	if ref == "" {
 		t.Fatalf("gate refusal did not expose a finding reference: %v", err)
 	}
@@ -170,7 +190,7 @@ func assertCommittedDeferral(t *testing.T, f deployDeferralFixture) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if review != f.review.ID || attempt != f.evidence.AttemptID || !strings.HasPrefix(finding, "v1:"+review+":1:") ||
+	if review != f.review.ID || attempt != f.evidence.AttemptID || !strings.HasPrefix(finding, "v2:static:"+attempt+":v1:"+review+":1:") ||
 		task != f.task || namedTest != "TestDeferredBehavior" || operator != "operator" || reason != "Track regression in the backlog" || commit != f.evidence.Commit {
 		t.Fatalf("wrong deferral audit: %q", []string{review, attempt, finding, task, namedTest, operator, reason, commit})
 	}
@@ -210,7 +230,7 @@ func TestDeployGate_DeferralFailuresAreAtomic(t *testing.T) {
 		{"task_lookup_error", "", "task store unavailable"},
 		{"named_test_missing", "", "add the exact test name"},
 		{"named_test_read_error", "", "could not read acceptance criteria"},
-		{"findings_decode_error", "UPDATE review_results SET findings_json='{' WHERE verdict='needs_revision'", "decode review findings"},
+		{"findings_decode_error", "UPDATE review_results SET findings_json='{' WHERE verdict='needs_revision'", "findings are not a JSON array"},
 		{"audit_insert_error", `CREATE TRIGGER refuse_second_deferral BEFORE INSERT ON release_code_review_deferrals
 			WHEN (SELECT count(*) FROM release_code_review_deferrals) > 0
 			BEGIN SELECT RAISE(ABORT, 'audit insert failed'); END`, "audit insert failed"},
@@ -290,12 +310,13 @@ func TestReleaseUpdate_DeferralIntentValidation(t *testing.T) {
 type deferralSnapshotStore struct {
 	storage.Store
 	storage.ReleaseCodeDeferralAuditWriter
+	storage.ReleaseReviewDecisionWriter
 	afterTaskRead func() error
 }
 
 func (s deferralSnapshotStore) WithTx(ctx context.Context, fn func(storage.Store) error) error {
 	return s.Store.WithTx(ctx, func(tx storage.Store) error {
-		return fn(deferralSnapshotStore{Store: tx, ReleaseCodeDeferralAuditWriter: tx.(storage.ReleaseCodeDeferralAuditWriter), afterTaskRead: s.afterTaskRead})
+		return fn(deferralSnapshotStore{Store: tx, ReleaseCodeDeferralAuditWriter: tx.(storage.ReleaseCodeDeferralAuditWriter), ReleaseReviewDecisionWriter: tx.(storage.ReleaseReviewDecisionWriter), afterTaskRead: s.afterTaskRead})
 	})
 }
 
@@ -330,7 +351,7 @@ func TestDeployGate_DeferralVerdictOnOneConsistentState(t *testing.T) {
 						_, err := other.DB().Exec(`UPDATE tasks SET status='cancelled' WHERE id=?`, f.task)
 						return err
 					}
-					_, err := service.NewReleaseCodeReviewService(other).BeginReleaseCodeReview(t.Context(), f.evidence)
+					_, err := other.AdmitReleaseReviewAttempt(t.Context(), model.AdmitReleaseReviewAttempt{ProjectID: f.evidence.ProjectID, ReleaseID: f.release, Slot: "static", OwnerPluginID: f.evidence.ID, OwnerSource: f.evidence.Source, OwnerComponent: "example"})
 					return err
 				}
 			}
@@ -360,7 +381,7 @@ func TestDeployGate_DeferralVerdictOnOneConsistentState(t *testing.T) {
 			if err := competing(t, g)(); err != nil {
 				t.Fatalf("competing %s write with no deploy open: %v", change, err)
 			}
-			wantRemedy := "escalate"
+			wantRemedy := "not finalized"
 			if change == "task" {
 				wantRemedy = "link an open backlog task"
 			}

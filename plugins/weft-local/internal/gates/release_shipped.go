@@ -459,6 +459,9 @@ func runCodeReviewEvidenceCheck(input ReleaseDeployInput) ([]gate.Violation, []r
 		return []gate.Violation{codeReviewRefusal("the latest review is approved; omit --code-review-deferrals and use the normal deploy command")}, nil
 	}
 
+	return appendSourceAdvisory(out, ev), drafts
+}
+func appendSourceAdvisory(out []gate.Violation, ev CodeReviewEvidence) []gate.Violation {
 	// Q4 staleness: compare fingerprints on an approval or an accepted deferral set.
 	//
 	// Description includes a rollout-window operator hint: during the
@@ -480,7 +483,7 @@ func runCodeReviewEvidenceCheck(input ReleaseDeployInput) ([]gate.Violation, []r
 			),
 		})
 	}
-	return out, drafts
+	return out
 }
 
 // hasBlockingViolation returns true if at least one violation has a

@@ -1,23 +1,11 @@
 {
-  "passed": true,
+  "passed": false,
   "violations": [
     {
-      "type": "code_review_deferral",
-      "severity": "info",
-      "description": "validated deferral for finding v1:review:1:4c2a37a02a55ef24f8995385474bdbeadcdf69b73ad1f08f64e48792a9b5ccfc with backlog task task and named test \"TestDeferredBehavior\""
+      "type": "code_review",
+      "severity": "critical",
+      "description": "release release: release_review_required: version 1 evidence (needs_revision) is historical; re-run the release review with weft code review --release-id release --base-ref \u003cbase\u003e at the deploy commit"
     }
   ],
-  "deferrals": [
-    {
-      "finding": "v1:review:1:4c2a37a02a55ef24f8995385474bdbeadcdf69b73ad1f08f64e48792a9b5ccfc",
-      "task_id": "task",
-      "named_test": "TestDeferredBehavior",
-      "reason": "Follow-up is tracked",
-      "ReleaseID": "release",
-      "ReviewResultID": "review",
-      "ReviewAttemptID": "attempt",
-      "Operator": "operator",
-      "DeployCommit": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
-    }
-  ]
+  "deferrals": null
 }

@@ -59,6 +59,9 @@ func runCodeReviewEvidenceChecks(ctx context.Context, input ReleaseDeployInput) 
 			input.ReleaseID, ev.AttemptsReadError))}, nil, nil
 	}
 	if !ev.HasAttempts {
+		if !ev.AllowSkipFlag && ev.ReadError == "" && ev.LatestVerdict != "" {
+			return []gate.Violation{codeReviewRefusal(fmt.Sprintf("release %s: release_review_required: version 1 evidence (%s) is historical; re-run the release review with weft code review --release-id %s --base-ref <base> at the deploy commit", input.ReleaseID, ev.LatestVerdict, input.ReleaseID))}, nil, nil
+		}
 		violations, drafts := runCodeReviewEvidenceCheck(input)
 		return violations, drafts, nil
 	}
@@ -189,14 +192,14 @@ func runReleaseReviewV2Check(ctx context.Context, input ReleaseDeployInput) ([]g
 			}
 			blockers++
 			deferral, present := submitted[finding.ref]
-			if !present {
-				violations = append(violations, codeReviewRefusal(fmt.Sprintf(
-					"%s: copy the finding reference and supply a deferral with --code-review-deferrals, or fix the finding and re-run the scoped review", describeV2Finding(row.slot, finding))))
-				continue
-			}
 			consumed[finding.ref] = true
 			if err := checkFindingDeferrable(finding.StoredFinding()); err != nil {
 				violations = append(violations, codeReviewRefusal(fmt.Sprintf("%s: %v", describeV2Finding(row.slot, finding), err)))
+				continue
+			}
+			if !present {
+				violations = append(violations, codeReviewRefusal(fmt.Sprintf(
+					"%s: copy the finding reference and supply a deferral with --code-review-deferrals, or fix the finding and re-run the scoped review", describeV2Finding(row.slot, finding))))
 				continue
 			}
 			if err := checkDeferralTask(input, deferral); err != nil {
@@ -266,7 +269,8 @@ func runReleaseReviewV2Check(ctx context.Context, input ReleaseDeployInput) ([]g
 		SelectedResultIDs: selected,
 		Outcome:           releasecode.ReleaseReviewDecisionApproved,
 	}
-	return violations, drafts, decision
+	ev.LatestSourceSHA = canonical.result.SourceSHA
+	return appendSourceAdvisory(violations, ev), drafts, decision
 }
 
 func v2BypassDecision(input ReleaseDeployInput) ([]gate.Violation, []releasecode.DeferralAuditDraft, *releasecode.ReleaseReviewDecisionDraft) {
@@ -307,7 +311,7 @@ func v2BypassDecision(input ReleaseDeployInput) ([]gate.Violation, []releasecode
 // undecodable row, a scope mismatch or a row that does not carry a verdict.
 func validateV2Row(input ReleaseDeployInput, policy reviewchain.Policy, policyDigest string, attempt model.ReleaseReviewAttempt) (v2Row, error) {
 	if attempt.State != model.ReleaseReviewAttemptFinalized || attempt.ResultID == "" {
-		return v2Row{}, fmt.Errorf("latest attempt is not finalized with a verdict")
+		return v2Row{}, fmt.Errorf("latest attempt is not finalized with a verdict; finish the review or escalate")
 	}
 	if attempt.ProjectID != input.CodeReview.ProjectID || attempt.ReleaseID != input.ReleaseID {
 		return v2Row{}, fmt.Errorf("attempt scope does not match the release")
@@ -363,9 +367,9 @@ func validateV2Scope(input ReleaseDeployInput, request reviewer.Request, policyD
 	case request.ReleaseID != input.ReleaseID:
 		return fmt.Errorf("request release does not match")
 	case request.HeadCommit != ev.DeployCommit:
-		return fmt.Errorf("request head does not match the deploy commit")
+		return fmt.Errorf("review commit/root mismatch: request head does not match the deploy commit")
 	case request.Root != ev.DeployRoot:
-		return fmt.Errorf("request root does not match the deploy root")
+		return fmt.Errorf("review commit/root mismatch: request root does not match the deploy root")
 	case request.PolicySHA256 != policyDigest:
 		return fmt.Errorf("request policy digest does not match the policy at the deploy commit")
 	}

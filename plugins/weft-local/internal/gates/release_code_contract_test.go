@@ -1,13 +1,16 @@
 package gates
 
 import (
+	"context"
 	"encoding/json"
 	"path/filepath"
 	"strings"
 	"testing"
 	"wefthq.dev/weft/core/gate"
 	"wefthq.dev/weft/core/plugin/transport"
+	"wefthq.dev/weft/plugins/weft-local/internal/model"
 	"wefthq.dev/weft/plugins/weft-local/internal/releasecode"
+	"wefthq.dev/weft/plugins/weft-local/internal/reviewchain/reviewtest"
 )
 
 func contractFixture() releasecode.Evidence {
@@ -104,7 +107,14 @@ func withCompleteReviewContract(out gate.StageOutput) gate.StageOutput {
 	if input.CodeReview.Required && input.CodeReview.LatestVerdict == "approved" {
 		e := contractFixture()
 		e.ReleaseID = input.ReleaseID
-		raw, _ := json.Marshal(e)
+		e.Root, _ = filepath.EvalSymlinks(input.Resolution.Roots[0])
+		e.Commit, _ = releasecode.Head(context.Background(), e.Root)
+		a, v := reviewtest.Static(e, "gates")
+		raw, _ := json.Marshal(v)
+		input.CodeReview.ActiveProviderComponent = "gates"
+		input.CodeReview.HasAttempts = true
+		input.CodeReview.Attempts = []model.ReleaseReviewAttempt{a}
+		input.CodeReview.AttemptResults = map[string]*model.ReviewResult{a.ResultID: {ID: a.ResultID, EvidenceJSON: string(raw), FindingsJSON: "[]", Verdict: v.Disposition, SourceSHA: input.CodeReview.LatestSourceSHA}}
 		input.CodeReview.ProjectID = e.ProjectID
 		input.CodeReview.ActiveProvider = transport.PluginIdentity{PluginID: e.ID, DiscoverySource: e.Source}
 		input.CodeReview.LatestEvidenceJSON = string(raw)

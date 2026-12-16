@@ -14,7 +14,6 @@ import (
 	"wefthq.dev/weft/plugins/weft-local/internal/gates"
 	"wefthq.dev/weft/plugins/weft-local/internal/model"
 	"wefthq.dev/weft/plugins/weft-local/internal/releasecode"
-	"wefthq.dev/weft/plugins/weft-local/internal/service"
 	"wefthq.dev/weft/plugins/weft-local/internal/storage/sqlite"
 )
 
@@ -45,6 +44,7 @@ func TestSecretPolicyRecordedAndHistoricalGateAcceptance(t *testing.T) {
 		}
 	}
 	runGit("init", "-b", "main")
+	runGit("commit", "--allow-empty", "-m", "base")
 	if err := os.WriteFile(filepath.Join(root, "review.txt"), []byte("Harmless text.\n"), 0600); err != nil {
 		t.Fatal(err)
 	}
@@ -61,6 +61,9 @@ func TestSecretPolicyRecordedAndHistoricalGateAcceptance(t *testing.T) {
 	}
 	release, err := store.CreateRelease(ctx, model.CreateRelease{ProjectID: project.ID, Name: "release", Status: "in_progress", Labels: []string{"repo:" + filepath.Base(root)}})
 	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.CreateTask(ctx, model.CreateTask{ProjectID: project.ID, ReleaseID: release.ID, Title: "scope"}); err != nil {
 		t.Fatal(err)
 	}
 	p, err := weftlocal.New("", weftlocal.WithStore(store), weftlocal.WithProjectRoot(root))
@@ -84,15 +87,15 @@ func TestSecretPolicyRecordedAndHistoricalGateAcceptance(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	request := func(files string) (releasecode.Evidence, error) {
+	request := func(files string) (releasecode.EvidenceV2, error) {
 		t.Helper()
-		args, err := json.Marshal(map[string]any{"action": "review", "project_id": project.ID, "release_id": release.ID, "code_files": files, "root": root, "guidance": "certify full fixture"})
+		args, err := json.Marshal(map[string]any{"action": "review", "project_id": project.ID, "release_id": release.ID, "base_ref": "HEAD^", "code_files": files, "root": root, "guidance": "certify full fixture"})
 		if err != nil {
 			t.Fatal(err)
 		}
 		raw, callErr := p.HandleRequest(ctx, "code", args)
 		var response struct {
-			Evidence releasecode.Evidence `json:"evidence"`
+			Evidence releasecode.EvidenceV2 `json:"evidence"`
 		}
 		if callErr == nil {
 			if err := json.Unmarshal(raw, &response); err != nil {
@@ -112,7 +115,7 @@ func TestSecretPolicyRecordedAndHistoricalGateAcceptance(t *testing.T) {
 	checkGate := func(wantPass bool) {
 		t.Helper()
 		row := latest()
-		e, err := releasecode.Decode(row.EvidenceJSON)
+		e, err := releasecode.DecodeReviewEvidence(row.EvidenceJSON)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -123,9 +126,17 @@ func TestSecretPolicyRecordedAndHistoricalGateAcceptance(t *testing.T) {
 		input := gates.ReleaseDeployInput{ReleaseID: release.ID, TaskCount: 1, CompletedTaskCount: 1,
 			Resolution: gates.Resolution{Status: gates.ResolutionResolved, Roots: []string{root}},
 			CodeReview: gates.CodeReviewEvidence{ActiveProvider: id, Required: true, ProjectID: project.ID, LatestVerdict: row.Verdict, LatestEvidenceJSON: row.EvidenceJSON, DeployRoot: root, DeployCommit: head}}
+		attempts, err := store.LatestReleaseReviewAttempts(ctx, release.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		input.CodeReview.HasAttempts = len(attempts) > 0
+		input.CodeReview.Attempts = attempts
+		input.CodeReview.ActiveProviderComponent = "gates"
+		input.CodeReview.AttemptResults = map[string]*model.ReviewResult{row.ID: row}
 		result, err := gates.NewReleaseShippedGate().Check(ctx, gate.StageOutput{Data: input})
 		if err != nil || result.Passed != wantPass {
-			t.Fatalf("policy %s gate passed=%t, want %t: %+v/%v", e.PolicyVersion, result.Passed, wantPass, result, err)
+			t.Fatalf("policy %s gate passed=%t, want %t: %+v/%v", e.Adapter.Version, result.Passed, wantPass, result, err)
 		}
 		if !wantPass {
 			if len(result.Violations) != 1 || result.Violations[0].Type != "code_review" {
@@ -137,50 +148,12 @@ func TestSecretPolicyRecordedAndHistoricalGateAcceptance(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if e.PolicyVersion != "2" {
-		t.Errorf("response PolicyVersion = %q, want 2", e.PolicyVersion)
+	if e.Version != 2 || e.Adapter.Version != "1" || e.Adapter.ConfigSHA256 == "" {
+		t.Fatalf("missing static policy provenance: %+v", e)
 	}
-	saved, err := releasecode.Decode(latest().EvidenceJSON)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if saved.PolicyVersion != "2" {
-		t.Errorf("stored PolicyVersion = %q, want 2", saved.PolicyVersion)
-	}
-	if saved.Version != 1 || saved.EvaluatorVersion != "1" {
-		t.Fatalf("schema/evaluator changed: %+v", saved.Provider)
-	}
-	// Publish real service rows under each historical policy; the consumer
-	// accepts each row's provenance, rather than today's producer version.
-	svc := service.NewReleaseCodeReviewService(store)
-	for _, version := range []string{"1", "2"} {
-		e.PolicyVersion = version
-		marker, err := svc.BeginReleaseCodeReview(ctx, e)
-		if err != nil {
-			t.Fatal(err)
-		}
-		admitted, err := releasecode.Decode(marker.EvidenceJSON)
-		if err != nil {
-			t.Fatal(err)
-		}
-		e.AttemptID = admitted.AttemptID
-		if _, err := svc.CompleteReleaseCodeReview(ctx, e, "approved", "[]", ""); err != nil {
-			t.Fatal(err)
-		}
-		checkGate(true)
-		t.Logf("PolicyVersion %s complete row accepted", version)
-	}
-	previous := latest().ID
+	checkGate(true)
 	if _, err := request(`["missing.txt"]`); err == nil {
 		t.Fatal("missing file review passed")
-	}
-	row := latest()
-	saved, err = releasecode.Decode(row.EvidenceJSON)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if row.ID == previous || saved.Complete || saved.PolicyVersion != "2" {
-		t.Errorf("new incomplete marker did not supersede approval under policy 2: id=%s complete=%t policy=%s", row.ID, saved.Complete, saved.PolicyVersion)
 	}
 	checkGate(false)
 }

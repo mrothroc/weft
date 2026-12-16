@@ -17,10 +17,11 @@ import (
 	"wefthq.dev/weft/plugins/weft-local/internal/codefiles"
 	"wefthq.dev/weft/plugins/weft-local/internal/gates"
 	"wefthq.dev/weft/plugins/weft-local/internal/releasecode"
-	review "wefthq.dev/weft/plugins/weft-local/internal/review"
 	"wefthq.dev/weft/plugins/weft-local/internal/reviewbudget"
+	"wefthq.dev/weft/plugins/weft-local/internal/reviewchain"
 	"wefthq.dev/weft/plugins/weft-local/internal/service"
 	codereviewwire "wefthq.dev/weft/plugins/weft-local/reviewadapter/codereviewwire"
+	"wefthq.dev/weft/plugins/weft-local/reviewer"
 )
 
 func (p *Plugin) reviewReleaseCode(ctx context.Context, req codeReviewParams) (HandlerResult, error) {
@@ -30,22 +31,7 @@ func (p *Plugin) reviewReleaseCode(ctx context.Context, req codeReviewParams) (H
 	if req.ProjectID == "" || req.ReleaseID == "" {
 		return fail(fmt.Errorf("project_id and release_id must be supplied together"))
 	}
-	active, err := releasecode.ReviewRecipient(ctx)
-	if err != nil {
-		return fail(err)
-	}
-	rawFiles := coalesceID(req.CodeFiles, req.Files)
-	declared := codefiles.Parse(rawFiles)
-	svc := service.NewReleaseCodeReviewService(p.store)
-	marker, err := svc.BeginReleaseCodeReview(ctx, releasecode.Evidence{Version: releasecode.Version, Provider: releasecode.Provider{ID: active.PluginID, Source: active.DiscoverySource, Evaluator: "static", EvaluatorVersion: "1", PolicyVersion: "2"}, ProjectID: req.ProjectID, ReleaseID: req.ReleaseID, Declared: declared, Guidance: req.Guidance, Focus: req.Focus, Actor: "evaluator/system"})
-	if err != nil {
-		return fail(err)
-	}
-	e, err := releasecode.Decode(marker.EvidenceJSON)
-	if err != nil {
-		return fail(err)
-	}
-	if err := strictDeclaredRoster(rawFiles, declared); err != nil {
+	if _, err := releasecode.ReviewRecipient(ctx); err != nil {
 		return fail(err)
 	}
 	if !filepath.IsAbs(req.Root) {
@@ -55,7 +41,7 @@ func (p *Plugin) reviewReleaseCode(ctx context.Context, req codeReviewParams) (H
 	if !ok {
 		return fail(fmt.Errorf("release review root is not allowed"))
 	}
-	e.Root = root
+
 	release, err := p.store.GetRelease(ctx, req.ReleaseID)
 	if err != nil {
 		return fail(err)
@@ -70,8 +56,23 @@ func (p *Plugin) reviewReleaseCode(ctx context.Context, req codeReviewParams) (H
 	if len(target.Roots) != 1 || target.Roots[0] != root {
 		return fail(fmt.Errorf("release review root must match the release target repository root"))
 	}
-	e.Commit, err = releasecode.Head(ctx, root)
+	head, err := releasecode.Head(ctx, root)
 	if err != nil {
+		return fail(err)
+	}
+	policy, err := reviewchain.LoadPolicy(ctx, root, head)
+	if err != nil {
+		return fail(err)
+	}
+	scope := reviewchain.ReleaseScope{ProjectID: req.ProjectID, ReleaseID: req.ReleaseID, HeadCommit: head, Root: root, Guidance: req.Guidance, Focus: req.Focus}
+	chain, unlock, err := service.NewReleaseCodeReviewService(p.store).BeginChain(ctx, scope, policy)
+	if err != nil {
+		return fail(err)
+	}
+	defer unlock()
+	rawFiles := coalesceID(req.CodeFiles, req.Files)
+	declared := codefiles.Parse(rawFiles)
+	if err := strictDeclaredRoster(rawFiles, declared); err != nil {
 		return fail(err)
 	}
 	if err := releasecode.Clean(ctx, root); err != nil {
@@ -85,6 +86,39 @@ func (p *Plugin) reviewReleaseCode(ctx context.Context, req codeReviewParams) (H
 	if freshnessErr != nil {
 		return HandlerResult{}, freshnessErr
 	}
+	var rawBase []byte
+	if ref := strings.TrimSpace(req.BaseRef); ref != "" {
+		rawBase, err = releasecode.Git(ctx, root, 256, "rev-parse", "--verify", "--end-of-options", ref+"^{commit}")
+		if err != nil {
+			return fail(err)
+		}
+	} else {
+		targetRef := "@{upstream}"
+		if _, err := reviewUpstream(ctx, root); err != nil {
+			targetRef = "refs/remotes/origin/HEAD"
+		}
+		rawBase, err = releasecode.Git(ctx, root, 256, "merge-base", head, targetRef)
+		if err != nil {
+			rawBase = []byte(head)
+		}
+	}
+	base := strings.TrimSpace(string(rawBase))
+	if _, err := releasecode.Git(ctx, root, 256, "merge-base", "--is-ancestor", base, head); err != nil {
+		return fail(errors.New("release review base must be an ancestor of HEAD"))
+	}
+	changed, err := releasecode.ResultRoster(ctx, root, base, head)
+	if err != nil {
+		return fail(err)
+	}
+	if len(changed) == 0 {
+		// Equal commits and an all-C roster bind only the declared HEAD files.
+		base = head
+	}
+	status := map[string]string{}
+	for _, f := range changed {
+		status[f.Path] = f.Status
+	}
+	var roster []reviewer.File
 	budget := reviewbudget.New()
 	var files []codegate.CodeFile
 	seen := map[string]bool{}
@@ -94,6 +128,30 @@ func (p *Plugin) reviewReleaseCode(ctx context.Context, req codeReviewParams) (H
 		}
 		if !filepath.IsAbs(path) {
 			path = filepath.Join(root, path)
+		}
+		lexical, err := filepath.Rel(root, filepath.Clean(path))
+		if err != nil {
+			return fail(err)
+		}
+		name := filepath.ToSlash(lexical)
+		if status[name] == "D" {
+			if seen[name] {
+				return fail(errors.New("duplicate review path"))
+			}
+			blob, err := releasecode.Blob(ctx, root, base, name)
+			if err != nil {
+				return fail(err)
+			}
+			if err := budget.Add(name, len(blob)); err != nil {
+				return fail(err)
+			}
+			if !utf8.Valid(blob) || bytes.IndexByte(blob, 0) >= 0 {
+				return fail(errors.New("binary or unsupported text review input"))
+			}
+			seen[name] = true
+			roster = append(roster, reviewer.File{Path: name, Status: "D", Bytes: int64(len(blob)), SHA256: releasecode.Hash(blob)})
+			files = append(files, codegate.CodeFile{Path: name, Content: string(blob)})
+			continue
 		}
 		resolved, err := filepath.EvalSymlinks(path)
 		if err != nil {
@@ -108,10 +166,6 @@ func (p *Plugin) reviewReleaseCode(ctx context.Context, req codeReviewParams) (H
 		}
 		rel = filepath.ToSlash(rel)
 		// Aliases and symlink substitutions cannot silently replace the declared roster.
-		lexical, err := filepath.Rel(root, filepath.Clean(path))
-		if err != nil {
-			return fail(err)
-		}
 		if filepath.ToSlash(lexical) != rel || seen[rel] {
 			return fail(fmt.Errorf("duplicate or substituted review path"))
 		}
@@ -144,53 +198,72 @@ func (p *Plugin) reviewReleaseCode(ctx context.Context, req codeReviewParams) (H
 		if !utf8.Valid(b) || bytes.IndexByte(b, 0) >= 0 {
 			return fail(fmt.Errorf("binary or unsupported text review input"))
 		}
-		blob, err := releasecode.Blob(ctx, root, e.Commit, rel)
+		blob, err := releasecode.Blob(ctx, root, head, rel)
 		if err != nil {
 			return fail(err)
 		}
 		if releasecode.Hash(blob) != releasecode.Hash(b) {
 			return fail(fmt.Errorf("loaded review bytes do not match committed file"))
 		}
-		e.Files = append(e.Files, releasecode.File{Path: rel, Bytes: int64(len(b)), SHA256: releasecode.Hash(b)})
-		files = append(files, codegate.CodeFile{Path: rel, Content: string(b)})
+		kind := status[rel]
+		if kind == "" {
+			kind = "C"
+		}
+		roster = append(roster, reviewer.File{Path: rel, Status: kind, Bytes: int64(len(blob)), SHA256: releasecode.Hash(blob)})
+		files = append(files, codegate.CodeFile{Path: rel, Content: string(blob)})
 	}
-	evaluation, err := codegate.NewStaticGate().EvaluateComplete(ctx, codegate.CodeInput{Files: files, Focus: req.Focus, Guidance: req.Guidance})
-	if err != nil {
-		return fail(err)
-	}
-	if err := evaluation.Validate(len(files)); err != nil {
-		return fail(err)
-	}
-	for i := range e.Files {
-		e.Files[i].ApplicableChecks = evaluation.Applicable[i]
-		e.Files[i].CompletedChecks = evaluation.Completed[i]
-	}
-	e.Complete = true
-	e.Reason = "complete static checks of declared files"
-	e.Score = review.Score(evaluation.Findings, codegate.CodeDimensions)
-	disposition := codegate.ScopedDisposition(evaluation.Findings, e.Score)
-	verdict := strings.ToLower(disposition)
-	findings, err := json.Marshal(evaluation.Findings)
-	if err != nil {
-		return fail(err)
+	for _, f := range changed {
+		if !seen[f.Path] {
+			return fail(fmt.Errorf("missing changed review path %q", f.Path))
+		}
 	}
 	sourceSHA, err := codereviewwire.ExpectedSHA(files, root, req.Guidance, req.ProjectID, req.ReleaseID)
 	if err != nil {
 		return fail(err)
 	}
-	row, err := svc.CompleteReleaseCodeReview(ctx, e, verdict, string(findings), sourceSHA)
+	run, err := chain.Run(ctx, base, roster, files, sourceSHA)
 	if err != nil {
 		return fail(err)
 	}
+	last := run.Steps[len(run.Steps)-1]
+	if run.Stop == reviewchain.StopInability {
+		return fail(errors.New(last.Outcome.Reason))
+	}
+	row := chain.Result
+	if row == nil {
+		return fail(errors.New("missing review result"))
+	}
+	evidence, err := releasecode.DecodeReviewEvidence(row.EvidenceJSON)
+	if err != nil {
+		return fail(err)
+	}
+	verdict := row.Verdict
+	if verdict == releasecode.DispositionStructural {
+		verdict = "approved"
+	}
+	if run.Stop == reviewchain.StopPendingAttestation {
+		verdict = string(run.Stop)
+	}
+	if run.Stop == reviewchain.StopVeto && verdict == "approved" {
+		verdict = "needs_revision"
+	}
+	disposition := strings.ToUpper(verdict)
 	sourceInfo := provenance.NormalizeSource("local", "")
 	response := map[string]any{
-		"status": verdict, "disposition": disposition, "findings": evaluation.Findings,
-		"review_id": row.ID, "evidence": publicCodeReviewEvidence{Evidence: e}, "source_sha": row.SourceSHA,
+		"status": verdict, "disposition": disposition, "findings": evidence.Findings,
+		"review_id": row.ID, "evidence": struct {
+			releasecode.EvidenceV2
+			Commit string `json:"reviewed_commit_sha"`
+		}{evidence, head}, "source_sha": row.SourceSHA,
 		"review_source": sourceInfo, "source": sourceInfo.Source, "provider": sourceInfo.Provider,
-		"mode": sourceInfo.Mode, "trust": sourceInfo.Trust, "review_kind": "static", "plugin_source": "weft-local",
+		"mode": sourceInfo.Mode, "trust": sourceInfo.Trust, "review_kind": last.Kind, "plugin_source": "weft-local",
+	}
+	if chain.Pending != nil {
+		response["pending_slot"] = chain.Pending.Reviewer.ID
+		response["input_id"] = chain.Pending.InputID
 	}
 	summary := structuralPolicySummary("The declared files at the recorded commit", disposition)
-	newStructuralReviewReport(evaluation.CheckResults, codeReviewLimitation, summary).addTo(response)
+	newStructuralReviewReport(chain.Static.Checks, codeReviewLimitation, summary).addTo(response)
 	if freshnessWarning != "" {
 		response[reviewRootWarningKey] = map[string]any{"status": "warning", "message": freshnessWarning}
 	}
@@ -198,13 +271,6 @@ func (p *Plugin) reviewReleaseCode(ctx context.Context, req codeReviewParams) (H
 		return result(wrapAsyncReview("code_review", response)), nil
 	}
 	return result(response), nil
-}
-
-// The outer field shadows the persisted policy score in the public JSON
-// projection. Deploy reads the full evidence directly from its storage row.
-type publicCodeReviewEvidence struct {
-	releasecode.Evidence
-	Score *float64 `json:"score,omitempty"`
 }
 
 func strictDeclaredRoster(raw string, parsed []string) error {
