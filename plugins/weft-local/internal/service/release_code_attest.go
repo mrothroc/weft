@@ -169,6 +169,17 @@ func (s *ReleaseCodeAttestService) Attest(ctx context.Context, cmd CodeAttestCom
 	if latest.OwnerPluginID != active.PluginID || latest.OwnerSource != active.DiscoverySource || latest.OwnerComponent != active.Component {
 		return nil, codeAttestRefusal("owner_not_active", fmt.Sprintf("attestation attempt owner %s/%s/%s is not the active review:code provider %s/%s/%s", latest.OwnerPluginID, latest.OwnerSource, latest.OwnerComponent, active.PluginID, active.DiscoverySource, active.Component), model.ErrConflict)
 	}
+	// The submitted policy must be the one the pending attempt was bound to
+	// before the prior-step and independence checks consume it; otherwise a
+	// reviewer could be validated against a policy that never governed the
+	// attempt.
+	policyDigest, err := cmd.Policy.Digest()
+	if err != nil {
+		return nil, codeAttestRefusal("policy_invalid", err.Error(), model.ErrInvalid)
+	}
+	if policyDigest != latest.PolicySHA256 {
+		return nil, codeAttestRefusal("policy_mismatch", fmt.Sprintf("the submitted review policy digest %s does not match the pending attestation policy %s", policyDigest, latest.PolicySHA256), model.ErrConflict)
+	}
 	// Independence: the reviewer must not be any claimant of any release task.
 	tasks, err := s.store.ListTasks(ctx, storage.TaskFilter{ReleaseID: releaseID})
 	if err != nil {
@@ -267,7 +278,7 @@ func (s *ReleaseCodeAttestService) requirePriorSteps(ctx context.Context, policy
 		default:
 			return codeAttestRefusal("prior_step_refused", fmt.Sprintf("earlier reviewer %q did not pass (%s)", spec.ID, row.Verdict), model.ErrConflict)
 		}
-		if !codeAttestScopeMatches(pending, priorRequest) {
+		if !reviewer.SameReviewedScope(pending, priorRequest) {
 			return codeAttestRefusal("prior_step_scope_mismatch", fmt.Sprintf("earlier reviewer %q completed under another scope", spec.ID), model.ErrConflict)
 		}
 	}
@@ -289,22 +300,6 @@ func codeAttestDecodeRequest(requestJSON []byte, digest string) (reviewer.Reques
 		return reviewer.Request{}, fmt.Errorf("re-encoding stored review request: %w", err)
 	}
 	return reviewer.DecodeRequest(wire)
-}
-
-// codeAttestScopeMatches reports whether two reviewer requests describe the
-// same reviewed scope. The reviewer identity (id, trust kind, provider tuple,
-// adapter provenance and model) legitimately differs between slots and is not
-// compared. Base ref, head commit, roster, guidance, policy digest, project and
-// release must all agree.
-func codeAttestScopeMatches(pending, prior reviewer.Request) bool {
-	return pending.ProjectID == prior.ProjectID &&
-		pending.ReleaseID == prior.ReleaseID &&
-		pending.BaseRef == prior.BaseRef &&
-		pending.HeadCommit == prior.HeadCommit &&
-		pending.Guidance == prior.Guidance &&
-		pending.PolicySHA256 == prior.PolicySHA256 &&
-		slices.Equal(pending.Roster.TaskIDs, prior.Roster.TaskIDs) &&
-		slices.Equal(pending.Roster.Files, prior.Roster.Files)
 }
 
 func codeAttestEvidence(spec reviewchain.ReviewerSpec, attempt *model.ReleaseReviewAttempt, cmd CodeAttestCommand, findings []releasecode.EvidenceFinding, submittedBy, summary, disposition string) releasecode.EvidenceV2 {

@@ -155,7 +155,7 @@ func runReleaseReviewV2Check(ctx context.Context, input ReleaseDeployInput) ([]g
 		if rows[i].slot == canonical.slot {
 			continue
 		}
-		if !sameReviewedScope(canonical.request, rows[i].request) {
+		if !reviewer.SameReviewedScope(canonical.request, rows[i].request) {
 			violations = append(violations, codeReviewRefusal(fmt.Sprintf(
 				"release %s: reviewer %q reviewed a different scope than the static reviewer; re-run every reviewer against the deploy commit's base and roster",
 				input.ReleaseID, rows[i].slot)))
@@ -407,15 +407,6 @@ func v2RowVerdictRefusal(input ReleaseDeployInput, row v2Row) []gate.Violation {
 	return nil
 }
 
-// sameReviewedScope compares two validated requests on the deploy-scoped
-// fields. Reviewer identity and provider provenance legitimately differ.
-func sameReviewedScope(a, b reviewer.Request) bool {
-	return a.ProjectID == b.ProjectID && a.ReleaseID == b.ReleaseID &&
-		a.BaseRef == b.BaseRef && a.HeadCommit == b.HeadCommit && a.Root == b.Root &&
-		a.Guidance == b.Guidance && a.PolicySHA256 == b.PolicySHA256 &&
-		equalStrings(a.Roster.TaskIDs, b.Roster.TaskIDs) && equalRosterFiles(a.Roster.Files, b.Roster.Files)
-}
-
 func decodeV2Request(raw []byte, digest string) (reviewer.Request, error) {
 	var request reviewer.Request
 	if err := json.Unmarshal(raw, &request); err != nil {
@@ -489,30 +480,6 @@ func containsString(set []string, want string) bool {
 		}
 	}
 	return false
-}
-
-func equalStrings(a, b []string) bool {
-	if len(a) != len(b) {
-		return false
-	}
-	for i := range a {
-		if a[i] != b[i] {
-			return false
-		}
-	}
-	return true
-}
-
-func equalRosterFiles(a, b []reviewer.File) bool {
-	if len(a) != len(b) {
-		return false
-	}
-	for i := range a {
-		if a[i] != b[i] {
-			return false
-		}
-	}
-	return true
 }
 
 func shortSHA(sha string) string {
