@@ -6,6 +6,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -28,6 +29,10 @@ func testLocalReleaseReviewDeploy(t *testing.T, command bool) {
 	}
 	home := t.TempDir()
 	weftHome := t.TempDir()
+	// Resolve ONE binary for every subprocess, honoring WEFT_CAPSTONE_BINARY so a
+	// reviewer can point this test at a positive-control build. HeadBinary would
+	// instead refuse a differing override, and StartMCPWithEnv would ignore it.
+	binary := e2eutil.ResolveCapstoneBinary(t).Binary
 	remote := filepath.Join(t.TempDir(), "remote.git")
 	git := func(dir string, args ...string) {
 		t.Helper()
@@ -61,7 +66,7 @@ func testLocalReleaseReviewDeploy(t *testing.T, command bool) {
 		t.Helper()
 		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 		defer cancel()
-		cmd := exec.CommandContext(ctx, e2eutil.HeadBinary(t, "release review CLI"), args...)
+		cmd := exec.CommandContext(ctx, binary, args...)
 		cmd.Dir = root
 		cmd.Env = env
 		var out, diag strings.Builder
@@ -74,7 +79,7 @@ func testLocalReleaseReviewDeploy(t *testing.T, command bool) {
 	ok := func(args ...string) string {
 		t.Helper()
 		out, diag, err := call(args...)
-		e2eutil.RequireCommandSuccess(t, append([]string{e2eutil.HeadBinary(t, "release review CLI")}, args...), out, diag, err)
+		e2eutil.RequireCommandSuccess(t, append([]string{binary}, args...), out, diag, err)
 		return out
 	}
 	if command {
@@ -141,9 +146,15 @@ required: [static, command]
 			t.Fatalf("missing external verdict: %s (%v)", out, err)
 		}
 		ok("releases", "update", "--release-id", release, "--status", "deployed")
-		if got := ok("releases", "get", "--release-id", release); !strings.Contains(got, "deployed") {
+		got := ok("releases", "get", "--release-id", release)
+		var view releaseGetEnvelope
+		if err := json.Unmarshal([]byte(got), &view); err != nil {
+			t.Fatalf("decode releases get: %v\n%s", err, got)
+		}
+		if view.Status != "deployed" {
 			t.Fatalf("release did not deploy: %s", got)
 		}
+		assertReleaseReviewerRows(t, root, release, view)
 		return
 	}
 	readEvidence := func() string {
@@ -214,7 +225,7 @@ required: [static, command]
 	git(root, "commit", "-m", "repair")
 	git(root, "push")
 	// MCP certifies the same project/release and writes immutable evidence.
-	session := e2eutil.StartMCPWithEnv(t, filepath.Join(root, ".weft", "sdlc.db"), root, "HOME="+home, "WEFT_HOME="+weftHome)
+	session := e2eutil.StartMCPWithBinary(t, binary, filepath.Join(root, ".weft", "sdlc.db"), root, "HOME="+home, "WEFT_HOME="+weftHome)
 	catalog := session.Send("tools/list", map[string]any{})
 	t.Logf("AFTER MCP tools/list: %s", catalog.Result)
 	if catalog.Error != nil || !strings.Contains(string(catalog.Result), `"name":"code"`) {
@@ -288,4 +299,97 @@ func installCommandReviewer(t *testing.T, home string) string {
 		}
 	}
 	return bin
+}
+
+// releaseReviewerRow is one Version 2 reviewer slot as releases get renders it.
+type releaseReviewerRow struct {
+	Slot        string `json:"slot"`
+	ReviewerID  string `json:"reviewer_id"`
+	Model       string `json:"model"`
+	TrustKind   string `json:"trust_kind"`
+	Disposition string `json:"disposition"`
+	Complete    bool   `json:"complete"`
+}
+
+type releaseCodeReviewView struct {
+	Version2          []releaseReviewerRow `json:"version2"`
+	Version2Available bool                 `json:"version2_available"`
+	Version1          struct {
+		Present bool `json:"present"`
+	} `json:"version1"`
+}
+
+type releaseGetEnvelope struct {
+	Status     string                `json:"status"`
+	CodeReview releaseCodeReviewView `json:"code_review"`
+}
+
+// assertReleaseReviewerRows asserts, after the deploy, that releases get reports
+// both per-reviewer rows (static then command) and the recorded release_shipped
+// decision. The recording ORDER and the decision row are store facts the view
+// does not expose, so they are read through the read-only DB opener.
+func assertReleaseReviewerRows(t *testing.T, root, release string, view releaseGetEnvelope) {
+	t.Helper()
+	if !view.CodeReview.Version2Available {
+		t.Fatalf("version 2 reviewer rows unavailable: %+v", view.CodeReview)
+	}
+	if got := len(view.CodeReview.Version2); got != 2 {
+		t.Fatalf("per-reviewer rows=%d want 2: %+v", got, view.CodeReview.Version2)
+	}
+	bySlot := make(map[string]releaseReviewerRow, len(view.CodeReview.Version2))
+	for _, row := range view.CodeReview.Version2 {
+		bySlot[row.Slot] = row
+	}
+	static, ok := bySlot["static"]
+	if !ok {
+		t.Fatalf("static reviewer row absent: %+v", view.CodeReview.Version2)
+	}
+	command, ok := bySlot["command"]
+	if !ok {
+		t.Fatalf("command reviewer row absent: %+v", view.CodeReview.Version2)
+	}
+	if static.Disposition != "structural_precondition_passed" || !static.Complete || static.TrustKind != "deterministic" {
+		t.Fatalf("static reviewer row wrong: %+v", static)
+	}
+	if command.Disposition != "approved" || !command.Complete || command.TrustKind != "external" || command.ReviewerID != "fixture-reader" || command.Model != "fixture-model" {
+		t.Fatalf("command reviewer row wrong: %+v", command)
+	}
+	if view.CodeReview.Version1.Present {
+		t.Fatalf("version 1 evidence unexpectedly present beside version 2 rows")
+	}
+
+	db := e2eutil.OpenCapstoneDBReadOnly(t, filepath.Join(root, ".weft", "sdlc.db"))
+	defer func() {
+		if err := db.Close(); err != nil {
+			t.Errorf("close db: %v", err)
+		}
+	}()
+	readAttempt := func(slot string) (int64, string) {
+		t.Helper()
+		var sequence int64
+		var resultID string
+		if err := db.QueryRow(`SELECT sequence,result_id FROM release_review_attempts
+			WHERE release_id=? AND slot=? AND state='finalized' ORDER BY sequence DESC LIMIT 1`, release, slot).Scan(&sequence, &resultID); err != nil {
+			t.Fatalf("read %s attempt: %v", slot, err)
+		}
+		return sequence, resultID
+	}
+	staticSeq, staticID := readAttempt("static")
+	commandSeq, commandID := readAttempt("command")
+	if staticID == "" || commandID == "" || staticSeq >= commandSeq {
+		t.Fatalf("recording order wrong: static seq=%d id=%s, command seq=%d id=%s", staticSeq, staticID, commandSeq, commandID)
+	}
+
+	var outcome, selected string
+	if err := db.QueryRow(`SELECT outcome,selected_result_ids FROM release_review_decisions
+		WHERE release_id=? ORDER BY sequence DESC LIMIT 1`, release).Scan(&outcome, &selected); err != nil {
+		t.Fatalf("read release_shipped decision: %v", err)
+	}
+	var ids []string
+	if err := json.Unmarshal([]byte(selected), &ids); err != nil {
+		t.Fatalf("decode selected_result_ids %q: %v", selected, err)
+	}
+	if outcome != "approved" || !slices.Contains(ids, staticID) || !slices.Contains(ids, commandID) {
+		t.Fatalf("release_shipped decision: outcome=%s selected=%v want approved with static=%s command=%s", outcome, ids, staticID, commandID)
+	}
 }
