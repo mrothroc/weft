@@ -16,6 +16,9 @@ import (
 
 const Version = 1
 
+// Version1 names the original file-level release and task evidence encoding.
+const Version1 = 1
+
 type Provider struct {
 	ID               string `json:"provider_id"`
 	Source           string `json:"source_tier"`
