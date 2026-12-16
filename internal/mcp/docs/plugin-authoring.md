@@ -244,12 +244,26 @@ go build -o "$P/bin/user/command-reviewer/command_review" ./examples/command-rev
 install -m 0700 ./examples/command-reviewer/codex-review "$P/bin/codex-review"
 ```
 
-`codex-review` is the operator's wire-up: it reads the V1 request from stdin
-and execs the reviewer CLI named by `COMMAND_REVIEWER_CLI`, emitting that CLI's
-single V1 response. Replace it with your own read-only reviewer invocation (for
-example Codex) and translate its output to the V1 contract. The bundled
-`reviewer` package is the one codec for both ends; prose, silence, a missing
-response, or an `input_id` that does not echo the request can never pass.
+Copy `examples/command-reviewer/plugin.yaml` into `$P` so the host discovers
+the provider. The example `codex-review` script expects `COMMAND_REVIEWER_CLI`.
+The weft-local command adapter forwards a limited environment. Install a script
+that invokes your configured reviewer directly and emits one V1 response.
+Use the same `input_id` as the request. A missing verdict blocks deployment.
+
+### Reviewer V1 requests on weft-local
+
+The reviewer exchange stays at version 1. Release evidence uses version 2.
+The request identifies a release or a workflow run. The file roster is
+nonempty and sorted by path. A change interval uses distinct resolved
+`base_ref` and `head_commit` IDs. Deleted files use base bytes. For a release
+without a usable interval, equal IDs mean review the declared HEAD files.
+Every file must have status `C` in that scope. A workflow run always requires
+distinct commits and exactly its bound task.
+
+A release with zero tasks after excluding cancellations sends `roster.task_ids` as `[]`. The field
+must be present. A null (nil) list is invalid. A reviewer built with the
+older decoder rejects equal-commit requests and empty task lists. Rebuild
+it with the current `plugins/weft-local/reviewer` codec before enabling it.
 
 ## Test locally
 

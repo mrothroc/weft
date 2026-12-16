@@ -14,6 +14,14 @@ import (
 
 // Exercises the bundled provider over the real CLI, with no cloud credentials or raw review writes.
 func TestLocalReleaseReviewDeploy(t *testing.T) {
+	testLocalReleaseReviewDeploy(t, false)
+}
+
+func TestLocalReleaseCommandReviewDeploy(t *testing.T) {
+	testLocalReleaseReviewDeploy(t, true)
+}
+
+func testLocalReleaseReviewDeploy(t *testing.T, command bool) {
 	root, err := filepath.EvalSymlinks(t.TempDir())
 	if err != nil {
 		t.Fatal(err)
@@ -69,6 +77,9 @@ func TestLocalReleaseReviewDeploy(t *testing.T) {
 		e2eutil.RequireCommandSuccess(t, append([]string{e2eutil.HeadBinary(t, "release review CLI")}, args...), out, diag, err)
 		return out
 	}
+	if command {
+		env = append(env, "WEFT_GATE_SCRIPT_ROOT="+installCommandReviewer(t, home))
+	}
 	ok("--version")
 	ok("init")
 	if _, err := os.Stat(filepath.Join(root, ".weft")); err != nil {
@@ -102,6 +113,38 @@ func TestLocalReleaseReviewDeploy(t *testing.T) {
 	review := func(files string) (string, error) {
 		out, _, err := call("code", "review", "--project-id", project, "--release-id", release, "--code-files", files, "--root", root, "--guidance", "Complete fixture release file set")
 		return out, err
+	}
+	if command {
+		const policy = `version: 1
+reviewers:
+  - {id: static, kind: static}
+  - id: command
+    kind: command
+    provider: {plugin_id: command-reviewer, discovery_source: user, component: command_review}
+    script_path: judge
+    reviewer_id: fixture-reader
+    model: fixture-model
+required: [static, command]
+`
+		if err := os.WriteFile(filepath.Join(root, "weft-review.yaml"), []byte(policy), 0600); err != nil {
+			t.Fatal(err)
+		}
+		write("Reviewed by the external command.\n")
+		git(root, "add", "review.txt", "weft-review.yaml")
+		git(root, "commit", "-m", "require command review")
+		git(root, "push")
+		out := ok("code", "review", "--project-id", project, "--release-id", release, "--code-files", `["review.txt","weft-review.yaml"]`, "--root", root, "--base-ref", "HEAD^", "--guidance", "Check release changes")
+		var result struct {
+			Evidence struct{ Slot, Summary, Disposition string }
+		}
+		if err := json.Unmarshal([]byte(out), &result); err != nil || result.Evidence.Slot != "command" || result.Evidence.Summary != "fake approval" || result.Evidence.Disposition != "approved" {
+			t.Fatalf("missing external verdict: %s (%v)", out, err)
+		}
+		ok("releases", "update", "--release-id", release, "--status", "deployed")
+		if got := ok("releases", "get", "--release-id", release); !strings.Contains(got, "deployed") {
+			t.Fatalf("release did not deploy: %s", got)
+		}
+		return
 	}
 	readEvidence := func() string {
 		t.Helper()
@@ -210,4 +253,39 @@ func TestLocalReleaseReviewDeploy(t *testing.T) {
 		t.Fatalf("release did not deploy: %s", got)
 	}
 	// CLI subprocesses are awaited by Run; MCP is closed and reaped explicitly.
+}
+
+// Install the real stdio provider and use the offline reviewer as its confined script.
+func installCommandReviewer(t *testing.T, home string) string {
+	t.Helper()
+	repo := e2eutil.FindRepoRoot()
+	dir := filepath.Join(home, ".weft", "plugins", "command-reviewer")
+	bin := filepath.Join(dir, "bin")
+	provider := filepath.Join(bin, "user", "command-reviewer", "command_review")
+	if err := os.MkdirAll(filepath.Dir(provider), 0700); err != nil {
+		t.Fatal(err)
+	}
+	manifest, err := os.ReadFile(filepath.Join(repo, "examples", "command-reviewer", "plugin.yaml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	plugin, err := os.OpenRoot(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = plugin.Close() }()
+	if err := plugin.WriteFile("plugin.yaml", manifest, 0600); err != nil {
+		t.Fatal(err)
+	}
+	for path, pkg := range map[string]string{
+		provider:                    "./examples/command-reviewer",
+		filepath.Join(bin, "judge"): "./examples/command-reviewer/testdata/fake-cli",
+	} {
+		cmd := exec.Command("go", "build", "-o", path, pkg)
+		cmd.Dir = repo
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("build %s: %v %s", pkg, err, out)
+		}
+	}
+	return bin
 }

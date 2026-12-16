@@ -86,9 +86,15 @@ evidence blocks the transition. The gate also checks the following conditions.
 
 1. **Verify completion.** Confirm all release tasks are completed (`releases action=get release_id=<id>`).
 2. **Confirm worktree state** in the target-repo checkout: `git status` reports nothing uncommitted and `git rev-list @{u}..HEAD` is empty (branch pushed).
-   Then run one release-scoped code review of the release's complete related file set at this commit (`weft code review --project-id <p> --release-id <id> --root <absolute checkout> --code-files ... --guidance ...`); the gate accepts only a complete, APPROVED review bound to the deploy commit. Call shape: [code-review-invocation.md](architecture/code-review-invocation.md).
+   Run the [release review](architecture/code-review-invocation.md) over the complete
+   file set with `--base-ref` set to the commit before the first release PR.
+   Without `weft-review.yaml`, a complete static pass satisfies weft-local’s review
+   check. A committed policy can require `attest` or a command reviewer in addition.
+   Complete a pending attestation with `weft code attest`. The gate checks the latest
+   attempt per reviewer. Even optional reviewers can block deployment with HIGH
+   or CRITICAL findings. Only eligible HIGH findings allow audited deferral.
 3. **Trigger the transition from the checkout.** From the target-repo root, run `weft releases update --release-id <id> --status deployed`. The handler routes through [`transition.Run`](../core/transition/runner.go), which calls the `release_shipped` gate.
-4. **If the gate rejects,** the violation names the unmet condition (incomplete tasks, dirty worktree, unpushed branch, detached HEAD, unresolved target repo, or missing, non-approved or mismatched code-review evidence; the code-review refusal names the exact review to re-run). Fix the underlying state and retry — the gate is the single chokepoint, so retrying after a fix is cheap. Never `force=true` to bypass a true-positive.
+4. **If the gate rejects,** the violation names the unmet condition (incomplete tasks, dirty worktree, unpushed branch, detached HEAD, unresolved target repo, or missing, incomplete or mismatched review evidence). On weft-local, `release_review_required` means historical V1 evidence needs a fresh release review. Fix the underlying state and retry — the gate is the single chokepoint, so retrying after a fix is cheap. Never `force=true` to bypass a true-positive.
 
 **On `force=true`:** it skips the structural gate. Its only legitimate use is to revert a release from `deployed` back to `in_progress` when a deploy failed and its tasks must be reopened. It is not an "I know better" escape hatch — bypassing the gate to ship reintroduces the unverified-deploy-state failure mode the gate exists to prevent. The release-scoped **code-review requirement** is not skippable by a bare `force=true` at all; the normal path is a release-scoped review, and its only bypass is the audited `--allow-skip-code-review` emergency hatch described in [release-deploy-ceremony.md](../sdlc-contract/docs/release-deploy-ceremony.md).
 

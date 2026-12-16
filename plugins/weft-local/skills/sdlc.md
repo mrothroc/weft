@@ -175,21 +175,25 @@ Before deploying, run one release-scoped review at the deploy commit, from a
 clean checkout of the target repository:
 
 ```
-code action=review project_id="<pid>" release_id="<rid>" root="<absolute checkout>" code_files="<complete related file set>" guidance="What shipped"
+code action=review project_id="<pid>" release_id="<rid>" base_ref="<commit before the first release PR>" root="<absolute checkout>" code_files="<complete related file set>" guidance="What shipped"
 ```
 
-The weft-local deploy gate reads the latest release-scoped review. It requires a
-complete review recorded at the deploy commit. A complete `APPROVED` review
-satisfies the check. A complete `NEEDS_REVISION` review can satisfy it when the
-operator submits audited deferrals for every blocking finding and all are
-eligible. Link each eligible HIGH finding to an open backlog task in the same
+At deploy, pass `--base-ref` explicitly. Without `weft-review.yaml` a complete
+static pass satisfies weft-local’s release review check. No optional release
+attestation opens. To require independent review, commit a policy with static
+first and require static plus `attest` or a command reviewer. Use `weft code
+attest` with the returned input ID to complete a required attestation.
+The gate checks the latest attempt per reviewer. Version 1 evidence is historical.
+On `release_review_required`, rerun the release review. HIGH or CRITICAL from
+any recorded reviewer, even an optional one, blocks deployment unless every
+blocker is an eligible HIGH with an audited deferral. Link each eligible HIGH finding to an open backlog task in the same
 project and outside the deploying release, name the regression test in the
 task's acceptance criteria, and record the reason for deferral. See
 `weft docs get --topic release-deploy-ceremony` for the transition command.
 
 Fix non-deferrable findings, including all CRITICAL findings and HIGH findings
 categorized as security, isolation, or data loss. After the fixes, commit and
-re-run the complete scoped review. A newer attempt supersedes earlier evidence
+re-run the complete scoped review. A newer attempt supersedes that reviewer’s evidence
 even when it is incomplete. The review must cover the complete related file set.
 
 ## Knowledge Base

@@ -120,7 +120,8 @@ func TestDeployCeremony_NormalLocalPathUsesScopedReview(t *testing.T) {
 	for _, phrase := range []string{
 		"weft code review --project-id <p> --release-id <r>",
 		"--root <absolute deploy root>", "--code-files", "--guidance",
-		"deterministic static check", "the latest release-scoped review wins",
+		"deterministic static check", "the latest attempt per reviewer",
+		"--base-ref <commit before the release’s first pr>", "a complete static pass suffices", "weft code attest", "including optional reviewers",
 		"high/critical findings veto", "commit mismatch refuses deployment",
 		"with no bypass flags",
 	} {

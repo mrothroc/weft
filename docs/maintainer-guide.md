@@ -488,14 +488,16 @@ weft is developed with weft. These traps are in the product today:
 Run `weft releases update --release-id <id> --status deployed` **from the repo checkout via
 the CLI**, never over MCP: the `release_shipped` gate reads the calling process's cwd. Never
 `force=true`. `cancelled` tasks are excluded from the completeness basis by design, so never
-delete one to clear a deploy. The local gate requires a complete release-scoped code
-review at the deploy commit, with an APPROVED verdict or audited deferrals for every
-blocking finding in an eligible NEEDS_REVISION review. On weft-local the gate
-reads the internal stored evidence, and the public review result is scoreless.
-Both paths use no bypass flags
-([code-review-invocation.md](architecture/code-review-invocation.md)). Probe the gate rather
-than predicting it: a refused transition
-changes nothing and lists every violation. The gate does not run CI, which once let a red CI
+delete one to clear a deploy. Run the full release review with `--base-ref` set to
+the commit before the release’s first PR. Without `weft-review.yaml`, a complete
+static pass satisfies weft-local’s code-review check. No release attestation opens.
+To require independent review, commit the policy with `attest` or a command
+reviewer in `required`. Use `weft code attest` for a pending required attestation.
+The latest attempt for each reviewer counts. HIGH or CRITICAL from any recorded
+reviewer blocks deployment, including optional reviewers. Only eligible HIGH
+findings allow audited deferral. For `release_review_required`, replace historical
+V1 evidence by [rerunning the release review](architecture/code-review-invocation.md).
+A refused transition leaves the release unchanged. Read the reported violations. The gate does not run CI, which once let a red CI
 go unnoticed for about nine days because development worktrees carried a staged binary that
 CI lacked. Contract: [release-deploy-ceremony.md](../sdlc-contract/docs/release-deploy-ceremony.md).
 
@@ -514,20 +516,10 @@ references. Use the same exact deploy commit and keep the ordinary release
 review evidence. The single-host procedure remains the fallback for missing
 or refused evidence. See the [two-host procedure](architecture/check-shards.md).
 
-**Deploy review converges; it does not terminate.** The release-scoped review is a fresh draw
-each round, and each round can surface new and smaller findings in code earlier rounds
-approved. Fix correctness, security and fail-open findings before deploying. A remaining
-finding that fails safe (it refuses something valid, never accepts something invalid) or that
-only weakens a test is an operator decision: deploy and file it as a follow-up, or fix and
-re-run the affected scoped reviews at the new deploy commit. Record that decision.
-
-A fix changes the deploy commit. `make check-full` always runs again on the new commit. A
-release-scoped batch must run again there when the fix touches any of its files; a batch
-whose files are byte-identical between the two commits keeps its approval. Prove that
-rather than assert it: record `git diff --name-only <old deploy commit> <new deploy commit>`
-in the release note, show that it intersects only the batches you re-ran, and run those
-batches last, at the new commit, so the gate reads a verdict on the commit it deploys.
-Approvals on a commit whose files changed under them never carry over.
+Agentic reviewers can surface new findings in later rounds. Fix blockers or
+seek an operator decision on eligible deferrals. A fix changes the deploy commit.
+Run `make check-full` and the complete release review again on that commit.
+A diagnostic batch on unchanged files cannot certify a new release head.
 
 **Hold merges to `main` from choosing the deploy commit until the transition
 succeeds.** The weft-local `release_shipped` gate refuses a deploy checkout that is
@@ -548,7 +540,8 @@ A verdict on a PR head is evidence for the squash-merge commit only because the 
 have the **same tree**: compare `git rev-parse <commit>^{tree}` for both and record both
 hashes in the release note, rather than asserting "checked on the merged commit". After a
 rebase, compare the PR's diff against its old and new bases; if the patch is byte-identical,
-the earlier review verdicts still describe it.
+the earlier review verdicts still describe it. For weft-local, rerun the release
+review at the actual deploy commit even when the trees match.
 
 **When `main` has moved since the PR's checks ran, predict the merged tree instead of
 merging `main` in again.** `git merge-tree --write-tree origin/main <PR head>` prints

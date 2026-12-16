@@ -149,8 +149,8 @@ is: "Does the user need this for the next increment?"
 
 A release deploys only after one complete release-scoped code review
 at the deploy commit (`weft docs get --topic release-deploy-ceremony`).
-Approvals of themed groups do not substitute for it, and the latest
-release-scoped review wins. A release whose related files cannot be
+On weft-local the latest attempt per reviewer counts. The gate cannot
+combine approvals from themed groups. A release whose related files cannot be
 reviewed in a single call therefore has no normal path to deployment:
 it ends at an operator decision. Follow KB Escalation below.
 

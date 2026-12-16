@@ -70,9 +70,24 @@ directory name does not match the label — is a critical `operability`
 violation. A release with no `repo:` label cannot be deployed until one is
 added. The gate never evaluates `git_state` against an unrelated tree.
 
-The gate also requires a complete release-scoped code review bound to the deploy
-commit and root. An APPROVED review satisfies this check. A NEEDS_REVISION review
-can satisfy it through audited deferrals when every blocking finding is eligible.
+On weft-local the gate requires release evidence bound to this commit and root.
+Without `weft-review.yaml` a complete static pass satisfies the code-review
+check. No optional release attestation opens. To opt into independent review,
+commit `weft-review.yaml` at the repository root. Put static first and require
+static plus at least one independent reviewer. A file requiring only static
+is invalid. For example, to require an attestation, use
+
+```yaml
+version: 1
+reviewers:
+  - {id: static, kind: static}
+  - {id: attest, kind: attest}
+required: [static, attest]
+```
+
+For an external command, declare a reviewer of kind `command` and include its
+ID in `required`. Put commands before any attestation. Install and configure
+the command provider on the review machine before starting.
 The operator emergency hatch has a separate command. Bare `force=true` is rejected.
 
 ### Normal weft-local path: scoped review, then deploy
@@ -86,44 +101,61 @@ weft code review --project-id <p> --release-id <r> \
   --base-ref <commit just before the release's first PR> \
   --code-files '["path/one.go","path/two.go","path/one_test.go"]' \
   --root <ABSOLUTE deploy root> --guidance '<what shipped and what to check>'
-weft releases update --release-id <r> --status deployed
 ```
 
-⛔ **Pass `--base-ref` when the release has already merged**, which is the normal
-case at deploy time. Without it the review diffs the working tree against `HEAD`,
-which is empty once the code is on the deploy commit: the reviewer sees no change,
-explores blind, and either exhausts its iteration budget or approves files it never
-saw change. The base must be an ancestor of `HEAD`; name any other release merged in
-that range in `--guidance`.
+At deploy, pass `--base-ref` explicitly. Use the commit before the release’s
+first PR. The base must be an ancestor of `HEAD`. Include every changed path,
+including deletions, and name any overlapping release in `--guidance`.
+On an unmerged branch weft-local derives the merge-base with the upstream
+when the base is omitted. Without an upstream it tries `origin/HEAD`.
+If no base can be derived or the diff is empty, it reviews the declared files
+at HEAD. This can supply file evidence without giving a reviewer a change diff.
+
+If the result is `pending_attestation`, give the independent reviewer the
+returned `input_id` and the full scope. After reviewing it, an approving human
+completes the required slot with `{{invoke "code" "attest"}}` from the same checkout.
+
+```sh
+weft code attest --project-id "$project" --release-id "$release" \
+  --input-id "$input_id" --reviewer-id "$reviewer" --reviewer-kind human \
+  --disposition approved --summary "$judgment"
+```
+
+Check the reviewer results with `{{invoke "releases" "get"}}`. Once all required
+checks pass, deploy from the checkout.
+
+```sh
+weft releases update --release-id <r> --status deployed
+```
 
 The normal path has no bypass flags. Supply an in-progress release belonging
 to the project and the absolute root of its resolved target repository. The
 coordinator owns this single review and declares the complete related files.
 
-The local review is a deterministic static check of those declared files,
+The first step on weft-local is a deterministic static check of those declared files,
 including file integrity, selected secret/pattern heuristics, Go syntax,
 companion-test presence and function length. It does not run compilation or
 tests, perform an LLM review, or establish semantic correctness or coverage of
 omitted files. Use your project's full gate on the exact deploy commit for the build verdict.
 
-weft-local returns `review_scope: structural`, the checks that ran, their
-completion, and `content_evaluated: false`. The public tool result and its
-`evidence` view are scoreless. The deploy gate reads the internal stored
-evidence directly. A complete stored `approved` result at the deploy commit
-continues to satisfy its code-review subcheck.
+The static check reports `review_scope: structural` and
+`content_evaluated: false`. Read its completion and limitations. The scoreless public result
+summarizes the review. The gate checks stored version 2 evidence for the latest
+attempt per reviewer. A new attempt supersedes that reviewer’s previous result
+even if it is unfinished. Missing required evidence, invalid or unfinished
+attempts and mismatched scopes block deployment. Version 1 evidence is
+historical. On `release_review_required`, rerun the complete release review
+at the deploy commit.
 
-HIGH/CRITICAL findings veto a scoped approval. **The latest
-release-scoped review wins**. Incomplete, absent or unreadable evidence and
-a commit mismatch refuse with a critical `code_review` violation.
-The gate also validates evidence version, scope, file/check completeness and
-resolved root. A new incomplete attempt supersedes an older approval. The
-refusal names the exact scoped review to re-run with scope flags, root, file
-roster and guidance. Fix findings, commit the fixes and re-run at the deploy
-commit; do not reorder partial reviews to put an approval last.
+The gate validates recorded optional reviews too. A HIGH or CRITICAL finding
+from any reviewer vetoes deployment even if that reviewer approved. Only
+eligible HIGH findings allow audited deferral. Fix all other blockers, commit
+the fixes and rerun the full review. A rejection or missing verdict cannot be
+deferred.
 
 ### Audited deferrals
 
-For a complete NEEDS_REVISION review, copy each eligible HIGH's finding
+Across all complete reviewer results, copy each eligible HIGH's finding
 reference from the deploy refusal. Link an open task in the same project's
 backlog outside the deploying release. The task's acceptance criteria must
 name the exact regression test, which may be part of the follow-up work.
@@ -136,8 +168,8 @@ weft releases update --release-id '<release-id>' --status deployed \
 
 Supply one disposition for every blocker. CRITICAL findings and HIGH findings
 categorized as security, isolation, or data loss always block this path.
-An unknown reference or unfamiliar HIGH category refuses. A newer review
-invalidates the old references, even at the same commit. The local store
+An unknown reference or unfamiliar HIGH category refuses. A newer attempt
+invalidates that reviewer’s old references, even at the same commit. The local store
 records the finding, task, test, operator, reason, review, commit, and time
 in the transaction that changes the release status. A task lookup, criteria
 read, or audit write error blocks deployment.
@@ -184,12 +216,9 @@ To ask an older host what a command really accepts, use
 a flag that `--help` omits, the flag works — upgrade the host rather than
 reaching for an untracked workaround.
 
-**Why an unusable hatch is worse than no hatch.** When the audited path does not
-work, the pressure moves to the alternatives that leave no record: editing the
-release row directly, or re-running a themed multi-call review until an APPROVED
-one happens to land last. The gate reads only the **latest** verdict, so that
-second one silently succeeds. An unusable audited path does not prevent a
-bypass; it launders it.
+Never edit release rows or reorder partial reviews to clear a blocker. The
+latest attempt replaces only its own reviewer’s evidence. No ordering of
+partial results establishes complete coverage.
 
 ## target-repo / cwd-aware convention
 
@@ -242,7 +271,7 @@ One additional consequence:
 2. **Confirm worktree state** in the target-repo checkout: `git status` reports
    nothing uncommitted and `git rev-list @{u}..HEAD` is empty (branch pushed).
 3. **Run the complete scoped review at the deploy commit.** Use the normal
-   weft-local command above. Use an APPROVED verdict or the audited deferral path for a complete NEEDS_REVISION review.
+   weft-local command above. Complete every required step and resolve blockers across all reviewers.
 4. **Trigger the transition with the CLI from the target-repo root.** Run `cd
    <target-repo checkout>`, then `weft releases update --release-id <id>
    --status deployed`. The handler routes through the transition runner, which
@@ -287,8 +316,8 @@ releases' tasks, and keep every commit no task cites. That errs toward reviewing
 too much, never too little. Measured on one release with three releases
 interleaved on the same branch, most commits were cited by no task at all, so the
 scope came out close to the whole range. That can exceed what one review call
-reads; deciding between themed groups and a narrower scope is an operator
-decision, recorded before deploying.
+reads. Use groups for diagnosis. If the full interval exceeds the review
+budget, ask the operator to split the release before deploying.
 
 Search `{{invoke "knowledge" "search"}}` first. If no human decision applies,
 use weft-local’s `{{invoke "decisions" "request"}}` with the project ID, options
@@ -303,7 +332,7 @@ A project answer does not waive deploy gates or submit an audited deferral.
 
 The local static evaluator is deterministic; the draw/non-convergence observations
 below concern an installed agentic provider. They do not change the requirement
-for one complete release-scoped verdict at the deploy commit.
+for complete release evidence across required reviewers at the deploy commit.
 
 Batch first: review a change's related files (including changed callers
 and tests) together in one call. Split into themed groups only after a real
@@ -316,9 +345,9 @@ empty diff, and splitting will not fix it), and the size of the release **diff**
 (`git diff <base> HEAD -- <files> | wc -c`), because a provider may bound the diff
 it puts in the prompt and truncate beyond it. Two consequences follow from splitting:
 
-- **The gate reads only the LATEST verdict**, so with N calls the run *order*
-  silently determines the outcome. ⛔ Never reorder calls so an APPROVED one
-  lands last. Run them in a fixed order and read **every** verdict.
+- **Read every verdict.** On weft-local a later attempt for the same reviewer
+  supersedes the previous attempt. The gate does not combine themed calls into
+  a complete review. Run the entire release scope before deployment.
 - **Re-running after each fix does not guarantee convergence.** Measured across
   three rounds on one release:
 
@@ -405,7 +434,7 @@ exists to refuse. Fix the environment and get a real verdict.
 
 The review reads files **from disk at the root you name**. A checkout that is behind its
 upstream grades a tree that does not contain the code under review, finds nothing wrong,
-and returns a clean APPROVED. weft-local enforces this: after resolving the root it
+and can return a clean result. weft-local guards against this. After resolving the root it
 compares `HEAD` against the local remote-tracking ref (or `--base-ref` when supplied)
 and never fetches, so the comparison uses the state as of the last fetch.
 
