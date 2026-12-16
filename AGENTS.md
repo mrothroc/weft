@@ -161,9 +161,12 @@ fleet-control client and there is no `weft c2` command. Full matrix:
   build` alone leaves the installed binary behind, and every MCP response carries a
   `daemon_freshness` block: [host-binary-staleness.md](docs/architecture/host-binary-staleness.md).
 - **Deploy from the repo checkout via the CLI, never MCP**; never `force=true`;
-  cancelled tasks do not block. The local gate needs a complete release-scoped review at
-  the deploy commit and accepts APPROVED or a NEEDS_REVISION with audited deferrals. Each review
-  round can surface new findings, so deciding when to stop is an operator decision.
+  cancelled tasks do not block. For weft-local, review at the deploy commit with
+  `--base-ref` set to the commit before the release’s first PR. Without
+  `weft-review.yaml` a complete static pass suffices for code review. Require
+  `attest` or a command reviewer in that file for independent review.
+  HIGH or CRITICAL findings from even an optional reviewer block deployment.
+  Only eligible HIGH findings allow audited deferral. The operator decides when to stop.
   Hold merges to `main` until the transition succeeds: the gate refuses a deploy checkout
   that is behind `main`:
   [maintainer-guide.md § Deploying](docs/maintainer-guide.md#deploying-a-release).

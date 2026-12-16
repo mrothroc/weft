@@ -33,9 +33,8 @@ Run the code review tool in weft on the artifacts from the release.
 Fix the blocking findings it reports, within the review budget below.
 
 The review budget is one automated weft review plus at most one
-independent read: do not run further rounds. Only CRITICAL findings,
-and HIGH findings about security, isolation or data loss on the
-increment's real user path, block. Every other finding gets a recorded
+independent read. Stop there. For weft-local deployment, resolve all
+HIGH and CRITICAL findings across reviewers. Every other finding gets a recorded
 disposition: fixed, refuted, or deferred to a backlog task with a
 named test.
 
@@ -78,29 +77,28 @@ For the deploy gate, run one release-scoped review: pass `project_id` and
 being deployed, and name the release's complete related file set:
 
 ```text
-code action=review project_id="<project_id>" release_id="<release_id>" root="<absolute checkout>" code_files="<complete related file set>" guidance="<what shipped>"
+code action=review project_id="<project_id>" release_id="<release_id>" base_ref="<commit before the first release PR>" root="<absolute checkout>" code_files="<complete related file set>" guidance="<what shipped>"
 ```
 
-The gate reads only the latest release-scoped review and requires a complete
-evaluation bound to the deploy commit. With weft-local it reads the internal
-stored evidence, which continues to satisfy the review check when eligible
-even though the public result is scoreless. HIGH or CRITICAL findings make the review
-NEEDS_REVISION. The local deploy gate can accept that verdict with audited
-deferrals for every blocking finding when all are eligible. A newer attempt,
-even an incomplete one, supersedes the older review. Themed groups or an
-unscoped review cannot substitute. After fixing findings, commit, then re-run the complete
-scoped review. If the complete set cannot be reviewed in one call, escalate to
-the operator rather than deploying on group verdicts.
+For weft-local, pass `--base-ref` at deploy. A complete static pass suffices
+without `weft-review.yaml` and no optional release attestation opens.
+Require `attest` or a command reviewer alongside static in the tracked file
+to opt into independent review. Use `weft code attest` with the pending
+input ID for a required attestation. The latest attempt per reviewer counts,
+even if incomplete. HIGH or CRITICAL findings from any recorded reviewer,
+including an optional one, block deployment unless every blocker is an
+eligible HIGH with an audited deferral. Version 1 evidence is historical.
+For `release_review_required`, rerun the release review at the deploy commit.
+Neither themed groups nor unscoped diagnostics certify a release.
+After fixing findings, commit and rerun the complete scoped review. Escalate
+to the operator if the related set cannot be reviewed together.
 
 ## Severity Order
 
-Only CRITICAL findings, and HIGH findings about security, isolation or
-data loss on the increment's real user path, block the workflow. Fix
-those.
-
-Every other finding — a HIGH that does not qualify, MEDIUM, LOW and
-INFO — gets a recorded disposition, never a silent dismissal. The
-review budget below says how.
+On weft-local, fix CRITICAL findings and protected HIGH findings first.
+Only HIGH findings in code quality, testing, best practices or file integrity
+are eligible for audited deferral. Resolve unfamiliar categories with the
+provider. Record a disposition for every finding, including MEDIUM, LOW and INFO.
 
 ## Fix Discipline
 
@@ -175,9 +173,9 @@ Apply the decision. Re-run review only within the budget.
 **Review budget.** Each change gets one automated weft review, plus at
 most one independent read. Do not run further rounds.
 
-**What blocks.** Only CRITICAL findings, and HIGH findings about
-security, isolation or data loss on the increment's real user path,
-block the change. Fix those.
+**What blocks.** For weft-local deployment, every HIGH and CRITICAL
+finding blocks until fixed or covered by an eligible audited deferral.
+Recording a rebuttal in your ledger does not change a reviewer’s result.
 
 **Every other finding gets a recorded disposition**, never a silent
 dismissal:
@@ -192,7 +190,8 @@ dismissal:
 blocking count is not falling, stop the review loop. Follow KB Escalation
 for the scope decision (cut, fail closed, defer or split).
 
-For a complete NEEDS_REVISION review at deploy, give the operator the
+A complete NEEDS_REVISION result can qualify for audited deferrals.
+For eligible HIGH findings across reviewers at deploy, give the operator the
 four recorded values for audited deferrals and follow `deploy-ceremony`.
 Use the latest finding references and name each test in the linked task's
 acceptance criteria. CRITICAL findings and HIGH security, isolation, or

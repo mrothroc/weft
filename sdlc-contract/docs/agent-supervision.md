@@ -368,23 +368,24 @@ Review ownership is a coordination rule for every provider configuration:
   and records release-scoped evidence when `project_id` and `release_id` are
   supplied together. Its scoreless response reports the rule-based checks,
   their completion and limitations. The coordinator runs it from the clean
-  committed deploy tree. The deploy gate still reads the internal stored
-  evidence and accepts a qualifying scoped approval.
+  committed deploy tree. Without `weft-review.yaml` a complete static pass
+  satisfies the review check. No optional release attestation opens.
+  For independent review, require `attest` or a command reviewer alongside
+  static in that tracked file. The independent reviewer completes a pending
+  required attestation with `{{invoke "code" "attest"}}` and its `input_id`.
 - **With another review provider installed**, follow that provider's provenance
   and freshness requirements as well. A stale root can review code that does not
   contain the change. Do not disable a provider's provenance guard to get a pass.
-- **Latest-wins requires exactly one release-scoped review unit.** The deploy
-  gate reads only the LATEST release-scoped verdict, not a union. Independent
-  agent reviews would turn the release verdict into an artifact of finish order:
-  an APPROVED subset could overwrite NEEDS_REVISION on different files. The
-  coordinator reviews the complete related release roster together and owns
-  every re-run of that unit.
+- **Coordinate one complete file set.** On weft-local the latest attempt per
+  reviewer counts. A partial rerun can supersede that reviewer’s earlier work.
+  The coordinator owns the full release scope and every rerun.
 
 The normal bundled-only deploy path is a scoped review at the deploy commit,
 then the CLI transition with no bypass flags:
 
 ```sh
 weft code review --project-id <p> --release-id <r> \
+  --base-ref <commit before the first release PR> \
   --code-files '["path/one.go","path/one_test.go"]' \
   --root <ABSOLUTE deploy root> --guidance '<what shipped and what to check>'
 weft releases update --release-id <r> --status deployed
@@ -400,27 +401,29 @@ publication when required.
 
 ### How the review is scoped
 
-Derive the file set from the release's **merged pull requests**, confirming the task id appears in each PR's title or body. Do not derive it from `git log origin/main --grep=<task-id>`: a task id often lives only in the PR body, and that derivation has under-covered a release by a quarter (6 of 24 task ids matched zero commits, though all 24 had merged). Read every diagnostic verdict, then obtain one complete release-scoped verdict for the full related set at the deploy commit. Once the release has merged, pass `--base-ref` (the commit just before its first PR) to an agentic review provider: without it the diff against `HEAD` is empty and the reviewer judges files it never saw change.
+Derive the file set from the release's **merged pull requests**, confirming the task id appears in each PR's title or body. Do not derive it from `git log origin/main --grep=<task-id>`: a task id often lives only in the PR body, and that derivation has under-covered a release by a quarter (6 of 24 task ids matched zero commits, though all 24 had merged). Read every diagnostic result. For weft-local include every path changed in the interval and add related files. At deploy, pass `--base-ref` explicitly with the commit before the first release PR. On an unmerged branch the implicit base comes from the upstream merge-base, then `origin/HEAD` when no upstream is configured. An empty diff or unavailable implicit base gives a review of the declared HEAD files alone.
 
 ### What actually fails closed when this is forgotten
 
 The checklist above guides coordinators. At deployment the **`release_shipped` gate**
-reads the latest release-scoped code-review row. It requires complete,
-well-formed evidence bound to the deploy commit and root, with `APPROVED` or a
-complete eligible `NEEDS_REVISION` covered by audited deferrals. Refusals emit a
-critical `code_review` violation that names the release. `--allow-skip-code-review`
+on weft-local checks complete version 2 evidence for each required reviewer at
+the deploy commit and root. It validates recorded optional reviews as well.
+A HIGH or CRITICAL finding from any reviewer blocks deployment unless every
+blocker is an eligible HIGH with an audited deferral. Version 1 evidence is
+historical. On `release_review_required`, rerun the full release review.
+Refusals emit a critical `code_review` violation. `--allow-skip-code-review`
 bypasses the check only with an explicit operator and reason, emitting an
 `info`-severity `code_review_bypass` advisory.
 
 - It operates at **release** granularity, so it cannot refuse a single unreviewed PR that merges before the release deploys. Per-PR, merge-time coverage has no refusing check at all; a review provider that records per-PR verdicts is what closes that gap.
-- Evidence read failures fail closed. HIGH/CRITICAL findings veto local scoped approval even if its weighted score would otherwise pass. The refusal names the exact scoped review to re-run with its flags, root, roster and guidance.
+- Evidence read failures and incomplete attempts block deployment.
 - The explicit operator emergency hatch is audit-logged by the transition handler; it is not a step of the normal bundled-only path.
 
-Latest-wins is also the way out of a bad verdict: to supersede a refuted false negative, **re-run the release-scoped review** so a fresh `APPROVED` row becomes the latest. No `force=true`. The re-run reuses the original review's file set and the original guidance **unchanged, byte-for-byte** -- do not rewrite, summarise or "improve" the guidance between runs; the reviewer judges the current tree from evidence, and a narrative of what changed invites it to accept that narrative instead. Keep each finding's disposition in a separate ledger outside the guidance. Stop at the review budget (see **Gold-plating and the review budget** below) rather than starting another round.
+After committing fixes, **re-run the release-scoped review**. An unchanged input may replay a stored verdict. Never use `force=true` to overrule it. The re-run reuses the original review's file set and the original guidance **unchanged, byte-for-byte** -- do not rewrite, summarise or "improve" the guidance between runs; the reviewer judges the current tree from evidence, and a narrative of what changed invites it to accept that narrative instead. Keep each finding's disposition in a separate ledger outside the guidance. Stop at the review budget (see **Gold-plating and the review budget** below) rather than starting another round.
 
 ### What this ownership change does not establish
 
-Coordinator ownership does not expand evaluator coverage, add a refusing check at per-PR merge time, or retroactively review anything already merged. The bundled code tool is exposed and can record a scoped row, but the caller must still declare the complete related files and perform independent build/test verification. A release that already has an unreviewed merge on `main` is not repaired by this guidance.
+Coordinator ownership does not expand evaluator coverage, add a refusing check at per-PR merge time, or retroactively review anything already merged. The bundled code tool is exposed and can record scoped evidence, but the caller must still declare the complete related files and perform independent build/test verification. A release that already has an unreviewed merge on `main` is not repaired by this guidance.
 
 ## Dispatching Agents in Parallel
 
@@ -576,9 +579,8 @@ or data-loss findings on the increment's real user path; record a disposition
 for everything else -- fixed, refuted with evidence, or deferred to a backlog
 task with a named test. Never run review rounds past the budget. If a blocker
 remains after the budgeted rounds, stop and put a scope decision (cut, fail
-closed, defer or split) to the operator. For a complete release-scoped
-`NEEDS_REVISION` review, the deploy gate accepts audited deferrals for eligible
-HIGH findings. Non-deferrable findings still block deployment and must be fixed.
+closed, defer or split) to the operator. On weft-local an operator can submit audited deferrals
+for eligible HIGH findings across reviewers. Fix non-deferrable findings.
 
 ## Managed design escalations
 
@@ -719,7 +721,7 @@ When an agent reports a task is done, the coordinator verifies independently:
 2. **Check acceptance criteria** -- run the AC commands from the task description yourself
 3. **Check for stubs** -- verify no `not yet implemented` or `TODO` markers in the delivered code
 4. **Check tests pass** -- run the test suite for affected packages
-5. **Check the release-scoped review** -- if the task is part of a release, confirm a release-scoped review covers the task's merged work. Run that review over the release's merged-PR-derived file set at the deploy commit (see **Code Review Ownership** above). The normal evidence is a complete `APPROVED` result. For an eligible complete `NEEDS_REVISION`, follow the audited deferral procedure.
+5. **Check the release-scoped review** -- if the task is part of a release, confirm a release-scoped review covers the task's merged work. Run that review over the release's merged-PR-derived file set at the deploy commit (see **Code Review Ownership** above). On weft-local check every required result and resolve every reviewer’s blockers, using audited deferrals only for eligible HIGH findings.
 
 Only accept the task when the applicable checks pass. For a native subagent handoff, the coordinator now completes the task using the claiming agent ID and a summary of the independently verified evidence:
 

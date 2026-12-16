@@ -274,16 +274,14 @@ failure is incomplete, never a zero-findings pass. Non-Go files have no Go AST
 checks; deliberate test-secret exclusions are not represented as checks that ran.
 HIGH/CRITICAL findings veto scoped approval even if the weighted score passes.
 
-The scoped handler admits an incomplete evidence row before reading files, then
-publishes a terminal row only if the complete roster matches tracked Git blobs
-and the clean HEAD remains unchanged. Evidence records the provider, evaluator,
-version, file hashes, root, reviewed commit, and internal policy score. The
-public tool response and its evidence view are scoreless. The release gate reads the latest
-release-scoped row and validates completeness, version, scope, root, commit and
-verdict for any provider. An incomplete attempt supersedes an older approval.
-This contract is provider-neutral; it does not authenticate producer declarations
-or bind old evidence to the currently selected capability provider. Re-run the
-intended provider's scoped review at deploy; active-provider binding is deferred.
+weft-local admits a static attempt before reading files. It checks the
+declared roster against Git blobs and rechecks the clean HEAD at publication.
+Without `weft-review.yaml` a complete static pass satisfies release review.
+A tracked policy also requires an independent reviewer. The gate checks the
+latest attempt per reviewer against the deploy commit, root, policy and
+active owner. Even an optional reviewer can veto deployment. Incomplete
+attempts supersede previous results for their slots. Version 2 evidence binds
+the stored request by digest. See [release review](code-review-invocation.md).
 
 ### Structural Gates (weft-local plugin: `plugins/weft-local/internal/gates/`)
 

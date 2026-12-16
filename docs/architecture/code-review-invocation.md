@@ -86,6 +86,7 @@ file set from a clean committed target checkout at the commit being deployed:
 
 ```bash
 weft code review --project-id <p> --release-id <r> \
+  --base-ref <commit before the first release PR> \
   --code-files '["path/one.go","path/one_test.go"]' \
   --root <ABSOLUTE deploy root> --guidance '<what changed and what to scrutinise>'
 weft releases update --release-id <r> --status deployed
@@ -93,15 +94,14 @@ weft releases update --release-id <r> --status deployed
 
 No bypass flags belong to this normal path. Derive the complete related file set
 from merged PRs; nothing selects files for you. MCP review takes the corresponding
-`project_id`, `release_id`, `root`, `code_files` and `guidance` parameters; the
+`project_id`, `release_id`, `base_ref`, `root`, `code_files` and `guidance` parameters; the
 actual deploy transition must use the CLI in the target checkout.
 
-The weft-local evaluator runs deterministic static checks on the declared
-files. The result reports `review_scope: structural`, `review_method: rule_based`,
+On weft-local the static reviewer checks the declared files first. The result reports `review_scope: structural`, `review_method: rule_based`,
 `checks_run`, `check_results`, `limitations` and `content_evaluated: false`.
 Read the summary and check completion with the disposition. The scoped path
-requires tracked regular text files matching Git blobs at HEAD, complete per-file
-check accounting, and an unchanged clean HEAD through publication. Unreadable,
+requires tracked regular text files matching Git blobs at HEAD (at the base for
+deletions), complete per-file check accounting, and an unchanged clean HEAD through publication. Unreadable,
 binary, excluded, malformed Go or over-budget files cannot become a partial pass.
 HIGH/CRITICAL findings veto scoped approval regardless of weighted score.
 
@@ -117,29 +117,35 @@ verdict. The weft-local producer sets the fields from the same severity rule
 that vetoes scoped approval (`gates/code.WouldVetoScoped`); consumers pass them
 through and must not re-derive severity policy.
 
-The recorder admits an incomplete attempt before evaluating files. **The latest
-release-scoped review wins**, so an incomplete attempt supersedes an older
-approval. Incomplete, absent, unreadable or malformed evidence,
-unknown versions and a commit/root/scope mismatch refuse deployment. The gate
-checks evaluator kind and version, declared and evaluated files, and commit
-binding. The weft-local deploy gate requires the latest row's provider ID and
-discovery source to match the active `review:code` provider in the host's
-request runtime context. A provider change therefore requires a fresh scoped
-review from the newly active provider even at the same commit. Missing
-context blocks ordinary deploys that require review evidence. Stdio peers
-carry the context when both advertise protocol 1.1 or later within major 1.
-On weft-local, qualifying internal stored evidence continues to satisfy the
-deploy gate's review check even though the public tool response and its
-`evidence` view are scoreless. The gate reads that stored row directly.
-The refusal names the exact scoped review to re-run with scope flags, root,
-roster and guidance. Re-run the complete review after committing fixes, at the
-deploy commit; a clean unscoped result or a partial group cannot substitute.
-The local deploy gate can accept a complete NEEDS_REVISION review when the
-operator supplies an audited deferral for every blocking finding and each is
-eligible. The verdict remains NEEDS_REVISION. A deferral binds to the latest
-review row at the deploy commit and to an open backlog task with a named test.
-CRITICAL and HIGH security, isolation, or data-loss findings cannot be deferred.
-See [release-deploy-ceremony.md](../../sdlc-contract/docs/release-deploy-ceremony.md).
+### Which reviews satisfy deployment on weft-local?
+
+Without `weft-review.yaml`, a complete static pass at the deploy commit
+satisfies the code-review check. The built-in roster has `static` then `attest`
+so task attestation remains available. Only `static` is required. A release
+review opens no optional attestation.
+
+To require independent review, commit `weft-review.yaml` at the repository
+root. List static first. Include its ID and at least one judge’s ID in
+`required`. Use `attest` for independent human or agent review, or configure
+a `command` reviewer. Commands run before attestation. See the
+[policy example and attestation command](../../sdlc-contract/docs/release-deploy-ceremony.md).
+When the result is `pending_attestation`, the independent reviewer uses
+`weft code attest` with the returned `input_id` for that release.
+
+The gate reads stored version 2 evidence for the latest attempt per reviewer.
+An incomplete attempt supersedes that reviewer’s earlier pass. Required
+results must be present. Every recorded result, even for an optional reviewer,
+must match the scope, policy and active `review:code` owner (plugin, discovery
+source and component). The host supplies this identity through runtime context.
+After an owner change run a fresh review even at the same commit. An unchanged
+request can replay its verdict. Version 1 evidence is historical. On
+`release_review_required` rerun the release review at the deploy commit.
+
+HIGH and CRITICAL findings from any reviewer veto deployment even on an
+approval. Only eligible HIGH findings can be deferred. Supply an audited
+deferral for each blocker using its reviewer-specific reference and an open
+backlog task with a named test. Security, isolation and data-loss findings
+of HIGH severity cannot be deferred. A deferral leaves the verdict intact.
 
 ### ⛔ `--root` is REQUIRED whenever `code_files` holds relative paths
 
@@ -204,6 +210,12 @@ review lacks that request digest, rerun `weft code review --task-id` with the
 original scope. Task attestation supports a static check followed by an
 independent attestation.
 
+The default policy digest changed when release attestation became optional.
+A task review recorded under the old default can return `policy_mismatch`
+at attestation. Rerun the task review with the same original base and the
+same head. Use the new result ID and input ID for a fresh task attestation
+before landing.
+
 The independent reviewer checks the full file roster and the actual changes,
 including deletions, against that request. From the project, an approving
 human reviewer runs
@@ -264,20 +276,26 @@ Core forwards the opaque owner input unchanged.
 
 ## Reviewing code that has already merged: pass `--base-ref`
 
-A release-scoped review at deploy time usually runs on `main` after every PR has
-merged. The diff a provider receives is the working tree against `HEAD` unless you
-say otherwise, and after the merge that diff is **empty**. The reviewer then has only
-file names: it explores blind, and either exhausts its iteration budget or returns a
-verdict that never saw the change. Both look like a provider problem. Neither is.
+At deploy, pass the commit immediately before the release’s first PR.
+This gives reviewers a change interval even when `HEAD` matches the upstream.
 
 ```bash
-weft code review --release-id <r> --root "$PWD" \
+weft code review --project-id <p> --release-id <r> --root "$PWD" \
   --base-ref <main commit just before the release's first PR> \
   --code-files '[...]' --guidance "..."
 ```
 
-`--base-ref` must be an ancestor of `HEAD`. If other releases merged inside that
-range, say so in `--guidance`; `--code-files` still scopes what is judged.
+On an unmerged branch, weft-local derives the merge-base of HEAD and
+`@{upstream}` if `--base-ref` is omitted. With no upstream it tries
+`refs/remotes/origin/HEAD`. The freshness checks above still apply.
+An explicit base must resolve. The base must be an ancestor of HEAD.
+For a nonempty diff include every changed path, even deletions, and add
+related unchanged files. Explain any overlapping release in `--guidance`.
+
+If there is no derivable base or the file diff is empty, weft-local reviews
+exactly the declared files at HEAD. The stored request records equal base
+and head commits and marks every file `C`. File checks can pass without
+a change diff. Reviewers that rely on a diff need the explicit base.
 
 Measured on one provider during a two-release deploy: about thirty release reviews
 in a row (65, 13, 7, 4 and even 1 file) ended at the iteration cap with no verdict,
@@ -351,13 +369,11 @@ The static result certifies only completion of the declared deterministic checks
 The draw-specific observations below concern an installed agentic provider.
 
 ⛔ **Read every call's result, not the last one.** With themed calls the last call can
-PASS while an earlier one still says `NEEDS_REVISION`, and a gate that reads recorded
-reviews reads only the latest. Do not deploy on group verdicts alone; obtain a complete release-scoped verdict. Re-running one
-slice with a **disposition record** in its guidance (what was fixed, what was refuted and
-by what measurement, what was filed) is legitimate even though it then lands last; report
-every verdict, including the one it replaced. If no complete related-files verdict is
-obtainable, fail closed: every group must be APPROVED, and escalate to the operator
-rather than deploying on group verdicts alone.
+PASS while an earlier one still says `NEEDS_REVISION`. Keep a record of
+each finding and its disposition. On weft-local each reviewer’s latest
+attempt supersedes their prior attempt. The gate cannot combine group
+verdicts. Review the full release scope before deploying. If that review
+cannot complete, escalate the release size decision to the operator.
 
 **Read both verdicts and take the stricter**: top-level `outcome` and the embedded
 `review.overall_assessment` can disagree.

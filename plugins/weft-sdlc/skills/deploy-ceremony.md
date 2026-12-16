@@ -41,10 +41,9 @@ mentally"`). The user will catch you post-deploy. Run the check —
 every release, every time.
 
 The `release_shipped` gate enforces the scoped review during the deploy
-transition. The normal local path uses complete review evidence at
-the deploy commit. A complete APPROVED review can proceed on its own.
-A complete NEEDS_REVISION review can proceed with audited deferrals
-when every blocking finding is eligible and accounted for. The operator
+transition. On weft-local the committed reviewer policy determines which
+checks must pass at the deploy commit. Without `weft-review.yaml` a complete
+static pass satisfies the code-review check. The operator
 emergency hatch below is reserved for emergencies.
 
 ## Trigger Phrases
@@ -159,58 +158,48 @@ The checks:
    `code_files` and `guidance` are BOTH REQUIRED. Derive the file set
    yourself from the release's merged pull requests, confirming the task
    appears in each PR's title or body, then diff those merged commits for
-   changed paths. Include changed tests and callers while dropping generated
-   files and duplicate staged/bundled copies. Do not rely only on commit-message
-   task-id searches: squash subjects often omit an id recorded in the PR body.
+   changed paths. For weft-local include every changed path in the interval,
+   including deletions, tests and staged copies. Add related callers.
+   Do not rely only on commit-message task-id searches: squash subjects often omit an id recorded in the PR body.
    Review the change's related files together in one call. Run:
    ```text
    weft code review --project-id <p> --release-id <r> \
+     --base-ref <commit before the release’s first PR> \
      --root <ABSOLUTE deploy root> \
      --code-files '["path/one.go","path/two.go","path/one_test.go"]' \
      --guidance "<what shipped + what the reviewer should scrutinize>"
    ```
    Over MCP the same review call is `code action=review project_id="<p>"
-   release_id="<r>" root="<ABSOLUTE deploy root>" code_files=[...] guidance="..."`.
+   release_id="<r>" base_ref="<pre-release commit>" root="<ABSOLUTE deploy root>" code_files=[...] guidance="..."`.
    Deploy through the CLI, as described below.
 
-   ⛔ **With an installed agentic review provider, add `--base-ref <commit just
-   before the release's first PR>`.** At deploy time the release is already on
-   the deploy commit, so the default diff (working tree against `HEAD`) is empty:
-   the reviewer explores blind and hits its iteration cap, or approves files it
-   never saw change. Splitting into smaller groups does not fix an empty diff.
-   If the provider bounds the diff it puts in the prompt, measure
-   `git diff <base> HEAD -- <files> | wc -c` and batch related files under the
-   bound. Detail: `weft docs get --topic release-deploy-ceremony`.
+   At deploy, pass `--base-ref` even on a synchronized branch. On an
+   unmerged branch weft-local derives the merge-base with the upstream,
+   falling back to `origin/HEAD` when no upstream is configured. With no
+   derivable base or an empty diff, it reviews the declared HEAD files.
+   A reviewer that needs a diff should receive the explicit base.
 
-   **The normal weft-local path needs one complete release-scoped review**
-   of the declared related files, from a clean committed tree at the commit
-   being deployed. weft-local advertises `review:code`, so the code tool is
-   available with the bundled plugin alone. Its local review is a
-   deterministic static check of those files: it checks file integrity,
-   selected secret/pattern heuristics, Go syntax, companion-test presence
-   and function length. It does not run compilation or tests, perform an
-   LLM review, or establish semantic correctness or coverage of omitted files.
-   The coordinator supplies the complete related file set and runs the review.
+   On weft-local the deterministic static check runs first. Read its checks,
+   completion and limitations. Run the build and tests separately.
+   Without `weft-review.yaml` a complete static pass suffices and no optional
+   release attestation opens. To require independent review, commit the file
+   with static first and require static plus `attest` or a command reviewer.
+   The independent reviewer uses `weft code attest` with the pending input ID
+   to complete a required attestation.
 
-   Read the structural checks, their completion, and the limitations with the
-   local disposition. The public result is scoreless. A qualifying internal
-   stored record still satisfies the deploy gate's review check.
-   HIGH/CRITICAL findings veto a scoped approval.
-   **The latest release-scoped review wins.** An incomplete evaluation,
-   absent evidence, or a commit mismatch refuses deployment. A new
-   incomplete attempt supersedes an older approval. Fix blocking
-   findings and re-run the complete scoped review at the deploy commit,
-   or use audited deferrals for eligible HIGH findings in a complete
-   NEEDS_REVISION review. Use the transition command below with no bypass
-   flags. The refusal supplies the exact scoped review command when
-   the evidence needs to be refreshed.
+   The gate checks the latest attempt per reviewer, including optional reviewers
+   with recorded attempts. HIGH/CRITICAL findings veto deployment even on an
+   approval. Only eligible HIGH findings allow audited deferral. Missing required
+   evidence, an incomplete attempt or a commit mismatch refuses deployment.
+   Version 1 evidence is historical. On `release_review_required`, rerun the
+   complete review at the deploy commit. Use the transition below with no bypass flags.
 
    For an installed agentic review provider, batching preserves cross-file
    findings. Split into themed groups only after a real timeout, iteration
    cap or request-size refusal; keep interacting changed files together and
    read every verdict. A timeout without a verdict is incomplete, not a pass.
    Group approvals alone do not certify the complete release: obtain one
-   complete release-scoped verdict, or escalate instead of deploying.
+   complete set of required release results, or escalate instead of deploying.
    When even the full, correctly formed review cannot cover the release in
    one call, that is a release-size problem. Follow KB Escalation
    with the INCOMPLETE result and its covered and uncovered files. The
@@ -321,7 +310,7 @@ weft releases update --release-id <release_id> --status deployed
 
 ### Audited deferrals
 
-For a complete NEEDS_REVISION review at the deploy commit, copy the
+Across all reviewers at the deploy commit, copy the
 finding reference from the deploy refusal for each eligible HIGH. Link
 an open backlog task in the same project and outside the deploy release.
 Name the regression test in the task's acceptance criteria. The task can
@@ -379,8 +368,8 @@ the transition.
 - **Stale claimed tasks** → run `tasks release` or `tasks complete`
   with rationale, then retry.
 - **Missing, incomplete or stale review evidence** → run
-  the exact scoped review named by the refusal at the deploy commit, with
-  `--project-id`, `--release-id`, `--root`, `--code-files` and `--guidance`.
+  the scoped review again at the deploy commit with `--project-id`,
+  `--release-id`, `--base-ref`, `--root`, `--code-files` and `--guidance`.
   Fix findings and re-run the complete roster before retrying deployment.
 - **Invalid deferral** → use the current finding reference, link an open
   backlog task, or add the exact test name to the task criteria as directed.

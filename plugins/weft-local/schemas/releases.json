@@ -406,7 +406,7 @@
         },
         "code_review_deferrals": {
           "type": "array",
-          "description": "Audited dispositions for eligible HIGH findings from the latest complete release-scoped review. Supply with operator when deploying.",
+          "description": "On weft-local, supply audited dispositions with operator for all eligible HIGH blockers across the latest attempts per reviewer, including optional reviewers. CRITICAL findings cannot be deferred.",
           "minItems": 1,
           "items": {
             "type": "object",
