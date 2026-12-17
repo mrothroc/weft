@@ -441,6 +441,7 @@ Supply the task argument or a prompt.
 | `--admission-key` | string | — | producer admission key (generated when omitted; returned with run identity) |
 | `--executor` | string | — | executor selected for the run. Required for push-based remote execution. For local pool and ad hoc dispatch, an explicit executor wins; otherwise daemon.yaml default_executor selects a registered executor (refusing if unavailable), or, without a default, exactly one automatic inventory executor is selected and zero or several require an executor. |
 | `--force` | bool | `false` | apply force to stored-task prerequisite policy after workflow resolution; skip automatic selection for taskless ad hoc prompts |
+| `--id` | string | — | alias for --task-id |
 | `--image-selection` | string | — | optional image reference for a named placement |
 | `--model` | string | — | model override; omitted uses the selected engine default |
 | `--output-format` | string | `text` | ad hoc output format: text or one final json object |
@@ -453,6 +454,7 @@ Supply the task argument or a prompt.
 | `--stage-range` | string | — | adhoc task workflow range ENTRY..END; stops on arrival with outcome=range_completed |
 | `--target` | string | — | Dispatch target. Omit to use the active queue, or use remote for push-based remote execution with workspace upload. |
 | `--target-root` | string | — | route to a worker bound to a different project directory (requires worker.allow_cross_directory) |
+| `--task-id` | string | — | task id to dispatch (alternative to the positional task-id) |
 | `--timeout` | string | — | per-run adhoc execution_timeout (e.g. 45m); overrides stage and executor timeouts for this run; non-positive or malformed values are refused |
 | `--workflow` | string | — | workflow process name; stored tasks require a resolved workflow |
 
