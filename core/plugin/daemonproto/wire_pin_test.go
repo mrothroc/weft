@@ -108,6 +108,9 @@ func TestPublicWireLiterals(t *testing.T) {
 		{MethodTaskAdhocCancel, "task_adhoc_cancel"},
 		{MethodTaskRangePosition, "task_range_position"},
 		{MethodWorkflowStartState, "workflow_start_state"},
+		{AdhocEntryCapability, "daemon:adhoc-entry-v1"},
+		{WorkflowStartSourceProviderResume, "provider_resume"},
+		{DeclineReasonEntryNotAdmitted, "entry_not_admitted"},
 		{WorkflowStartSourceRecordedState, "recorded_state"},
 		{WorkflowStartSourceStatusMatch, "status_match"},
 		{WorkflowStartSourceInitial, "initial"},
@@ -187,15 +190,17 @@ func TestPublicWireKeys(t *testing.T) {
 		assertKeys(t, WorkSessionBeginResult{Resumed: new(false)}, []string{"session_id", "resumed"})
 		assertKeys(t, WorkSessionEndParams{}, []string{"session_id", "status"})
 		assertKeys(t, WorkflowStartStateParams{
-			TaskID:        "task",
-			Status:        &status,
-			RecordedState: &recorded,
-		}, []string{"task_id", "status", "recorded_state"})
+			TaskID:            "task",
+			Status:            &status,
+			RecordedState:     &recorded,
+			AdhocEntryVersion: 1,
+		}, []string{"task_id", "status", "recorded_state", "adhoc_entry_version"})
 		assertKeys(t, WorkflowStartStateResult{
-			StartState:  "working",
-			Source:      WorkflowStartSourceStatusMatch,
-			ProcessName: "widget-delivery",
-		}, []string{"start_state", "source", "process_name"})
+			StartState:        "working",
+			Source:            WorkflowStartSourceStatusMatch,
+			ProcessName:       "widget-delivery",
+			AdhocEntryVersion: 1,
+		}, []string{"start_state", "source", "process_name", "adhoc_entry_version"})
 		assertKeys(t, LifecycleWorkflowStateParams{ID: "item", From: from, State: "working"}, []string{"id", "from", "state"})
 		assertKeys(t, WorkflowStateResult{State: "working"}, []string{"state"})
 		assertKeys(t, WorkerWorkflowStateParams{From: from, LeaseToken: "token", State: "working"}, []string{"from", "lease_token", "state"})

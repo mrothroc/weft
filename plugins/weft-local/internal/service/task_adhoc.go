@@ -311,7 +311,7 @@ func (c *AdhocTaskCoordinator) step(ctx context.Context, tx storage.Store, p dae
 		}
 		_, err = svc.CompleteTo(ctx, taskID, i.ActorID, summary, TaskCompletionCommand{RunCompletion: runCompletionForID(i.Run.RunID, cmd.Result)})
 	case "fail":
-		_, err = svc.FailTask(ctx, taskID, TaskClaimClearIntent{ChangedBy: i.ActorID, Reason: cmd.Message, ExpectedUpdatedAt: &task.UpdatedAt, Force: true})
+		_, err = svc.failAdhocTask(ctx, task, TaskClaimClearIntent{ChangedBy: i.ActorID, Reason: cmd.Message, ExpectedUpdatedAt: &task.UpdatedAt, Force: true})
 	case "escalate":
 		event := executor.EscalationEvent{Reason: cmd.Message}
 		if cmd.Event != nil {

@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 	"wefthq.dev/weft/core/plugin/daemonproto"
+	"wefthq.dev/weft/core/process"
 
 	"wefthq.dev/weft/core/knowledge"
 	"wefthq.dev/weft/internal/executor"
@@ -315,6 +316,10 @@ func (s *Service) ResolveWorkflowSpec(workflowName string) (*WorkflowEnqueueSpec
 // principle resolve to something else, which is the two-resolution defect class
 // this check exists to close.
 func (s *Service) ApplyPluginStartState(ctx context.Context, spec *WorkflowEnqueueSpec, enqueuedProcess, taskID, status string, recordedState *string) error {
+	return s.applyPluginStartState(ctx, spec, enqueuedProcess, taskID, status, recordedState, false)
+}
+
+func (s *Service) applyPluginStartState(ctx context.Context, spec *WorkflowEnqueueSpec, enqueuedProcess, taskID, status string, recordedState *string, freshAdhoc bool) error {
 	if s.deps.WorkflowStartStateResolver == nil {
 		// This host cannot ask. Do NOT refuse, do NOT match the status: leave
 		// the definition initial and DISCLOSE that no ask was made.
@@ -324,6 +329,7 @@ func (s *Service) ApplyPluginStartState(ctx context.Context, spec *WorkflowEnque
 	}
 
 	answer, err := retryWorkflowStartState(ctx, s.deps.WorkflowStartStateResolver, WorkflowStartStateRequest{
+		FreshAdhoc:    freshAdhoc,
 		Scheduler:     SchedulerSelectionFromContext(ctx),
 		TaskID:        taskID,
 		Status:        &status,
@@ -335,6 +341,8 @@ func (s *Service) ApplyPluginStartState(ctx context.Context, spec *WorkflowEnque
 			return fmt.Errorf("workflow_start_state failed for task %s: %w", taskID, err)
 		}
 		switch outcome {
+		case WorkflowStartEntryDeclined:
+			return err
 		case WorkflowStartProviderUnavailable:
 			return fmt.Errorf("workflow_start_state provider unavailable for task %s: %w", taskID, err)
 		case WorkflowStartTaskNotFound:
@@ -351,6 +359,15 @@ func (s *Service) ApplyPluginStartState(ctx context.Context, spec *WorkflowEnque
 		return err
 	}
 
+	if answer.EntryChecked {
+		def, err := process.ParseProcessYAML([]byte(spec.ProcessYAML))
+		if err != nil {
+			return err
+		}
+		if state, ok := def.States[answer.StartState]; !ok || state.Terminal {
+			return fmt.Errorf("invalid ad hoc workflow entry %q", answer.StartState)
+		}
+	}
 	spec.StartState = answer.StartState
 	slog.InfoContext(ctx, "workflow_start_state resolved",
 		"task_id", taskID, "start_state", spec.StartState, "source", answer.Source, "process", enqueuedProcess)

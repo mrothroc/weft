@@ -13,6 +13,20 @@ Its `design.attest` artifact hook and the canonical approval preconditions enfor
 permission to implement. Declared `design_review` gates still run with their
 existing `on_unavailable` policy. Missing callable hooks fail closed.
 
+On a fresh ad hoc dispatch, weft-local checks the current design approval
+before reservation. A task in `needs_design` or `ready_for_implementation`
+with valid approval starts at the `todo` execution cursor. The stored status
+stays unchanged until claim. The runner follows `todo → claimed → in_progress`
+and starts a fresh implementation session with the approved design in the
+hydrated Quest. It skips authoring, publication and independent review.
+Session affinity with the author applies within the original run only.
+
+When an ad hoc Fail is confirmed after approval, weft-local keeps the failure
+and any gate findings, clears the claim and leaves the task at
+`ready_for_implementation`. Redispatch normally to implement that revision.
+Escalations still require resolution. A `todo` task with design history and
+no stored design is refused before reservation with a hint to use `needs_design`.
+
 This follows [ADR 0022 §3](../adr/0022-stage-execution-settings-and-session-continuity.md)
 and [ADR 0023](../adr/0023-engine-artifact-write-authority.md). A different model or
 producer label does not establish independence. The human review decision permits

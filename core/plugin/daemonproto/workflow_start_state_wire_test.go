@@ -20,6 +20,9 @@ func TestWorkflowStartStateParams_AbsentAndEmptyAreDifferent(t *testing.T) {
 	if err := json.Unmarshal(absent, &absentKeys); err != nil {
 		t.Fatalf("unmarshal absent params: %v", err)
 	}
+	if _, ok := absentKeys["adhoc_entry_version"]; ok {
+		t.Fatal("legacy request opted into entry checks")
+	}
 	if got := string(absentKeys["status"]); got != "null" {
 		t.Fatalf("absent status encodes as %s, want null (so absence is observable on the wire)", got)
 	}
@@ -73,6 +76,9 @@ func TestWorkflowStartStateResult_NeitherFieldIsOmitted(t *testing.T) {
 	if err := json.Unmarshal(b, &keys); err != nil {
 		t.Fatalf("unmarshal zero result: %v", err)
 	}
+	if _, ok := keys["adhoc_entry_version"]; ok {
+		t.Fatal("legacy reply advertised an entry check")
+	}
 	for _, want := range []string{"start_state", "source"} {
 		if _, ok := keys[want]; !ok {
 			t.Fatalf("zero WorkflowStartStateResult omits %q; both fields must always be encoded (got %s)", want, b)
@@ -85,17 +91,18 @@ func TestWorkflowStartStateResult_NeitherFieldIsOmitted(t *testing.T) {
 // means the plugin answered a question the host did not ask.
 func TestWorkflowStartStateSourceVocabulary(t *testing.T) {
 	pins := map[string]string{
-		WorkflowStartSourceStatusMatch:   "status_match",
-		WorkflowStartSourceRecordedState: "recorded_state",
-		WorkflowStartSourceInitial:       "initial",
+		WorkflowStartSourceStatusMatch:    "status_match",
+		WorkflowStartSourceRecordedState:  "recorded_state",
+		WorkflowStartSourceInitial:        "initial",
+		WorkflowStartSourceProviderResume: "provider_resume",
 	}
 	for got, want := range pins {
 		if got != want {
 			t.Errorf("workflow start-state source drifted: got %q want %q", got, want)
 		}
 	}
-	if len(pins) != 3 {
-		t.Fatalf("expected 3 source values, got %d", len(pins))
+	if len(pins) != 4 {
+		t.Fatalf("expected 4 source values, got %d", len(pins))
 	}
 }
 

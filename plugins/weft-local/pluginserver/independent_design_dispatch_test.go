@@ -22,6 +22,8 @@ import (
 	"wefthq.dev/weft/internal/daemon/dispatch"
 	"wefthq.dev/weft/internal/daemon/runcomposition"
 	"wefthq.dev/weft/internal/daemon/taskcoord"
+	iexecutor "wefthq.dev/weft/internal/executor"
+	"wefthq.dev/weft/internal/executor/cliexec"
 	hostprocess "wefthq.dev/weft/internal/process"
 	weftlocal "wefthq.dev/weft/plugins/weft-local"
 	"wefthq.dev/weft/plugins/weft-local/internal/designapproval"
@@ -162,13 +164,13 @@ func TestIndependentDesignDispatchRunState(t *testing.T) {
 		name                                                       string
 		revise, unavailable, collision, stale, exhausted, repeated bool
 		invalidAt                                                  int
-	}{{name: "rewrite-revision", revise: true, invalidAt: 1}, {name: "rewrite-repeated", repeated: true, invalidAt: 2}, {name: "approved"}, {name: "revision", revise: true}, {name: "unavailable", unavailable: true}, {name: "collision", collision: true}, {name: "stale", stale: true}, {name: "budget", exhausted: true}, {name: "repeated", repeated: true}, {name: "resume-rejected"}, {name: "concurrent-revision"}} {
+	}{{name: "rewrite-revision", revise: true, invalidAt: 1}, {name: "rewrite-repeated", repeated: true, invalidAt: 2}, {name: "approved"}, {name: "revision", revise: true}, {name: "unavailable", unavailable: true}, {name: "collision", collision: true}, {name: "stale", stale: true}, {name: "budget", exhausted: true}, {name: "repeated", repeated: true}, {name: "resume-rejected"}, {name: "approved-reset"}, {name: "implement-failed"}, {name: "missing-design"}, {name: "concurrent-revision"}} {
 		revise := tc.revise
 		extraReview := 0
 		if tc.invalidAt != 0 {
 			extraReview = 1
 		}
-		rejectResume := tc.name == "resume-rejected"
+		rejectResume := tc.name == "resume-rejected" || tc.name == "approved-reset"
 		concurrentRevision := tc.name == "concurrent-revision"
 		t.Run(tc.name, func(t *testing.T) {
 			t.Setenv("HOME", t.TempDir())
@@ -203,7 +205,7 @@ func TestIndependentDesignDispatchRunState(t *testing.T) {
 				}
 			}
 			svc := newArtifactTaskService(f.store, f.root)
-			if _, err := svc.TransitionTask(t.Context(), f.task, service.TaskTransitionCommand{Status: model.TaskStatusNeedsDesign, Force: true, SkipAudit: true}); err != nil {
+			if _, err := svc.TransitionTask(t.Context(), f.task, service.TaskTransitionCommand{Status: model.TaskStatusNeedsDesign, Force: true, SkipAudit: tc.name != "missing-design"}); err != nil {
 				t.Fatal(err)
 			}
 			git := func(args ...string) {
@@ -238,6 +240,7 @@ func TestIndependentDesignDispatchRunState(t *testing.T) {
 			}
 			authorCalls, reviewCalls, implementCalls := 0, 0, 0
 			var resumes []string
+			var approvedContent string
 			factory := func(string) (executor.RuntimeEngine, error) {
 				return executor.NewExecutorEngine(func(ctx context.Context, lease executor.TaskLease, root string) (<-chan executor.AdapterEvent, error) {
 					if rejectResume && lease.Contract.RevisionBudget <= 0 {
@@ -327,6 +330,15 @@ func TestIndependentDesignDispatchRunState(t *testing.T) {
 						}
 					} else if implementation {
 						implementCalls++
+						if tc.name == "implement-failed" && implementCalls == 1 {
+							return nil, errors.New("fixture implementation failure")
+						}
+						if approvedContent != "" {
+							var quest iexecutor.Quest
+							if session.Resume != nil || lease.Workflow == nil || lease.Workflow.StartState != "todo" || json.Unmarshal(lease.TaskSpec, &quest) != nil || !strings.Contains(cliexec.BuildQuestPrompt(&quest), approvedContent) {
+								return nil, errors.New("fresh implementation missing approved design or using old session")
+							}
+						}
 						assertProjectedPublicTaskReads(t, plugin, f.task, model.TaskStatusInProgress)
 						d, e := f.store.GetDesignByTaskID(ctx, f.task)
 						if e != nil {
@@ -396,7 +408,7 @@ func TestIndependentDesignDispatchRunState(t *testing.T) {
 				}
 			}
 			call := f.adapter.Call
-			if rejectResume || concurrentRevision {
+			if rejectResume || concurrentRevision || tc.name == "implement-failed" {
 				call = observeDesignResume(call, &trace, beforeArtifact)
 			}
 			caps := runcomposition.Capabilities{Gates: attestationGates{rejectDesign: rejectResume}, Prompts: attestationPrompts{workflow.NewPromptContextExtractor()}, ArtifactContract: func(context.Context) error { return nil }}
@@ -405,18 +417,62 @@ func TestIndependentDesignDispatchRunState(t *testing.T) {
 			}, BootConfig: dispatch.ConfigSnapshot{ExecutorDefaults: executor.ExecutionSettingsSnapshot{"fixture": {Adapter: "codex", Model: "fixture-model"}}}, Adhoc: &dispatch.AdhocDeps{RuntimeInputs: f.runtimeInputs(t), ExecutionSettingsVersion: 1, Capabilities: caps, EngineFactory: factory, TaskOwner: "weft-local", TaskCall: call, ReferenceBootstrap: func(context.Context, *adhoclease.Store) (daemonproto.AdhocIssuerBootstrap, error) {
 				return f.adapter.Bootstrap, nil
 			}}}
-			outcome, err := dispatch.NewService(deps).Dispatch(t.Context(), dispatch.DispatchInput{Placement: "adhoc", EnqueueInput: dispatch.EnqueueInput{TaskID: f.task, Executor: "fixture"}})
+			input := dispatch.DispatchInput{Placement: "adhoc", EnqueueInput: dispatch.EnqueueInput{TaskID: f.task, Executor: "fixture"}}
+			if tc.name == "missing-design" {
+				if _, err = svc.TransitionTask(t.Context(), f.task, service.TaskTransitionCommand{Status: model.TaskStatusTodo, DesignClear: &service.TaskDesignClear{Actor: "fixture", Reason: "handoff"}}); err != nil {
+					t.Fatal(err)
+				}
+				assertEntryDeclined(t, f, deps, input, "")
+				return
+			}
+			runner := dispatch.NewService(deps)
+			outcome, err := runner.Dispatch(t.Context(), input)
 			if rejectResume {
 				if authorCalls != 1 || reviewCalls != 1 || implementCalls != 0 {
 					t.Fatalf("expected one author and one reviewer visit, got %d/%d/%d: %v", authorCalls, reviewCalls, implementCalls, err)
 				}
 				assertDesignResumeRefusal(t, outcome, err, trace)
-				assertProjectedPublicTaskReads(t, plugin, f.task, model.TaskStatusBlocked)
+
 				history, readErr := svc.ListGateEvaluations(t.Context(), f.task)
 				if readErr != nil || len(history.Records) != 1 || len(history.Records[0].Violations) != 1 ||
 					history.Records[0].Violations[0] != resumeFinding {
 					t.Fatalf("expected the original finding in the persisted audit: %+v, %v", history, readErr)
 				}
+			}
+			if rejectResume || tc.name == "implement-failed" {
+				if outcome.Observation == nil || !outcome.Observation.Terminal.Confirmed || outcome.Observation.Terminal.Kind != executor.TerminalReportFail {
+					t.Fatalf("expected confirmed failure: %v", err)
+				}
+				if tc.name == "approved-reset" {
+					if _, err = svc.TransitionTask(t.Context(), f.task, service.TaskTransitionCommand{Status: model.TaskStatusNeedsDesign, Force: true}); err != nil {
+						t.Fatal(err)
+					}
+				} else {
+					assertProjectedPublicTaskReads(t, plugin, f.task, model.TaskStatusReadyForImplementation)
+				}
+				task, e := f.store.GetTask(t.Context(), f.task)
+				proof := readApprovedProof(t, f)
+				if e != nil || task.ClaimedBy != "" || task.LockedBy != "" || f.count(t, "adhoc_task_guards") != 0 {
+					t.Fatalf("failure left ownership: task=%+v err=%v", task, e)
+				}
+				assertApprovedEntryDecline(t, f, proof.revision, workflowYAML)
+				assertEntryDeclined(t, f, deps, input, proof.revision)
+				approvedContent = proof.content
+				trace = nil
+				attempts := implementCalls
+				next, e := runner.Dispatch(t.Context(), input)
+				if e != nil || next.RunID == outcome.RunID || next.Observation == nil || next.Observation.Terminal.Kind != executor.TerminalReportComplete || !next.Observation.Terminal.Confirmed || authorCalls != 1 || reviewCalls != 1 || implementCalls != attempts+1 {
+					t.Fatalf("fresh dispatch: %v, visits=%d/%d/%d", e, authorCalls, reviewCalls, implementCalls)
+				}
+				for _, event := range trace {
+					if event.request != nil {
+						t.Fatalf("unexpected artifact call: %s", event.request.Phase)
+					}
+				}
+				if readApprovedProof(t, f) != proof {
+					t.Fatal("redispatch replaced approved evidence")
+				}
+				assertProjectedPublicTaskReads(t, plugin, f.task, model.TaskStatusCompleted)
 				return
 			}
 			if concurrentRevision {
@@ -435,6 +491,7 @@ func TestIndependentDesignDispatchRunState(t *testing.T) {
 						t.Fatalf("unexpected gate after revision conflict: %+v", event.gate)
 					}
 				}
+				assertProjectedPublicTaskReads(t, plugin, f.task, model.TaskStatusBlocked)
 				t.Logf("genuine prepare conflict: outcome=%s exit=%d reason=%s", status, code, conflict.Reason)
 				return
 			}

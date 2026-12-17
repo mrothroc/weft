@@ -372,7 +372,7 @@ func (s *Service) prepareDispatch(ctx context.Context, input DispatchInput, cfg 
 				if err := p.applyRangePosition(ctx, &wf, *position); err != nil {
 					return nil, err
 				}
-			} else if err := s.ApplyPluginStartState(ctx, &wf, p.workflow.ProcessName, input.TaskID, task.Status, recordedCursor(ctx)); err != nil {
+			} else if err := s.applyPluginStartState(ctx, &wf, p.workflow.ProcessName, input.TaskID, task.Status, recordedCursor(ctx), p.parked == nil); err != nil {
 				return nil, err
 			}
 			p.workflow = (*executor.WorkflowSpec)(&wf)

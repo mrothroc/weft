@@ -94,6 +94,14 @@ work-session start timestamp.
 
 ### Bundled weft-local plugin
 
+On the stock workflow, redispatch an approved task in `needs_design` or
+`ready_for_implementation` ad hoc without changing its status. A new session
+implements the stored design through `todo → claimed → in_progress`. A confirmed
+ad hoc failure after approval leaves the task ready for that retry. If the
+provider refuses the entry before reservation, follow its working entry hint.
+For example, a task in `todo` that still requires approval and has no design
+must start at `needs_design`.
+
 Claim/begin admission is gated by the prerequisite policy in
 `plugins/weft-local/internal/service/prerequisite_policy.go`. The governing
 process definition decides whether the current state may begin work and which
