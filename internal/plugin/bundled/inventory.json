@@ -57,8 +57,8 @@
     },
     {
       "path": "staged/weft-local/docs/managed-completion-evidence.md",
-      "size_bytes": 4701,
-      "sha256": "0f8eb02e5f6bc1f0cfd16a3545ecaa72823d3eb1a3f8e564051798212fd60b9c"
+      "size_bytes": 4974,
+      "sha256": "74bc5ed259826fc66edcbfcfdcc691b35ff9b37977c99219ff9e335e84b263fc"
     },
     {
       "path": "staged/weft-local/docs/multi-executor.md",
@@ -196,5 +196,5 @@
       "sha256": "7200862fc78bf4199a6a190e47e4f3ca7fc40d79aab1ca3a1728528ec8076a18"
     }
   ],
-  "aggregate_size_bytes": 462383
+  "aggregate_size_bytes": 462656
 }

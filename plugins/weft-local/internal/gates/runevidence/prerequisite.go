@@ -23,6 +23,7 @@ type Decision struct {
 	Missing      bool
 	Contradicted bool
 	NoChange     *Payload
+	Malformed    error
 	Input        coreworker.WorkflowGateInput
 	Dirty        bool
 	Unchanged    bool
@@ -72,11 +73,7 @@ func Evaluate(ctx context.Context, data any) (decision Decision, err error) {
 	if !filepath.IsAbs(ref.RepositoryCommonDir) || !strings.HasPrefix(ref.Branch, "refs/heads/weft/lease/") || !objectID(ref.BaseCommit) || !objectID(ref.HeadCommit) {
 		return d, fmt.Errorf("invalid managed workspace snapshot reference")
 	}
-	p, err := ParseArtifact(input.Artifact)
-	if err != nil {
-		return d, err
-	}
-	d.NoChange, d.Dirty = p, snapshot.Dirty
+	d.Dirty = snapshot.Dirty
 	d.Unchanged = ref.BaseCommit == ref.HeadCommit
 	if !d.Unchanged {
 		trees, err := gitutil.RunGit(ctx, ref.RepositoryCommonDir, treeTimeout, "rev-parse", ref.BaseCommit+"^{tree}", ref.HeadCommit+"^{tree}")
@@ -89,6 +86,19 @@ func Evaluate(ctx context.Context, data any) (decision Decision, err error) {
 		}
 		d.Unchanged = lines[0] == lines[1]
 	}
+	p, declared, parseErr := parseArtifact(input.Artifact)
+	if parseErr != nil {
+		if d.Unchanged || !declared {
+			return d, parseErr
+		}
+		// The work is already committed; return the malformed optional block
+		// as a correctable completion-evidence finding instead of discarding it.
+		d.Malformed = parseErr
+		d.Missing = snapshot.Dirty
+		d.Contradicted = true
+		return d, nil
+	}
+	d.NoChange = p
 	d.Missing = snapshot.Dirty || (d.Unchanged && p == nil)
 	d.Contradicted = !d.Unchanged && p != nil
 	return d, nil
@@ -103,7 +113,11 @@ func MissingViolation(d Decision) gate.Violation {
 	case d.Dirty:
 		message = "managed run has uncommitted changes: commit changes locally before gate evaluation"
 	case d.Contradicted:
-		message = "managed run committed changes but also printed a no-change block: remove the <weft-no-change> block when the task's files changed"
+		if d.Malformed != nil {
+			message = fmt.Sprintf("managed run committed changes but also printed a malformed no-change block: %s; remove the <weft-no-change> block when the task's files changed", d.Malformed)
+		} else {
+			message = "managed run committed changes but also printed a no-change block: remove the <weft-no-change> block when the task's files changed"
+		}
 	}
 	return gate.Violation{Type: "completion_evidence", Severity: "HIGH", Description: message}
 }
