@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"wefthq.dev/weft/core/execproc"
 	pluginreview "wefthq.dev/weft/plugins/weft-local/internal/review"
 )
 
@@ -328,9 +329,8 @@ func TestGoTestArgs_IncludesVerboseFlag(t *testing.T) {
 
 // TestVerifyGate_VerboseModeProducesRunLines is the integration-style
 // companion to TestGoTestArgs_IncludesVerboseFlag. It runs the real
-// gate against a tiny project with a failing test and asserts the
-// resulting CRITICAL message contains `=== RUN` (proof go test ran in
-// verbose mode + the failure made it through the classifier).
+// gate against a failing test. Observe the raw verbose stream before the
+// renderer removes framing and passing tests from the revision message.
 func TestVerifyGate_VerboseModeProducesRunLines(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("test invokes the real go toolchain; CI Windows lane skipped for parity with existing tests")
@@ -348,7 +348,12 @@ func TestIntentionallyFailing(t *testing.T) {
 }
 `)
 
-	gate := &BuildTestGate{}
+	var stdout string
+	gate := &BuildTestGate{testRunner: func(ctx context.Context, spec execproc.Spec) execproc.Result {
+		result := execproc.Run(ctx, spec)
+		stdout = result.Stdout
+		return result
+	}}
 	findings, err := gate.Check(context.Background(), VerificationInput{Root: root})
 	if err != nil {
 		t.Fatalf("Check() error = %v", err)
@@ -368,8 +373,8 @@ func TestIntentionallyFailing(t *testing.T) {
 	if crit == nil {
 		t.Fatalf("expected CRITICAL finding, got %#v", findings)
 	}
-	if !strings.Contains(crit.Message, "=== RUN") {
-		t.Errorf("expected verbose `=== RUN` lines in message (proof -v was passed), got:\n%s", crit.Message)
+	if !strings.Contains(stdout, "=== RUN   TestIntentionallyFailing") {
+		t.Errorf("expected verbose `=== RUN` lines in stdout (proof -v was passed), got:\n%s", stdout)
 	}
 	if !strings.Contains(crit.Message, "TestIntentionallyFailing") {
 		t.Errorf("expected the failing test name in message, got:\n%s", crit.Message)

@@ -197,13 +197,28 @@ responsible for their own side effects.
 
 When Go tests produce a correctness failure and a pinned base commit is
 available, the gate reruns the failing packages in a private shared clone at the
-base commit. If all candidate failure identities reproduce on the base, the gate
-reports a blocking `HUMAN_DECISION` environment finding. A qualified prefix
+base commit. The weft-local runner matches each failure once by package
+import path, full test name (including subtests) and complete diagnostic
+lines before clipping. It ignores Go's framing and elapsed time and
+normalizes CRLF. A different assertion, value or source location remains
+actionable. A parent with no diagnostic inherits its children's failures.
+An empty leaf diagnostic, package error or incomplete comparison cannot
+establish a shared failure.
+
+If every failure matches, the runner passes with an INFO finding that says
+verification was degraded and lists the affected tests. This grants no
+successful check evidence or receipt. Landing still requires successful
+command exits. A mixed rejection reports only the unmatched failures, with
+a separate diagnostic budget of 2,000 bytes per test. A qualified prefix
 rechecks requirements in the clone with its own working directory and the
-same configured timeout. It reports the comparison outcome without raw
-diagnostics. Unqualified comparisons retain the detailed command and
-failure identities. New failures and incomplete comparisons retain the
-candidate correctness finding.
+same configured timeout. It withholds command output, including test names
+and diagnostics, and reports the shared failure count on a degraded pass.
+
+In this repository the declared Go wrapper builds the host and bundled
+plugin and passes the build context to the tests. Run it with a private
+HOME, writable temporary directory and the required Go and support caches.
+The CLI tests provide their own plugin and enrollment fixtures. A full
+CLI run also needs loopback listeners and process observation.
 
 For a qualified prefix the v2 receipt carries a build record instead of
 ordered command exits. A zero build exit with `tested` requires an explicit

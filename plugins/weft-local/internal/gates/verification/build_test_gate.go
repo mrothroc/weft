@@ -53,6 +53,7 @@ type Evaluation struct {
 	Blocked            bool
 	Declared           bool
 	CheckSucceeded     bool
+	DegradedSummary    string // Nonempty on a shared-failure pass without successful-check evidence.
 	DirectFailure      bool
 	Evidence           json.RawMessage
 	EnvironmentSummary string
@@ -263,11 +264,10 @@ func (g *BuildTestGate) evaluateGo(ctx context.Context, input VerificationInput,
 	findings, blocked = commandFindings(ctx, result, name, args)
 	if result.RunErr != nil || len(findings) > 0 || raw.Class != execproc.Success || raw.ExitCode != 0 {
 		failure := prefixFailure(policy, "test", result, findings, blocked)
-		compared, err := g.compareBaseTestFailures(ctx, input, policy, isFullSuiteSentinel(pkgs), result, failure.Findings)
+		failure, err := g.compareBaseTestFailures(ctx, input, policy, isFullSuiteSentinel(pkgs), raw, renderVerificationCommand(name, args), failure)
 		if err != nil {
 			return Evaluation{}, nil, err
 		}
-		failure.Findings = compared
 		return failure, nil, ctx.Err()
 	}
 	record.Selection = "tested"

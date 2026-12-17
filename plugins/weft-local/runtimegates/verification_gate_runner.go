@@ -136,6 +136,9 @@ func evaluatedVerificationOutcome(evaluation verifygate.Evaluation) (string, str
 	if evaluation.Blocked {
 		return review.DispositionNeedsRevision, evaluation.Findings[0].Message, false
 	}
+	if evaluation.DegradedSummary != "" && allInfoSeverity(evaluation.Findings) {
+		return review.DispositionApproved, evaluation.DegradedSummary, true
+	}
 	if evaluation.EnvironmentSummary != "" {
 		return review.DispositionApproved, evaluation.EnvironmentSummary, true
 	}
