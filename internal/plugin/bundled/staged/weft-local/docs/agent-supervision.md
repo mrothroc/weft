@@ -633,9 +633,9 @@ positive-control query and allow for projection delay.
 {{invoke "knowledge" "search" "project_id" "\"<project_id>\"" "query" "\"<domain terms>\""}}
 ```
 
-Apply an existing decision if it resolves the issue. Otherwise, with
-weft-local, file the question and recommendation together. Give each
-option a distinct key and a descriptive label.
+Apply an existing decision if it resolves the issue. Otherwise, use the
+active provider that serves decisions to file the question and recommendation
+together. Give each option a distinct key and a descriptive label.
 
 ```
 {{invoke "decisions" "request" "project_id" "\"<project_id>\"" "question" "\"How should we reduce scope? I recommend splitting to keep the release reviewable.\"" "options" "[{\"key\":\"split\",\"label\":\"Split the release\"},{\"key\":\"defer\",\"label\":\"Defer the change\"}]"}}
@@ -660,8 +660,8 @@ A timed-out wait leaves the question `pending`. A `cancelled` request
 creates no knowledge record and grants no approval. Apply the choice
 only when the request is `answered`.
 
-Weft-local automatically records the human answer in knowledge. Read it
-back with `{{invoke "knowledge" "get" "decision_id" "\"<answer.knowledge_decision_id>\""}}`
+When the serving provider records the answer in knowledge (weft-local does so
+automatically), read it back with `{{invoke "knowledge" "get" "decision_id" "\"<answer.knowledge_decision_id>\""}}`
 and cite that ID. Search can lag. Never substitute `results[0]` or file a
 duplicate after an empty search. A rising result count is not proof the record is yours.
 An ambiguous submission must be reconciled before any retry using the request list.
