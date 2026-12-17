@@ -137,12 +137,14 @@ func TestLaunchEnvironmentOfflinePrecommit(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
-	git := func(args ...string) {
+	git := func(args ...string) string {
 		t.Helper()
 		cmd := exec.CommandContext(t.Context(), "git", append([]string{"-C", root}, args...)...)
-		if data, err := cmd.CombinedOutput(); err != nil {
-			t.Fatalf("fixture git: %v %s", err, data)
+		data, err := cmd.CombinedOutput()
+		if err != nil {
+			t.Fatalf("fixture git %v: %v %s", args, err, data)
 		}
+		return strings.TrimSpace(string(data))
 	}
 	git("init", "-q", "-b", "main")
 	git("config", "user.name", "Fixture")
@@ -164,4 +166,53 @@ func TestLaunchEnvironmentOfflinePrecommit(t *testing.T) {
 		t.Fatal("hook did not verify configuration", err)
 	}
 	t.Log("production pre-commit used shared config verification under launch env (fixture build tools)")
+
+	// Seed on an ordinary branch, where additions under .weft/ are legal.
+	if err := destination.Mkdir(".weft", 0700); err != nil {
+		t.Fatal(err)
+	}
+	const workflow = ".weft/process.yaml"
+	const other = ".weft/old.yaml"
+	put := func(name, body string) {
+		t.Helper()
+		if err := write(name, []byte(body), 0600); err != nil {
+			t.Fatal(err)
+		}
+		git("add", "--", name)
+	}
+	put(workflow, "initial")
+	put(other, "obsolete")
+	git("commit", "-qm", "seed configuration")
+	git("switch", "-qc", "weft/lease/fixture")
+	put(workflow, "regenerated")
+	git("commit", "-qm", "update tracked workflow")
+	if got := git("show", "HEAD:"+workflow); got != "regenerated" {
+		t.Fatalf("tracked workflow edit lost: %q", got)
+	}
+	git("rm", "--", other)
+	git("commit", "-qm", "remove tracked configuration")
+	if got := git("ls-tree", "--name-only", "HEAD", "--", other); got != "" {
+		t.Fatalf("tracked deletion lost: %s", got)
+	}
+	head := git("rev-parse", "HEAD")
+	const added = ".weft/new.yaml"
+	for _, kind := range []string{"addition", "copy", "rename"} {
+		switch kind {
+		case "addition":
+			put(added, "fresh")
+		case "copy":
+			put(added, "regenerated")
+		case "rename":
+			git("mv", workflow, added)
+		}
+		cmd := exec.CommandContext(t.Context(), "git", "-C", root, "commit", "-qm", kind)
+		data, err := cmd.CombinedOutput()
+		if err == nil || !strings.Contains(string(data), "Lease commits cannot add paths under .weft/") {
+			t.Fatalf("%s: expected lease refusal, got %v %s", kind, err, data)
+		}
+		if git("rev-parse", "HEAD") != head {
+			t.Fatalf("%s changed HEAD", kind)
+		}
+		git("restore", "--staged", "--worktree", "--", workflow, added)
+	}
 }

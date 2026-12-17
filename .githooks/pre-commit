@@ -39,6 +39,25 @@ set -e
 REPO_ROOT="$(git rev-parse --show-toplevel)"
 cd "$REPO_ROOT"
 
+# A lease can update tracked project configuration. Keep new runtime files
+# out of its history, even after a force-add or a rename into .weft/.
+if branch=$(git symbolic-ref -q HEAD); then
+    if [[ "$branch" == refs/heads/weft/lease/* ]]; then
+        git diff --cached --quiet --no-renames --diff-filter=A HEAD -- ':(top).weft/' || {
+            if [[ $? -ne 1 ]]; then
+                echo 'ERROR: cannot inspect staged .weft/ additions.' >&2
+                exit 2
+            fi
+            echo 'Lease commits cannot add paths under .weft/. Unstage only the new paths, leave the files on disk for the runner, and commit any remaining work.' >&2
+            exit 1
+        }
+    fi
+elif [[ $? -ne 1 ]]; then
+    # Exit 1 means detached HEAD.
+    echo 'ERROR: cannot determine the current branch.' >&2
+    exit 2
+fi
+
 if [[ -x internal/scripts/prepare-publication-modules && ${WEFT_CHECK_PUBLISHED_MODULES:-} != 1 ]]; then
     publication_changes=$(git diff --cached --name-only -- core sdlc-contract LICENSE .gitattributes go.mod go.sum)
     if [[ -n "$publication_changes" ]]; then

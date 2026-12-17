@@ -37,6 +37,7 @@ func TestAOCapstone(t *testing.T) {
 		t.Helper()
 		if shared == nil {
 			f := newAOFixture(parent, aoOptions{})
+			aoEnableArtifactProbe(parent, f)
 			shared = &aoHappyRun{fixture: f, result: f.dispatch(parent)}
 			parent.Logf("shared happy-path dispatch: exit=%d\nstdout:\n%s\nstderr:\n%s",
 				shared.result.code, shared.result.out, aoExcerpt(shared.result.stderr))
@@ -107,11 +108,7 @@ func TestAOCapstone(t *testing.T) {
 			t.Errorf("stored design author=%q, the executing agent (run author_ref) is %q", author, state.AuthorRef)
 		}
 		content := e2eutil.StringField(t, stored, "content")
-		for _, section := range aoSections() {
-			if !strings.Contains(content, section) {
-				t.Errorf("stored design content is missing section %q", section)
-			}
-		}
+		aoCheckPublication(t, state, e2eutil.StringField(t, stored, "id"), content)
 
 		// The design prompt names the declared artifact paths and never instructs
 		// the engine to call the design CLI: the runner owns storage and review.
@@ -282,9 +279,7 @@ func TestAOCapstone(t *testing.T) {
 				t.Errorf("range run entered %q, which is outside the requested range", beyond)
 			}
 		}
-		// Arrival at the end still delivers the work the corridor produced: the
-		// design artifacts and the review verdict are committed on the lease
-		// branch, so the run's captured result is a validated one.
+		// A design-only range can deliver a validated ref at its original base.
 		arrival := aoResultLine(t, result.out)
 		if got := arrival.get("result"); got != "validated" {
 			t.Errorf("stage-range result=%q want validated: %s", got, arrival.raw)
@@ -399,16 +394,7 @@ func TestAOCapstone(t *testing.T) {
 		if got := aoGitOK(t, run.fixture.root, "rev-parse", ref); got != head {
 			t.Errorf("retained branch %s is %s, the printed head is %s", ref, got, head)
 		}
-		commits := strings.Fields(aoGitOK(t, run.fixture.root, "log", "--format=%H", base+".."+head))
-		if len(commits) < 2 {
-			t.Errorf("base..head holds %d commit(s); want the run's work commits: %v", len(commits), commits)
-		}
-		subjects := aoGitOK(t, run.fixture.root, "log", "--format=%s", base+".."+head)
-		for _, want := range []string{"ao design artifacts", "ao implement result"} {
-			if !strings.Contains(subjects, want) {
-				t.Errorf("the retained branch lost the %q commit: %q", want, subjects)
-			}
-		}
+		aoCheckLeaseHistory(t, run.fixture, base, head)
 
 		if remote := aoGitOK(t, run.fixture.root, "for-each-ref", "refs/remotes"); remote != "" {
 			t.Errorf("the source repo has remote-tracking refs, so something was pushed:\n%s", remote)

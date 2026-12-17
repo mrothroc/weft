@@ -549,8 +549,12 @@ observable at that process boundary, and because the witness is an artifact a
 later arm can assert against without re-reading a log. The stubs also honour the
 obligations the host really imposes rather than only what the assertions need: the
 review engine copies the reference, revision and structural receipt the runner
-supplies as review input data, and a stage that writes files commits them, since a
-managed workspace that is not clean is refused before any gate can evaluate.
+supplies as review input data. The runner publishes the ignored design and verdict
+files through weft-local. The shared dispatch attempts to commit the six force-staged
+sections and checks that the repository hook refuses the additions. The author
+leaves those files on disk and later commits the implementation. The test compares
+each lease commit with its parent so a subsequent deletion cannot hide a new path
+under the root `.weft/` directory. Tracked workflow edits remain valid.
 
 A planted gate is what makes `gate_refused` reachable, and it must be a gate with
 no callable provider under a fail policy rather than a gate that returns findings:
