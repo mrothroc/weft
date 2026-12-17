@@ -161,8 +161,13 @@ func TestIndependentDesignDispatchRunState(t *testing.T) {
 	for _, tc := range []struct {
 		name                                                       string
 		revise, unavailable, collision, stale, exhausted, repeated bool
-	}{{name: "approved"}, {name: "revision", revise: true}, {name: "unavailable", unavailable: true}, {name: "collision", collision: true}, {name: "stale", stale: true}, {name: "budget", exhausted: true}, {name: "repeated", repeated: true}, {name: "resume-rejected"}, {name: "concurrent-revision"}} {
+		invalidAt                                                  int
+	}{{name: "rewrite-revision", revise: true, invalidAt: 1}, {name: "rewrite-repeated", repeated: true, invalidAt: 2}, {name: "approved"}, {name: "revision", revise: true}, {name: "unavailable", unavailable: true}, {name: "collision", collision: true}, {name: "stale", stale: true}, {name: "budget", exhausted: true}, {name: "repeated", repeated: true}, {name: "resume-rejected"}, {name: "concurrent-revision"}} {
 		revise := tc.revise
+		extraReview := 0
+		if tc.invalidAt != 0 {
+			extraReview = 1
+		}
 		rejectResume := tc.name == "resume-rejected"
 		concurrentRevision := tc.name == "concurrent-revision"
 		t.Run(tc.name, func(t *testing.T) {
@@ -186,6 +191,9 @@ func TestIndependentDesignDispatchRunState(t *testing.T) {
 				t.Fatal(err)
 			}
 			workflowYAML := string(sdlccontract.MustRead("software-engineering"))
+			if tc.invalidAt == 1 {
+				workflowYAML = strings.Replace(workflowYAML, "max_revision_rounds: 5", "max_revision_rounds: 2", 1)
+			}
 			if tc.exhausted {
 				workflowYAML = strings.Replace(workflowYAML, ", max_revision_rounds: 5", "", 1)
 			}
@@ -292,7 +300,7 @@ func TestIndependentDesignDispatchRunState(t *testing.T) {
 						}
 						verdict := "APPROVED"
 						findings := []map[string]string{}
-						if (revise && reviewCalls == 1) || tc.exhausted || tc.repeated {
+						if (revise && authorCalls == 1) || tc.exhausted || tc.repeated {
 							verdict = "NEEDS_REVISION"
 							findings = append(findings, map[string]string{"message": "Strengthen objective verification", "severity": "MEDIUM"})
 						}
@@ -300,11 +308,14 @@ func TestIndependentDesignDispatchRunState(t *testing.T) {
 							if !strings.Contains(string(lease.TaskSpec), "stable rule_id or category and a target_anchor") {
 								return nil, errors.New("negotiated provider did not receive identity prompt")
 							}
-							if reviewCalls > 2 {
+							if authorCalls > 2 || reviewCalls > 3 {
 								return nil, errors.New("review launched after repeated findings")
 							}
 							findings[0]["rule_id"], findings[0]["target_anchor"] = "objective-proof", "Testing strategy"
-							findings[0]["message"] = fmt.Sprintf("Strengthen proof, review %d", reviewCalls)
+							findings[0]["message"] = fmt.Sprintf("Strengthen proof, review %d", authorCalls)
+						}
+						if reviewCalls == tc.invalidAt {
+							findings[0]["severity"] = "major"
 						}
 						payload := map[string]any{"version": 1, "stored_ref": d.ID, "revision": serviceRevision(d), "structural_review_id": receipt, "verdict": verdict, "findings": findings}
 						if tc.stale {
@@ -443,7 +454,7 @@ func TestIndependentDesignDispatchRunState(t *testing.T) {
 				}
 				if tc.repeated {
 					reason = "STAGE_REVISION_FINDINGS_REPEATED"
-					if authorCalls != 2 || reviewCalls != 2 {
+					if authorCalls != 2 || reviewCalls != 2+extraReview {
 						t.Fatalf("unexpected visits: author=%d review=%d", authorCalls, reviewCalls)
 					}
 					assertProjectedPublicTaskReads(t, plugin, f.task, model.TaskStatusEscalated)
@@ -470,7 +481,7 @@ func TestIndependentDesignDispatchRunState(t *testing.T) {
 				return
 			}
 			if tc.stale {
-				if err == nil || implementCalls != 0 || !strings.Contains(err.Error(), "ARTIFACT_VERDICT_INVALID") {
+				if err == nil || reviewCalls != 1 || implementCalls != 0 || !strings.Contains(err.Error(), "ARTIFACT_VERDICT_INVALID") {
 					t.Fatalf("stale verdict authorized implementation: %v calls=%d", err, implementCalls)
 				}
 				return
@@ -501,7 +512,22 @@ func TestIndependentDesignDispatchRunState(t *testing.T) {
 			if revise {
 				expected = 2
 			}
-			if authorCalls != expected || reviewCalls != expected || implementCalls != 1 {
+			if extraReview != 0 {
+				used := -1
+				for _, r := range outcome.Observation.Events {
+					if r.Event != nil && r.Event.Kind == "terminal_outcome" {
+						var final executor.TerminalPayload
+						if e := json.Unmarshal(r.Event.Payload, &final); e != nil {
+							t.Fatal(e)
+						}
+						used = final.Result.RevisionCount
+					}
+				}
+				if used != 2 {
+					t.Fatalf("rewrite and author revision consumed %d credits, want two", used)
+				}
+			}
+			if authorCalls != expected || reviewCalls != expected+extraReview || implementCalls != 1 {
 				t.Fatalf("visits author=%d reviewer=%d implement=%d", authorCalls, reviewCalls, implementCalls)
 			}
 			progress, readErr := f.store.ListTaskProgress(t.Context(), storage.TaskProgressFilter{TaskID: f.task})

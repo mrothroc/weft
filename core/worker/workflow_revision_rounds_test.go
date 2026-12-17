@@ -186,3 +186,40 @@ func TestRevisionRoundsQuestion(t *testing.T) {
 		t.Fatalf("large finding was lost: %+v %v", got, err)
 	}
 }
+
+func TestRevisionRoundsSkipOnlyBoundRefusal(t *testing.T) {
+	binding := executor.ArtifactBinding{RunID: "run", Stage: "inspect", Actor: "reviewer", Visit: 1, TaskRef: "task", WorkflowDigest: "workflow", Attempt: 1, Generation: "gen"}
+	ack := executor.ArtifactAck{Binding: binding, Phase: "publish", Review: "revision_required", Receipt: "receipt", LifecycleAcknowledged: true, LifecycleSatisfied: true, Findings: []executor.ArtifactFinding{{RuleID: "rule", Severity: "HIGH", TargetAnchor: "section"}}}
+	visit := func(n uint64, data any) executor.RunStateVisit {
+		b, err := json.Marshal(struct{ Data any }{data})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return executor.RunStateVisit{Number: n, Stage: "inspect", ActorRef: "reviewer", IndependentOf: "source", Status: "complete", Attempt: 1, Generation: "gen", Output: executor.RunStateArtifact{Content: string(b)}}
+	}
+	first := visit(1, executor.ArtifactStageOutput{Receipt: ack})
+	ack.Binding.Visit = 3
+	last := visit(3, executor.ArtifactStageOutput{Receipt: ack})
+	binding.Visit = 2
+	for _, tc := range []struct {
+		name   string
+		number uint64
+	}{{"valid", 2}, {"other-visit", 1}, {"missing", 0}} {
+		t.Run(tc.name, func(t *testing.T) {
+			binding.Visit = tc.number
+			marker := map[string]any{}
+			if tc.number != 0 {
+				marker["artifact_refusal"] = map[string]any{"binding": binding, "operation_key": executor.ArtifactDigest("operation"), "input_digest": executor.ArtifactDigest("input"), "reason": "ARTIFACT_VERDICT_INVALID"}
+			}
+			record := executor.RunState{StageVisits: []executor.RunStateVisit{first, visit(2, marker), last}}
+			rounds, repeated, err := artifactRevisionRounds(record, "inspect", ack)
+			if tc.number == 2 {
+				if err != nil || rounds != 2 || !repeated {
+					t.Fatalf("expected two repeated rounds, got %d %v %v", rounds, repeated, err)
+				}
+			} else if err == nil {
+				t.Fatal("skipped missing or unbound receipt")
+			}
+		})
+	}
+}

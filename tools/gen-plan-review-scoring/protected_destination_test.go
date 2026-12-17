@@ -11,7 +11,7 @@ import (
 
 func TestGeneratorProtectedDestination(t *testing.T) {
 	seed := []byte(validTarget("    stochastic: []\n    dimensions: {}\n    threshold: 1\n"))
-	operation := func(path string) error { return applySnippet(path, []byte(testSnippet)) }
+	operation := func(path string) error { return applySnippet(path, []byte(testSnippet), "") }
 	for _, kind := range []string{"direct", "symlink", "hardlink", "disjoint"} {
 		t.Run(kind, func(t *testing.T) {
 			dir := t.TempDir()

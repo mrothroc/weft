@@ -172,3 +172,35 @@ func writeFile(t *testing.T, dir, name, content string) string {
 	}
 	return path
 }
+
+func TestVerdictLineGeneration(t *testing.T) {
+	dir := t.TempDir()
+	snippet := writeFile(t, dir, "snippet.yaml", testSnippet)
+	const old = "Use one of OLD for severity."
+	const line = "Use one of HIGH, LOW for severity."
+	for _, tc := range []struct {
+		name, line string
+		sites      int
+	}{{"both", line, 2}, {"empty", "", 2}, {"missing", line, 1}, {"extra", line, 3}} {
+		t.Run(tc.name, func(t *testing.T) {
+			body := strings.Replace(validTarget(testSnippet), "initial: open", "    prompt_template: |\n"+strings.Repeat("      "+old+"\n", tc.sites)+"initial: open", 1)
+			target := writeFile(t, t.TempDir(), "software-engineering.yaml", body)
+			args := []string{"--snippet", snippet, "--target", target, "--verdict-line", tc.line}
+			for range 2 {
+				err := Run(args)
+				want := body
+				if tc.name == "both" {
+					if err != nil {
+						t.Fatal(err)
+					}
+					want = strings.ReplaceAll(body, old, line)
+				} else if err == nil {
+					t.Fatal("accepted invalid template")
+				}
+				if got, e := os.ReadFile(target); e != nil || string(got) != want {
+					t.Fatalf("unexpected rewrite: %s, %v", got, e)
+				}
+			}
+		})
+	}
+}

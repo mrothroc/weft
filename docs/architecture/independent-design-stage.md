@@ -144,6 +144,14 @@ stage planner uses `ARTIFACT_STAGE_POLICY_UNAVAILABLE`. Definitive errors remain
 in the single terminal run result; uncertain publication acknowledgments retain
 `ArtifactRecoveryError` and require receipt inspection, with no automatic retry.
 
+For ad hoc dispatch, weft-local marks an invalid finding severity for one
+rewrite. After confirmation, the runner records the refused visit without an
+artifact receipt and sends the diagnostic and prior verdict to a fresh reviewer
+on the same stored input. This costs one lease rerun credit and leaves the
+revision round count and previous findings unchanged. Another invalid verdict
+escalates as `ARTIFACT_VERDICT_REWRITE_EXHAUSTED`. A valid verdict follows the
+usual approval or revision path.
+
 Pool placement runs the independent stage through the same path: the reviewer
 principal comes from the same stage-head resolver bound to the acquisition, and the
 provider admits its attestation against the run's live RunState visit and the

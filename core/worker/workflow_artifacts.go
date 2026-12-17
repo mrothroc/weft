@@ -4,10 +4,12 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"slices"
 
 	"wefthq.dev/weft/core/executor"
 	"wefthq.dev/weft/core/gate"
+	"wefthq.dev/weft/core/internal/boundedtext"
 	"wefthq.dev/weft/core/process"
 )
 
@@ -90,6 +92,7 @@ func (a *artifactAttempt) publish(ctx context.Context) (executor.ArtifactAck, er
 	r.Files = files
 	r.ExpectedRevision = a.expected
 	executor.SealArtifactRequest(&r)
+	a.request = r
 	// Keep the collected paths and digests independent of the hook's request slice.
 	published := slices.Clone(files)
 	ack, err := invokeArtifactHook(ctx, a.hooks, r)
@@ -171,6 +174,10 @@ func (w *WorkflowRunner) executeArtifactWorkAttempt(ctx context.Context, engine 
 		if err != nil {
 			return out, err
 		}
+		if w.pendingRevision != nil && w.pendingRevision.artifactRewrite {
+			attempt++
+			continue
+		}
 		data, ok := out.Data.(executor.ArtifactStageOutput)
 		if !ok || data.Receipt.Review != "revision_required" {
 			return out, nil
@@ -214,6 +221,49 @@ func (w *WorkflowRunner) executeArtifactWorkAttempt(ctx context.Context, engine 
 		}
 		attempt++
 	}
+}
+
+// A refusal settles the engine visit without supplying a publication receipt.
+type artifactRefusal struct {
+	Binding      executor.ArtifactBinding `json:"binding"`
+	OperationKey string                   `json:"operation_key"`
+	InputDigest  string                   `json:"input_digest"`
+	Reason       string                   `json:"reason"`
+}
+
+func (w *WorkflowRunner) refusedPublication(ctx context.Context, lease *executor.TaskLease, ws *executor.Workspace, state process.State, attempt int, pending *workStageAttemptState, r executor.ArtifactRequest, cause error) error {
+	var recovery *executor.ArtifactRecoveryError
+	var refusal *executor.ArtifactVerdictRefusal
+	if errors.As(cause, &recovery) || !errors.As(cause, &refusal) || r.Phase != "publish" ||
+		state.Execution == nil || state.Execution.IndependentOf == "" || len(r.Inputs) != 1 ||
+		r.Inputs[0].Binding.Stage != state.Execution.IndependentOf || len(r.Files) != 1 {
+		return w.artifactStageError(ctx, lease, ws, state.Name, cause)
+	}
+	if err := w.finalizer.Check(ctx, cause); err != nil {
+		return err
+	}
+	if pending != nil && pending.artifactRewrite {
+		const reason = "ARTIFACT_VERDICT_REWRITE_EXHAUSTED"
+		input := r.Inputs[0]
+		metadata := buildStateEscalationMetadata(state.Name, "artifact_hook", ws)
+		metadata["reason"], metadata["artifact_ref"], metadata["artifact_revision"] = reason, input.StoredRef, input.Revision
+		question, _ := boundedtext.Normalize(fmt.Sprintf("Invalid verdict after one rewrite at %s. Inspect the retained output. %s", state.Name, refusal.Message), 512)
+		return w.escalateForHumanReview(ctx, lease, ws, state.Name, "artifact_hook", reason, question, nil, metadata)
+	}
+	if !refusal.Rewrite {
+		return cause
+	}
+	evidence := artifactRefusal{Binding: r.Binding, OperationKey: r.OperationKey, InputDigest: r.InputDigest, Reason: "ARTIFACT_VERDICT_INVALID"}
+	out := gate.StageOutput{Stage: state.Name, Data: map[string]artifactRefusal{"artifact_refusal": evidence}}
+	if err := w.completeStage(ctx, r.Binding.Visit, out); err != nil {
+		return err
+	}
+	w.pendingRevision = &workStageAttemptState{
+		artifactRewrite: true, lastGateName: "artifact_hook", gateFrom: state.Name, gateTo: state.Name,
+		evaluationAttempt: attempt + 1, lastFindings: []gate.Violation{{Description: refusal.Message}},
+		lastOutput: &gate.StageOutput{Data: string(r.Files[0].Content)},
+	}
+	return nil
 }
 
 func (w *WorkflowRunner) artifactStageError(ctx context.Context, lease *executor.TaskLease, workspace *executor.Workspace, stage string, cause error) error {

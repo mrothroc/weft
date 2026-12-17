@@ -50,6 +50,9 @@ func attestationRefusal(rule, message string, cause error) error {
 	return &designapproval.Refusal{Rule: rule, Message: message, Cause: cause}
 }
 
+// Keep the public findings rule while distinguishing a correctable verdict.
+var errInvalidFindingSeverity = fmt.Errorf("unknown finding severity: %w", model.ErrInvalid)
+
 func normalizeAttestationCommand(c DesignAttestationCommand) (DesignAttestationCommand, error) {
 	c.TaskID = strings.TrimSpace(c.TaskID)
 	c.StructuralReviewID = strings.TrimSpace(c.StructuralReviewID)
@@ -88,8 +91,11 @@ func normalizeAttestationCommand(c DesignAttestationCommand) (DesignAttestationC
 			}
 		}
 		_, validSeverity := pluginreview.SeverityCostOf(f.Severity)
-		if f.Message == "" || !validSeverity || f.Line < 0 || (f.TaskID != "" && f.TaskID != c.TaskID) || (f.Source != "" && f.Source != "artifact" && f.Source != "context") || (f.ActionClass != "" && f.ActionClass != "AUTO_FIX" && f.ActionClass != "HUMAN_DECISION") {
+		if f.Message == "" || f.Line < 0 || (f.TaskID != "" && f.TaskID != c.TaskID) || (f.Source != "" && f.Source != "artifact" && f.Source != "context") || (f.ActionClass != "" && f.ActionClass != "AUTO_FIX" && f.ActionClass != "HUMAN_DECISION") {
 			return c, attestationRefusal("findings_invalid", fmt.Sprintf("finding %d violates the findings contract", i), model.ErrInvalid)
+		}
+		if !validSeverity {
+			return c, attestationRefusal("findings_invalid", fmt.Sprintf("finding %d has invalid severity. Use one of %s for severity.", i, strings.Join(pluginreview.OrderedSeverities, ", ")), errInvalidFindingSeverity)
 		}
 	}
 	return c, nil

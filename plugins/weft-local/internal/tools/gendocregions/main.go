@@ -1,4 +1,4 @@
-// Command gendocregions prints deterministic Markdown from runtime catalogs.
+// Command gendocregions prints deterministic text from runtime catalogs.
 package main
 
 import (
@@ -13,6 +13,7 @@ import (
 	"wefthq.dev/weft/internal/plugin/bundlecatalog"
 	"wefthq.dev/weft/plugins/weft-local/internal/gatecatalog"
 	"wefthq.dev/weft/plugins/weft-local/internal/gates/plan"
+	"wefthq.dev/weft/plugins/weft-local/internal/review"
 )
 
 // acceptedOnUnavailable is replaceable by re-exec tests without exposing mutable runtime policy.
@@ -20,9 +21,14 @@ var acceptedOnUnavailable = process.AcceptedOnUnavailable
 
 func main() {
 	if len(os.Args) != 2 {
-		fail("usage: gendocregions <git-minimum|gate-table|bundle-section-table|gate-overview|run-evidence|gate-binding-policy|plugin-env-allowlist|release-planning-size|recover-binding-flags|daemon-methods>")
+		fail("usage: gendocregions <verdict-severity|git-minimum|gate-table|bundle-section-table|gate-overview|run-evidence|gate-binding-policy|plugin-env-allowlist|release-planning-size|recover-binding-flags|daemon-methods>")
 	}
 	switch os.Args[1] {
+	case "verdict-severity":
+		if len(review.OrderedSeverities) == 0 {
+			fail("empty finding severity table")
+		}
+		fmt.Printf("Use one of %s for severity.\n", strings.Join(review.OrderedSeverities, ", "))
 	case "git-minimum":
 		fmt.Printf("Supported minimum: Git %s, for all of weft.\n", gitcompat.MinimumVersion)
 		fmt.Println("Managed workspaces, engine launch and workspace binding depend on Git 2.31–2.36 features and refuse older Git with a typed error. Other paths may happen to work on older Git but are unsupported.")

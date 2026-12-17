@@ -16,6 +16,15 @@ const MaxArtifactBytes = 64 * 1024
 const MaxArtifactBundleBytes = 192 * 1024
 const MaxArtifactWireBytes = 768 * 1024
 
+// ArtifactVerdictRefusal is the cause of an invalid verdict error only after
+// the provider refusal and its journal entry have both been confirmed.
+type ArtifactVerdictRefusal struct {
+	Message string
+	Rewrite bool
+}
+
+func (e *ArtifactVerdictRefusal) Error() string { return e.Message }
+
 type ArtifactError struct {
 	Reason string
 	Err    error

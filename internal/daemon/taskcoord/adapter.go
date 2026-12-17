@@ -117,7 +117,14 @@ func (a *Adapter) Execute(ctx context.Context, p daemonproto.AdhocEffectParams) 
 	receipt, err := a.acknowledge(ctx, issued, response)
 	if err == nil && receipt.Phase == "refused" {
 		err = errors.New(receipt.Refusal)
-		if receipt.RefusalKind != "" {
+		if issued.Operation.Kind == "artifact" && receipt.ArtifactReason == "ARTIFACT_VERDICT_INVALID" {
+			// A decoded receipt can also accompany a failed journal write.
+			// Only a confirmed refusal may request another engine visit.
+			err = &executor.ArtifactVerdictRefusal{
+				Message: receipt.Refusal,
+				Rewrite: receipt.RefusalKind == daemonproto.RefusalKindArtifactOutputRewrite,
+			}
+		} else if receipt.RefusalKind != "" {
 			err = daemonproto.ErrorWithKind(daemonproto.CodeInvalidParams, receipt.Refusal, receipt.RefusalKind)
 		}
 		if issued.Operation.Kind == "state" || issued.Operation.Kind == "progress" {
