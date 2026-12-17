@@ -10,6 +10,11 @@ import (
 
 const AdhocReferenceVersion = 1
 const AdhocEffectVersion = 2
+
+// RefusalKindArtifactOutputRewrite marks a definitive verdict refusal that
+// permits a fresh output from the independent stage.
+const RefusalKindArtifactOutputRewrite = "artifact_output_rewrite"
+
 const AdhocReferenceDomain = "weft/adhoc-effect-reference/v1"
 const AdhocCancelDomain = "weft/adhoc-effect-cancel/v1"
 

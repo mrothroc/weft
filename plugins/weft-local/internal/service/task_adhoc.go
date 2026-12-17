@@ -153,6 +153,9 @@ func (c *AdhocTaskCoordinator) applyWithStep(ctx context.Context, p daemonproto.
 				var failure *executor.ArtifactError
 				if errors.As(effectErr, &failure) && slices.Contains(executor.ArtifactFailureReasons(), failure.Reason) {
 					artifactReason = failure.Reason
+					if artifactReason == "ARTIFACT_VERDICT_INVALID" && errors.Is(failure, errInvalidFindingSeverity) {
+						refusalKind = daemonproto.RefusalKindArtifactOutputRewrite
+					}
 				}
 			}
 		}

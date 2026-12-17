@@ -103,7 +103,7 @@ func TestCasesAreIndependentInputs(t *testing.T) {
 
 func TestGoldenFixtureHashes(t *testing.T) {
 	for name, want := range map[string]string{
-		"independent-review":       "4c5710611543329dcb2eb75eb0acafbbbc6f0b6401953e7671672d0fc11a21d0",
+		"independent-review":       "fc7e68c90a6febf38dd28a79018b86ec942e59faba9fcbe0d0c7b29c2c233630",
 		"design-supported":         "aea222d58d35b8559615c31e4112daaceb275c9237dbb0bcfc01ec47b5515bd1",
 		"implementation-supported": "d888da969b1494ac7c4ea2842ab430e2dd01c501a01144052e2b6ba9edbc96d5",
 		"design-neutral":           "c461a78de7f7ee1a763fed665b713ae9bd2e0915e2e26338dfa289901122209b",

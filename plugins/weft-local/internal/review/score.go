@@ -182,7 +182,7 @@ func DeriveDispositionWithPolicy(score float64, policy ScoringPolicy) string {
 // OrderedSeverities defines the canonical severity ordering from most
 // to least severe. Used for consistent display ordering in summaries
 // and reports.
-var OrderedSeverities = []string{"CRITICAL", "HIGH", "MEDIUM", "LOW", "INFO"}
+var OrderedSeverities = orderedSeverities()
 
 // SeverityCost maps finding severity strings to their penalty costs.
 // Higher values represent more impactful findings.

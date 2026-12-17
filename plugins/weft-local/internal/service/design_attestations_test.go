@@ -734,3 +734,34 @@ func TestDesignAttestationRefusesPendingLegacyReceipt(t *testing.T) {
 	after := b4ServiceGet(t, store, task.ID)
 	b4ServiceSame(t, task, after)
 }
+
+func TestVerdictSeverityValidation(t *testing.T) {
+	_, _, _, _, c := attestationFixture(t, model.TaskStatusDesignReady)
+	c.Findings = []pluginreview.Finding{{Message: "check"}}
+	check := func(raw, want string) {
+		t.Helper()
+		c.Findings[0].Severity = raw
+		got, err := normalizeAttestationCommand(c)
+		if err != nil || got.Findings[0].Severity != want {
+			t.Fatalf("severity %q: got %v, %v", raw, got.Findings, err)
+		}
+	}
+	for key := range pluginreview.SeverityCost {
+		check(strings.ToLower(key), key)
+	}
+	check(" suggestion ", "LOW")
+	check("", "INFO")
+	c.Verdict = model.DesignAttestationNeedsRevision
+	check("", "MEDIUM")
+	c.Findings[0].Severity = "major"
+	_, err := normalizeAttestationCommand(c)
+	requireAttestationRule(t, err, "findings_invalid")
+	if !errors.Is(err, model.ErrInvalid) || !strings.Contains(err.Error(), "finding 0 has invalid severity") {
+		t.Fatalf("missing severity diagnostic: %v", err)
+	}
+	for key := range pluginreview.SeverityCost {
+		if !strings.Contains(err.Error(), key) {
+			t.Errorf("missing %s: %v", key, err)
+		}
+	}
+}

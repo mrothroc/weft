@@ -146,6 +146,7 @@ states:
       Write .weft/artifacts/design-verdict.json as a JSON object with exactly:
       version (1), stored_ref, revision, structural_review_id, verdict (APPROVED or
       NEEDS_REVISION), and findings (an array of objects with message and severity).
+      Use one of CRITICAL, HIGH, MEDIUM, LOW, INFO for severity.
       Copy the exact reference, revision and structural receipt supplied as input.
       NEEDS_REVISION requires actionable findings. Do not modify the design or
       implementation. Do not supply an actor: the runner binds your identity.
@@ -160,6 +161,7 @@ states:
             Write .weft/artifacts/design-verdict.json as a JSON object with exactly:
             version (1), stored_ref, revision, structural_review_id, verdict (APPROVED or
             NEEDS_REVISION), and findings (an array of objects with message and severity).
+            Use one of CRITICAL, HIGH, MEDIUM, LOW, INFO for severity.
             Copy the exact reference, revision and structural receipt supplied as input.
             NEEDS_REVISION requires actionable findings. Do not modify the design or
             implementation. Do not supply an actor: the runner binds your identity.

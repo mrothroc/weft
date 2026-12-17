@@ -132,6 +132,7 @@ func buildViolationEscalationPrompt(policy RetryPolicyProvider, gateName string,
 }
 
 type workStageAttemptState struct {
+	artifactRewrite   bool
 	lastFindings      []gate.Violation
 	lastAnnotations   []any
 	lastOutput        *gate.StageOutput

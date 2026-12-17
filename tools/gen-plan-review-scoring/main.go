@@ -6,6 +6,7 @@ import (
 	"flag"
 	"fmt"
 	"os"
+	"path/filepath"
 	"strings"
 
 	"wefthq.dev/weft/core/process"
@@ -52,7 +53,7 @@ func Run(args []string) error {
 	}
 
 	for _, target := range cfg.targets {
-		if err := applySnippet(target, snippet); err != nil {
+		if err := applySnippet(target, snippet, cfg.verdictLine); err != nil {
 			return err
 		}
 	}
@@ -62,6 +63,7 @@ func Run(args []string) error {
 
 type config struct {
 	snippetPath string
+	verdictLine string
 	targets     stringList
 }
 
@@ -71,6 +73,7 @@ func parseFlags(args []string) (config, error) {
 	fs := flag.NewFlagSet("gen-plan-review-scoring", flag.ContinueOnError)
 	fs.SetOutput(new(bytes.Buffer))
 	fs.StringVar(&cfg.snippetPath, "snippet", "", "path to plan_review scoring snippet")
+	fs.StringVar(&cfg.verdictLine, "verdict-line", "", "generated severity guidance for the task workflow")
 	fs.Var(&cfg.targets, "target", "path to a workflow YAML target; may be repeated")
 
 	if err := fs.Parse(args); err != nil {
@@ -99,7 +102,7 @@ func validateSnippet(path string, snippet []byte) error {
 	}
 }
 
-func applySnippet(target string, snippet []byte) error {
+func applySnippet(target string, snippet []byte, verdictLine string) error {
 	data, err := os.ReadFile(target)
 	if err != nil {
 		return fmt.Errorf("gen-plan-review-scoring: read target %q: %w", target, err)
@@ -110,6 +113,12 @@ func applySnippet(target string, snippet []byte) error {
 		return err
 	}
 
+	if filepath.Base(target) == "software-engineering.yaml" {
+		spliced, err = renderVerdictLines(spliced, verdictLine)
+		if err != nil {
+			return err
+		}
+	}
 	if _, err := process.ParseProcessYAML(spliced); err != nil {
 		return fmt.Errorf("gen-plan-review-scoring: parse spliced target %q: %w", target, err)
 	}
@@ -127,6 +136,28 @@ func applySnippet(target string, snippet []byte) error {
 	}
 
 	return nil
+}
+
+// Update just the fallback and selectable verdict lines, preserving YAML layout.
+func renderVerdictLines(data []byte, line string) ([]byte, error) {
+	const prefix = "Use one of "
+	const suffix = " for severity."
+	if !strings.HasPrefix(line, prefix) || !strings.HasSuffix(line, suffix) || strings.ContainsAny(line, "\r\n") || len(line) <= len(prefix)+len(suffix) {
+		return nil, errors.New("missing or invalid verdict severity guidance")
+	}
+	lines := strings.Split(string(data), "\n")
+	sites := 0
+	for i, s := range lines {
+		body := strings.TrimLeft(s, " ")
+		if strings.HasPrefix(body, prefix) && strings.HasSuffix(body, suffix) {
+			lines[i] = s[:len(s)-len(body)] + line
+			sites++
+		}
+	}
+	if sites != 2 {
+		return nil, fmt.Errorf("expected two verdict severity lines, got %d", sites)
+	}
+	return []byte(strings.Join(lines, "\n")), nil
 }
 
 func spliceSnippet(target string, data, snippet []byte) ([]byte, error) {

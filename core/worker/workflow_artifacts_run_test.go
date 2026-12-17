@@ -335,7 +335,8 @@ func TestSupersededApprovalGateVerdict(t *testing.T) {
 
 type pinnedApprovalFixture struct {
 	artifactHookFixture
-	input executor.ArtifactInput
+	input    executor.ArtifactInput
+	refusals []error
 }
 
 func (f *pinnedApprovalFixture) PlanArtifactStage(context.Context, process.State, executor.ArtifactBinding, executor.RunState) (executor.ArtifactStagePlan, error) {
@@ -345,6 +346,11 @@ func (f *pinnedApprovalFixture) PlanArtifactStage(context.Context, process.State
 func (f *pinnedApprovalFixture) Invoke(ctx context.Context, request executor.ArtifactRequest) (executor.ArtifactAck, error) {
 	ack, err := f.artifactHookFixture.Invoke(ctx, request)
 	if request.Phase == "publish" && err == nil {
+		if len(f.refusals) > 0 {
+			refusal := f.refusals[0]
+			f.refusals = f.refusals[1:]
+			return executor.ArtifactAck{}, refusal
+		}
 		ack.Review = "approved"
 	}
 	return ack, err
@@ -354,6 +360,15 @@ type artifactRunIdentity struct{}
 
 func (artifactRunIdentity) ResolveStageIdentity(context.Context, executor.RunStateContext, string, executor.AffinitySession) (StageIdentity, error) {
 	return StageIdentity{Principal: "fixture-inspector", PortabilityScope: "fixture-inspector-scope"}, nil
+}
+
+type refuseVisitWrite struct{ *artifactRunState }
+
+func (s refuseVisitWrite) Apply(ctx context.Context, rev uint64, m executor.RunStateMutation) (executor.RunStateReceipt, error) {
+	if m.Kind == "complete_visit" {
+		return executor.RunStateReceipt{}, &executor.RunStateRecoveryError{Err: errors.New("visit write failed")}
+	}
+	return s.artifactRunState.Apply(ctx, rev, m)
 }
 
 func TestApprovalWithoutSupersessionAllowsRetry(t *testing.T) {
@@ -379,7 +394,19 @@ gate_bindings:
  - transition: {from: inspect, to: done}
    gate: check
 `
-	for _, tc := range []struct{ name, ref, rev string }{
+	marked := executor.ArtifactFailure("ARTIFACT_VERDICT_INVALID", &executor.ArtifactVerdictRefusal{Message: "invalid choice", Rewrite: true})
+	unmarked := executor.ArtifactFailure("ARTIFACT_VERDICT_INVALID", &executor.ArtifactVerdictRefusal{Message: "stale input"})
+	for _, tc := range []struct {
+		name, ref, rev string
+		refusals       []error
+		escalation     string
+	}{
+		{name: "zero-credit", refusals: []error{marked}, escalation: "BUDGET_EXHAUSTED"},
+		{name: "failed-write", refusals: []error{marked}},
+		{name: "uncertain", refusals: []error{&executor.ArtifactRecoveryError{Err: marked}}},
+		{name: "reason-only", refusals: []error{executor.ArtifactFailure("ARTIFACT_VERDICT_INVALID", nil)}},
+		{name: "unmarked", refusals: []error{unmarked}},
+		{name: "second-invalid", refusals: []error{marked, unmarked}, escalation: "ARTIFACT_VERDICT_REWRITE_EXHAUSTED"},
 		{name: "same-revision", ref: "opaque-ref", rev: "rev-1"},
 		{name: "unrelated-reference", ref: "source-ref", rev: "rev-0"},
 	} {
@@ -398,7 +425,13 @@ gate_bindings:
 					"source": {Engine: "fixture", SessionID: "source-session", Principal: "fixture"},
 				}},
 			}
-			hooks := &pinnedApprovalFixture{input: executor.ArtifactInput{
+			if tc.name == "zero-credit" {
+				lease.Contract.RevisionBudget = 0
+			}
+			if len(tc.refusals) > 0 {
+				tc.ref, tc.rev = "opaque-ref", "rev-1"
+			}
+			hooks := &pinnedApprovalFixture{refusals: tc.refusals, input: executor.ArtifactInput{
 				Binding: executor.ArtifactBinding{Stage: "source"}, StoredRef: tc.ref, Revision: tc.rev,
 			}}
 			backend := &wfMockBackend{}
@@ -413,6 +446,23 @@ gate_bindings:
 				&wfMockProvisioner{rootDir: t.TempDir()}, gates)
 			runner.runStates, runner.artifactHooks, runner.executionSettingsVersion = state, hooks, 1
 			runner.stageIdentityResolver = artifactRunIdentity{}
+			if len(tc.refusals) > 0 {
+				if tc.name == "failed-write" {
+					runner.runStates = refuseVisitWrite{state}
+				}
+				err := runner.RunWorkflow(t.Context(), lease)
+				if err == nil || engine.calls != len(tc.refusals) || len(backend.auditRecords) != 0 || len(backend.completeCalls) != 0 || len(backend.failCalls) != 0 {
+					t.Fatalf("unexpected execution after refusal: launches=%d, err=%v", engine.calls, err)
+				}
+				if tc.escalation != "" {
+					if len(backend.escalateCalls) != 1 || backend.escalateCalls[0].event.Reason != tc.escalation || backend.escalateCalls[0].event.RevisionCount != len(tc.refusals)-1 {
+						t.Fatalf("missing %s: %v, %v", tc.escalation, backend.escalateCalls, err)
+					}
+				} else if len(backend.escalateCalls) != 0 {
+					t.Fatal("unexpected escalation")
+				}
+				return
+			}
 			if err := runner.RunWorkflow(t.Context(), lease); err != nil {
 				t.Fatalf("ordinary retry cannot reach completion: %v", err)
 			}

@@ -53,12 +53,25 @@ func artifactRevisionRounds(record executor.RunState, stage string, current exec
 		var output struct {
 			Data struct {
 				Receipt *executor.ArtifactAck `json:"artifact_receipt"`
+				Refusal *artifactRefusal      `json:"artifact_refusal"`
 			}
 		}
 		if err := json.Unmarshal([]byte(visit.Output.Content), &output); err != nil {
 			return 0, false, err
 		}
 		ack := output.Data.Receipt
+		if refusal := output.Data.Refusal; refusal != nil {
+			b := refusal.Binding
+			if ack != nil || visit.Number >= binding.Visit || visit.IndependentOf == "" ||
+				b.RunID != binding.RunID || b.WorkflowDigest != binding.WorkflowDigest || b.TaskRef != binding.TaskRef ||
+				b.Visit != visit.Number || b.Stage != stage || b.Actor != visit.ActorRef ||
+				b.Attempt != visit.Attempt || b.Generation != visit.Generation ||
+				refusal.OperationKey == "" || refusal.InputDigest == "" || refusal.Reason != "ARTIFACT_VERDICT_INVALID" {
+				return 0, false, errors.New("invalid artifact refusal in completed visit")
+			}
+			// Only an acknowledged decision can advance or break a run of rejections.
+			continue
+		}
 		if ack == nil {
 			return 0, false, errors.New("completed artifact visit lacks a receipt")
 		}

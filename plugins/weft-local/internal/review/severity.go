@@ -1,6 +1,21 @@
 package review
 
-import "strings"
+import (
+	"cmp"
+	"maps"
+	"slices"
+	"strings"
+)
+
+func orderedSeverities() []string {
+	names := slices.Collect(maps.Keys(SeverityCost))
+	slices.SortFunc(names, func(a, b string) int {
+		left, _ := SeverityCostOf(a)
+		right, _ := SeverityCostOf(b)
+		return cmp.Or(cmp.Compare(right, left), strings.Compare(a, b))
+	})
+	return names
+}
 
 // NormalizeSeverity applies the canonical severity normalization mechanic:
 // trim surrounding whitespace, then uppercase.

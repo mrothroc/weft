@@ -654,9 +654,11 @@ verify-module-selfcontained-selftest:
 	echo "verify-module-selfcontained-selftest: OK (production-code arm and test-only arm both named the offending module; positive control passed)"
 
 # generate-sdlc-scoring splices the shared plan_review scoring block from the
-# single-source snippet into both contract lifecycle YAMLs.
+# single-source snippet into both contract lifecycle YAMLs and renders the
+# task reviewer guidance from the validation table.
 generate-sdlc-scoring:
-	go run ./tools/gen-plan-review-scoring --snippet sdlc-contract/workflows/snippets/plan_review_scoring.yaml --target sdlc-contract/workflows/software-engineering.yaml --target sdlc-contract/workflows/release-lifecycle.yaml
+	@set -e; line="$$(go run ./plugins/weft-local/internal/tools/gendocregions verdict-severity)"; \
+	go run ./tools/gen-plan-review-scoring --verdict-line "$$line" --snippet sdlc-contract/workflows/snippets/plan_review_scoring.yaml --target sdlc-contract/workflows/software-engineering.yaml --target sdlc-contract/workflows/release-lifecycle.yaml
 
 # generate-lifecycle reads lifecycle YAMLs, so depend on scoring first for make -j ordering.
 generate-lifecycle: generate-sdlc-scoring

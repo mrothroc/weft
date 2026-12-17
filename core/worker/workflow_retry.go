@@ -192,7 +192,11 @@ func (w *WorkflowRunner) executeWorkAttempt(
 		if !w.revisionBudget.TryAdmitRerun() {
 			return gate.StageOutput{}, w.handleBudgetExhaustion(ctx, lease, workspace, def, workState, pending.gateFrom, pending.gateTo, pending.lastGateName, pending.evaluationAttempt)
 		}
-		injectRevisionIntoLease(lease, w.revisionBudget.Used(), pending.lastGateName, pending.lastFindings, pending.lastAnnotations, w.retryPolicy(), w.selectedRetryPrompt(def, workState, pending.gateFrom), pending.lastOutput)
+		guidance := w.selectedRetryPrompt(def, workState, pending.gateFrom)
+		if pending.artifactRewrite {
+			guidance = "Rewrite only the declared verdict file to correct the validation error. Keep the same review input."
+		}
+		injectRevisionIntoLease(lease, w.revisionBudget.Used(), pending.lastGateName, pending.lastFindings, pending.lastAnnotations, w.retryPolicy(), guidance, pending.lastOutput)
 		w.pendingRevision = nil
 	}
 	plan, err := w.planArtifactStage(ctx, lease, def, workState)
@@ -355,7 +359,7 @@ func (w *WorkflowRunner) executeWorkAttempt(
 		w.finalizer.NoteWorkProductDeliveryAttempt()
 		ack, err := artifacts.publish(ctx)
 		if err != nil {
-			return gate.StageOutput{}, w.artifactStageError(ctx, lease, workspace, workState, err)
+			return gate.StageOutput{}, w.refusedPublication(ctx, lease, workspace, state, attempt, pending, artifacts.request, err)
 		}
 		if ack.StoredRef != "" {
 			workspace.RecordStoredArtifacts(artifacts.publishedFiles, artifacts.files.CreatedDirectories())
