@@ -278,7 +278,7 @@ func TestDesignAttestMCP_RevisionAndVerdictReadback(t *testing.T) {
 			p, command, design := handlerAttestationFixture(t, true)
 			command["verdict"] = verdict
 			if verdict == "NEEDS_REVISION" {
-				command["findings"] = []any{map[string]any{"message": "Explain the transaction boundary"}}
+				command["findings"] = []any{map[string]any{"message": "Explain the transaction boundary", "severity": "MEDIUM"}}
 			}
 			if _, err := p.HandleRequest(context.Background(), "designs", mustMarshal(t, command)); err != nil {
 				t.Fatal(err)
@@ -307,7 +307,7 @@ func TestDesignAttestMCP_RevisionAndVerdictReadback(t *testing.T) {
 			}
 			if verdict == "APPROVED" {
 				command["verdict"] = "NEEDS_REVISION"
-				command["findings"] = []any{map[string]any{"message": "Conflicting judgment"}}
+				command["findings"] = []any{map[string]any{"message": "Conflicting judgment", "severity": "MEDIUM"}}
 				_, err := p.HandleRequest(context.Background(), "designs", mustMarshal(t, command))
 				assertAttestProtocol(t, err, "CONFLICT", "approved_revision_immutable")
 			}
@@ -557,7 +557,7 @@ func TestDesignAttestMCP_FindingsFileNullIsAbsent(t *testing.T) {
 	t.Run("inline_findings", func(t *testing.T) {
 		p, c, _ := handlerAttestationFixture(t, false)
 		c["findings_file"] = nil
-		c["findings"] = []any{map[string]any{"message": "keep this inline finding"}}
+		c["findings"] = []any{map[string]any{"message": "keep this inline finding", "severity": "LOW"}}
 		raw, err := p.HandleRequest(context.Background(), "designs", mustMarshal(t, c))
 		if err != nil {
 			t.Fatalf("null findings_file with inline findings refused: %v", err)
@@ -615,7 +615,7 @@ func TestDesignAttestMCP_AbsentFindings(t *testing.T) {
 						c["findings"] = []any{}
 					}
 					if file {
-						if err := os.WriteFile(filepath.Join(p.projectRoot, "findings.json"), []byte(`[{"message":"Review finding"}]`), 0600); err != nil {
+						if err := os.WriteFile(filepath.Join(p.projectRoot, "findings.json"), []byte(`[{"message":"Review finding","severity":"LOW"}]`), 0600); err != nil {
 							t.Fatal(err)
 						}
 						c["findings_file"] = "findings.json"

@@ -73,7 +73,7 @@ func TestDesignAttestationService_BothVerdictsAndAllowedStates(t *testing.T) {
 				c.Verdict = verdict
 				c.ReviewerKind = "human"
 				if verdict == model.DesignAttestationNeedsRevision {
-					c.Findings = []pluginreview.Finding{{Message: " revise argument "}}
+					c.Findings = []pluginreview.Finding{{Message: " revise argument ", Severity: "MEDIUM"}}
 				}
 				result, err := svc.Attest(context.Background(), c)
 				if err != nil {
@@ -293,10 +293,10 @@ func TestDesignAttestationService_RetryImmutableAndNewRevision(t *testing.T) {
 		case "kind":
 			changed.ReviewerKind = "human"
 		case "findings":
-			changed.Findings = []pluginreview.Finding{{Message: "new note"}}
+			changed.Findings = []pluginreview.Finding{{Message: "new note", Severity: "LOW"}}
 		case "negative":
 			changed.Verdict = model.DesignAttestationNeedsRevision
-			changed.Findings = []pluginreview.Finding{{Message: "revise"}}
+			changed.Findings = []pluginreview.Finding{{Message: "revise", Severity: "MEDIUM"}}
 		case "receipt":
 			changed.StructuralReviewID = "different"
 		}
@@ -334,7 +334,7 @@ func TestDesignAttestationService_RetryImmutableAndNewRevision(t *testing.T) {
 func TestDesignAttestationService_NegativeRetryAndApprovalSupersedes(t *testing.T) {
 	svc, store, task, _, c := attestationFixture(t, model.TaskStatusNeedsDesign)
 	c.Verdict = model.DesignAttestationNeedsRevision
-	c.Findings = []pluginreview.Finding{{Message: " revise "}}
+	c.Findings = []pluginreview.Finding{{Message: " revise ", Severity: "MEDIUM"}}
 	result, err := svc.Attest(context.Background(), c)
 	if err != nil {
 		t.Fatal(err)
@@ -475,7 +475,7 @@ func TestDesignAttestationService_NegativeRollback(t *testing.T) {
 		t.Run(stage, func(t *testing.T) {
 			svc, store, task, design, c := attestationFixture(t, model.TaskStatusClaimed)
 			c.Verdict = model.DesignAttestationNeedsRevision
-			c.Findings = []pluginreview.Finding{{Message: "revise"}}
+			c.Findings = []pluginreview.Finding{{Message: "revise", Severity: "MEDIUM"}}
 			history := b4ServiceHistory(t, store, task.ID)
 			table, verb := "design_review_attestations", "INSERT"
 			if stage == "task" {
@@ -750,9 +750,23 @@ func TestVerdictSeverityValidation(t *testing.T) {
 		check(strings.ToLower(key), key)
 	}
 	check(" suggestion ", "LOW")
-	check("", "INFO")
+	for _, verdict := range []string{model.DesignAttestationApproved, model.DesignAttestationNeedsRevision} {
+		c.Verdict = verdict
+		for _, raw := range []string{"", " ", "\t\n"} {
+			c.Findings[0].Severity = raw
+			_, err := normalizeAttestationCommand(c)
+			requireAttestationRule(t, err, "findings_invalid")
+			if !errors.Is(err, model.ErrInvalid) || !errors.Is(err, errInvalidFindingSeverity) || !strings.Contains(err.Error(), "finding 0 has invalid severity") {
+				t.Fatalf("verdict %s severity %q missing severity diagnostic: %v", verdict, raw, err)
+			}
+			for key := range pluginreview.SeverityCost {
+				if !strings.Contains(err.Error(), key) {
+					t.Errorf("verdict %s severity %q missing %s: %v", verdict, raw, key, err)
+				}
+			}
+		}
+	}
 	c.Verdict = model.DesignAttestationNeedsRevision
-	check("", "MEDIUM")
 	c.Findings[0].Severity = "major"
 	_, err := normalizeAttestationCommand(c)
 	requireAttestationRule(t, err, "findings_invalid")
@@ -762,6 +776,47 @@ func TestVerdictSeverityValidation(t *testing.T) {
 	for key := range pluginreview.SeverityCost {
 		if !strings.Contains(err.Error(), key) {
 			t.Errorf("missing %s: %v", key, err)
+		}
+	}
+}
+
+func TestDesignAttestationService_BlankSeverityRefused(t *testing.T) {
+	for _, verdict := range []string{model.DesignAttestationApproved, model.DesignAttestationNeedsRevision} {
+		for _, raw := range []string{"", " \t\n "} {
+			t.Run(verdict+"/"+raw, func(t *testing.T) {
+				svc, store, task, design, c := attestationFixture(t, model.TaskStatusDesignReady)
+				c.Verdict = verdict
+				c.Findings = []pluginreview.Finding{{Message: "ok", Severity: "HIGH"}, {Message: "blank severity", Severity: raw}}
+				beforeTask := b4ServiceGet(t, store, task.ID)
+				beforeHistory := b4ServiceHistory(t, store, task.ID)
+				result, err := svc.Attest(t.Context(), c)
+				if result != nil {
+					t.Fatalf("blank severity produced a result: %+v", result)
+				}
+				requireAttestationRule(t, err, "findings_invalid")
+				if !errors.Is(err, model.ErrInvalid) || !errors.Is(err, errInvalidFindingSeverity) {
+					t.Fatalf("blank severity was not an invalid finding severity: %v", err)
+				}
+				if !strings.Contains(err.Error(), "finding 1 has invalid severity") {
+					t.Fatalf("diagnostic did not name finding index: %v", err)
+				}
+				for _, severity := range pluginreview.OrderedSeverities {
+					if !strings.Contains(err.Error(), severity) {
+						t.Errorf("diagnostic missing accepted severity %s: %v", severity, err)
+					}
+				}
+				if _, err := store.GetLatestDesignAttestation(t.Context(), design.ID); !errors.Is(err, model.ErrNotFound) {
+					t.Fatalf("blank severity wrote attestation: %v", err)
+				}
+				b4ServiceSame(t, beforeTask, b4ServiceGet(t, store, task.ID))
+				if !reflect.DeepEqual(beforeHistory, b4ServiceHistory(t, store, task.ID)) {
+					t.Fatal("blank severity wrote task history")
+				}
+				after, err := store.GetDesign(t.Context(), design.ID)
+				if err != nil || !reflect.DeepEqual(after, design) {
+					t.Fatalf("blank severity changed design: %+v %v", after, err)
+				}
+			})
 		}
 	}
 }
