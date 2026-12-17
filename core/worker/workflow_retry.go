@@ -347,6 +347,9 @@ func (w *WorkflowRunner) executeWorkAttempt(
 		}
 		return gate.StageOutput{}, w.classifyWorkflowExecutionTimeout(ctx, execCtx, lease, workState, attempt, err)
 	}
+	if err := executor.FinishFreshLaunch(ctx); err != nil {
+		return gate.StageOutput{}, w.stageExecutionError(ctx, lease, workspace, workState, err)
+	}
 	output.Data = w.consumeDisputeOutput(ctx, output.Data, pending)
 
 	if artifacts != nil {

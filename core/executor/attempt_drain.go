@@ -361,3 +361,28 @@ func StartFailureDiagnostic(ctx context.Context, err error) *ExecutionFailureErr
 	}
 	return failure
 }
+
+// freshLaunchNonce requires one acknowledged, joined launch in this invocation.
+func (s *AttemptDrain) freshLaunchNonce() string {
+	if s == nil {
+		return ""
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.invocation == 0 || s.cause != nil {
+		return ""
+	}
+	var found string
+	for nonce, inv := range s.scopeInvocations {
+		if inv != s.invocation {
+			continue
+		}
+		e := s.scopes[nonce]
+		if found != "" || e == nil || !ValidLaunchNonce(nonce) || e.Nonce != nonce || e.NotStarted || !e.Joined || !e.DrainKnown ||
+			e.Leader.Nonce != nonce || e.Leader.PID <= 1 || e.Leader.Group != e.Leader.PID || e.Leader.Birth == "" {
+			return ""
+		}
+		found = nonce
+	}
+	return found
+}

@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/google/uuid"
 	"wefthq.dev/weft/core/plugin/transport"
 )
 
@@ -522,5 +523,23 @@ func testAdhocValidityDefensiveInputs(t *testing.T, fixture adhocValidityFixture
 			firstUse := fixture(t, tc.issuedAt, tc.before, tc.until)
 			expectAdhocFirstUse(t, firstUse(tc.now, tc.skew), tc.allowed)
 		})
+	}
+}
+
+func TestSignedFreshLaunch(t *testing.T) {
+	p, trust, key, _ := referenceFixture(t)
+	claims := p.Reference.Claims
+	claims.Kind, claims.Mode, claims.BindingPhase = "artifact", "active", "active"
+	claims.Stage = &AdhocStageWitness{Version: 2, ProofKind: "fresh_process", LaunchNonce: uuid.NewString()}
+	ref, err := SignAdhocEffectReference(claims, key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = authenticateAdhocReference(ref, trust); err != nil {
+		t.Fatal(err)
+	}
+	ref.Claims.Stage.LaunchNonce = uuid.NewString()
+	if _, err = authenticateAdhocReference(ref, trust); err == nil {
+		t.Fatal("tampered launch authenticated")
 	}
 }

@@ -112,9 +112,14 @@ func (w *WorkflowRunner) artifactBinding(ctx context.Context, lease *executor.Ta
 	if !c.Run.Equal(w.stageBaseline.Run) || c.ExecutionID != lease.ExecutionID || c.Subject.TaskRef != lease.TaskID || c.AuthorRef == "" {
 		return executor.ArtifactBinding{}, executor.ArtifactFailure("ARTIFACT_BINDING_INVALID", nil)
 	}
-	actor := c.AuthorRef
-	if lease.StageExecution != nil && lease.StageExecution.Session != nil {
+	actor := executor.FreshLaunchPrincipal(ctx)
+	native := lease.StageExecution != nil && lease.StageExecution.Session != nil
+	if native {
 		actor = lease.StageExecution.Session.Principal
+	}
+	if !native && actor == "" {
+		actor = c.AuthorRef
+	} else {
 		record, e := w.runStates.Load(ctx, c.Run.RunID)
 		if e != nil || visit == 0 || visit > uint64(len(record.StageVisits)) || record.StageVisits[visit-1].ActorRef != actor {
 			return executor.ArtifactBinding{}, executor.ArtifactFailure("ARTIFACT_IDENTITY_MISMATCH", e)
