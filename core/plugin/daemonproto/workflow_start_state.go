@@ -52,6 +52,13 @@ const (
 	// (guarded by lint-daemon-method-consts); the literal is pinned by
 	// wire_pin_test.go, so changing it is a protocol change.
 	MethodWorkflowStartState = "workflow_start_state"
+
+	// AdhocEntryCapability opts a daemon owner into checking a fresh ad hoc
+	// start against the effects of its own reservation before any claim.
+	AdhocEntryCapability              = "daemon:adhoc-entry-v1"
+	AdhocEntryVersion                 = 1
+	WorkflowStartSourceProviderResume = "provider_resume"
+	DeclineReasonEntryNotAdmitted     = "entry_not_admitted"
 )
 
 // WorkflowStartStateParams is the request. Both status and recorded_state are
@@ -70,10 +77,13 @@ type WorkflowStartStateParams struct {
 	// OPTIONAL: omitted on the enqueue path, present on redispatch. A pointer
 	// so PRESENT BUT EMPTY is distinguishable from ABSENT.
 	RecordedState *string `json:"recorded_state,omitempty"`
+
+	// Only fresh, full ad hoc runs ask for this check.
+	AdhocEntryVersion int `json:"adhoc_entry_version,omitempty"`
 }
 
 // WorkflowStartStateResult is a MAPPED answer: the plugin resolved the task's
-// workflow and chose a start state. No field carries omitempty, so an empty
+// workflow and chose a start state. The base fields are required, so an empty
 // answer is still visibly a successful response rather than an absent one; the
 // host refuses an empty StartState instead of guessing.
 type WorkflowStartStateResult struct {
@@ -98,6 +108,9 @@ type WorkflowStartStateResult struct {
 	// rather than indistinguishable from an older plugin that does not send the
 	// field — both cases refuse, but a reader can still tell them apart.
 	ProcessName string `json:"process_name"`
+
+	// Echo only after checking the requested entry policy.
+	AdhocEntryVersion int `json:"adhoc_entry_version,omitempty"`
 }
 
 // The closed `source` vocabulary. A value outside this set means the plugin

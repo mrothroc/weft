@@ -60,7 +60,11 @@ func (p adhocReadPorts) Hydrate(ctx context.Context, args map[string]any) (*iexe
 	return p.backend.hydrator.Hydrate(ctx, args)
 }
 func (p adhocReadPorts) ResolveWorkflowStartState(ctx context.Context, payload dispatch.WorkflowStartStateRequest) (dispatch.WorkflowStartStateAnswer, error) {
-	raw, err := json.Marshal(daemonproto.WorkflowStartStateParams{TaskID: payload.TaskID, Status: payload.Status, RecordedState: payload.RecordedState})
+	var version int
+	if payload.FreshAdhoc {
+		version = daemonproto.AdhocEntryVersion
+	}
+	raw, err := json.Marshal(daemonproto.WorkflowStartStateParams{AdhocEntryVersion: version, TaskID: payload.TaskID, Status: payload.Status, RecordedState: payload.RecordedState})
 	if err != nil {
 		return dispatch.WorkflowStartStateAnswer{}, err
 	}
@@ -72,7 +76,10 @@ func (p adhocReadPorts) ResolveWorkflowStartState(ctx context.Context, payload d
 	if err := json.Unmarshal(result, &answer); err != nil {
 		return dispatch.WorkflowStartStateAnswer{}, err
 	}
-	return dispatch.WorkflowStartStateAnswer{StartState: answer.StartState, Source: answer.Source, ProcessName: answer.ProcessName}, nil
+	if answer.AdhocEntryVersion != version {
+		return dispatch.WorkflowStartStateAnswer{}, errors.New("missing entry confirmation")
+	}
+	return dispatch.WorkflowStartStateAnswer{EntryChecked: version != 0, StartState: answer.StartState, Source: answer.Source, ProcessName: answer.ProcessName}, nil
 }
 func (p adhocReadPorts) ProjectProcessNameForTask(ctx context.Context, id string) (string, error) {
 	return p.backend.taskSvc.ProjectProcessNameForTask(ctx, id)

@@ -261,6 +261,10 @@ components:
         category: review
         trust: local
         label: "Independent attestation of design review verdicts"
+      - name: daemon:adhoc-entry-v1
+        category: worker
+        trust: local
+        label: "Check fresh ad hoc workflow entry before reservation"
       - name: daemon:run-continuation-v1
         category: worker
         trust: local

@@ -29,6 +29,7 @@ import (
 //   - RecordedState nil -> the enqueue path; no prior escalation state.
 //   - RecordedState ""  -> a redispatch whose stored state was empty.
 type WorkflowStartStateRequest struct {
+	FreshAdhoc    bool
 	Scheduler     *daemonproto.SchedulerDispatchSelection
 	TaskID        string
 	Status        *string
@@ -48,8 +49,9 @@ type WorkflowStartStateRequest struct {
 // project file, or a provider entry whose declared name differs from its key,
 // makes the requested name an unreliable proxy for what was resolved.
 type WorkflowStartStateAnswer struct {
-	StartState string
-	Source     string
+	EntryChecked bool
+	StartState   string
+	Source       string
 
 	// ProcessName is the resolved definition's name (ProcessDefinition.Name).
 	// Empty means the plugin reported no identity, which the host refuses:
@@ -107,6 +109,7 @@ const (
 	WorkflowStartProviderUnavailable
 	// WorkflowStartTaskNotFound is a definitive missing-task answer.
 	WorkflowStartTaskNotFound
+	WorkflowStartEntryDeclined
 )
 
 // String renders the outcome for disclosure messages and logs.
@@ -114,6 +117,8 @@ func (o WorkflowStartStateOutcome) String() string {
 	switch o {
 	case WorkflowStartMapped:
 		return "mapped"
+	case WorkflowStartEntryDeclined:
+		return "entry_declined"
 	case WorkflowStartDeclined:
 		return "declined"
 	case WorkflowStartNotImplemented:
@@ -152,6 +157,10 @@ func ClassifyWorkflowStartStateError(err error) (WorkflowStartStateOutcome, bool
 	var missing *daemonproto.WorkflowStartTaskNotFoundError
 	if errors.As(err, &missing) && missing != nil {
 		return WorkflowStartTaskNotFound, true
+	}
+	var entry *daemonproto.WorkflowEntryDeclinedError
+	if errors.As(err, &entry) && entry != nil {
+		return WorkflowStartEntryDeclined, true
 	}
 	var pe *transport.ProtocolError
 	if !errors.As(err, &pe) || pe == nil {

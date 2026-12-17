@@ -3,6 +3,7 @@ package pluginserver
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"sort"
 	"strings"
@@ -61,10 +62,10 @@ func (b *daemonDispatchMCPBackend) handleWorkflowStartState(ctx context.Context,
 		return nil, workerProtocolError("INVALID_PARAMS", "workflow_start_state requires status (absent status is not an empty status)")
 	}
 
-	return b.withPolicyTask(ctx, p.TaskID, schedulerPolicySelection(ctx), func(store storage.Store, task *model.Task) (json.RawMessage, error) {
+	read := func(store storage.Store, task *model.Task) (json.RawMessage, error) {
 		status := *p.Status
 		definitions := b.processDefinitions
-		if schedulerPolicySelection(ctx) != nil {
+		if schedulerPolicySelection(ctx) != nil || p.AdhocEntryVersion != 0 {
 			status = string(task.Status)
 			definitions = service.NewWorkflowProcessDefinitionLookup(store, b.root)
 		}
@@ -85,9 +86,19 @@ func (b *daemonDispatchMCPBackend) handleWorkflowStartState(ctx context.Context,
 		if decline != nil {
 			return nil, decline
 		}
+		if p.AdhocEntryVersion != 0 {
+			start, err := service.AdhocWorkflowEntry(ctx, store, task, def.DefinitionCopy(), mapping.StartState)
+			if err != nil {
+				return nil, daemonproto.EncodeWorkflowStartStateError(err)
+			}
+			if start != mapping.StartState {
+				mapping = workflowStartMapping{StartState: start, Source: daemonproto.WorkflowStartSourceProviderResume}
+			}
+		}
 		return marshalWorkerResult(daemonproto.WorkflowStartStateResult{
-			StartState: mapping.StartState,
-			Source:     mapping.Source,
+			AdhocEntryVersion: p.AdhocEntryVersion,
+			StartState:        mapping.StartState,
+			Source:            mapping.Source,
 			// The identity of the definition the mapping was made against. The
 			// caller compares it with the workflow it is enqueuing so the two ends
 			// cannot disagree silently; def.Name is the RESOLVED name, which the
@@ -95,7 +106,29 @@ func (b *daemonDispatchMCPBackend) handleWorkflowStartState(ctx context.Context,
 			// this handler resolved the task to (processName).
 			ProcessName: def.Name(),
 		})
+	}
+	if p.AdhocEntryVersion == 0 {
+		return b.withPolicyTask(ctx, p.TaskID, schedulerPolicySelection(ctx), read)
+	}
+	if p.AdhocEntryVersion != daemonproto.AdhocEntryVersion || p.RecordedState != nil || schedulerPolicySelection(ctx) != nil {
+		return nil, workerProtocolError("INVALID_PARAMS", "invalid fresh ad hoc entry request")
+	}
+	var out json.RawMessage
+	err := storage.ReadTx(ctx, b.store, func(tx storage.Store) error {
+		task, err := tx.GetTask(ctx, p.TaskID)
+		if errors.Is(err, model.ErrNotFound) || err == nil && task == nil {
+			return workerProtocolError("NOT_FOUND", "task not found")
+		}
+		if err != nil {
+			return err
+		}
+		if string(task.Status) != *p.Status {
+			return daemonproto.ErrorWithKindAndReason(daemonproto.CodeWorkflowStartDeclined, "task status changed during dispatch", daemonproto.ErrorKindWorkflowStartDeclined, daemonproto.DeclineReasonNoReachableEntry)
+		}
+		out, err = read(tx, task)
+		return err
 	})
+	return out, err
 }
 
 // workflowStartMapping is the pure result of the ADR 0015 mapping rule. It is a

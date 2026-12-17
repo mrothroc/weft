@@ -87,3 +87,31 @@ func TestWorkflowStartStateErrorWirePins(t *testing.T) {
 		}
 	}
 }
+
+func TestWorkflowStartAdhocEntryDecline(t *testing.T) {
+	for _, revision := range []string{"", "opaque-revision"} {
+		declined := &daemonproto.WorkflowEntryDeclinedError{EntryState: "check", WorkingEntryState: "open", ApprovedRevision: revision}
+		wire := daemonproto.EncodeWorkflowStartStateError(declined)
+		var pe *transport.ProtocolError
+		if !errors.As(wire, &pe) || pe.Code != "WORKFLOW_START_DECLINED" || pe.Details["error_kind"] != "workflow_start_declined" || pe.Details["reason"] != "entry_not_admitted" {
+			t.Fatalf("wire: %v", wire)
+		}
+		wrapped := fmt.Errorf("routed: %w", wire)
+		got := daemonproto.DecodeWorkflowStartStateError(wrapped)
+		var entry *daemonproto.WorkflowEntryDeclinedError
+		if !errors.As(got, &entry) || !errors.Is(got, wrapped) || entry.EntryState != "check" || entry.WorkingEntryState != "open" || entry.ApprovedRevision != revision || daemonproto.DecodeWorkflowStartStateError(got) != got {
+			t.Fatalf("roundtrip: %v", got)
+		}
+		for _, bad := range []any{nil, 42, " ", strings.Repeat("x", 513)} {
+			pe.Details["approved_revision"] = bad
+			if daemonproto.DecodeWorkflowStartStateError(wrapped) != wrapped {
+				t.Fatal("accepted malformed revision")
+			}
+		}
+		delete(pe.Details, "approved_revision")
+		delete(pe.Details, "working_entry_state")
+		if daemonproto.DecodeWorkflowStartStateError(wrapped) != wrapped {
+			t.Fatal("accepted missing remedy")
+		}
+	}
+}

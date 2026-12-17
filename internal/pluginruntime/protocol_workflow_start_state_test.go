@@ -236,3 +236,38 @@ func TestWorkflowStartStateResolver_PublicFailureKinds(t *testing.T) {
 		})
 	}
 }
+
+func TestWorkflowStartAdhocEntryNegotiation(t *testing.T) {
+	for _, tc := range []struct {
+		name            string
+		declared, fresh bool
+		echo            int
+		fail            bool
+	}{
+		{"legacy", false, true, 0, false}, {"ordinary", true, false, 0, false}, {"checked", true, true, 1, false}, {"missing", true, true, 0, true}, {"wrong", true, true, 2, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			router, _ := newProtocolTestRouter(t, "daemon", func(req *plugin.Request) (json.RawMessage, *plugin.ProtocolError, error) {
+				var p map[string]any
+				if err := json.Unmarshal(req.Params, &p); err != nil {
+					t.Fatal(err)
+				}
+				v, ok := p["adhoc_entry_version"]
+				if ok != (tc.declared && tc.fresh) || ok && v != float64(1) {
+					t.Fatalf("unexpected negotiation: %s", req.Params)
+				}
+				return marshalTestResult(t, daemonproto.WorkflowStartStateResult{ProcessName: "pipeline", StartState: "open", Source: "initial", AdhocEntryVersion: tc.echo}), nil, nil
+			})
+			if tc.declared {
+				router.Manager().AllPlugins()[0].Discovered.Manifest.Components = plugin.NewComponentMap(map[string]*plugin.Component{"daemon": {Enabled: true, Capabilities: []plugin.CapabilityDecl{{Name: "daemon:adhoc-entry-v1"}}}})
+				binding := router.Binding("daemon")
+				router = plugin.NewPinnedComponentRouter(router, []plugin.ComponentBinding{binding}, func(string) error { return nil })
+			}
+			status := "pending"
+			answer, err := NewProtocolWorkflowStartStateResolver(router).ResolveWorkflowStartState(t.Context(), dispatch.WorkflowStartStateRequest{TaskID: "item", Status: &status, FreshAdhoc: tc.fresh})
+			if (err != nil) != tc.fail || err == nil && answer.StartState != "open" {
+				t.Fatalf("answer=%+v err=%v", answer, err)
+			}
+		})
+	}
+}

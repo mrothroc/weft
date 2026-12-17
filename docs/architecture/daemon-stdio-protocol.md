@@ -189,7 +189,23 @@ decoded: an unknown, absent or malformed code is passed through unchanged, so an
 older provider, or a provider that does not share this vocabulary, never makes
 the host refuse or drop a loss report.
 
-The bundled plugin declines terminal workflow entries and late non-work entries whose default ordered continuation reaches a terminal before executor work. It uses the runner’s preferred terminal and first legal transition selection, rather than state-name spelling or YAML state declaration order. Declines name the incoming status and selected state, leave task status unchanged, and submit no lease; operators must move the task explicitly through its lifecycle before dispatching. Work entries, including `needs_design` and its design prompt, remain unchanged, as do precursors that continue into work and workflows with no executor actions. This admission policy belongs to the bundled plugin’s `workflow_start_state` method; direct runner leases and other providers' implementations are separate surfaces.
+The bundled plugin declines terminal workflow entries and late non-work entries whose default ordered continuation reaches a terminal before executor work. It uses the runner’s preferred terminal and first legal transition selection, rather than state-name spelling or YAML state declaration order. Declines name the incoming status and selected state, leave task status unchanged, and submit no lease; operators must move the task explicitly through its lifecycle before dispatching. The ordinary mapping also admits work entries and precursors that continue into work. This admission policy belongs to the bundled plugin’s `workflow_start_state` method; direct runner leases and other providers' implementations are separate surfaces.
+
+For a fresh task-backed ad hoc run without a range or parked continuation,
+a daemon advertising `daemon:adhoc-entry-v1` receives `adhoc_entry_version=1`
+alongside `task_id` and `status` on `workflow_start_state`. Check the entry
+against the expected post-claim status before reservation. Return the same
+version, `process_name`, a declared nonterminal `start_state` and `source`
+(`initial`, `status_match` or `provider_resume`). The host requires the echo.
+Other calls retain the original wire shape.
+
+When an alternative is available, return `WORKFLOW_START_DECLINED` with
+`details.error_kind=workflow_start_declined`, `reason=entry_not_admitted`,
+`entry_state`, `working_entry_state` and, for approved work, `approved_revision`
+in the same details object. Use the provider's current verified artifact
+revision. Without a safe alternative use `no_reachable_entry`. The host
+surfaces the refusal before reserve. See [weft-local's approved design
+path](independent-design-stage.md).
 
 `unavailability_class` also appears in unavailable escalation metadata, using the
 same canonical spelling as the audit record. Schema version remains 1; historical

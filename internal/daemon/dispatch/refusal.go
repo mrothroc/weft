@@ -174,6 +174,19 @@ func DiagnoseAdhoc(out DispatchOutcome, err error) *AdhocDiagnostic {
 	if policy := DiagnoseAdmissionPolicy(err); policy != nil {
 		return policy
 	}
+	var entry *daemonproto.WorkflowEntryDeclinedError
+	if errors.As(err, &entry) && entry != nil {
+		details := map[string]any{"entry_state": entry.EntryState, "working_entry_state": entry.WorkingEntryState}
+		if entry.ApprovedRevision != "" {
+			details["approved_revision"] = entry.ApprovedRevision
+		}
+		return &AdhocDiagnostic{
+			Code: daemonproto.CodeWorkflowStartDeclined, ErrorKind: daemonproto.ErrorKindWorkflowStartDeclined,
+			ReasonCode: daemonproto.DeclineReasonEntryNotAdmitted, Message: entry.Error(), Details: details,
+			Cause:    "The provider cannot admit this workflow entry after reservation.",
+			NextStep: fmt.Sprintf("Use entry state %q.", entry.WorkingEntryState),
+		}
+	}
 	var progress *executor.ProgressReportError
 	workflow, workflowRefused := AsWorkflowSelectionRefusal(err)
 	var workflowRange *worker.RangeError
