@@ -12,7 +12,9 @@ package gatecatalog
 // Zero markers means no declaration. Otherwise exactly one opening and one closing
 // marker are required, in that order, with a newline after the opener and the JSON
 // payload between them. Only whitespace may follow the closing marker line.
-// Unmatched, repeated, nested or nonterminal blocks fail closed, even with commits.
+// Unmatched, repeated, nested or nonterminal blocks are malformed. Beside an
+// unchanged tree they fail closed; beside a changed tree they are a correctable
+// completion-evidence finding, never accepted as valid evidence.
 const (
 	NoChangeVersion           = 1
 	NoChangePayloadBytes      = 16384

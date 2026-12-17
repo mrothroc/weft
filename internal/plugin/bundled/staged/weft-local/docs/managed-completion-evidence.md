@@ -26,7 +26,7 @@ Payload version: **1**. Encoded payload: **16384 bytes** maximum. Completed stdo
 | `checks[].result` | nonblank non-placeholder UTF-8 string | true | 2048 | — |
 
 Block delimiters: `<weft-no-change>` and `</weft-no-change>`. See the provider-neutral block requirement in `sdlc-contract/workflows/prompt-capabilities.md`. Structured producers may supply `artifact: {"no_change": <payload>}` instead.
-The v1 objects are closed: required fields cannot be null, duplicate or unknown keys and trailing JSON are refused, strings must be nonblank valid UTF-8 and not placeholder values after trimming and case-folding, and check names are distinct after whitespace trimming with case preserved. Missing evidence refuses an empty managed run; malformed supplied evidence refuses even when commits exist. A dirty snapshot cannot be waived by a payload.
+The v1 objects are closed: required fields cannot be null, duplicate or unknown keys and trailing JSON are refused, strings must be nonblank valid UTF-8 and not placeholder values after trimming and case-folding, and check names are distinct after whitespace trimming with case preserved. Missing evidence refuses an empty managed run; a malformed or contradictory supplied declaration beside a changed tree is a correctable completion-evidence finding under the existing revision budget, and malformed supplied evidence beside an unchanged tree still refuses. A dirty snapshot cannot be waived by a payload.
 <!-- /weft:generated id=run-evidence-doc -->
 
 ## Submitting a no-change result
@@ -47,9 +47,10 @@ Structured producers may instead set the opaque `artifact` to
 are case-sensitive; missing, null, blank, duplicate, unknown, oversized or wrongly
 typed payload values refuse. Names are unique after surrounding whitespace is
 trimmed, with case preserved. If a long answer's retained suffix has
-no block, that is missing evidence. A supplied malformed declaration refuses even
-when the run also has commits. Progress messages, stderr and prior attempts do not
-supply this declaration.
+no block, that is missing evidence. A malformed declaration beside an unchanged
+tree still refuses; beside a changed tree it is a correctable finding under the
+existing revision budget, so completed work is not discarded. Progress messages,
+stderr and prior attempts do not supply this declaration.
 
 The declaration is **engine-reported evidence**, not runtime attestation that its
 listed checks ran or that arbitrary acceptance prose is satisfied. Verification

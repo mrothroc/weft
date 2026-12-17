@@ -2,6 +2,7 @@ package runevidence
 
 import (
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -128,8 +129,8 @@ func TestManagedPrerequisiteCannotDowngrade(t *testing.T) {
 		t.Fatalf("commit delta: %+v %v", d, err)
 	}
 	input.Artifact = block(`{}`)
-	if _, err := Evaluate(t.Context(), input); err == nil {
-		t.Fatal("commits hid malformed payload")
+	if d, err := Evaluate(t.Context(), input); err != nil || !d.Contradicted || d.Malformed == nil || d.Missing {
+		t.Fatalf("malformed block beside commits was not a correctable contradiction: %+v %v", d, err)
 	}
 	for _, bad := range []coreworker.WorkflowGateInput{{WorkspaceManaged: true}, {WorkspaceSnapshot: snapshot}} {
 		if _, err := Evaluate(t.Context(), bad); err == nil {
@@ -223,6 +224,48 @@ func TestArtifactStandaloneMarkerLines(t *testing.T) {
 			p, err := ParseArtifact(tc.output)
 			if (err != nil) != tc.wantError || (p != nil) != tc.wantPayload {
 				t.Fatalf("payload=%v err=%v; want payload=%t error=%t", p, err, tc.wantPayload, tc.wantError)
+			}
+		})
+	}
+}
+
+func TestMalformedNoChangeBlockBesideChangedTreeIsCorrectable(t *testing.T) {
+	root := reviewRepo(t)
+	base := reviewGit(t, root, "rev-parse", "HEAD")
+	if err := os.WriteFile(filepath.Join(root, "base.txt"), []byte("changed\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	reviewGit(t, root, "add", ".")
+	reviewGit(t, root, "commit", "-qm", "real change")
+	head := reviewGit(t, root, "rev-parse", "HEAD")
+	malformed := []struct{ name, body string }{
+		{"unknown_field", strings.Replace(validPayload, `"checks":[`, `"extra":"ignore","checks":[`, 1)},
+		{"placeholder_name", strings.Replace(validPayload, `"name":"inspect"`, `"name":"placeholder"`, 1)},
+		{"placeholder_reason", strings.Replace(validPayload, `"reason":"Already correct"`, `"reason":"n/a"`, 1)},
+		{"incomplete_block", `{"version":1`},
+	}
+	for _, tc := range malformed {
+		t.Run(tc.name, func(t *testing.T) {
+			changed := coreworker.WorkflowGateInput{WorkspaceManaged: true, WorkspaceSnapshot: reviewSnapshot(root, base, head), Artifact: block(tc.body)}
+			d, err := Evaluate(t.Context(), changed)
+			if err != nil {
+				t.Fatalf("malformed block beside changed tree failed Evaluate: %v", err)
+			}
+			if !d.Contradicted || d.Missing || d.Malformed == nil {
+				t.Fatalf("malformed block beside changed tree decision = %+v", d)
+			}
+			v := MissingViolation(d)
+			if v.Type != "completion_evidence" || v.Severity != "HIGH" || !strings.Contains(v.Description, "malformed no-change block") {
+				t.Fatalf("malformed contradiction violation = %+v", v)
+			}
+			unchanged := coreworker.WorkflowGateInput{WorkspaceManaged: true, WorkspaceSnapshot: reviewSnapshot(root, base, base), Artifact: block(tc.body)}
+			if _, err := Evaluate(t.Context(), unchanged); err == nil {
+				t.Fatal("malformed block beside unchanged tree was accepted")
+			} else {
+				var invalid *InvalidError
+				if !errors.As(err, &invalid) {
+					t.Fatalf("unchanged malformed block error = %T %v, want *InvalidError", err, err)
+				}
 			}
 		})
 	}

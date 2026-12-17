@@ -161,7 +161,7 @@ func assertLocalTopicGuidance(t *testing.T, name, body string, surface Surface) 
 <weft-no-change>
 {"version":1,"reason":"The requested behavior is already correct.","checks":[{"name":"Inspect the relevant implementation","result":"The existing behavior satisfies the requested condition."}]}
 </weft-no-change>
-`, `{"no_change": <payload>}`, "16384 bytes", "65536 bytes", "malformed supplied evidence refuses even when commits exist")
+`, `{"no_change": <payload>}`, "16384 bytes", "65536 bytes", "malformed supplied evidence beside an unchanged tree still refuses")
 	}
 }
 
