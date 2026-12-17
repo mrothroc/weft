@@ -3,6 +3,7 @@ package verification
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -65,19 +66,19 @@ func requireComparisonFinding(t *testing.T, f review.Finding, severity, category
 
 func requireSharedBaseComparison(t *testing.T, got Evaluation, base string) {
 	t.Helper()
-	if got.Blocked || len(got.Findings) != 1 {
+	if got.Blocked || got.DegradedSummary == "" || got.CheckSucceeded || len(got.Evidence) != 0 || len(got.Findings) != 1 || got.Findings[0].ActionClass != "" {
 		t.Fatalf("Evaluate() = %+v, want one finding routed by severity", got)
 	}
-	requireComparisonFinding(t, got.Findings[0], "CRITICAL", "environment", "HUMAN_DECISION",
-		base, "go test -v", baseComparisonModule+"/changed", "TestShared/child", "reproduce on the base")
+	requireComparisonFinding(t, got.Findings[0], "INFO", "environment", "",
+		base, "go test -v", baseComparisonModule+"/changed", "TestShared/child", "Verification degraded")
 }
 
-func TestVerificationBaseComparisonSharedFailureEscalates(t *testing.T) {
+func TestVerificationBaseComparisonSharedFailureDegrades(t *testing.T) {
 	root, base := baseComparisonSharedFailure(t)
 	requireSharedBaseComparison(t, evaluateBaseComparison(t, root, base), base)
 }
 
-func TestVerificationBaseComparisonRootPackageSharedFailureEscalates(t *testing.T) {
+func TestVerificationBaseComparisonRootPackageSharedFailureDegrades(t *testing.T) {
 	t.Setenv("GOWORK", "off")
 	t.Setenv("GOPROXY", "off")
 	t.Setenv("GOFLAGS", "")
@@ -93,11 +94,11 @@ func TestShared(t *testing.T) { t.Fatal("shared root package failure") }
 	writeFile(t, filepath.Join(root, "code.go"), "package fixture\nconst Candidate = true\n")
 
 	got := evaluateBaseComparison(t, root, base)
-	if got.Blocked || len(got.Findings) != 1 {
+	if got.Blocked || got.DegradedSummary == "" || got.CheckSucceeded || len(got.Evidence) != 0 || len(got.Findings) != 1 || got.Findings[0].ActionClass != "" {
 		t.Fatalf("Evaluate() = %+v, want one finding routed by severity", got)
 	}
-	requireComparisonFinding(t, got.Findings[0], "CRITICAL", "environment", "HUMAN_DECISION",
-		base, "go test -v "+baseComparisonModule, baseComparisonModule+" TestShared", "reproduce on the base")
+	requireComparisonFinding(t, got.Findings[0], "INFO", "environment", "",
+		base, "go test -v "+baseComparisonModule, baseComparisonModule+" TestShared", "Verification degraded")
 }
 
 func TestVerificationBaseComparisonNewFailureStaysChangeFailure(t *testing.T) {
@@ -122,15 +123,25 @@ import "testing"
 func TestNew(t *testing.T) { t.Fatal("candidate diagnostic") }
 `)
 	got := evaluateBaseComparison(t, root, base)
-	if len(got.Findings) != 2 {
-		t.Fatalf("Evaluate() findings = %+v, want change failure and shared-failure note", got.Findings)
+	if len(got.Findings) != 1 || strings.Contains(got.Findings[0].Message, "shared failure") || strings.Contains(got.Findings[0].Message, "TestShared") {
+		t.Fatalf("want only the new failure, got %+v", got)
 	}
-	requireComparisonFinding(t, got.Findings[0], "CRITICAL", "correctness", "AUTO_FIX",
-		"go test -v ./changed", "candidate diagnostic", "shared failure")
-	requireComparisonFinding(t, got.Findings[1], "INFO", "environment", "", base, "TestShared/child")
-	if strings.Contains(got.Findings[1].Message, "TestNew") {
-		t.Errorf("shared-failure note includes a candidate-only failure: %s", got.Findings[1].Message)
+	requireComparisonFinding(t, got.Findings[0], "CRITICAL", "correctness", "AUTO_FIX", "TestNew", "candidate diagnostic")
+}
+
+func TestVerificationBaseComparisonChangedAssertion(t *testing.T) {
+	root, base := baseComparisonSharedFailure(t)
+	writeFile(t, filepath.Join(root, "changed", "code_test.go"), `package changed
+import "testing"
+func TestShared(t *testing.T) {
+    t.Run("child", func(t *testing.T) { t.Fatal("changed assertion") })
+}
+`)
+	got := evaluateBaseComparison(t, root, base)
+	if len(got.Findings) != 1 {
+		t.Fatalf("unexpected findings %+v", got)
 	}
+	requireComparisonFinding(t, got.Findings[0], "CRITICAL", "correctness", "AUTO_FIX", "TestShared/child", "changed assertion")
 }
 
 func TestVerificationBaseComparisonNewPackage(t *testing.T) {
@@ -329,7 +340,7 @@ func TestPrefixBaseRecheck(t *testing.T) {
 			if drift {
 				prefixLauncher(t, bin, "go1.2.4", "exit 0")
 			}
-			return execproc.Result{Class: execproc.ExitError, ExitCode: 1, Err: errors.New("exit"), Stdout: "--- FAIL: TestFixture (0.00s)\nFAIL\tfixture/pkg\t0.01s\n", Stderr: "cache-sentinel"}
+			return execproc.Result{Class: execproc.ExitError, ExitCode: 1, Err: errors.New("exit"), Stdout: "=== RUN   TestFixture\n    secret_test.go:1: cache-sentinel\n--- FAIL: TestFixture (0.00s)\nFAIL\tfixture/pkg\t0.01s\n", Stderr: "cache-sentinel"}
 		}}
 		ev, err := g.Evaluate(t.Context(), input)
 		if err != nil || ev.CheckSucceeded || len(ev.Evidence) != 0 || len(ev.Findings) == 0 || strings.Count(prefixCalls(t, bin), "version\n") != 2 {
@@ -344,8 +355,27 @@ func TestPrefixBaseRecheck(t *testing.T) {
 			if calls != 1 || !isCorrectnessFailure(ev.Findings[0]) || len(ev.Findings) != 2 || !strings.Contains(ev.Findings[1].Message, "tool_version_mismatch: go") {
 				t.Fatalf("lost candidate failure %+v", ev)
 			}
-		} else if calls != 2 || ev.Findings[0].ActionClass != "HUMAN_DECISION" || ev.Findings[0].Category != "environment" {
+		} else if calls != 2 || ev.Blocked || ev.DegradedSummary == "" || ev.Findings[0].Severity != "INFO" || ev.Findings[0].ActionClass != "" || ev.Findings[0].Category != "environment" {
 			t.Fatalf("shared failure %+v", ev)
+		}
+	}
+}
+
+func TestVerificationBaseComparisonListsAllAffectedTests(t *testing.T) {
+	var tests strings.Builder
+	for i := range 25 {
+		fmt.Fprintf(&tests, "func TestCase%02d(t *testing.T) { t.Fatal(\"known issue\") }\n", i)
+	}
+	root := baseComparisonRepo(t, tests.String()+"func TestBaseOnly(t *testing.T) { t.Fatal(\"removed\") }\n")
+	base := selectionCommit(t, root)
+	writeFile(t, filepath.Join(root, "changed", "code_test.go"), "package changed\nimport \"testing\"\n"+tests.String())
+	got := evaluateBaseComparison(t, root, base)
+	if got.Blocked || len(got.Findings) != 1 || got.Findings[0].Severity != "INFO" || strings.Contains(got.DegradedSummary, "TestBaseOnly") {
+		t.Fatalf("unexpected outcome %+v", got)
+	}
+	for i := range 25 {
+		if !strings.Contains(got.Findings[0].Message, fmt.Sprintf("TestCase%02d", i)) {
+			t.Fatalf("missing case %d: %s", i, got.Findings[0].Message)
 		}
 	}
 }

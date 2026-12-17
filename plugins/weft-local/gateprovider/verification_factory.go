@@ -35,7 +35,7 @@ func (g *verificationJSONGate) Check(ctx context.Context, output gate.StageOutpu
 	if err != nil {
 		return gate.GateResult{}, err
 	}
-	rr, err := g.evaluate(ctx, input)
+	rr, degraded, err := g.evaluate(ctx, input)
 	if err != nil {
 		return gate.GateResult{}, err
 	}
@@ -43,6 +43,7 @@ func (g *verificationJSONGate) Check(ctx context.Context, output gate.StageOutpu
 		return gate.GateResult{GateName: g.Name(), NotApplicable: true, Reason: verifygate.ErrNotApplicable.Error()}, nil
 	}
 	gr := coreGateResultFromReview(g.Name(), rr)
+	gr.EvaluationSkipped = degraded && gr.Passed
 	for i, finding := range rr.Findings {
 		gr.Violations[i].Type = finding.Category
 	}
@@ -54,7 +55,7 @@ func (g *verificationJSONGate) EvaluateJSON(ctx context.Context, raw json.RawMes
 	if err != nil {
 		return nil, err
 	}
-	rr, err := g.evaluate(ctx, input)
+	rr, degraded, err := g.evaluate(ctx, input)
 	if err != nil {
 		return nil, err
 	}
@@ -62,23 +63,26 @@ func (g *verificationJSONGate) EvaluateJSON(ctx context.Context, raw json.RawMes
 		return &result.Result{GateName: g.Name(), NotApplicable: true, Reason: verifygate.ErrNotApplicable.Error()}, nil
 	}
 	cr, err := review.ToCoreResult(*rr, g.Name())
+	cr.EvaluationSkipped = degraded && cr.Passed
 	return &cr, err
 }
 
-func (g *verificationJSONGate) evaluate(ctx context.Context, input verifygate.VerificationInput) (*review.ReviewResult, error) {
+func (g *verificationJSONGate) evaluate(ctx context.Context, input verifygate.VerificationInput) (*review.ReviewResult, bool, error) {
 	evaluation, err := g.evaluator.Evaluate(ctx, input)
 	if err != nil || evaluation.NotApplicable {
-		return nil, err
+		return nil, false, err
 	}
 	pipeline := review.NewPipeline(g.Name(), g.dimensions, g.threshold, verificationFindings(evaluation.Findings))
 	rr, err := pipeline.Run(ctx, input)
 	if evaluation.Blocked {
 		rr.Disposition = review.DispositionNeedsRevision
 		rr.Summary = evaluation.Findings[0].Message
+	} else if evaluation.DegradedSummary != "" {
+		rr.Summary = evaluation.DegradedSummary
 	} else if evaluation.Declared {
 		rr.Summary = "Declared verification commands passed"
 	}
-	return rr, err
+	return rr, evaluation.DegradedSummary != "", err
 }
 
 // verificationFindings lets the existing scoring pipeline consume already evaluated findings.
