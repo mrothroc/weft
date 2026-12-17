@@ -10,6 +10,7 @@ import (
 	"wefthq.dev/weft/core/executor"
 	"wefthq.dev/weft/internal/adhocstate"
 	"wefthq.dev/weft/internal/daemon/adhoclease"
+	"wefthq.dev/weft/internal/daemon/dispatch"
 	"wefthq.dev/weft/internal/daemon/runstate"
 	"wefthq.dev/weft/internal/storepaths"
 	"wefthq.dev/weft/internal/worker/runtimepath"
@@ -77,6 +78,10 @@ func runInspect(cmd *cobra.Command, _ []string, inputs runtimepath.ProcessInputs
 	if err != nil {
 		return err
 	}
+	codeReviewStatus := dispatch.CodeReviewStatus(gateEvaluations)
+	if len(gateEvaluations) == 0 {
+		codeReviewStatus = publishedCodeReviewStatus(cmd, inputs.Paths, resolved, runID)
+	}
 	var terminal *runInspectionTerminal
 	if inspection.Kind != "" {
 		terminal = &runInspectionTerminal{Kind: inspection.Kind, Reason: inspection.Reason}
@@ -93,7 +98,26 @@ func runInspect(cmd *cobra.Command, _ []string, inputs runtimepath.ProcessInputs
 		Terminal:          terminal,
 		ResultReference:   result,
 		GateEvaluations:   projectGateEvaluations(gateEvaluations),
+		CodeReviewStatus:  codeReviewStatus,
 	})
+}
+
+// publishedCodeReviewStatus reads the status the dispatch stored with its
+// terminal outcome, the only host copy for a task-backed run. The rest of the
+// inspection stands without it, so an unreadable record is reported on stderr.
+func publishedCodeReviewStatus(cmd *cobra.Command, inputs runtimepath.Inputs, resolved adhocstate.Resolved, runID string) string {
+	layout, err := inputs.Layout()
+	if err == nil {
+		var view *dispatch.RunTerminal
+		view, err = dispatch.ReadRunOutcome(layout, resolved.StoreRoot, resolved.SourceRoot, runID, outcomeProducerBusy)
+		if view != nil {
+			return view.CodeReviewStatus
+		}
+	}
+	if err != nil && !errors.Is(err, dispatch.ErrRunUnknown) {
+		cmd.PrintErrf("code review status unavailable: %v\n", err)
+	}
+	return ""
 }
 
 // runInspection is the run inspect JSON object. Terminal carries the retained
@@ -109,6 +133,7 @@ type runInspection struct {
 	Terminal          *runInspectionTerminal      `json:"terminal,omitempty"`
 	ResultReference   any                         `json:"result_reference,omitempty"`
 	GateEvaluations   []gateEvaluationJSON        `json:"gate_evaluations,omitempty"`
+	CodeReviewStatus  string                      `json:"code_review_status,omitempty"`
 }
 
 type runInspectionTerminal struct {

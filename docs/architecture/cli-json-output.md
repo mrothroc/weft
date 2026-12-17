@@ -37,7 +37,12 @@ The completed run's object also carries the gate roster that actually ran as
 `gates`: one entry per gate with its `name` and, when the runner evaluated that
 gate individually, its `verdict`. `gate_roster_source` reports where the roster
 came from (`contract`, `evaluations` or `unobserved`). The finalizer terminal
-report remains in `provider_terminal` and `report_kind`.
+report remains in `provider_terminal` and `report_kind`. When the `code_review`
+gate was unavailable and passed by policy with no verdict, the completed text
+outcome carries `code_review_status=not_performed` with the notice
+`completed without code review`, and the JSON outcome carries
+`"code_review_status":"not_performed"`. A run whose code review produced a
+verdict omits both.
 
 A confirmed ad hoc execution timeout returns `execution_timeout` and exit 5.
 When the managed branch holds a recovery snapshot, its `result_reference`
@@ -61,8 +66,11 @@ acknowledgment. An ad hoc snapshot observation adds the same optional
 `result_reference` as foreground dispatch, including after supported branch
 removal. When the snapshot observation predates terminal confirmation, the
 response has `terminal_confirmed=false` and omits `terminal` unless matching
-prepared terminal evidence exists. The host command carries no serving-plugin
-metadata.
+prepared terminal evidence exists. Host-recorded gate evaluations also report
+`code_review_status=not_performed` for a waived unavailable `code_review` gate
+with no verdict, matching the foreground outcome; a code-review verdict omits
+the field. A task-backed run has no host-recorded evaluations, so the field
+comes from the run's published terminal outcome. The host command carries no serving-plugin metadata.
 
 `weft adhoc issuer-context --plugin <id> --root <absolute-root> --json` is a
 host-owned provisioning export. It emits one closed public object on stdout,

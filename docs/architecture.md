@@ -749,7 +749,10 @@ kind and reason, the engine-exit diagnostic and any snapshot `result_reference`
 completed run also reports the gate roster that ran (`gates`, one `name` with the
 recorded `verdict` per gate when the runner evaluated it individually, plus
 `gate_roster_source`) and the finalizer terminal report (`provider_terminal`,
-`report_kind`). For a stored task, the durable per-gate audit stays readable
+`report_kind`). A waived unavailable `code_review` gate with no verdict is
+disclosed as `code_review_status=not_performed` (with `completed without code
+review` on a completed text outcome and the same field from `run inspect`); a
+run with a code-review verdict omits the notice. For a stored task, the durable per-gate audit stays readable
 through `weft tasks list_gate_evaluations --task-id <id>`; a taskless prompt run
 creates no task, so its roster is only the run's own reported observation.
 `weft tasks dispatch <task-id> --placement adhoc --executor pi [--model <model>]`
