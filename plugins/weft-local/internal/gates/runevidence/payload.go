@@ -143,8 +143,17 @@ func nonPlaceholderText(field, text string) error {
 // ParseArtifact inspects only the bounded suffix of final completed stdout.
 // Structured producers can use the closed {"no_change": <payload>} object.
 func ParseArtifact(artifact any) (*Payload, error) {
+	p, _, err := parseArtifact(artifact)
+	return p, err
+}
+
+// parseArtifact also reports whether the artifact attempted a no-change
+// declaration. A malformed declaration beside committed work is a correctable
+// contradiction finding, while the same error beside an unchanged tree remains
+// a malformed-evidence refusal.
+func parseArtifact(artifact any) (*Payload, bool, error) {
 	if artifact == nil {
-		return nil, nil
+		return nil, false, nil
 	}
 	if output, ok := artifact.(string); ok {
 		return parseOutput(output)
@@ -156,21 +165,27 @@ func ParseArtifact(artifact any) (*Payload, error) {
 		var err error
 		raw, err = json.Marshal(artifact)
 		if err != nil {
-			return nil, err
+			return nil, false, err
 		}
+	}
+	declared := false
+	var keys map[string]json.RawMessage
+	if json.Unmarshal(raw, &keys) == nil {
+		_, declared = keys["no_change"]
 	}
 	var object struct {
 		NoChange json.RawMessage `json:"no_change"`
 	}
 	if err := StrictDecode(raw, &object); err != nil {
-		return nil, err
+		return nil, declared, err
 	}
 	if len(object.NoChange) == 0 || string(object.NoChange) == "null" {
-		return nil, fmt.Errorf("artifact requires non-null no_change payload")
+		return nil, true, fmt.Errorf("artifact requires non-null no_change payload")
 	}
-	return ParsePayload(object.NoChange)
+	p, err := ParsePayload(object.NoChange)
+	return p, true, err
 }
-func parseOutput(output string) (*Payload, error) {
+func parseOutput(output string) (*Payload, bool, error) {
 	// Normalise CRLF for the parsed region only; a lone CR stays strict.
 	output = strings.ReplaceAll(output, "\r\n", "\n")
 	partialLine := false
@@ -197,14 +212,15 @@ func parseOutput(output string) (*Payload, error) {
 		offset += len(line)
 	}
 	if opens == 0 && closes == 0 {
-		return nil, nil
+		return nil, false, nil
 	}
 	if opens != 1 || closes != 1 {
-		return nil, fmt.Errorf("no-change block must be complete and unique")
+		return nil, true, fmt.Errorf("no-change block must be complete and unique")
 	}
 	if end < start+len(open)+1 || strings.TrimSpace(output[end+len(close):]) != "" {
-		return nil, fmt.Errorf("no-change block must use standalone lines at the end of stdout")
+		return nil, true, fmt.Errorf("no-change block must use standalone lines at the end of stdout")
 	}
 	body := strings.TrimSuffix(output[start+len(open)+1:end], "\n")
-	return ParsePayload([]byte(body))
+	p, err := ParsePayload([]byte(body))
+	return p, true, err
 }

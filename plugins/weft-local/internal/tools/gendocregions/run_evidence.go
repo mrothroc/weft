@@ -74,7 +74,7 @@ func printRunEvidence() {
 	printEvidenceFields("", gatecatalog.NoChangeFields())
 	printEvidenceFields("checks[].", gatecatalog.NoChangeCheckFields())
 	fmt.Printf("\nBlock delimiters: `%s` and `%s`. See the provider-neutral block requirement in `sdlc-contract/workflows/prompt-capabilities.md`. Structured producers may supply `artifact: {\"no_change\": <payload>}` instead.\n", gatecatalog.NoChangeOpen, gatecatalog.NoChangeClose)
-	fmt.Println("The v1 objects are closed: required fields cannot be null, duplicate or unknown keys and trailing JSON are refused, strings must be nonblank valid UTF-8 and not placeholder values after trimming and case-folding, and check names are distinct after whitespace trimming with case preserved. Missing evidence refuses an empty managed run; malformed supplied evidence refuses even when commits exist. A dirty snapshot cannot be waived by a payload.")
+	fmt.Println("The v1 objects are closed: required fields cannot be null, duplicate or unknown keys and trailing JSON are refused, strings must be nonblank valid UTF-8 and not placeholder values after trimming and case-folding, and check names are distinct after whitespace trimming with case preserved. Missing evidence refuses an empty managed run; a malformed or contradictory supplied declaration beside a changed tree is a correctable completion-evidence finding under the existing revision budget, and malformed supplied evidence beside an unchanged tree still refuses. A dirty snapshot cannot be waived by a payload.")
 }
 func printEvidenceFields(prefix string, fields []gatecatalog.EvidenceField) {
 	for _, field := range fields {

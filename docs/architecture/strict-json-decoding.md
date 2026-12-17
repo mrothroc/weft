@@ -12,6 +12,10 @@ tag, or the exported Go field name when no tag supplies a name. Unknown fields,
 invalid UTF-8 and multiple values are refused. Errors identify strict-json-v1
 and a rule without including values. Credential adapters redact key paths too.
 
+Wire contracts between weft components and engine-authored blocks are distinct
+boundaries. The [engine-authored block policy](engine-authored-blocks.md) names
+which blocks stay strict and which refusals are correctable findings.
+
 Reflection metadata is cached per type. Embedded structs follow the standard
 library's promotion, tagged dominance and ambiguity rules. The exact `json:"-"`
 tag ignores a field; `json:"-,omitempty"` names a field `-`. Omission tags affect

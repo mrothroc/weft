@@ -5,6 +5,7 @@ package gateevidence_test
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"strconv"
 	"strings"
 	"testing"
@@ -130,6 +131,29 @@ func runEvidenceFourArms(t *testing.T, name string) {
 			})
 		}
 	})
+	t.Run("malformed_block_with_commit_is_correctable", func(t *testing.T) {
+		for _, tc := range []struct{ name, payload string }{
+			{"unknown_field", strings.TrimSuffix(evidencefixture.ValidRunEvidencePayload, "}") + `,"extra":"ignore"}`},
+			{"placeholder_name", strings.Replace(evidencefixture.ValidRunEvidencePayload, "Inspect answer.txt", "placeholder", 1)},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				observed, runErr := runEvidenceManaged(t, name, runEvidenceBlock(tc.payload), true, committedAC...)
+				if observed.err != nil {
+					t.Fatalf("malformed block beside committed work failed outside a verdict at %s: %v", name, observed.err)
+				}
+				if observed.result.Passed {
+					t.Fatalf("malformed block beside committed work unexpectedly approved by %s: %+v", name, observed.result)
+				}
+				if !runEvidenceHasViolation(observed.result, "completion_evidence", "") ||
+					!strings.Contains(fmt.Sprint(observed.result.Violations), "malformed no-change block") {
+					t.Fatalf("malformed block beside committed work lacked a correctable completion_evidence finding at %s: %+v runErr=%v", name, observed.result, runErr)
+				}
+				if runErr == nil {
+					t.Fatalf("malformed block beside committed work was not rejected by %s", name)
+				}
+			})
+		}
+	})
 	for _, mention := range []struct{ name, output string }{
 		{"prose", "No <weft-no-change> block: this task required the change above."},
 		{"backticks", "No `<weft-no-change>` block: this task required the change above."},
@@ -180,11 +204,12 @@ func runEvidenceInvalidArtifacts() []runEvidenceInvalidArtifact {
 		{"wrong_version_type", `{"version":"1","reason":"Already correct","checks":[{"name":"inspect","result":"observed"}]}`},
 		{"unsupported_version", `{"version":2,"reason":"Already correct","checks":[{"name":"inspect","result":"observed"}]}`},
 		{"unknown_field", strings.TrimSuffix(evidencefixture.ValidRunEvidencePayload, "}") + `,"extra":true}`},
+		{"placeholder_name", strings.Replace(evidencefixture.ValidRunEvidencePayload, "Inspect answer.txt", "placeholder", 1)},
 		{"duplicate_key", strings.Replace(evidencefixture.ValidRunEvidencePayload, `"version":1`, `"version":1,"version":1`, 1)},
 		{"oversized_reason", strings.Replace(evidencefixture.ValidRunEvidencePayload, "Investigation found the existing answer correct.", strings.Repeat("r", 4097), 1)},
 		{"oversized_payload", strings.Replace(evidencefixture.ValidRunEvidencePayload, "Investigation found the existing answer correct.", strings.Repeat("r", 16385), 1)},
 	}
-	artifacts := make([]runEvidenceInvalidArtifact, 0, len(invalid)+4)
+	artifacts := make([]runEvidenceInvalidArtifact, 0, len(invalid)+3)
 	for _, entry := range invalid {
 		artifacts = append(artifacts, runEvidenceInvalidArtifact{name: entry.name, artifact: runEvidenceBlock(entry.payload)})
 	}
@@ -193,7 +218,6 @@ func runEvidenceInvalidArtifacts() []runEvidenceInvalidArtifact {
 		runEvidenceInvalidArtifact{name: "incomplete_block", artifact: "<weft-no-change>\n" + evidencefixture.ValidRunEvidencePayload},
 		runEvidenceInvalidArtifact{name: "repeated_block", artifact: valid + "\n" + valid},
 		runEvidenceInvalidArtifact{name: "nonterminal_block", artifact: valid + "\nTrailing answer."},
-		runEvidenceInvalidArtifact{name: "invalid_payload_with_commit", artifact: runEvidenceBlock(`{}`), change: true},
 	)
 }
 

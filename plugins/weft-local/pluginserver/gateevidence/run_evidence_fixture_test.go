@@ -101,6 +101,7 @@ func runEvidenceInitializeGit(t *testing.T, root string, ahead bool) {
 type runEvidenceReporter struct {
 	complete, fail, escalate int
 	last                     executor.RunResult
+	escalations              []executor.EscalationEvent
 	evaluations              []executor.GateEvaluationRecord
 }
 
@@ -115,8 +116,9 @@ func (r *runEvidenceReporter) Fail(context.Context, string, string) error {
 	r.fail++
 	return nil
 }
-func (r *runEvidenceReporter) Escalate(context.Context, string, executor.EscalationEvent) error {
+func (r *runEvidenceReporter) Escalate(_ context.Context, _ string, event executor.EscalationEvent) error {
 	r.escalate++
+	r.escalations = append(r.escalations, event)
 	return nil
 }
 func (*runEvidenceReporter) EnterWorkflowState(context.Context, string, string, string) error {
@@ -155,6 +157,7 @@ type runEvidenceProtocolRunner struct {
 	handler     pluginserver.MethodHandler
 	calls       int
 	result      gate.GateResult
+	results     []gate.GateResult
 	err         error
 	input       map[string]json.RawMessage
 	complete    executor.RunResult
@@ -190,6 +193,7 @@ func (r *runEvidenceProtocolRunner) RunGates(ctx context.Context, names []string
 	if err != nil {
 		return nil, err
 	}
+	r.results = append(r.results, r.result)
 	result := &gate.RunResult{Accepted: true}
 	result.Merge(r.result)
 	return result, nil
