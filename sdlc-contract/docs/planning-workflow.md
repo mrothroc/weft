@@ -104,7 +104,8 @@ Do NOT create dependencies for:
 ### Step 6: Record Decisions
 
 Search `{{invoke "knowledge" "search"}}` first. If no human decision applies,
-use weft-local’s `{{invoke "decisions" "request"}}` with the project ID, options
+use the active provider that serves decisions to call
+`{{invoke "decisions" "request"}}` with the project ID, options
 and a recommendation in the question. Continue unblocked work. Use
 `{{invoke "decisions" "await"}}` or `{{invoke "decisions" "list" "view" "requests" "state" "all" "project_id" "\"<project_id>\""}}`
 to check the request. When the operator uses `{{invoke "decisions" "answer"}}`,
