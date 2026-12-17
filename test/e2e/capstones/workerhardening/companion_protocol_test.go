@@ -92,14 +92,16 @@ func TestHardeningAssertionLinesKeepsJoinedErrorContinuations(t *testing.T) {
 		errors.New("C cause: workflow reconciliation entry omitted"),
 		errors.New("D cause: disposition refused after a confirmed terminal"),
 	)
-	_, _ = fmt.Fprintf(&output, "    worker_hardening_result_companion_test.go:501: runner returned without genuine repair frontier: %s\n", strings.ReplaceAll(joined.Error(), "\n", "\n        "))
+	_, _ = fmt.Fprintf(&output, "    wefthq.dev/weft/core/worker/worker_hardening_result_companion_test.go:501: runner returned without genuine repair frontier: %s\n", strings.ReplaceAll(joined.Error(), "\n", "\n        "))
 	logger := slog.New(slog.NewTextHandler(&output, nil))
 	logger.Error("companion disposition failed", "error", errors.New("renewal record write failed"))
+	_, _ = output.Write([]byte("WARNING: DATA RACE\n"))
 	_, _ = output.Write([]byte("ordinary companion progress\n"))
 
 	got := hardeningAssertionLines(output.String())
 	for _, want := range []string{
-		"runner returned without genuine repair frontier",
+		"worker_hardening_result_companion_test.go:501: runner returned without genuine repair frontier",
+		"WARNING: DATA RACE",
 		"C cause: workflow reconciliation entry omitted",
 		"D cause: disposition refused after a confirmed terminal",
 		`msg="companion disposition failed"`,
