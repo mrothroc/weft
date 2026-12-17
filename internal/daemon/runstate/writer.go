@@ -201,12 +201,19 @@ func (w *Writer) apply(ctx context.Context, conn *sql.Conn, revision uint64, m e
 	return save(ctx, conn, state, revision, m.Kind == "init")
 }
 func update(state *executor.RunState, c executor.RunStateContext, m executor.RunStateMutation) error {
+	if m.Kind != "observe_launch" && (m.LaunchNonce != "" || (m.Adapter != "" && (m.Kind != "begin_visit" || m.Mode != executor.FreshProcessMode))) {
+		return ErrConflict
+	}
 	if m.Kind == "begin_visit" {
 		if m.Stage == "" || (len(state.StageVisits) > 0 && state.StageVisits[len(state.StageVisits)-1].Status != "complete") {
 			return ErrConflict
 		}
 		sum := sha256.Sum256([]byte(c.Run.Lease.Token))
-		state.StageVisits = append(state.StageVisits, executor.RunStateVisit{ActorRef: m.ActorRef, SelectedEngine: m.SelectedEngine, IndependentOf: m.IndependentOf, ArtifactDeclarationDigest: m.ArtifactDeclarationDigest, Mode: m.Mode, Number: uint64(len(state.StageVisits) + 1), Stage: m.Stage, Anchor: m.Anchor, Status: "in_flight", Attempt: c.Run.Attempt, Generation: c.Run.Lease.Generation, ExecutionID: c.ExecutionID, GrantFingerprint: hex.EncodeToString(sum[:])})
+		v := executor.RunStateVisit{Adapter: m.Adapter, ActorRef: m.ActorRef, SelectedEngine: m.SelectedEngine, IndependentOf: m.IndependentOf, ArtifactDeclarationDigest: m.ArtifactDeclarationDigest, Mode: m.Mode, Number: uint64(len(state.StageVisits) + 1), Stage: m.Stage, Anchor: m.Anchor, Status: "in_flight", Attempt: c.Run.Attempt, Generation: c.Run.Lease.Generation, ExecutionID: c.ExecutionID, GrantFingerprint: hex.EncodeToString(sum[:])}
+		if v.Mode == executor.FreshProcessMode && (m.Session != (executor.AffinitySession{}) || !state.ValidFreshVisit(v, c.Run.Placement)) {
+			return ErrConflict
+		}
+		state.StageVisits = append(state.StageVisits, v)
 		return nil
 	}
 	if m.Visit == 0 || m.Visit != uint64(len(state.StageVisits)) {
@@ -216,14 +223,28 @@ func update(state *executor.RunState, c executor.RunStateContext, m executor.Run
 	if visit.Status != "in_flight" {
 		return ErrConflict
 	}
+	if m.Kind == "observe_launch" || m.Kind == "prepare_terminal" {
+		sum := sha256.Sum256([]byte(c.Run.Lease.Token))
+		if visit.Attempt != c.Run.Attempt || visit.Generation != c.Run.Lease.Generation || visit.ExecutionID != c.ExecutionID || visit.GrantFingerprint != hex.EncodeToString(sum[:]) {
+			return ErrConflict
+		}
+	}
 	switch m.Kind {
+	case "observe_launch":
+		if state.RunID != c.Run.RunID || visit.Number != m.Visit || visit.Stage != m.Stage || visit.ActorRef != m.ActorRef ||
+			visit.SelectedEngine != m.SelectedEngine || visit.Adapter != m.Adapter || visit.LaunchNonce != "" ||
+			m.Session != (executor.AffinitySession{}) || !executor.ValidLaunchNonce(m.LaunchNonce) {
+			return ErrConflict
+		}
+		observed := *visit
+		observed.LaunchNonce = m.LaunchNonce
+		if !state.ValidFreshVisit(observed, c.Run.Placement) {
+			return ErrConflict
+		}
+		*visit = observed
 	case "prepare_terminal":
 		termination := m.Termination
 		if termination == nil || (termination.Kind != executor.TerminalReportFail && termination.Kind != executor.TerminalReportEscalate) || strings.TrimSpace(termination.Reason) == "" || len(termination.Reason) > executor.RunStateTerminationReasonLimit || !utf8.ValidString(termination.Reason) || len(termination.Message) > executor.FailureMessageLimit || !utf8.ValidString(termination.Message) {
-			return ErrConflict
-		}
-		sum := sha256.Sum256([]byte(c.Run.Lease.Token))
-		if visit.Attempt != c.Run.Attempt || visit.Generation != c.Run.Lease.Generation || visit.ExecutionID != c.ExecutionID || visit.GrantFingerprint != hex.EncodeToString(sum[:]) {
 			return ErrConflict
 		}
 		for _, prior := range state.StageVisits[:len(state.StageVisits)-1] {
@@ -235,7 +256,7 @@ func update(state *executor.RunState, c executor.RunStateContext, m executor.Run
 		visit.Termination = &copy
 		visit.Status = "aborted"
 	case "observe_session":
-		if m.Session.Engine == "" || m.Session.SessionID == "" || (visit.ActorRef != "" && visit.ActorRef != m.Session.Principal) || (visit.SelectedEngine != "" && visit.SelectedEngine != m.Session.Engine) || visit.Mode == "satisfied" {
+		if m.Session.Engine == "" || m.Session.SessionID == "" || (visit.ActorRef != "" && visit.ActorRef != m.Session.Principal) || (visit.SelectedEngine != "" && visit.SelectedEngine != m.Session.Engine) || visit.Mode == "satisfied" || visit.Mode == executor.FreshProcessMode {
 			return ErrConflict
 		}
 		if visit.Session.SessionID != "" && visit.Session != m.Session {
@@ -258,6 +279,9 @@ func update(state *executor.RunState, c executor.RunStateContext, m executor.Run
 		}
 		visit.Output = m.Output
 	case "complete_visit":
+		if visit.Mode == executor.FreshProcessMode && !executor.ValidLaunchNonce(visit.LaunchNonce) {
+			return ErrConflict
+		}
 		visit.Status = "complete"
 		visit.Output = m.Output
 	default:

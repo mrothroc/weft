@@ -47,16 +47,24 @@ func (r *StageHeadResolver) ResolveStageIdentity(ctx context.Context, c executor
 	return id, nil
 }
 func (r *StageHeadResolver) ObserveStageInvocation(ctx context.Context, c executor.RunStateContext, stage string, visit uint64, s executor.AffinitySession) error {
+	if s.SessionID == "" {
+		return executor.ArtifactFailure("ARTIFACT_IDENTITY_MISMATCH", nil)
+	}
+	return r.checkHead(ctx, c, stage, visit, worker.StageIdentity{Principal: s.Principal, PortabilityScope: s.PortabilityScope})
+}
+func (r *StageHeadResolver) ObserveFreshInvocation(ctx context.Context, c executor.RunStateContext, stage string, visit uint64, head worker.StageIdentity) error {
+	return r.checkHead(ctx, c, stage, visit, head)
+}
+func (r *StageHeadResolver) checkHead(ctx context.Context, c executor.RunStateContext, stage string, visit uint64, head worker.StageIdentity) error {
 	if err := r.check(ctx); err != nil {
 		return err
 	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	h, ok := r.heads[s.Principal]
-	if !ok || !h.context.Run.Equal(c.Run) || h.stage != stage || h.visit != visit || s.PortabilityScope != h.identity.PortabilityScope || s.SessionID == "" {
+	h, ok := r.heads[head.Principal]
+	if !ok || !h.context.Run.Equal(c.Run) || h.stage != stage || h.visit != visit || head != h.identity {
 		return executor.ArtifactFailure("ARTIFACT_IDENTITY_MISMATCH", nil)
 	}
-	r.heads[s.Principal] = h
 	return nil
 }
 func (c Capabilities) BindStageIdentity(store executor.RunStateStore, check func(context.Context) error) worker.StageIdentityResolver {

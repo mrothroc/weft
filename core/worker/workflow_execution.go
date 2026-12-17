@@ -20,6 +20,9 @@ type StageIdentityResolver interface {
 type StageInvocationObserver interface {
 	ObserveStageInvocation(context.Context, executor.RunStateContext, string, uint64, executor.AffinitySession) error
 }
+type FreshInvocationObserver interface {
+	ObserveFreshInvocation(context.Context, executor.RunStateContext, string, uint64, StageIdentity) error
+}
 type StageIdentity struct{ Principal, PortabilityScope string }
 
 func executionAdmission(lease executor.TaskLease, version int, profile executor.PlacementExecutionProfile) (executor.ExecutionMode, error) {
@@ -142,10 +145,21 @@ func (w *WorkflowRunner) resolveStage(ctx context.Context, lease *executor.TaskL
 	if profile == (executor.PlacementExecutionProfile{}) {
 		profile, _ = executor.BuiltinPlacementExecutionProfile("pool")
 	}
+	mode, adapter := "engine", ""
+	var fresh FreshInvocationObserver
 	if executor.NativeSessionAdapterWithProfile(profile, stage.Adapter) {
 		stage.Session = &executor.StageSession{Directory: c.SessionDirectory, Principal: principal, PortabilityScope: scope, SourceRoot: c.ScopeID, RunID: c.Run.RunID, Resume: prior}
-	} else if anchor != "" || independent != "" {
+	} else if anchor != "" || (independent != "" && c.Run.Placement != "adhoc") {
 		return nil, ctx, nil, 0, continuity("SESSION_RESUME_UNAVAILABLE")
+	} else if independent != "" {
+		author := state.AffinitySessions[independent]
+		fresh, _ = w.stageIdentityResolver.(FreshInvocationObserver)
+		if fresh == nil || author.Principal != c.AuthorRef || author.SessionID == "" ||
+			!executor.NativeSessionAdapterWithProfile(profile, base.Contract.ExecutorDefaults[author.Engine].Adapter) ||
+			!executor.ValidFreshEngines(c.Run.Placement, stage.Adapter, selected, author.Engine) {
+			return nil, ctx, nil, 0, continuity("STAGE_IDENTITY_UNAVAILABLE")
+		}
+		mode, adapter = executor.FreshProcessMode, stage.Adapter
 	}
 	applyStageSettings(lease, stage)
 	engine, err := w.engineFactory(selected)
@@ -155,10 +169,34 @@ func (w *WorkflowRunner) resolveStage(ctx context.Context, lease *executor.TaskL
 		}
 		return nil, ctx, nil, 0, err
 	}
-	if _, err = w.runStates.Apply(ctx, state.Revision, executor.RunStateMutation{Kind: "begin_visit", Stage: name, Anchor: anchor, ActorRef: principal, SelectedEngine: selected, IndependentOf: independent, ArtifactDeclarationDigest: executor.ArtifactDeclarationDigest(def.States[name]), Mode: "engine"}); err != nil {
+	receipt, err := w.runStates.Apply(ctx, state.Revision, executor.RunStateMutation{
+		Kind: "begin_visit", Stage: name, Anchor: anchor, ActorRef: principal, SelectedEngine: selected,
+		IndependentOf: independent, ArtifactDeclarationDigest: executor.ArtifactDeclarationDigest(def.States[name]),
+		Mode: mode, Adapter: adapter,
+	})
+	if err != nil {
 		return nil, ctx, nil, 0, err
 	}
 	visit := uint64(len(state.StageVisits) + 1)
+	stop := executor.StopRunOutput(ctx, executor.StartOutputFlushLoop(ctx, lease.LeaseToken, engine, w.reporter, executor.OutputFlushInterval))
+	w.finalizer.SetOutputStop(stop)
+	if fresh != nil {
+		head := StageIdentity{Principal: principal, PortabilityScope: scope}
+		ctx = executor.WithFreshLaunch(ctx, principal, func(ctx context.Context, nonce string) error {
+			if err := fresh.ObserveFreshInvocation(ctx, c, name, visit, head); err != nil {
+				return &executor.SessionContinuityError{Reason: "STAGE_IDENTITY_UNAVAILABLE", Err: err}
+			}
+			_, err := w.runStates.Apply(ctx, receipt.Revision, executor.RunStateMutation{
+				Kind: "observe_launch", Visit: visit, Stage: name, ActorRef: principal,
+				SelectedEngine: selected, Adapter: adapter, LaunchNonce: nonce,
+			})
+			if err != nil {
+				return &executor.RunStateRecoveryError{Err: err}
+			}
+			return nil
+		})
+		return engine, ctx, stop, visit, nil
+	}
 	observe := func(ctx context.Context, session executor.AffinitySession) error {
 		if session.Engine != selected || session.Principal != principal || session.PortabilityScope != scope || (prior != nil && session.SessionID != prior.SessionID) {
 			return &executor.RunStateRecoveryError{Err: errors.New("native session observation mismatch")}
@@ -178,8 +216,6 @@ func (w *WorkflowRunner) resolveStage(ctx context.Context, lease *executor.TaskL
 		}
 		return e
 	}
-	stop := executor.StopRunOutput(ctx, executor.StartOutputFlushLoop(ctx, lease.LeaseToken, engine, w.reporter, executor.OutputFlushInterval))
-	w.finalizer.SetOutputStop(stop)
 	return engine, executor.WithSessionObserver(ctx, observe), stop, visit, nil
 }
 

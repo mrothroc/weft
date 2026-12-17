@@ -2,6 +2,7 @@ package claude
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
@@ -52,7 +53,7 @@ func (e *ClaudeCodeExecutor) Execute(ctx context.Context, workspace string, ques
 		"prompt_len", len(prompt),
 		"root", workDir,
 	)
-	invocation := cliexec.WithInProcessTees(cliexec.Invocation{AdapterKind: "claude",
+	invocation := cliexec.WithInProcessTees(cliexec.Invocation{AdapterKind: coreexecutor.FreshProcessAdapter,
 		EnvAllowlist: e.config.EnvAllowlist,
 		Binary:       e.config.BinaryPath,
 		Args:         buildArgs(e.config),
@@ -84,6 +85,27 @@ func (e *ClaudeCodeExecutor) Execute(ctx context.Context, workspace string, ques
 	)
 
 	events := e.eventsFromResult(quest.Task.ID, result, classified)
+	if coreexecutor.FreshLaunchPrincipal(ctx) != "" && len(events) > 0 {
+		last := len(events) - 1
+		switch ev := events[last].(type) {
+		case executor.CompleteEvent:
+			if result.Class == execproc.Success && result.Err == nil {
+				coreexecutor.ConfirmFreshLaunch(ctx)
+			}
+		case executor.FailedEvent:
+			var start *execproc.StartFailureError
+			if ev.Err == nil && result.Class == execproc.StartError && errors.As(result.Err, &start) {
+				if proof := start.Proof(); proof != nil && proof.NotStarted && proof.DrainKnown {
+					ev.Err = cliexec.NewDiagnostic(invocation.AdapterKind, e.config.BinaryPath).Error(result.Err)
+					events[last] = ev
+				}
+			}
+			// A failed exit can follow a completion-like line. Deliver the failure first.
+			if result.Class == execproc.ExitError {
+				events = events[last:]
+			}
+		}
+	}
 	ch := make(chan executor.Event, len(events))
 	go func() {
 		defer close(ch)

@@ -95,7 +95,7 @@ const aoDaemonYAML = e2eutil.OrchestrationDaemonConfig
 // An empty processYAML leaves the project with no tier-1 workflow at all, so the
 // run resolves the bundled default definition (ADR 0009); that is how an arm
 // exercises the shipped corridor instead of one this fixture authored.
-func aoSeedProject(t *testing.T, root, processYAML string) {
+func aoSeedProject(t *testing.T, root, processYAML, daemon string) {
 	t.Helper()
 	aoWrite(t, filepath.Join(root, "go.mod"), "module example.invalid/ao-fixture\n\ngo 1.24.0\n", 0600)
 	aoWrite(t, filepath.Join(root, "ao.go"), "package fixture\n\n// Answer is the fixture's compiled behaviour.\nfunc Answer() int { return 1 }\n", 0600)
@@ -110,7 +110,7 @@ func aoSeedProject(t *testing.T, root, processYAML string) {
 	if processYAML != "" {
 		aoWrite(t, filepath.Join(root, ".weft", "process.yaml"), processYAML, 0600)
 	}
-	aoWrite(t, filepath.Join(root, ".weft", "daemon.yaml"), aoDaemonYAML, 0600)
+	aoWrite(t, filepath.Join(root, ".weft", "daemon.yaml"), daemon, 0600)
 
 	if result := aoGit(t, root, "init", "-q", "-b", "main"); result.code != 0 {
 		t.Fatalf("git init: %s", result)

@@ -40,6 +40,9 @@ type AdhocEffectScope struct {
 
 // AdhocStageWitness carries host-verified facts, never a session locator.
 type AdhocStageWitness struct {
+	Adapter                   string `json:"adapter,omitempty"`
+	AnchorEngine              string `json:"anchor_engine,omitempty"`
+	LaunchNonce               string `json:"launch_nonce,omitempty"`
 	Version                   int    `json:"version"`
 	ProofKind                 string `json:"proof_kind"`
 	RunStateRevision          uint64 `json:"run_state_revision"`

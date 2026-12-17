@@ -45,21 +45,25 @@ engine effects, `WorkflowRunner.resolveStage` admits the visit through the
 RunState writer, recording the principal, selected engine, independence anchor
 and digest of the declared outputs and hook.
 
-An adapter-observed native session must match that admission and differ from the
-author's session, and is recorded in the visit. The plugin admits the stage's
-artifact effect, inside its own fence, only against that live visit and observed
-session (`runstate.ValidateStageBinding`); this is the one admission check, shared
-by both placements, and the host does not repeat it. Reusing
-the same configured engine binary is supported; reusing the author's principal or
-native session is refused. Changing an agent label in emitted content grants no
-authority. The runner never falls back to the author for an unavailable reviewer.
+Native reviewers must report a session that matches the admission and differs
+from the author's session. They can use the same engine as the author. Missing
+or colliding native sessions cannot qualify through another proof.
 
-The daemon task-coordination adapter keeps the parent author's outer intent.
-The plugin validates the live ad hoc acquisition and exact task lock under the
-existing transaction fence. Its read-only RunState port uses the captured source
-root, not a request-supplied database path. `ValidateStageBinding` checks run,
-attempt, generation, execution owner, private-grant fingerprint, current open
-visit, declaration digest and observed reviewer session. A private proof then
+Ad hoc dispatch also supports a different executor using the in-process
+`--print` adapter after a native author. A `fresh_process` visit records the
+adapter and leaves the session empty. After clean completion, the adapter
+confirms one joined, drained launch with a known leader in this invocation.
+The runner checks the issued head and records the observed `launch_nonce`.
+It identifies the grant's process receipt in `adhoc_execution_drains`.
+A verdict rewrite requires another principal and launch.
+
+The host checks the open visit, grant, actor and artifact declaration inside
+the ad hoc issuer transaction. The signed stage witness uses version 1 for a
+native session and version 2 for a fresh process. Version 2 binds the adapter,
+author engine and selected engine. Prepare precedes launch and carries no
+nonce. Publish requires the recorded nonce. The weft-local plugin checks the
+signed witness with `ValidateAdhocStageWitness` under the task fence.
+Pool admission still checks the live native visit. A private proof then
 admits `DesignAttestationService.attestInTransaction`; canonical author/claimant
 independence and revision checks still apply transactionally. Public `designs
 attest` continues to refuse locked tasks. There is no unlock, relock or reclaim.
@@ -121,11 +125,11 @@ independent verdict. Earlier approval cannot authorize the replacement.
 
 The durable evidence is `daemon.db`'s existing `run_states` record. Each engine
 visit records `actor_ref`, `selected_engine`, `independent_of`,
-`artifact_declaration_digest`, `mode`, `anchor` and its observed `session`.
+`artifact_declaration_digest`, `mode`, `anchor` and its observed `session` or launch evidence.
 `affinity_sessions["needs_design"]` remains the author's session. Completed
 outputs include the exact artifact inputs and publication acknowledgment. A
 capstone can assert that design and implementation sessions equal this anchor,
-review sessions and principals differ, revision returns to the same author
+review principals and native sessions differ, revision returns to the same author
 session, and approval precedes implementation. A `satisfied` visit has no engine
 session. Interrupted open visits require inspection, not implicit replay.
 

@@ -186,13 +186,14 @@ if [ -f "$WEFT_NATIVE_CAPTURE/effect-$n" ]; then . "$WEFT_NATIVE_CAPTURE/effect-
 if [ "$engine" = codex ]; then
  printf '%s\n' '{"type":"thread.started","thread_id":"author-session"}' '{"type":"item.completed","item":{"type":"agent_message","text":"author-output"}}' '{"type":"turn.completed"}'
 else
- session=''; model=''
+ session=''; model=''; id=review-session
+ if [ -f "$WEFT_NATIVE_CAPTURE/collision" ]; then id=author-session; fi
  while [ "$#" -gt 0 ]; do
   case "$1" in --session) session="$2"; shift;; --model) model="$2"; shift;; esac
   shift
  done
  if [ -n "$session" ]; then
-  if [ ! -s "$session" ]; then printf '{"type":"session","version":3,"id":"review-session","timestamp":"2026-10-20T00:00:00.000Z","cwd":"%s"}\n' "$PWD" > "$session"; fi
+  if [ ! -s "$session" ]; then printf '{"type":"session","version":3,"id":"%s","timestamp":"2026-10-20T00:00:00.000Z","cwd":"%s"}\n' "$id" "$PWD" > "$session"; fi
   printf '{"type":"model_change","provider":"fixture","modelId":"%s"}\n' "${model%:*}" >> "$session"
  fi
 `+executortest.PiStreamScript(executortest.PiSuccess("isolated-output"))+`fi
@@ -450,12 +451,21 @@ func (r compositionIdentity) ResolveStageIdentity(_ context.Context, c executor.
 	return worker.StageIdentity{Principal: principal, PortabilityScope: "trusted-isolated-scope"}, nil
 }
 func TestAdhocWorkflowIndependentIdentityPort(t *testing.T) {
-	for _, principal := range []string{"same", "isolated-principal"} {
+	for _, principal := range []string{"same", "collision", "isolated-principal"} {
 		t.Run(principal, func(t *testing.T) {
 			wf := strings.Replace(threeStageExecutionWorkflow(), "engine: aux, model: pi-review:high", "engine: aux, model: pi-review:high, independent_of: alpha", 1)
 			f := nativeComposition(t, wf)
 			f.deps.Adhoc.StageIdentityResolver = compositionIdentity{principal}
+			if principal == "collision" {
+				if err := os.WriteFile(filepath.Join(f.capture, "collision"), nil, 0600); err != nil {
+					t.Fatal(err)
+				}
+			}
 			out, err := f.run(t)
+			if principal == "collision" {
+				assertSessionEscalation(t, out, err, "STAGE_IDENTITY_COLLISION")
+				return
+			}
 			if principal == "same" {
 				assertSessionEscalation(t, out, err, "STAGE_IDENTITY_UNAVAILABLE")
 				return

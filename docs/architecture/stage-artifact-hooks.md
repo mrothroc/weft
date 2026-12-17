@@ -67,7 +67,7 @@ additive; peers without the new contract refuse before an engine executes.
 The binding captures run, attempt, generation, task, executing actor, workflow
 hash, stage and visit. The author actor comes from trusted `RunStateContext.AuthorRef`. A restricted
 independent-stage actor instead comes from its admitted stage principal and
-observed native invocation. The taskcoord adapter
+observed invocation. The taskcoord adapter
 checks it against its authenticated task attachment, and the plugin checks that
 attachment under the active native task fence. Workflow parameters and engine
 content cannot supply another author. This preserves ADR 0001 Amendment 4:
@@ -278,7 +278,9 @@ The optional `ArtifactStagePlanner` returns a bounded frozen input bundle and an
 `execute` or `satisfied` plan. This is trusted host policy behind an opaque core
 interface. A satisfied visit requires a durable approved lifecycle receipt and
 records no engine session. The plugin admits a restricted stage principal, inside
-its fence, only against a live RunState visit and observed native invocation.
+its fence, against a live RunState visit. Pool publication requires the observed
+native session. For ad hoc publication, weft-local verifies the signed native
+witness or a signed fresh-process witness with the observed launch nonce.
 Parent acquisition authority does not change. See
 [independent design stage](independent-design-stage.md) for capability selection,
 wire fields, local attestation admission and typed failures.
