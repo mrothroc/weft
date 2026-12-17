@@ -84,12 +84,6 @@ func normalizeAttestationCommand(c DesignAttestationCommand) (DesignAttestationC
 		f.TaskID = strings.TrimSpace(f.TaskID)
 		f.Source = strings.TrimSpace(f.Source)
 		f.ActionClass = strings.TrimSpace(f.ActionClass)
-		if f.Severity == "" {
-			f.Severity = "INFO"
-			if c.Verdict == model.DesignAttestationNeedsRevision {
-				f.Severity = "MEDIUM"
-			}
-		}
 		_, validSeverity := pluginreview.SeverityCostOf(f.Severity)
 		if f.Message == "" || f.Line < 0 || (f.TaskID != "" && f.TaskID != c.TaskID) || (f.Source != "" && f.Source != "artifact" && f.Source != "context") || (f.ActionClass != "" && f.ActionClass != "AUTO_FIX" && f.ActionClass != "HUMAN_DECISION") {
 			return c, attestationRefusal("findings_invalid", fmt.Sprintf("finding %d violates the findings contract", i), model.ErrInvalid)

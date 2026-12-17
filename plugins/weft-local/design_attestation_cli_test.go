@@ -152,7 +152,7 @@ func TestDesignAttestationCLI_RealPluginContracts(t *testing.T) {
 				}
 				args = append(args, "--json", `{"findings":`+value+`}`)
 				if strings.HasSuffix(arm, "_file") {
-					if err := os.WriteFile(filepath.Join(projectRoot, "findings.json"), []byte(`[{"message":"revise"}]`), 0600); err != nil {
+					if err := os.WriteFile(filepath.Join(projectRoot, "findings.json"), []byte(`[{"message":"revise","severity":"MEDIUM"}]`), 0600); err != nil {
 						t.Fatal(err)
 					}
 					args = append(args, "--findings-file", "findings.json")
@@ -165,15 +165,15 @@ func TestDesignAttestationCLI_RealPluginContracts(t *testing.T) {
 			case "negative_file":
 				args[len(args)-1] = "NEEDS_REVISION"
 				name := filepath.Join(projectRoot, "findings.json")
-				if err := os.WriteFile(name, []byte(`[{"message":"revise"}]`), 0600); err != nil {
+				if err := os.WriteFile(name, []byte(`[{"message":"revise","severity":"MEDIUM"}]`), 0600); err != nil {
 					t.Fatal(err)
 				}
 				args = append(args, "--findings-file", "findings.json")
 			case "negative_json":
 				args[len(args)-1] = "NEEDS_REVISION"
-				args = append(args, "--json", `{"findings":[{"message":"revise"}]}`)
+				args = append(args, "--json", `{"findings":[{"message":"revise","severity":"MEDIUM"}]}`)
 			case "both":
-				args = append(args, "--findings-file", "findings.json", "--json", `{"findings":[{"message":"revise"}]}`)
+				args = append(args, "--findings-file", "findings.json", "--json", `{"findings":[{"message":"revise","severity":"MEDIUM"}]}`)
 				code = "INVALID_PARAMS"
 				rule = "findings_mutually_exclusive"
 			case "self":
