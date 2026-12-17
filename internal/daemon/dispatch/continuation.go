@@ -12,6 +12,7 @@ import (
 	"wefthq.dev/weft/core/executor"
 	"wefthq.dev/weft/core/plugin/daemonproto"
 	"wefthq.dev/weft/core/process"
+	"wefthq.dev/weft/internal/config"
 	"wefthq.dev/weft/internal/daemon/adhoclease"
 	"wefthq.dev/weft/internal/daemon/dispatch/admissionstore"
 	"wefthq.dev/weft/internal/daemon/runstate"
@@ -125,6 +126,7 @@ func PlanContinuation(ctx context.Context, root string, src daemonproto.Continua
 		input.Root = root
 	} else {
 		input.RunTimeout = nil
+		input.CommitIdentity = config.CommitIdentity{}
 	}
 	return p, start, input, err
 }

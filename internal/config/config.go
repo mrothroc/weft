@@ -258,6 +258,7 @@ var pluginComponentPattern = regexp.MustCompile(`^[a-z][a-z0-9_-]*$`)
 // for decoding and validation; writes go through WriteKey so an explicit zero
 // value remains present and cannot be confused with an omitted key.
 type Config struct {
+	CommitIdentity  CommitIdentity          `json:"managed.commit_identity,omitzero"`
 	ExportEnabled   bool                    `json:"export.enabled"`
 	Process         string                  `json:"process"`                // process name selected by the app layer
 	ReviewRoots     []string                `json:"review_roots,omitempty"` // additional allowed dirs for code review ToolBridge
@@ -347,8 +348,9 @@ func (e *ValidationError) Error() string {
 // Default returns a Config with all default values.
 func Default() *Config {
 	return &Config{
-		ExportEnabled: false,
-		Process:       "",
+		CommitIdentity: DefaultCommitIdentity(),
+		ExportEnabled:  false,
+		Process:        "",
 	}
 }
 
@@ -814,7 +816,7 @@ func (pc PluginConfig) EnabledComponents() []string {
 
 // Keys returns all known config key names.
 func Keys() []string {
-	return []string{"export.enabled", "install.auto_sync_disabled", "plugins", "plugins_disabled", "process", "review_roots"}
+	return []string{"export.enabled", "install.auto_sync_disabled", CommitIdentityKey, "plugins", "plugins_disabled", "process", "review_roots"}
 }
 
 // mergeRawByKey merges the two tiers' raw config maps per key. Host keys are
@@ -920,6 +922,10 @@ func decodeHostConfigValue(raw []byte, value reflect.Value) error {
 		}
 		if item, ok := object[name]; ok {
 			if err := jsonstrict.Decode(item, value.Field(i).Addr().Interface(), jsonstrict.WithMaxDepth(jsonstrict.CompatibleMaxDepth), jsonstrict.WithMaxBytes(jsonstrict.OpenMaxBytes)); err != nil {
+				// Strict conversion errors mask the scalar decoder's diagnostic.
+				if name == CommitIdentityKey {
+					return errCommitIdentity
+				}
 				var mismatch *json.UnmarshalTypeError
 				if errors.As(err, &mismatch) {
 					if mismatch.Field == "" {

@@ -27,8 +27,10 @@ import (
 	hostprocess "wefthq.dev/weft/internal/process"
 	"wefthq.dev/weft/internal/testutil/nativecapture"
 
+	"wefthq.dev/weft/core/execproc"
 	"wefthq.dev/weft/core/executor"
 	"wefthq.dev/weft/core/worker"
+	"wefthq.dev/weft/internal/config"
 	"wefthq.dev/weft/internal/daemon/runcomposition"
 	iexecutor "wefthq.dev/weft/internal/executor"
 	"wefthq.dev/weft/internal/executor/codex"
@@ -595,5 +597,39 @@ func TestAdhocWorkflowRunStateMissingAfterVisitEscalates(t *testing.T) {
 	assertSessionEscalation(t, out, err, "SESSION_AFFINITY_MISSING")
 	if _, err = os.Stat(filepath.Join(f.capture, "codex-2.argv")); !os.IsNotExist(err) {
 		t.Fatal("missing record was replaced with a fresh session", err)
+	}
+}
+
+func TestNativeCommitIdentitySurvivesRevision(t *testing.T) {
+	wf := executionTwoStates + "gate_bindings:\n - {transition: {from: alpha, to: beta}, gate: code_review, auto: true}\ngates: {code_review: {}}\n"
+	f := nativeComposition(t, wf)
+	const identity = "First Team <first@example.invalid>"
+	if err := config.WriteKey(f.root, config.CommitIdentityKey, identity); err != nil {
+		t.Fatal(err)
+	}
+	f.gates.rejectFirst = true
+	f.gates.after = func() {
+		if err := config.WriteKey(f.root, config.CommitIdentityKey, "Later Team <later@example.invalid>"); err != nil {
+			t.Error(err)
+		}
+	}
+	for n := 1; n <= 3; n++ {
+		effect := `printf '%s <%s>\n%s <%s>\n' "$GIT_AUTHOR_NAME" "$GIT_AUTHOR_EMAIL" "$GIT_COMMITTER_NAME" "$GIT_COMMITTER_EMAIL" >> "$WEFT_NATIVE_CAPTURE/idents"
+`
+		if err := os.WriteFile(filepath.Join(f.capture, fmt.Sprintf("effect-%d", n)), []byte(effect), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	ctx := execproc.WithProcessIdentityProbe(t.Context(), cacheFixtureProbe{})
+	_, err := dispatch.NewService(f.deps).Dispatch(ctx, dispatch.DispatchInput{Placement: "adhoc", EnqueueInput: dispatch.EnqueueInput{Prompt: "opaque fixture", Executor: "native"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if f.gates.calls != 2 || !strings.Contains(strings.Join(f.argv(t, "codex", 2), " "), "resume author-session") {
+		t.Fatal("expected a revision resuming the first session")
+	}
+	data, err := os.ReadFile(filepath.Join(f.capture, "idents"))
+	if err != nil || string(data) != strings.Repeat(identity+"\n", 6) {
+		t.Fatalf("author and committer across three launches: %q, %v", data, err)
 	}
 }

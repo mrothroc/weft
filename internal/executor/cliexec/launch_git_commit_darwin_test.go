@@ -78,7 +78,7 @@ exec git commit -m 'engine commit'
 			ctx := t.Context()
 			if placement == "adhoc" {
 				ctx = executor.WithLeaseBinding(ctx, executor.LeaseBinding{Run: executor.RunBinding{Placement: placement}})
-				ctx = WithManagedLaunchGit(ctx, executor.ManagedWorkspaceGit{
+				ctx = WithManagedLaunchGit(ctx, &executor.ManagedWorkspaceGit{
 					RootDir: worktree, SourceRoot: filepath.Dir(common), CommonDir: common, GitDir: gitdir, Branch: leaseRef,
 				})
 			}

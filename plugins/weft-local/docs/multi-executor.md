@@ -99,13 +99,10 @@ When selected, the Git configuration variables and `XDG_CONFIG_HOME` also
 reach Git preflight so it can validate the same configuration view as the
 engine. Keep credential-source overrides scoped to the executors that need them.
 
-Engine commits use the Git identity available in the repository or in Git's
-ordinary configuration files under the worker's native home. If the identity
-comes only from a file selected by `GIT_CONFIG_GLOBAL`, include that name in the
-executor's `env_allowlist`. `GIT_AUTHOR_NAME`, `GIT_AUTHOR_EMAIL`,
-`GIT_COMMITTER_NAME`, and `GIT_COMMITTER_EMAIL` also require exact opt-in when
-the worker provides identity through those variables. Without a usable identity,
-Git can reject the commit.
+For managed worktrees, Weft supplies `GIT_AUTHOR_NAME`, `GIT_AUTHOR_EMAIL`,
+`GIT_COMMITTER_NAME` and `GIT_COMMITTER_EMAIL` directly to the engine. These
+values override even explicitly allowlisted identity variables for ordinary new
+commits. See [Writing the prompt](#writing-the-prompt) for the setting.
 
 For a custom provider, engine config directory, proxy, or tool setting, add
 `env_allowlist` to the named executor. The list replaces the default inherited
@@ -230,6 +227,7 @@ Supply the task argument or a prompt.
 | CLI flag | Type | Default | Purpose |
 | --- | --- | --- | --- |
 | `--admission-key` | string | — | producer admission key (generated when omitted; returned with run identity) |
+| `--commit-identity` | string | — | ad hoc Git author and committer as Name <email>, overriding managed.commit_identity for this run |
 | `--executor` | string | — | executor selected for the run. Required for push-based remote execution. For local pool and ad hoc dispatch, an explicit executor wins; otherwise daemon.yaml default_executor selects a registered executor (refusing if unavailable), or, without a default, exactly one automatic inventory executor is selected and zero or several require an executor. |
 | `--force` | bool | `false` | apply force to stored-task prerequisite policy after workflow resolution; skip automatic selection for taskless ad hoc prompts |
 | `--id` | string | — | alias for --task-id |
@@ -260,6 +258,7 @@ Use `task_id` for a task or `prompt` for a taskless ad hoc request or a pool pro
 | MCP parameter | Type | Values | Default |
 | --- | --- | --- | --- |
 | `placement` | string | — | `pool` |
+| `commit_identity` | string | — | — |
 | `image_selection` | string | — | — |
 | `task_id` | string | — | — |
 | `prompt` | string | — | — |
@@ -471,6 +470,30 @@ roster to see what executed.
   observations.
 
 #### Writing the prompt
+
+A managed run's engine must commit deliverable changes locally. The bundled
+weft-local completion gates require a clean committed result for those changes.
+Give the engine this instruction in the brief.
+
+> Commit deliverable changes locally on the current lease branch. Never push.
+> Leave integration to the coordinator. For an artifact-only stage, leave
+> declared outputs on disk without a commit.
+
+For a validated no-change result, follow the provider's evidence procedure
+without making an empty commit.
+
+Choose a publishable name and address for both author and committer. In the
+source project, run `weft config set managed.commit_identity 'Build Team <build@example.org>'`.
+Add `--user` for an operator default. The project setting takes precedence.
+Use `weft config unset managed.commit_identity` to restore inheritance.
+With neither setting, Weft uses `Weft Engine <engine@weft.invalid>`.
+Malformed values stop launch.
+
+For one ad hoc dispatch, `--commit-identity 'Release Bot <bot@example.org>'`
+or MCP enqueue `commit_identity` overrides both tiers. This applies across
+the run's stages and retries. Pool workers read their own project and user
+settings at startup. Restart them after edits. Pool and named placements
+reject per-dispatch identity overrides.
 
 Tell the engine never to edit pinned, snapshot, manifest or golden files, and
 never to change a guard so that it passes; if a change needs that, it should

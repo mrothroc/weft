@@ -16,12 +16,23 @@ import (
 	"wefthq.dev/weft/core/execproc"
 	"wefthq.dev/weft/core/executor"
 	"wefthq.dev/weft/core/worker"
+	"wefthq.dev/weft/internal/config"
 	iexecutor "wefthq.dev/weft/internal/executor"
+	"wefthq.dev/weft/internal/executor/cliexec"
 	"wefthq.dev/weft/internal/executor/executortest"
 	"wefthq.dev/weft/internal/executor/stdio"
 )
 
 func TestPoolFailedLeaseBranchDisposition(t *testing.T) {
+	runPoolBranchFixture(t, false)
+}
+
+func TestPoolStdioCommitIdentity(t *testing.T) {
+	runPoolBranchFixture(t, true)
+}
+
+func runPoolBranchFixture(t *testing.T, commit bool) {
+	t.Helper()
 	git := func(root string, args ...string) string {
 		t.Helper()
 		out, err := exec.Command("git", append([]string{"-C", root, "--no-optional-locks"}, args...)...).CombinedOutput()
@@ -43,7 +54,18 @@ func TestPoolFailedLeaseBranchDisposition(t *testing.T) {
 	git(repo, "init", "-q")
 	git(repo, "-c", "user.name=Fixture", "-c", "user.email=fixture@invalid", "commit", "--allow-empty", "-qm", "base")
 	binary := filepath.Join(scratch, "engine")
-	executortest.WriteFakeEngine(t, binary, "#!/bin/sh\nexit 42\n")
+	script := "#!/bin/sh\nexit 42\n"
+	if commit {
+		script = `#!/bin/sh
+set -eu
+read -r request
+echo answer > result
+git add result
+git commit -qm result
+echo '{"action":"complete","task_id":"pool","evidence":[]}'
+`
+	}
+	executortest.WriteFakeEngine(t, binary, script)
 	registry := iexecutor.NewExecutorRegistry()
 	registry.RegisterAdapter("fixture", stdio.NewFactory())
 	if err := registry.LoadFromConfig([]iexecutor.ExecutorConfig{{Name: "fixture", Adapter: "fixture", BinaryPath: binary, MaxConcurrent: 1}}); err != nil {
@@ -66,6 +88,14 @@ func TestPoolFailedLeaseBranchDisposition(t *testing.T) {
 	parent, cancel := context.WithTimeout(t.Context(), 10*time.Second)
 	defer cancel()
 	ctx := execproc.WithProcessIdentityProbe(parent, branchTestPoolProbe{})
+	const identity = "Pool Worker <pool@example.invalid>"
+	if commit {
+		id, err := config.ParseCommitIdentity(identity)
+		if err != nil {
+			t.Fatal(err)
+		}
+		ctx = cliexec.WithRunCommitIdentity(ctx, id)
+	}
 	done := make(chan error, 1)
 	go func() { done <- loop.Run(ctx) }()
 	select {
@@ -79,6 +109,16 @@ func TestPoolFailedLeaseBranchDisposition(t *testing.T) {
 		t.Fatalf("pool loop exited before cleanup: %v", err)
 	case <-ctx.Done():
 		t.Fatalf("pool loop did not clean up: %v / %v", ctx.Err(), <-done)
+	}
+	if commit {
+		if len(backend.reports) != 1 || backend.reports[0] != "complete" {
+			t.Fatalf("wanted one pool completion, got %v", backend.reports)
+		}
+		branch := git(repo, "for-each-ref", "--format=%(refname)", "refs/heads/weft/lease")
+		if branch == "" || git(repo, "show", "-s", "--format=%an <%ae>%n%cn <%ce>", branch) != identity+"\n"+identity {
+			t.Fatalf("expected pool author and committer on retained branch %q", branch)
+		}
+		return
 	}
 	if len(backend.reports) != 1 || backend.reports[0] == "complete" {
 		t.Fatalf("wanted one pool Fail, got %v", backend.reports)

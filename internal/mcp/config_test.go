@@ -91,6 +91,8 @@ func TestConfigSurfaceHandlesEveryGenericKey(t *testing.T) {
 				value = `{"sync-test":{"gates":true}}`
 			case "plugins_disabled":
 				value = `["legacy-plugin"]`
+			case config.CommitIdentityKey:
+				value = "Fixture <fixture@example.invalid>"
 			case "process":
 				value = "software-engineering"
 			case "review_roots":

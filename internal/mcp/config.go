@@ -166,6 +166,7 @@ func (t *ConfigTool) handleList() (*gomcp.CallToolResult, error) {
 		"install.auto_sync_disabled": cfg.AutoSyncDisabled,
 		"plugins":                    cfg.Plugins,
 		"plugins_disabled":           cfg.PluginsDisabled,
+		config.CommitIdentityKey:     cfg.CommitIdentity.String(),
 		"process":                    cfg.Process,
 		"review_roots":               cfg.ReviewRoots,
 	}
@@ -503,6 +504,8 @@ func configValueForKey(cfg *config.Config, key string) (any, bool) {
 		return cfg.Plugins, true
 	case "plugins_disabled":
 		return cfg.PluginsDisabled, true
+	case config.CommitIdentityKey:
+		return cfg.CommitIdentity.String(), true
 	case "process":
 		return cfg.Process, true
 	case "review_roots":
@@ -528,6 +531,14 @@ func applyConfigValue(cfg *config.Config, key string, raw any) (any, error) {
 		}
 		cfg.AutoSyncDisabled = v
 		return cfg.AutoSyncDisabled, nil
+	case config.CommitIdentityKey:
+		text, _ := raw.(string)
+		identity, err := config.ParseCommitIdentity(text)
+		if err != nil {
+			return nil, newConfigValueError("invalid_config_value", key, err.Error(), "Name <email>", nil, "")
+		}
+		cfg.CommitIdentity = identity
+		return identity.String(), nil
 	case "process":
 		v, err := expectStringValue(key, raw, "string process name")
 		if err != nil {

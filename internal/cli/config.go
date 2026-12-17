@@ -297,6 +297,11 @@ var configSetCmd = &cobra.Command{
 			}
 			cfg.AutoSyncDisabled = b
 			storedValue = cfg.AutoSyncDisabled
+		case key == config.CommitIdentityKey:
+			if _, err := config.ParseCommitIdentity(value); err != nil {
+				return err
+			}
+			storedValue = value
 		case key == "process":
 			if err := config.ValidateProcessName(value); err != nil {
 				return fmt.Errorf("process must be a process name, not %q: %w", value, err)
@@ -558,6 +563,8 @@ func configReadValue(cfg *config.Config, key string) (any, bool) {
 		return cfg.ExportEnabled, true
 	case "install.auto_sync_disabled":
 		return cfg.AutoSyncDisabled, true
+	case config.CommitIdentityKey:
+		return cfg.CommitIdentity.String(), true
 	case "process":
 		return cfg.Process, true
 	case "review_roots":
