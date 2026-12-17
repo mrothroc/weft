@@ -70,6 +70,8 @@ type RunStateTermination struct {
 
 type RunStateVisit struct {
 	Termination               *RunStateTermination `json:"termination,omitempty"`
+	Adapter                   string               `json:"adapter,omitempty"`
+	LaunchNonce               string               `json:"launch_nonce,omitempty"`
 	ActorRef                  string               `json:"actor_ref,omitempty"`
 	SelectedEngine            string               `json:"selected_engine,omitempty"`
 	IndependentOf             string               `json:"independent_of,omitempty"`
@@ -119,6 +121,8 @@ type RunState struct {
 // Init creates an empty record; importing requires the separately certified seam.
 type RunStateMutation struct {
 	Termination               *RunStateTermination `json:"termination,omitempty"`
+	Adapter                   string               `json:"adapter,omitempty"`
+	LaunchNonce               string               `json:"launch_nonce,omitempty"`
 	ActorRef                  string               `json:"actor_ref,omitempty"`
 	SelectedEngine            string               `json:"selected_engine,omitempty"`
 	IndependentOf             string               `json:"independent_of,omitempty"`
@@ -221,4 +225,35 @@ func RunStateImportDigest(request ImportRequest) string {
 	data, _ := json.Marshal(request)
 	sum := sha256.Sum256(data)
 	return hex.EncodeToString(sum[:])
+}
+
+// FreshProcessMode identifies an independent launch with no native session.
+const FreshProcessMode = "fresh_process"
+const FreshProcessAdapter = "claude"
+
+// ValidFreshEngines restricts process evidence to the supported ad hoc recipe.
+func ValidFreshEngines(placement, adapter, selected, anchor string) bool {
+	return placement == "adhoc" && adapter == FreshProcessAdapter && anchor != "" && selected != "" && selected != anchor
+}
+
+// ValidLaunchNonce checks the encoding used by the process observer.
+func ValidLaunchNonce(n string) bool { return canonicalLowerUUID(n) }
+
+// ValidFreshVisit checks the bound head and excludes evidence from earlier visits.
+func (s RunState) ValidFreshVisit(v RunStateVisit, placement string) bool {
+	a, ok := s.AffinitySessions[v.IndependentOf]
+	if !ok || v.Mode != FreshProcessMode || v.IndependentOf == "" || v.Anchor != "" ||
+		v.Session != (AffinitySession{}) || a.SessionID == "" || a.Principal == "" || a.Principal != s.Context.AuthorRef ||
+		v.ActorRef == "" || v.ActorRef == a.Principal || !ValidFreshEngines(placement, v.Adapter, v.SelectedEngine, a.Engine) {
+		return false
+	}
+	if v.Number == 0 || v.Number > uint64(len(s.StageVisits))+1 {
+		return false
+	}
+	for _, prior := range s.StageVisits[:v.Number-1] {
+		if prior.ActorRef == v.ActorRef || (v.LaunchNonce != "" && prior.LaunchNonce == v.LaunchNonce) {
+			return false
+		}
+	}
+	return true
 }

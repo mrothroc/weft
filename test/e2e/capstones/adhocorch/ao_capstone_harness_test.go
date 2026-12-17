@@ -72,6 +72,7 @@ func aoGoCache(t *testing.T) string {
 
 // aoOptions selects the fixture's workflow and stage timing.
 type aoOptions struct {
+	daemon      func(aoFixture) string
 	process     string        // .weft/process.yaml body; empty means aoProcessYAML
 	stock       bool          // ship no tier-1 workflow, so the project's process_name selects the bundled definition
 	processName string        // the project's configured process (projects update --process-name)
@@ -193,7 +194,11 @@ func newAOFixture(t *testing.T, o aoOptions) aoFixture {
 		}
 	}
 
-	aoSeedProject(t, f.root, o.process)
+	daemon := aoDaemonYAML
+	if o.daemon != nil {
+		daemon = o.daemon(f)
+	}
+	aoSeedProject(t, f.root, o.process, daemon)
 	// A configured remote makes "nothing was pushed" observable: the run must
 	// leave both refs/remotes and the remote's own ref list empty.
 	if result := aoGit(t, f.root, "init", "--bare", "-q", f.remote); result.code != 0 {
@@ -586,7 +591,11 @@ type aoSession struct {
 }
 
 type aoVisit struct {
-	Output struct{ Content string } `json:"output"`
+	Adapter     string                   `json:"adapter"`
+	Session     aoSession                `json:"session"`
+	LaunchNonce string                   `json:"launch_nonce"`
+	Mode        string                   `json:"mode"`
+	Output      struct{ Content string } `json:"output"`
 
 	Number         uint64 `json:"number"`
 	Stage          string `json:"stage"`
