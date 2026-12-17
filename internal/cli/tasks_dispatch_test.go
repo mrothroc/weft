@@ -214,3 +214,107 @@ func TestTasksDispatchPushTargetHelp(t *testing.T) {
 		}
 	}
 }
+
+// TestTasksDispatchTaskIDFlagSelectsTask proves --task-id and its --id alias
+// select the task through the registered dispatch command, matching the
+// positional form, and that disagreeing selectors are refused before dispatch.
+func TestTasksDispatchTaskIDFlagSelectsTask(t *testing.T) {
+	prior := tasksDispatchInvokerFactory
+	t.Cleanup(func() { tasksDispatchInvokerFactory = prior })
+
+	t.Run("task-id flag on command", func(t *testing.T) {
+		var got mcp.DispatchParams
+		calls := 0
+		tasksDispatchInvokerFactory = func() (dispatchInvoker, error) {
+			return namedDispatchInvoker(func(_ context.Context, p mcp.DispatchParams) (string, error) {
+				calls++
+				got = p
+				return "accepted", nil
+			}), nil
+		}
+		cmd := newTasksDispatchCommand()
+		cmd.SetArgs([]string{"--task-id", "task-flag", "--placement", "pool", "--executor", "codex"})
+		var out bytes.Buffer
+		cmd.SetOut(&out)
+		if err := cmd.Execute(); err != nil {
+			t.Fatalf("dispatch with --task-id failed: %v", err)
+		}
+		if calls != 1 || got.TaskID != "task-flag" || got.Placement != "pool" {
+			t.Fatalf("dispatched params = %+v calls=%d, want TaskID task-flag on pool", got, calls)
+		}
+	})
+
+	t.Run("adhoc task-id flag selects task", func(t *testing.T) {
+		cmd := newTasksDispatchCommand()
+		if err := cmd.ParseFlags([]string{"--task-id", "task-adhoc", "--placement", "adhoc", "--executor", "fixture"}); err != nil {
+			t.Fatalf("parse adhoc flags: %v", err)
+		}
+		params, err := dispatchParamsFromFlags(cmd, cmd.Flags().Args())
+		if err != nil {
+			t.Fatalf("dispatch params: %v", err)
+		}
+		if params.TaskID != "task-adhoc" || params.Placement != "adhoc" {
+			t.Fatalf("params = %+v, want TaskID task-adhoc on adhoc", params)
+		}
+	})
+
+	for _, tc := range []struct {
+		name    string
+		args    []string
+		want    string
+		wantErr string
+	}{
+		{name: "id alias", args: []string{"--id", "task-alias"}, want: "task-alias"},
+		{name: "positional", args: []string{"task-positional"}, want: "task-positional"},
+		{name: "same positional and task-id", args: []string{"task-same", "--task-id", "task-same"}, want: "task-same"},
+		{name: "same task-id and id", args: []string{"--task-id", "task-same", "--id", "task-same"}, want: "task-same"},
+		{name: "positional and task-id disagree", args: []string{"task-one", "--task-id", "task-two"}, wantErr: "conflicting task-id"},
+		{name: "positional and id disagree", args: []string{"task-one", "--id", "task-two"}, wantErr: "conflicting task-id"},
+		{name: "task-id and id disagree", args: []string{"--task-id", "task-one", "--id", "task-two"}, wantErr: "conflicting task-id"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			calls := 0
+			tasksDispatchInvokerFactory = func() (dispatchInvoker, error) {
+				return namedDispatchInvoker(func(_ context.Context, p mcp.DispatchParams) (string, error) {
+					calls++
+					if p.TaskID != tc.want {
+						t.Errorf("TaskID = %q, want %q", p.TaskID, tc.want)
+					}
+					return "accepted", nil
+				}), nil
+			}
+			cmd := newTasksDispatchCommand()
+			args := append(append([]string(nil), tc.args...), "--placement", "pool", "--executor", "codex")
+			cmd.SetArgs(args)
+			var out bytes.Buffer
+			cmd.SetOut(&out)
+			cmd.SetErr(&out)
+			err := cmd.Execute()
+			if tc.wantErr != "" {
+				if err == nil || !strings.Contains(err.Error(), tc.wantErr) {
+					t.Fatalf("err = %v, want %q", err, tc.wantErr)
+				}
+				if calls != 0 {
+					t.Fatalf("conflicting selectors dispatched %d times", calls)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("dispatch failed: %v", err)
+			}
+			if calls != 1 {
+				t.Fatalf("dispatch calls = %d, want 1", calls)
+			}
+		})
+	}
+}
+
+func TestTasksDispatchTaskIDFlagsInHelp(t *testing.T) {
+	cmd := newTasksDispatchCommand()
+	help := cmd.Long + "\n" + cmd.UsageString()
+	for _, want := range []string{"--task-id", "--id"} {
+		if !strings.Contains(help, want) {
+			t.Errorf("dispatch help omits %q", want)
+		}
+	}
+}

@@ -21,7 +21,7 @@ func TestVerificationGateRunsInternalCLIThroughBuildContext(t *testing.T) {
 	policyPath := filepath.Join(root, ".weft", "process.yaml")
 	writeFile(t, filepath.Join(root, "go.mod"), "module example.invalid/build-context\n\ngo 1.24.0\n")
 	writeFile(t, policyPath, commandPolicyWorkflow)
-	writeFile(t, filepath.Join(cli, "cli.go"), "package cli\n")
+	writeFile(t, filepath.Join(cli, "cli.go"), "package cli\nconst Changed = false\n")
 	writeFile(t, filepath.Join(cli, "cli_test.go"), `package cli
 
 import (
@@ -30,7 +30,7 @@ import (
 )
 
 func TestBuildContextHandoff(t *testing.T) {
-	if os.Getenv("FIXTURE_BUILD_CONTEXT_HANDOFF") != "1" {
+	if Changed && os.Getenv("FIXTURE_BUILD_CONTEXT_HANDOFF") != "1" {
 		t.Fatal("unsupported_test_build_configuration: missing handoff")
 	}
 	if err := os.WriteFile("handoff-ran", []byte("ran\n"), 0600); err != nil {

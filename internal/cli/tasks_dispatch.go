@@ -85,6 +85,8 @@ Pool returns queue acceptance; adhoc waits for the run's terminal observation.`,
 		SilenceErrors: true,
 		RunE:          func(cmd *cobra.Command, args []string) error { return runTasksDispatchCommand(cmd, args) },
 	}
+	cmd.Flags().String("task-id", "", "task id to dispatch (alternative to the positional task-id)")
+	cmd.Flags().String("id", "", "alias for --task-id")
 	cmd.Flags().String("output-format", "text", "ad hoc output format: text or one final json object")
 	cmd.Flags().String("placement", placement.Default, "pool, adhoc, or a registered placement name")
 	cmd.Flags().String("image-selection", "", "optional image reference for a named placement")
@@ -107,13 +109,44 @@ Pool returns queue acceptance; adhoc waits for the run's terminal observation.`,
 	return cmd
 }
 
+// selectedTaskID resolves the task selector shared by the positional argument,
+// --task-id and its --id alias. Repeated selectors selecting the same task are
+// accepted; disagreeing selectors are refused before any dispatch effect.
+func selectedTaskID(cmd *cobra.Command, args []string) (string, error) {
+	type selector struct {
+		source string
+		value  string
+	}
+	selectors := make([]selector, 0, 3)
+	if len(args) == 1 {
+		if value := strings.TrimSpace(args[0]); value != "" {
+			selectors = append(selectors, selector{source: "positional task-id", value: value})
+		}
+	}
+	for _, name := range []string{"task-id", "id"} {
+		value, _ := cmd.Flags().GetString(name)
+		if value = strings.TrimSpace(value); value != "" {
+			selectors = append(selectors, selector{source: "--" + name, value: value})
+		}
+	}
+	if len(selectors) == 0 {
+		return "", nil
+	}
+	for _, candidate := range selectors[1:] {
+		if candidate.value != selectors[0].value {
+			return "", fmt.Errorf("conflicting task-id selectors: %s=%q and %s=%q differ", selectors[0].source, selectors[0].value, candidate.source, candidate.value)
+		}
+	}
+	return selectors[0].value, nil
+}
+
 // dispatchParamsFromFlags builds DispatchParams from the command's flags and the
 // optional positional task-id, validating that exactly one of task-id/--prompt
 // is supplied before any work is dispatched.
 func dispatchParamsFromFlags(cmd *cobra.Command, args []string) (mcp.DispatchParams, error) {
-	var taskID string
-	if len(args) == 1 {
-		taskID = strings.TrimSpace(args[0])
+	taskID, err := selectedTaskID(cmd, args)
+	if err != nil {
+		return mcp.DispatchParams{}, err
 	}
 
 	adhoc := foregroundPlacement(cmd)
