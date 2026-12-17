@@ -3,6 +3,7 @@
 package workerhardening
 
 import (
+	"bytes"
 	"crypto/sha256"
 	"debug/buildinfo"
 	"encoding/json"
@@ -11,6 +12,7 @@ import (
 	"go/format"
 	"go/parser"
 	"go/token"
+	"io"
 	"io/fs"
 	"os"
 	"os/exec"
@@ -18,9 +20,11 @@ import (
 	"sort"
 	"strings"
 	"testing"
+
+	"golang.org/x/sys/unix"
+
 	"wefthq.dev/weft/internal/plugin"
 	"wefthq.dev/weft/internal/plugin/bundled"
-
 	"wefthq.dev/weft/internal/testutil/e2ehost"
 	"wefthq.dev/weft/test/e2e/internal/e2eutil"
 )
@@ -123,13 +127,17 @@ func hardeningMutate(t *testing.T, source string) {
 	}
 }
 
-func hardeningGo(t *testing.T, dir string, args ...string) {
+// Keep compilation keys independent of the private snapshot directory.
+func hardeningGo(t *testing.T, dir, pkg, output string) []byte {
 	t.Helper()
+	args := []string{"test", "-c", "-race", "-trimpath", "-p", "1", "-buildvcs=false", "-o", output, pkg}
 	cmd := exec.CommandContext(t.Context(), "go", args...)
 	cmd.Dir = dir
-	if out, err := cmd.CombinedOutput(); err != nil {
+	out, err := cmd.CombinedOutput()
+	if err != nil {
 		t.Fatalf("child compiler %v: %v\n%s", args, err, out)
 	}
+	return out
 }
 
 type hardeningProviderEdit struct {
@@ -308,13 +316,43 @@ func init() {
 }
 `
 
-func buildHardeningBinaries(t *testing.T, source, outputs string, renewalOnly bool) hardeningBinaries {
+// Pin each component without following links, including a directory replaced
+// after Git enumerated its children. Nonregular leaves are omitted.
+func readHardeningInput(parent int, path string) ([]byte, fs.FileMode, error) {
+	const flags = unix.O_RDONLY | unix.O_CLOEXEC | unix.O_NOFOLLOW
+	if dir, rest, ok := strings.Cut(path, "/"); ok {
+		fd, err := unix.Openat(parent, dir, flags|unix.O_DIRECTORY, 0)
+		if err != nil {
+			return nil, 0, err
+		}
+		defer func() { _ = unix.Close(fd) }()
+		return readHardeningInput(fd, rest)
+	}
+	var stat unix.Stat_t
+	if err := unix.Fstatat(parent, path, &stat, unix.AT_SYMLINK_NOFOLLOW); err != nil {
+		return nil, 0, err
+	}
+	if stat.Mode&unix.S_IFMT != unix.S_IFREG {
+		return nil, 0, nil
+	}
+	fd, err := unix.Openat(parent, path, flags|unix.O_NONBLOCK, 0)
+	if err != nil {
+		return nil, 0, err
+	}
+	file := os.NewFile(uintptr(fd), path)
+	defer func() { _ = file.Close() }()
+	info, err := file.Stat()
+	if err != nil || !info.Mode().IsRegular() {
+		return nil, 0, err
+	}
+	data, err := io.ReadAll(file)
+	return data, info.Mode().Perm(), err
+}
+
+// Only Git's tracked paths are candidates. Never walk the checkout or
+// supplement the list with files that might exist only on one machine.
+func copyHardeningSource(t *testing.T, root, source string) {
 	t.Helper()
-	defer hardeningPhase(t, "build-total")()
-	snapshotDone := hardeningPhase(t, "snapshot-setup")
-	root := e2eutil.FindRepoRoot()
-	// Copy tracked source and the exact pending source files needed by this build.
-	// Never walk the raw checkout, ignored credentials, operator homes or links.
 	cmd := exec.CommandContext(t.Context(), "git", "ls-files", "-z")
 	cmd.Dir = root
 	raw, err := cmd.Output()
@@ -322,17 +360,10 @@ func buildHardeningBinaries(t *testing.T, source, outputs string, renewalOnly bo
 		t.Fatal(err)
 	}
 	paths := strings.Split(strings.TrimSuffix(string(raw), "\x00"), "\x00")
-	additions := []string{"internal/daemon/runcomposition/worker_hardening_client_test.go", "internal/daemon/runcomposition/worker_hardening_start_companion_test.go", "core/worker/worker_hardening_client_test.go", "core/worker/worker_hardening_renewal_companion_test.go", "internal/cli/worker_hardening_client_test.go", "internal/cli/worker_hardening_decoder_adapter_test.go", "plugins/weft-local/pluginserver/worker_hardening_companion_test.go", "plugins/weft-local/pluginserver/worker_hardening_provider_fixture_test.go"}
-	additions = append(additions, "plugins/weft-local/internal/storage/sqlite/worker_hardening_client_test.go", "plugins/weft-local/internal/storage/sqlite/worker_hardening_recovery_companion_test.go")
-	additions = append(additions, "internal/cli/worker_hardening_capture_companion_test.go")
-	additions = append(additions, "core/worker/worker_hardening_result_companion_test.go")
-	additions = append(additions, "core/testutil/fixturephase/phase.go", hardeningProviderDir+"/worker_hardening_pulse_test.go")
-	additions = append(additions, "internal/executor/engineenv/allowlist.go", "internal/daemon/config_env_allowlist.go")
-	paths = append(paths, additions...)
 	ignored := make(map[string]bool)
 	ignore := exec.CommandContext(t.Context(), "git", "check-ignore", "--no-index", "-z", "--stdin")
 	ignore.Dir = root
-	ignore.Stdin = strings.NewReader(strings.Join(paths, "\x00") + "\x00")
+	ignore.Stdin = bytes.NewReader(raw)
 	excluded, ignoreErr := ignore.Output()
 	if ignoreErr != nil {
 		if exit, ok := ignoreErr.(*exec.ExitError); !ok || exit.ExitCode() != 1 {
@@ -342,34 +373,40 @@ func buildHardeningBinaries(t *testing.T, source, outputs string, renewalOnly bo
 	for _, path := range strings.Split(string(excluded), "\x00") {
 		ignored[path] = true
 	}
-	seen := make(map[string]bool)
+	checkout, err := unix.Open(root, unix.O_RDONLY|unix.O_DIRECTORY|unix.O_CLOEXEC|unix.O_NOFOLLOW, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = unix.Close(checkout) }()
 	for _, path := range paths {
-		if seen[path] {
-			continue
-		}
-		seen[path] = true
 		if ignored[path] || hardeningCredentialPath(path) || path == "" || strings.HasPrefix(path, ".lane/") || strings.HasPrefix(path, ".weft/") {
 			continue
 		}
-		info, err := os.Lstat(filepath.Join(root, path))
-		if err != nil {
-			t.Fatal(err)
+		if !fs.ValidPath(path) {
+			t.Fatalf("nonlocal snapshot path %q", path)
 		}
-		if !info.Mode().IsRegular() {
+		data, mode, err := readHardeningInput(checkout, path)
+		if err != nil {
+			t.Fatalf("read snapshot input %q: %v", path, err)
+		}
+		if data == nil {
 			continue
-		}
-		data, err := hardeningReadFile(filepath.Clean(filepath.Join(root, path)))
-		if err != nil {
-			t.Fatal(err)
 		}
 		dest := filepath.Join(source, path)
 		if err := os.MkdirAll(filepath.Dir(dest), 0700); err != nil {
 			t.Fatal(err)
 		}
-		if err := hardeningWriteFile(filepath.Clean(dest), data, info.Mode().Perm()); err != nil {
+		if err := hardeningWriteFile(filepath.Clean(dest), data, mode); err != nil {
 			t.Fatal(err)
 		}
 	}
+}
+
+func buildHardeningBinaries(t *testing.T, source, outputs string, renewalOnly bool) hardeningBinaries {
+	t.Helper()
+	defer hardeningPhase(t, "build-total")()
+	snapshotDone := hardeningPhase(t, "snapshot-setup")
+	copyHardeningSource(t, e2eutil.FindRepoRoot(), source)
 	hardeningMutate(t, source)
 	generated, err := hardeningProviderSource(os.DirFS(source))
 	if err != nil {
@@ -402,25 +439,31 @@ func buildHardeningBinaries(t *testing.T, source, outputs string, renewalOnly bo
 		buildDone := hardeningPhase(t, "build-"+entry.name)
 		path := filepath.Join(outputs, entry.name)
 		if entry.name == "host" {
-			if err := e2ehost.BuildBinary(t.Context(), entry.module, path, nil, "-race", "-buildvcs=false"); err != nil {
+			if err := e2ehost.BuildBinary(t.Context(), entry.module, path, nil, "-race", "-trimpath", "-buildvcs=false"); err != nil {
 				t.Fatal(err)
 			}
 		} else {
-			hardeningGo(t, entry.module, "test", "-c", "-race", "-p", "1", "-buildvcs=false", "-o", path, entry.pkg)
+			hardeningGo(t, entry.module, entry.pkg, path)
 		}
 		buildDone()
 		metadata, err := buildinfo.ReadFile(path)
 		if err != nil {
 			t.Fatal(err)
 		}
-		race := false
+		race, trimmed := false, false
 		for _, setting := range metadata.Settings {
 			if setting.Key == "-race" && setting.Value == "true" {
 				race = true
 			}
+			if setting.Key == "-trimpath" && setting.Value == "true" {
+				trimmed = true
+			}
 		}
 		if !race {
 			t.Fatalf("child %s is not race-linked", entry.name)
+		}
+		if !trimmed {
+			t.Fatalf("child %s was built without -trimpath", entry.name)
 		}
 		bytes, err := hardeningReadFile(filepath.Clean(path))
 		if err != nil {
