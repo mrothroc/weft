@@ -223,10 +223,10 @@ func TestValidateProcessName_RejectsBooleanString(t *testing.T) {
 
 func TestKeys(t *testing.T) {
 	keys := Keys()
-	if len(keys) != 6 {
-		t.Fatalf("expected 6 keys, got %d: %v", len(keys), keys)
+	if len(keys) != 7 {
+		t.Fatalf("expected 7 keys, got %d: %v", len(keys), keys)
 	}
-	expected := []string{"export.enabled", "install.auto_sync_disabled", "plugins", "plugins_disabled", "process", "review_roots"}
+	expected := []string{"export.enabled", "install.auto_sync_disabled", "managed.commit_identity", "plugins", "plugins_disabled", "process", "review_roots"}
 	for i, want := range expected {
 		if keys[i] != want {
 			t.Errorf("Keys()[%d] = %q, want %q", i, keys[i], want)
@@ -335,6 +335,12 @@ func genericKeyTestCases(t *testing.T) []genericKeyTestCase {
 			zeroValue:    false,
 		},
 		{
+			key:          CommitIdentityKey,
+			userValue:    "User <user@example.invalid>",
+			projectValue: "Project <project@example.invalid>",
+			zeroValue:    DefaultCommitIdentity().String(),
+		},
+		{
 			key: "plugins",
 			userValue: map[string]PluginConfig{
 				"user-plugin": {"gates": true},
@@ -375,6 +381,8 @@ func resolvedKeyValue(cfg *Config, key string) any {
 		return cfg.Plugins
 	case "plugins_disabled":
 		return cfg.PluginsDisabled
+	case CommitIdentityKey:
+		return cfg.CommitIdentity.String()
 	case "process":
 		return cfg.Process
 	case "review_roots":

@@ -318,3 +318,22 @@ func TestTasksDispatchTaskIDFlagsInHelp(t *testing.T) {
 		}
 	}
 }
+
+func TestDispatchCommitIdentityFlag(t *testing.T) {
+	const pair = "CLI User <cli@example.invalid>"
+	for _, tc := range []struct {
+		placement, value string
+		valid            bool
+	}{
+		{"adhoc", pair, true}, {"adhoc", "", false}, {"adhoc", "CLI User", false}, {"pool", pair, false}, {"custom", pair, false},
+	} {
+		cmd := newTasksDispatchCommand()
+		if err := cmd.ParseFlags([]string{"--placement", tc.placement, "--commit-identity", tc.value}); err != nil {
+			t.Fatal(err)
+		}
+		got, err := dispatchParamsFromFlags(cmd, []string{"item"})
+		if (err == nil) != tc.valid || tc.valid && got.CommitIdentity.String() != pair {
+			t.Errorf("placement %s value %q: identity %v error %v", tc.placement, tc.value, got.CommitIdentity, err)
+		}
+	}
+}

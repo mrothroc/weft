@@ -16,6 +16,7 @@ import (
 	"wefthq.dev/weft/core/process"
 	"wefthq.dev/weft/core/worker"
 	"wefthq.dev/weft/internal/adhocstate"
+	"wefthq.dev/weft/internal/config"
 	"wefthq.dev/weft/internal/daemon/adhoclease"
 	"wefthq.dev/weft/internal/daemon/dispatch/admissionstore"
 	"wefthq.dev/weft/internal/daemon/maintenance"
@@ -23,6 +24,7 @@ import (
 	"wefthq.dev/weft/internal/daemon/runstate"
 	"wefthq.dev/weft/internal/daemon/taskcoord"
 	iexecutor "wefthq.dev/weft/internal/executor"
+	"wefthq.dev/weft/internal/executor/cliexec"
 	"wefthq.dev/weft/internal/worker/runtimepath"
 )
 
@@ -38,6 +40,8 @@ type DispatchInput struct {
 	// RunTimeout is an ad hoc per-run execution_timeout override. Nil means no
 	// override. It is host-only and never enqueued to a pool provider.
 	RunTimeout *time.Duration `json:",omitempty"`
+	// CommitIdentity is an explicit ad hoc override. Config defaults stay out of admission digests.
+	CommitIdentity config.CommitIdentity `json:",omitzero"`
 }
 
 // AdhocDeps contains host execution capabilities. TaskCall is optional and is
@@ -132,6 +136,7 @@ type PreparedDispatch struct {
 	storeID               string
 	storeRoot             string
 	leaseTiming           AdhocLeaseTiming
+	commitIdentity        config.CommitIdentity
 	dispatchTimeout       time.Duration
 	dispatchBaseline      time.Duration
 	dispatchTimeoutSource executor.TimeoutSource
@@ -181,6 +186,9 @@ func (s *Service) Dispatch(ctx context.Context, input DispatchInput) (DispatchOu
 	return p.Submit(ctx)
 }
 func (s *Service) PrepareDispatch(ctx context.Context, input DispatchInput, cfg ConfigSnapshot) (*PreparedDispatch, error) {
+	if input.CommitIdentity != (config.CommitIdentity{}) && input.Placement != "adhoc" {
+		return nil, RefuseInput(ReasonFlagUnsupported, errors.New("commit_identity requires placement adhoc"))
+	}
 	named, err := s.resolveNamedPlacement(ctx, input.Placement)
 	if err != nil {
 		return nil, err
@@ -464,6 +472,15 @@ func (s *Service) prepareDispatch(ctx context.Context, input DispatchInput, cfg 
 	if _, lookupErr := s.journalAt(p.storeRoot).Lookup(ctx, candidate.Scope, candidate.Kind, candidate.Key, candidate.Digest); lookupErr == nil {
 		// already admitted
 	} else if errors.Is(lookupErr, admissionstore.ErrNotFound) {
+		// Resolve against the physical source, which can differ from the state store.
+		resolvedConfig, err := config.Resolve(root)
+		if err != nil {
+			return nil, InvalidAdhocInput(fmt.Errorf("resolve %s: %w", config.CommitIdentityKey, err))
+		}
+		p.commitIdentity = input.CommitIdentity
+		if p.commitIdentity == (config.CommitIdentity{}) {
+			p.commitIdentity = resolvedConfig.CommitIdentity
+		}
 		if err := s.probeEngineReadiness(ctx, p.input.Executor); err != nil {
 			return nil, err
 		}
@@ -823,6 +840,7 @@ func (p *PreparedDispatch) Submit(ctx context.Context) (out DispatchOutcome, err
 	}
 	p.preparation.release()
 	ctx = authority.ProcessContext(runtimepath.WithAdhocLayout(runCtx, layout), grant)
+	ctx = cliexec.WithRunCommitIdentity(ctx, p.commitIdentity)
 	runOnce := RunOnceFunc(worker.NewRunOnceExecutor(config).RunOnce)
 	if a.WrapRunOnce != nil {
 		runOnce = a.WrapRunOnce(runOnce)

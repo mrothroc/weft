@@ -215,7 +215,8 @@ var dispatchIngressCalls = map[string]dispatchCalls{
 	},
 	"(*internal/mcp.DaemonTool).DispatchTask": {
 		"(*internal/mcp.DaemonTool).handle",
-		"errors.New len internal/mcp.resultText",
+		// CommitIdentity.String formats a parsed identity as a wire argument: no effect.
+		"errors.New len internal/mcp.resultText (internal/config.CommitIdentity).String",
 	},
 	"(*internal/mcp.DaemonTool).Handle": {
 		"(*internal/mcp.DaemonTool).handle internal/mcp.protocolErrorResult",

@@ -21,6 +21,7 @@ import (
 	"wefthq.dev/weft/core/gate"
 	"wefthq.dev/weft/core/plugin/daemonproto"
 	"wefthq.dev/weft/core/worker"
+	"wefthq.dev/weft/internal/config"
 	iexecutor "wefthq.dev/weft/internal/executor"
 	"wefthq.dev/weft/internal/executor/executortest"
 	"wefthq.dev/weft/internal/executor/pi"
@@ -167,6 +168,17 @@ func TestPiWorkerExecutionEvidenceFixture(t *testing.T) {
 			// Process identity is a fixture input, so the wire witness is
 			// reproducible on hosts where a process census is unavailable.
 			ctx := execproc.WithProcessIdentityProbe(t.Context(), dirtyResultProbe{})
+			// Keep the exported commit hashes stable even with conflicting ambient inputs.
+			const id = "Fixture <fixture@example.invalid>"
+			if err := config.WriteKey(root, config.CommitIdentityKey, id); err != nil {
+				t.Fatal(err)
+			}
+			ctx, err = workerCommitIdentityContext(ctx, root)
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Setenv("GIT_AUTHOR_NAME", "Ambient Author")
+			t.Setenv("GIT_COMMITTER_EMAIL", "ambient@example.invalid")
 			observation, err := runner.RunOnce(ctx, worker.RunInput{Lease: lease, Authority: authority, RenewalCadence: 10 * time.Second, NextSequence: 1})
 			if tc.stale {
 				if !errors.Is(err, executor.ErrLeaseLost) && !errors.Is(err, executor.ErrLeaseExpired) || len(frames) != 0 || observation.Terminal.Attempted {
@@ -202,6 +214,11 @@ func TestPiWorkerExecutionEvidenceFixture(t *testing.T) {
 				ref := result.WorkspaceResultRef
 				if ref == nil || ref.BaseCommit != base || (ref.HeadCommit == base) != tc.noChange || result.NoChange != tc.noChange {
 					t.Fatalf("wrong retained result: %+v no_change=%t", ref, result.NoChange)
+				}
+				if !tc.noChange {
+					if got := piReceiptGit(t, root, "show", "-s", "--format=%an <%ae>%n%cn <%ce>", ref.HeadCommit); got != id+"\n"+id {
+						t.Fatalf("pool author and committer: %q", got)
+					}
 				}
 				evidence := result.ExecutionEvidence
 				if evidence == nil || evidence.Engine != lease.RequiredEngine || evidence.RunID != run.RunID ||

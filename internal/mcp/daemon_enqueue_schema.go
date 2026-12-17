@@ -27,6 +27,7 @@ func enqueueBoolean(name string, options ...gomcp.PropertyOption) enqueuePropert
 func daemonEnqueueProperties() []enqueueProperty {
 	return []enqueueProperty{
 		enqueueString("placement", gomcp.Description("For enqueue: pool queues work (default); adhoc runs once with host-owned authority; a registered placement name dispatches a stored task to its plugin."), gomcp.DefaultString(placement.Default)),
+		enqueueString("commit_identity", gomcp.Description("Ad hoc Git author and committer as Name <email>, overriding managed.commit_identity for this run.")),
 		enqueueString("image_selection", gomcp.Description("Optional image selection for a named placement. The placement provider resolves this reference.")),
 		enqueueString("task_id",
 			gomcp.Description("Task ID for enqueue/result/cancel/requeue actions. Use enqueue with placement=pool (default) for queued execution or placement=adhoc for synchronous single-shot execution."),

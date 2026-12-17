@@ -120,8 +120,8 @@ func EngineFactoryFromRegistry(registry *iexecutor.ExecutorRegistry) worker.Engi
 				quest.Task.Description = cliexec.PrependNamedResultInstruction(quest.Task.Description)
 				quest.Task.Description = cliexec.PrependEngineProcessRule(quest.Task.Description)
 				quest.Task.Description = managedRunPreamble + "\n\n" + quest.Task.Description
-				ctx = cliexec.WithManagedLaunchGit(ctx, *managedGit)
 			}
+			ctx = cliexec.WithManagedLaunchGit(ctx, managedGit)
 
 			// The token stays out of the serialized spec; it reaches the process
 			// only as WEFT_TASK_TOKEN.

@@ -15,6 +15,7 @@ import (
 	"wefthq.dev/weft/core/plugin/daemonproto"
 	"wefthq.dev/weft/core/worker"
 	"wefthq.dev/weft/internal/cli/pluginproxy"
+	"wefthq.dev/weft/internal/config"
 	"wefthq.dev/weft/internal/daemon/dispatch"
 	"wefthq.dev/weft/internal/daemon/placement"
 	"wefthq.dev/weft/internal/mcp"
@@ -96,6 +97,7 @@ Pool returns queue acceptance; adhoc waits for the run's terminal observation.`,
 	cmd.Flags().String("admission-key", "", "producer admission key (generated when omitted; returned with run identity)")
 	cmd.Flags().String("prompt", "", "freeform input instead of task-id; adhoc stays taskless, pool requires --project-id")
 	cmd.Flags().String("prompt-file", "", "read the prompt from PATH, or from stdin with -; adhoc only, mutually exclusive with --prompt")
+	cmd.Flags().String("commit-identity", "", "ad hoc Git author and committer as Name <email>, overriding managed.commit_identity for this run")
 	cmd.Flags().String("timeout", "", "per-run adhoc execution_timeout (e.g. 45m); overrides stage and executor timeouts for this run; non-positive or malformed values are refused")
 	cmd.Flags().String("project-id", "", "project for a pool prompt dispatch")
 	cmd.Flags().String("executor", "", "executor selected for the run. Required for push-based remote execution. "+dispatch.LocalExecutorSelectionHelp)
@@ -153,6 +155,18 @@ func dispatchParamsFromFlags(cmd *cobra.Command, args []string) (mcp.DispatchPar
 	promptFileName, _ := cmd.Flags().GetString("prompt-file")
 	promptFileName = strings.TrimSpace(promptFileName)
 	promptFileChanged := cmd.Flags().Changed("prompt-file")
+	var commitIdentity config.CommitIdentity
+	if cmd.Flags().Changed("commit-identity") {
+		if !adhoc {
+			return mcp.DispatchParams{}, dispatch.RefuseInput(dispatch.ReasonFlagUnsupported, errors.New("--commit-identity requires --placement adhoc"))
+		}
+		raw, _ := cmd.Flags().GetString("commit-identity")
+		parsed, err := config.ParseCommitIdentity(raw)
+		if err != nil {
+			return mcp.DispatchParams{}, fmt.Errorf("--commit-identity: %w", err)
+		}
+		commitIdentity = parsed
+	}
 	timeoutChanged := cmd.Flags().Changed("timeout")
 	if !adhoc && (promptFileChanged || timeoutChanged) {
 		return mcp.DispatchParams{}, dispatch.RefuseInput(dispatch.ReasonFlagUnsupported, errors.New("--prompt-file and --timeout require --placement adhoc"))
@@ -238,6 +252,7 @@ func dispatchParamsFromFlags(cmd *cobra.Command, args []string) (mcp.DispatchPar
 		Force:           force,
 		ProviderOptions: providerOptions,
 		RunTimeout:      runTimeout,
+		CommitIdentity:  commitIdentity,
 	}, nil
 }
 

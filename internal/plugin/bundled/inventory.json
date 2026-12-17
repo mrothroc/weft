@@ -17,8 +17,8 @@
     },
     {
       "path": "staged/weft-local/docs/agent-supervision.md",
-      "size_bytes": 60892,
-      "sha256": "bc7fa00721e538b686ef67133059561beb562a342cd392114213c7804dbd3dc9"
+      "size_bytes": 62011,
+      "sha256": "34ea861b6f00a9f156afae8220db716ed9bc1facb48c1025693b8a2ce765744b"
     },
     {
       "path": "staged/weft-local/docs/dependency-management.md",
@@ -62,8 +62,8 @@
     },
     {
       "path": "staged/weft-local/docs/multi-executor.md",
-      "size_bytes": 29309,
-      "sha256": "edb6ccaf6221c049c2b8a1f8cf31b1eb55a50c4dcbe37731a30e7f50a27bbf9d"
+      "size_bytes": 30578,
+      "sha256": "d21cf77abe2c4c03aea9119b506d64f2d88c39b09f0becf82540bc34977f1528"
     },
     {
       "path": "staged/weft-local/docs/planning-workflow.md",
@@ -82,8 +82,8 @@
     },
     {
       "path": "staged/weft-local/docs/task-lifecycle.md",
-      "size_bytes": 21949,
-      "sha256": "154a5a862b9fc9bbd66641b51d57757574ee779bc5425c71f2f9006c08073b0e"
+      "size_bytes": 22130,
+      "sha256": "754208e9dfa81f4e2c5f441bdc6b83b838598c0a48f48d9f7d9da980d0664547"
     },
     {
       "path": "staged/weft-local/plugin.yaml",
@@ -196,5 +196,5 @@
       "sha256": "7200862fc78bf4199a6a190e47e4f3ca7fc40d79aab1ca3a1728528ec8076a18"
     }
   ],
-  "aggregate_size_bytes": 463079
+  "aggregate_size_bytes": 465648
 }

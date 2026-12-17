@@ -83,14 +83,19 @@ These follow from that, and each one has cost a real run:
   that asks for a failing-test commit first cannot complete; it runs until the
   budget is exhausted. Keep red-first work inside the engine's turn, not in the
   retained history.
-- **Say "commit locally".** An uncommitted result has no completion evidence and
-  the run escalates. See [Local-only managed execution](#local-only-managed-execution).
+- **Say "commit locally" for deliverable changes.** Leave artifact-only outputs
+  on disk without a commit. Use the provider's evidence procedure for a
+  validated no-change result. See [Local-only managed execution](#local-only-managed-execution).
 - **Install the repository's Git hooks in the source root first.** The run's
   workspace derives from that root, and a clone has no hooks until they are
   installed. Without them the engine's commits skip every pre-commit check, and
   what the hooks would have caught reaches whoever integrates the branch.
-- **The engine's commits carry the source root's Git identity.** Set the identity
-  you want on that root, or re-author when you integrate the retained branch.
+- **Choose the author and committer before dispatch.** Set
+  `managed.commit_identity` to `Name <email>` in the source project or user
+  configuration. The project wins. Managed engines default to
+  `Weft Engine <engine@weft.invalid>`. Override both tiers for one ad hoc run
+  with `--commit-identity 'Build Team <build@example.org>'` or MCP enqueue
+  `commit_identity`. Pool workers load their settings at startup.
 - **The declared verification command runs in the gate's environment, not a login
   shell.** The gate owner decides which variables pass through. With the bundled
   weft-local plugin that is a fixed allowlist which includes `PATH`

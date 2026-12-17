@@ -7,6 +7,7 @@ import (
 	gomcp "github.com/mark3labs/mcp-go/mcp"
 
 	"wefthq.dev/weft/core/executor"
+	"wefthq.dev/weft/internal/config"
 	"wefthq.dev/weft/internal/daemon/dispatch"
 	"wefthq.dev/weft/internal/daemon/placement"
 )
@@ -128,5 +129,13 @@ func decodeDispatchInput(req gomcp.CallToolRequest) (dispatch.DispatchInput, err
 			return dispatch.DispatchInput{}, fmt.Errorf("image_selection must be a string")
 		}
 	}
-	return dispatch.DispatchInput{EnqueueInput: input, Placement: normalized, ImageSelection: imageSelection}, nil
+	out := dispatch.DispatchInput{EnqueueInput: input, Placement: normalized, ImageSelection: imageSelection}
+	if raw, present := req.Params.Arguments["commit_identity"]; present {
+		text, _ := raw.(string)
+		out.CommitIdentity, err = config.ParseCommitIdentity(text)
+		if err != nil {
+			return dispatch.DispatchInput{}, fmt.Errorf("commit_identity: %w", err)
+		}
+	}
+	return out, nil
 }

@@ -6,6 +6,7 @@ import (
 	"time"
 
 	gomcp "github.com/mark3labs/mcp-go/mcp"
+	"wefthq.dev/weft/internal/config"
 )
 
 // DispatchParams is the surface-neutral parameter bag for enqueuing a task to
@@ -57,7 +58,8 @@ type DispatchParams struct {
 	// RunTimeout is an ad hoc per-run execution_timeout override. It is a
 	// host-side field and is never serialized onto the MCP wire. Nil leaves the
 	// stage, executor and daemon timeouts in force.
-	RunTimeout *time.Duration
+	RunTimeout     *time.Duration
+	CommitIdentity config.CommitIdentity
 }
 
 // DispatchTask is the surface-neutral entry point for enqueuing a task to the
@@ -101,6 +103,9 @@ func (t *DaemonTool) DispatchTask(ctx context.Context, p DispatchParams) (string
 	}
 	if p.Executor != "" {
 		args["executor"] = p.Executor
+	}
+	if p.CommitIdentity != (config.CommitIdentity{}) {
+		args["commit_identity"] = p.CommitIdentity.String()
 	}
 	if p.Model != "" {
 		args["model"] = p.Model

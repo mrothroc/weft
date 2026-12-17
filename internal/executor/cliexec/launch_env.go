@@ -83,9 +83,15 @@ func prepareEngineLaunch(ctx context.Context, inv Invocation, inherited []string
 	if err != nil {
 		return PreparedEngineLaunch{}, err
 	}
+	identity, err := managedCommitEnv(ctx, inv)
+	if err != nil {
+		return PreparedEngineLaunch{}, err
+	}
 	empty := inv.EnvAllowlist != nil && len(inv.EnvAllowlist) == 0
 	if empty {
 		switch {
+		case len(identity) != 0:
+			return PreparedEngineLaunch{}, incompatibleEnvAllowlist("managed.commit_identity")
 		case inv.TaskToken != "":
 			return PreparedEngineLaunch{}, incompatibleEnvAllowlist("the bound task token")
 		case len(runEnv) != 0 || inv.AdhocScratch != nil:
@@ -121,6 +127,7 @@ func prepareEngineLaunch(ctx context.Context, inv Invocation, inherited []string
 	owned := append(runEnv, "PWD="+dir)
 	owned = append(owned, gitPromptEnv...)
 	owned = append(owned, guard...)
+	owned = append(owned, identity...)
 	if inv.TaskToken != "" {
 		if err := redaction.Issued.Admit(inv.TaskToken); err != nil {
 			prepared.Close(ctx, false, nil)

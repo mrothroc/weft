@@ -92,6 +92,13 @@ invocation only, taking precedence over the stage's and the executor's
 and configuration details, read
 `{{invoke "docs" "get" "topic" "executor-adapters"}}`.
 
+Set `managed.commit_identity` to a publishable `Name <email>` for both
+Git author and committer. The source project's setting overrides the
+executing user's setting. If both are absent, managed worktrees use
+`Weft Engine <engine@weft.invalid>`. An ad hoc dispatch can override both
+with `--commit-identity 'Build Team <build@example.org>'` or MCP enqueue
+`commit_identity`. Restart pool workers to pick up configuration changes.
+
 Read the final `outcome=` line and use the exit table in dispatch help.
 `outcome=completed` exits 0. `outcome=failed` exits 5, which other outcomes can
 also return. Save the run ID from `run=` (or `run_id` with `--output-format json`)
@@ -220,6 +227,12 @@ mistake, first harmful effect, owning boundary and no-effect evidence from
 
 ## Spawning Template for Release Work
 
+For a managed run, the engine must commit deliverable changes locally on
+the current lease branch. Check `managed.commit_identity` before dispatch.
+A brief that forbids commits leaves changed files without completion evidence.
+For artifact-only stages, leave the declared outputs on disk without a commit.
+Use the provider's no-change evidence procedure for a verified no-change result.
+
 When spawning an agent to work on a task, include these in the prompt:
 
 1. **Weft tool names and syntax** -- list the tools the agent needs (tasks,
@@ -280,7 +293,7 @@ WORKFLOW (follow this order strictly):
    The design is a blocking gate, not a suggestion.
 4. Implement against the approved design.
 5. Build, test, run acceptance criteria.
-6. Follow the project delivery policy for an authorized manual release handoff. Report the branch tip and changed files. For a managed run, return the stage result to the worker. The coordinator owns the release-scoped {{invoke "code" "review"}}.
+6. Follow the project delivery policy for an authorized manual release handoff. Report the branch tip and changed files. For a managed run, commit deliverable changes locally on the current lease branch. Never push. Leave artifact-only outputs uncommitted and return the stage result to the worker. The coordinator owns the release-scoped {{invoke "code" "review"}}.
 7. Report readiness and evidence to the coordinator; do not mark the task complete.
 
 SCOPE: Implement only what is described in the task. No additional
@@ -439,6 +452,7 @@ Supply the task argument or a prompt.
 | CLI flag | Type | Default | Purpose |
 | --- | --- | --- | --- |
 | `--admission-key` | string | — | producer admission key (generated when omitted; returned with run identity) |
+| `--commit-identity` | string | — | ad hoc Git author and committer as Name <email>, overriding managed.commit_identity for this run |
 | `--executor` | string | — | executor selected for the run. Required for push-based remote execution. For local pool and ad hoc dispatch, an explicit executor wins; otherwise daemon.yaml default_executor selects a registered executor (refusing if unavailable), or, without a default, exactly one automatic inventory executor is selected and zero or several require an executor. |
 | `--force` | bool | `false` | apply force to stored-task prerequisite policy after workflow resolution; skip automatic selection for taskless ad hoc prompts |
 | `--id` | string | — | alias for --task-id |
@@ -469,6 +483,7 @@ Use `task_id` for a task or `prompt` for a taskless ad hoc request or a pool pro
 | MCP parameter | Type | Values | Default |
 | --- | --- | --- | --- |
 | `placement` | string | — | `pool` |
+| `commit_identity` | string | — | — |
 | `image_selection` | string | — | — |
 | `task_id` | string | — | — |
 | `prompt` | string | — | — |

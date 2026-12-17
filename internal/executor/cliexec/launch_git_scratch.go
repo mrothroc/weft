@@ -16,8 +16,12 @@ type managedLaunchGitKey struct{}
 
 // WithManagedLaunchGit carries the managed workspace facts already verified by
 // run composition. Only a bound ad hoc launch can use them for fixture pushes.
-func WithManagedLaunchGit(ctx context.Context, facts executor.ManagedWorkspaceGit) context.Context {
-	return context.WithValue(ctx, managedLaunchGitKey{}, facts)
+func WithManagedLaunchGit(ctx context.Context, facts *executor.ManagedWorkspaceGit) context.Context {
+	// A nested, unmanaged invocation must not inherit the enclosing workspace.
+	if facts == nil {
+		return context.WithValue(ctx, managedLaunchGitKey{}, nil)
+	}
+	return context.WithValue(ctx, managedLaunchGitKey{}, *facts)
 }
 
 type launchGitScratch struct {

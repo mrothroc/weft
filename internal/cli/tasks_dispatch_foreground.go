@@ -95,7 +95,15 @@ func runTasksForeground(cmd *cobra.Command, args []string, supplied ...runtimepa
 			if service == nil {
 				err = errors.New("foreground dispatch service unavailable")
 			} else {
-				result, err = service.Dispatch(ctx, dispatch.DispatchInput{Foreground: true, Placement: "adhoc", StageRange: stageRange, RunTimeout: params.RunTimeout, EnqueueInput: dispatch.EnqueueInput{AdmissionKey: params.AdmissionKey, TaskID: params.TaskID, Prompt: params.Prompt, Executor: params.Executor, Model: params.Model, Root: params.Root, Workflow: params.Workflow, Force: params.Force}})
+				result, err = service.Dispatch(ctx, dispatch.DispatchInput{
+					Foreground: true, Placement: "adhoc", StageRange: stageRange,
+					RunTimeout: params.RunTimeout, CommitIdentity: params.CommitIdentity,
+					EnqueueInput: dispatch.EnqueueInput{
+						AdmissionKey: params.AdmissionKey, TaskID: params.TaskID, Prompt: params.Prompt,
+						Executor: params.Executor, Model: params.Model, Root: params.Root,
+						Workflow: params.Workflow, Force: params.Force,
+					},
+				})
 			}
 		}
 	}

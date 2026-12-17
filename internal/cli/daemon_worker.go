@@ -13,7 +13,6 @@ import (
 	"path/filepath"
 	"syscall"
 	"time"
-	"wefthq.dev/weft/internal/daemon/maintenance"
 
 	"github.com/mattn/go-isatty"
 	"github.com/spf13/cobra"
@@ -24,9 +23,12 @@ import (
 	coreworker "wefthq.dev/weft/core/worker"
 	"wefthq.dev/weft/internal/authconfig"
 	"wefthq.dev/weft/internal/capability"
+	"wefthq.dev/weft/internal/config"
 	"wefthq.dev/weft/internal/daemon"
+	"wefthq.dev/weft/internal/daemon/maintenance"
 	"wefthq.dev/weft/internal/daemon/runcomposition"
 	"wefthq.dev/weft/internal/daemon/worker"
+	"wefthq.dev/weft/internal/executor/cliexec"
 	"wefthq.dev/weft/internal/plugin"
 	"wefthq.dev/weft/internal/redaction"
 	"wefthq.dev/weft/internal/storepaths"
@@ -61,6 +63,12 @@ func runWorkerMode(cmd *cobra.Command, cfg *daemon.Config, root string, verbosit
 	setup, err := prepareWorkerExecution(ctx, cfg, root, presetWorkerID, verbosity)
 	if err != nil {
 		return err
+	}
+	if setup.workspaceKind == workspaceManaged {
+		ctx, err = workerCommitIdentityContext(ctx, root)
+		if err != nil {
+			return err
+		}
 	}
 	setup.logCapacity()
 	identity := setup.identity
@@ -941,4 +949,12 @@ func requireCanonicalWorkerRoot(root string) error {
 		return fmt.Errorf("worker project root %q is not canonical; use the resolved project root %q", root, canonical)
 	}
 	return nil
+}
+
+func workerCommitIdentityContext(ctx context.Context, root string) (context.Context, error) {
+	resolved, err := config.Resolve(root)
+	if err != nil {
+		return nil, fmt.Errorf("resolve %s: %w", config.CommitIdentityKey, err)
+	}
+	return cliexec.WithRunCommitIdentity(ctx, resolved.CommitIdentity), nil
 }

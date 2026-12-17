@@ -526,6 +526,7 @@ Supply the task argument or a prompt.
 | CLI flag | Type | Default | Purpose |
 | --- | --- | --- | --- |
 | `--admission-key` | string | — | producer admission key (generated when omitted; returned with run identity) |
+| `--commit-identity` | string | — | ad hoc Git author and committer as Name <email>, overriding managed.commit_identity for this run |
 | `--executor` | string | — | executor selected for the run. Required for push-based remote execution. For local pool and ad hoc dispatch, an explicit executor wins; otherwise daemon.yaml default_executor selects a registered executor (refusing if unavailable), or, without a default, exactly one automatic inventory executor is selected and zero or several require an executor. |
 | `--force` | bool | `false` | apply force to stored-task prerequisite policy after workflow resolution; skip automatic selection for taskless ad hoc prompts |
 | `--id` | string | — | alias for --task-id |
@@ -556,6 +557,7 @@ Use `task_id` for a task or `prompt` for a taskless ad hoc request or a pool pro
 | MCP parameter | Type | Values | Default |
 | --- | --- | --- | --- |
 | `placement` | string | — | `pool` |
+| `commit_identity` | string | — | — |
 | `image_selection` | string | — | — |
 | `task_id` | string | — | — |
 | `prompt` | string | — | — |
