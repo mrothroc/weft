@@ -412,6 +412,13 @@ func outcomePublicationError(publication, runErr error) error {
 func runTerminalLine(id string, v dispatch.RunTerminal) string {
 	line := dispatchTerminalLine(v.Outcome, v.Code, id, v.Provider, string(v.Kind))
 	line = formatDispatchDiagnosticLine(line, v.Diagnostic, v.Recovery)
+	if v.CodeReviewStatus != "" {
+		line = strings.TrimSuffix(line, "\n") + " code_review_status=" + v.CodeReviewStatus
+		if v.CodeReviewStatus == dispatch.CodeReviewStatusNotPerformed && v.Outcome == "completed" {
+			line += " notice=\"completed without code review\""
+		}
+		line += "\n"
+	}
 	switch v.Enqueue {
 	case "failed":
 		line = strings.TrimSuffix(line, "\n") + fmt.Sprintf(" run_exit_code=%d enqueue=failed enqueue_reason=%s\n", *v.RunExitCode, v.EnqueueReason)

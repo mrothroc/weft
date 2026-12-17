@@ -181,6 +181,17 @@ git -c user.name=Fixture -c user.email=fixture@example.invalid -c commit.gpgsign
 		if err != nil || !strings.Contains(string(out), "result=validated") {
 			t.Fatalf("passing command did not deliver a validated result: %v\n%s", err, out)
 		}
+		if !strings.Contains(string(out), "completed without code review") || !strings.Contains(string(out), "code_review_status=not_performed") {
+			t.Fatalf("waived code_review did not disclose not_performed: %s", out)
+		}
+		// The task's gate records live in the plugin store, so inspect must take
+		// the status from the run's published outcome.
+		_, rest, _ := strings.Cut(string(out), "outcome=completed exit_code=0 run=\"")
+		runID, _, _ := strings.Cut(rest, "\"")
+		inspected, inspectErr := fixture.CLI("run", "inspect", "--run-id", runID, "--root", fixture.Env.Root)
+		if inspectErr != nil || !strings.Contains(string(inspected), `"code_review_status":"not_performed"`) {
+			t.Fatalf("run inspect %q did not disclose the missing review: %v\n%s", runID, inspectErr, inspected)
+		}
 	} else {
 		if err == nil || !strings.Contains(string(out), "outcome=escalated exit_code=3") {
 			t.Fatalf("ad hoc zero-evidence invocation did not escalate: %v\n%s", err, out)

@@ -254,7 +254,12 @@ local gate; an unavailable or errored evaluation with no serving plugin prints
 top-level `gate_evaluations` array. `weft run inspect` reports the same
 `gate_evaluations` with `provider` for each host-recorded (ad hoc) evaluation;
 a task-backed run keeps its gate records in the plugin's SDLC store, so those
-are not visible to the host `run inspect`.
+are not visible to the host `run inspect`. When a `code_review` gate was
+unavailable and passed by policy with no verdict, the completed outcome line
+says `completed without code review` and both the JSON outcome and `run inspect`
+report `code_review_status="not_performed"`; a run with a code-review verdict
+omits that notice and field. For a task-backed run, `run inspect` takes the
+status from the run's published outcome on the host that dispatched it.
 
 Stdout carries only Weft's own output in both formats. The engine's live
 stream is mirrored on stderr, so redirect stderr to keep or hide it. Through

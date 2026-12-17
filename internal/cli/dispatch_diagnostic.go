@@ -119,6 +119,7 @@ func renderDispatchJSON(out io.Writer, result dispatch.DispatchOutcome, err erro
 		DispatchedAt     time.Time                   `json:"dispatched_at,omitzero"`
 		ProviderTerminal string                      `json:"provider_terminal"`
 		ReportKind       executor.TerminalReportKind `json:"report_kind"`
+		CodeReviewStatus string                      `json:"code_review_status,omitempty"`
 		Gates            []dispatchGateRosterEntry   `json:"gates,omitempty"`
 		GateRosterSource string                      `json:"gate_roster_source,omitempty"`
 		Result           *dispatch.ResultReference   `json:"result_reference,omitempty"`
@@ -141,7 +142,7 @@ func renderDispatchJSON(out io.Writer, result dispatch.DispatchOutcome, err erro
 	}{
 		EnqueueResult: view.EnqueueResult, Outcome: status, ExitCode: code, Placement: "adhoc", RunID: result.RunID,
 		AdmissionKey: result.AdmissionKey, DispatchedAt: result.DispatchedAt,
-		ProviderTerminal: view.Provider, ReportKind: view.Kind, Result: result.Result, Range: result.RangeCompletion,
+		ProviderTerminal: view.Provider, ReportKind: view.Kind, CodeReviewStatus: view.CodeReviewStatus, Result: result.Result, Range: result.RangeCompletion,
 		Gates: dispatchGateRoster(result.Observation), GateRosterSource: dispatchGateRosterSource(result.Observation),
 		SnapshotStatus: result.SnapshotStatus, SnapshotDeadline: result.SnapshotDeadline,
 		LeaseBranchDisposition: result.LeaseBranchDisposition,
