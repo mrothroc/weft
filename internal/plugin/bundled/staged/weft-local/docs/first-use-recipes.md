@@ -141,9 +141,12 @@ For a Go repository, `weft-local` also supports `verification.go_test` in
 argv prefix. The gate still runs `go build ./...`, selects changed packages when
 it can, and appends `-v` and the package arguments to your prefix.
 `verification.go_test` and `verification.commands` are mutually exclusive.
-Use a positive Go duration in `verification.test_timeout` to set the budget for
+Use a positive Go duration up to 20 minutes in `verification.test_timeout` for
 the candidate tests and the base rerun. The setting also works with the default
-Go test runner and is incompatible with `verification.commands`.
+Go test runner and is incompatible with `verification.commands`. An ordered
+plan accepts at most 12 commands. Weft-local rejects a test timeout with the
+command and its limit. The worker sends that outcome for human review without
+rerunning the gate.
 
 When Go tests report a correctness failure and the gate has a pinned base
 commit, it reruns the failing packages in a private shared clone at the base

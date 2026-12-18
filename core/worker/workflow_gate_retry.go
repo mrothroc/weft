@@ -83,7 +83,7 @@ func (w *WorkflowRunner) retryWorkflowGate(
 		return nil, err
 	}
 
-	if gate.ClassifyEvaluationError(ctx, err) != "evaluation_deadline" {
+	if errors.Is(err, gate.ErrEvaluationBudgetExhausted) || gate.ClassifyEvaluationError(ctx, err) != "evaluation_deadline" {
 		return nil, err
 	}
 
@@ -124,7 +124,7 @@ func (w *WorkflowRunner) retryWorkflowGate(
 		if errors.As(err, &blocked) {
 			return nil, err
 		}
-		if gate.ClassifyEvaluationError(ctx, err) != "evaluation_deadline" {
+		if errors.Is(err, gate.ErrEvaluationBudgetExhausted) || gate.ClassifyEvaluationError(ctx, err) != "evaluation_deadline" {
 			return nil, err
 		}
 	}

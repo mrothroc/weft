@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"reflect"
 	"strings"
+	"time"
 
 	"github.com/google/uuid"
 	"wefthq.dev/weft/core/executor"
@@ -74,11 +75,21 @@ type GateEvaluation struct {
 // ValidateGateBinding asks the selected catalog owner to validate one
 // occurrence. No evaluation credential or lease-root proof is delegated.
 func ValidateGateBinding(ctx context.Context, router *ComponentRouter, name string, options json.RawMessage) error {
+	return validateGateBinding(ctx, router, name, options, "")
+}
+
+// ValidateGatePolicy sends only the selected manifest limit to the project policy owner.
+func ValidateGatePolicy(ctx context.Context, router *ComponentRouter, name string, limit time.Duration) error {
+	return validateGateBinding(ctx, router, name, nil, limit.String())
+}
+
+func validateGateBinding(ctx context.Context, router *ComponentRouter, name string, options json.RawMessage, limit string) error {
 	unavailable := errors.New("gates.validate_binding unavailable")
 	params, err := json.Marshal(struct {
-		Name    string          `json:"gate_name"`
-		Options json.RawMessage `json:"options"`
-	}{name, options})
+		Name              string          `json:"gate_name"`
+		Options           json.RawMessage `json:"options,omitempty"`
+		EvaluationTimeout string          `json:"evaluation_timeout,omitempty"`
+	}{name, options, limit})
 	if err != nil || strings.TrimSpace(name) == "" {
 		return errors.New("invalid gate binding")
 	}
@@ -174,6 +185,14 @@ func normalizeDirectGateError(router *ComponentRouter, component, name string, e
 		raw, _ := json.Marshal(pe.Details["available_gates"])
 		_ = json.Unmarshal(raw, &available)
 		return &gate.EvaluationError{Reason: "provider_unavailable", Err: &GateNotFoundError{Gate: name, Provider: provider, Available: available, Err: err}}
+	}
+	if errors.As(err, &pe) && component == "gates" && router.WorkerGateDeclaration(name).EvaluationTimeout > 0 {
+		switch {
+		case pe.Code == "RESOURCE_EXHAUSTED" && pe.ErrorKind() == transport.GateAdmissionBusy:
+			return &gate.EvaluationError{Reason: "provider_busy", Err: pe}
+		case pe.Code == transport.ProtocolCodeForbidden && pe.ErrorKind() == transport.GateDrainUnconfirmed:
+			return gateDrainRefusal{}
+		}
 	}
 	normalized := NormalizeGateEvaluationError(err)
 	if reason := gate.ClassifyEvaluationError(context.Background(), normalized); reason != "" {
@@ -314,3 +333,10 @@ var gateRequestIdentityKeys = func() []string {
 	}
 	return jsonstrict.KeysOf(reflect.StructOf([]reflect.StructField{field}))
 }()
+
+type gateDrainRefusal struct{}
+
+func (gateDrainRefusal) Error() string { return "gate process drain unconfirmed" }
+func (gateDrainRefusal) GateInvocationRefusal() json.RawMessage {
+	return json.RawMessage(`{"error_kind":"gate_drain_unconfirmed"}`)
+}

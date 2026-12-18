@@ -148,3 +148,45 @@ func requireCandidateTestTimeoutWithoutEvidence(t *testing.T, got Evaluation, er
 		t.Error("CheckSucceeded = true after the test command timed out")
 	}
 }
+
+func TestPolicyBudgetAtLoad(t *testing.T) {
+	root := t.TempDir()
+	for _, tc := range []struct {
+		value string
+		want  []string
+	}{
+		{"test_timeout: 20m", nil},
+		{"test_timeout: 21m", []string{"verification.test_timeout", "21m", "20m", "1h15m"}},
+		{"test_timeout: 2562047h47m16.854775807s", []string{"2562047h", "20m"}},
+		{"test_timeout: 999999999999999h", []string{"999999999999999h", "20m"}},
+		{"commands: [" + strings.Repeat("[go],", 12) + "]", nil},
+		{"commands: [" + strings.Repeat("[go],", 13) + "]", []string{"13", "12", "1h15m"}},
+	} {
+		writeFile(t, filepath.Join(root, workflowPolicyPath), commandPolicyWorkflow+"verification: {"+tc.value+"}\n")
+		err := ValidateProjectBudget(root, 75*time.Minute)
+		if tc.want == nil && err != nil {
+			t.Errorf("%s: %v", tc.value, err)
+		}
+		for _, part := range tc.want {
+			if err == nil || !strings.Contains(err.Error(), part) {
+				t.Errorf("%s: %v missing %s", tc.value, err, part)
+			}
+		}
+	}
+	writeFile(t, filepath.Join(root, workflowPolicyPath), commandPolicyWorkflow+"verification: {test_timeout: 15m}\n")
+	if err := ValidateProjectBudget(root, 63*time.Minute); err == nil || !strings.Contains(err.Error(), "15m") || !strings.Contains(err.Error(), "14m") {
+		t.Fatalf("unhonourable plan: %v", err)
+	}
+}
+
+func TestCommittedVerificationBudgetCannotFallBack(t *testing.T) {
+	root, _ := selectionRepo(t)
+	path := filepath.Join(root, workflowPolicyPath)
+	writeFile(t, path, commandPolicyWorkflow+"verification: {test_timeout: 21m}\n")
+	head := selectionCommit(t, root)
+	writeFile(t, path, commandPolicyWorkflow+"verification: {test_timeout: 15m}\n")
+	_, err := LoadBoundPolicy(t.Context(), root, head)
+	if err == nil || !strings.Contains(err.Error(), "21m") || !strings.Contains(err.Error(), "20m") {
+		t.Fatalf("committed policy fell back: %v", err)
+	}
+}

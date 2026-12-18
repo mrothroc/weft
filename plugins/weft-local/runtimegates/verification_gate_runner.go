@@ -5,9 +5,11 @@ import (
 	"errors"
 	"fmt"
 
+	"wefthq.dev/weft/core/execproc"
 	coreGate "wefthq.dev/weft/core/gate"
 	coreresult "wefthq.dev/weft/core/result"
 	"wefthq.dev/weft/internal/process"
+	"wefthq.dev/weft/internal/procidentity"
 	verifygate "wefthq.dev/weft/plugins/weft-local/gates/verification"
 	"wefthq.dev/weft/plugins/weft-local/internal/gatecatalog"
 	"wefthq.dev/weft/plugins/weft-local/internal/gates/runevidence"
@@ -134,7 +136,7 @@ func convertFindings(findings []internalreview.Finding) []review.Finding {
 
 func evaluatedVerificationOutcome(evaluation verifygate.Evaluation) (string, string, bool) {
 	if evaluation.Blocked {
-		return review.DispositionNeedsRevision, evaluation.Findings[0].Message, false
+		return review.DispositionNeedsRevision, evaluation.BlockReason(), false
 	}
 	if evaluation.DegradedSummary != "" && allInfoSeverity(evaluation.Findings) {
 		return review.DispositionApproved, evaluation.DegradedSummary, true
@@ -187,6 +189,9 @@ func allInfoSeverity(findings []internalreview.Finding) bool {
 
 // Both local surfaces use this path; each gate owns its missing-evidence boundary.
 func (r *VerificationGateRunner) check(ctx context.Context, data any) (verifygate.Evaluation, runevidence.Decision, error) {
+	if execproc.HasProcessEvidenceCollector(ctx) && !execproc.HasProcessIdentityProbe(ctx) {
+		ctx = execproc.WithProcessIdentityProbe(ctx, procidentity.ExecutionProbe{})
+	}
 	decision, err := runevidence.Evaluate(ctx, data)
 	if err != nil {
 		return verifygate.Evaluation{}, decision, err
@@ -206,7 +211,7 @@ func (r *VerificationGateRunner) check(ctx context.Context, data any) (verifygat
 	}
 	evaluation, err := (&verifygate.BuildTestGate{}).Evaluate(ctx, input)
 	var binding *verifygate.PolicyBindingError
-	if ctx.Err() == nil && errors.As(err, &binding) {
+	if ctx.Err() == nil && !errors.As(err, new(*execproc.ProcessObservationError)) && errors.As(err, &binding) {
 		return verifygate.Evaluation{Blocked: true, Findings: []internalreview.Finding{{
 			Category: "verification_policy_binding", Severity: "HIGH", Message: binding.Error(),
 			ActionClass: workflow.ActionEscalate,

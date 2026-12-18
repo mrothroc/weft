@@ -31,9 +31,9 @@ func TestGateTimeoutTreeHelper(t *testing.T) {
 		t.Fatal(err)
 	}
 	if depth == 0 {
-		for {
-			time.Sleep(time.Second)
-		}
+		// Bound even a broken fixture if a readiness assertion fails.
+		<-time.After(15 * time.Second)
+		return
 	}
 	cmd := exec.Command(os.Args[0], "-test.run=^TestGateTimeoutTreeHelper$", "--", "gate-tree", strconv.Itoa(depth-1))
 	if err := cmd.Run(); err != nil {
@@ -42,6 +42,11 @@ func TestGateTimeoutTreeHelper(t *testing.T) {
 }
 
 func TestGateTimeoutTerminatesProcessTree(t *testing.T) {
+	for _, kind := range []string{"build_or_ordered", "candidate_or_base", "command_limit"} {
+		t.Run(kind, func(t *testing.T) { assertProcessTreeTimeout(t, kind) })
+	}
+}
+func assertProcessTreeTimeout(t *testing.T, kind string) {
 	dir := t.TempDir()
 	self, err := os.Executable()
 	if err != nil {
@@ -50,15 +55,36 @@ func TestGateTimeoutTerminatesProcessTree(t *testing.T) {
 	fire := make(chan struct{})
 	ctx, stop := execproc.TimeoutContext(t.Context(), time.Minute, func(time.Duration) <-chan struct{} { return fire })
 	defer stop()
+	finished := make(chan struct{})
 	done := make(chan error, 1)
 	go func() {
-		_, _, res := executeCommand(ctx, dir, commandTimeout, nil, self, "-test.run=^TestGateTimeoutTreeHelper$", "--", "gate-tree", "2")
+		defer close(finished)
+		args := []string{"-test.run=^TestGateTimeoutTreeHelper$", "--", "gate-tree", "2"}
+		if kind != "build_or_ordered" {
+			parent := ctx
+			if kind == "command_limit" {
+				parent = execproc.WithTimeoutSource(t.Context(), func(time.Duration) <-chan struct{} { return fire })
+			}
+			raw, _ := (&BuildTestGate{}).runTestProcess(parent, dir, commandTimeout, nil, self, args)
+			if kind == "command_limit" && (raw.Class != execproc.Timeout || parent.Err() != nil) {
+				t.Errorf("test timeout: %+v", raw)
+			}
+			done <- raw.Err
+			return
+		}
+		_, _, res := executeCommand(ctx, dir, commandTimeout, nil, self, args...)
 		done <- res.RunErr
 	}()
 	var pids []int
 	defer func() {
+		select {
+		case <-fire:
+		default:
+			close(fire)
+		}
+		<-finished
 		for _, pid := range pids {
-			if syscall.Kill(pid, 0) == nil {
+			if pg, err := syscall.Getpgid(pid); err == nil && pg == pids[0] {
 				_ = syscall.Kill(pid, syscall.SIGKILL)
 			}
 		}
@@ -82,7 +108,7 @@ func TestGateTimeoutTerminatesProcessTree(t *testing.T) {
 		}
 	}
 	close(fire)
-	if err := <-done; err == nil || ctx.Err() != context.DeadlineExceeded {
+	if err := <-done; err == nil || kind != "command_limit" && ctx.Err() != context.DeadlineExceeded {
 		t.Fatalf("gate did not expire: %v, %v", err, ctx.Err())
 	}
 	for depth, pid := range pids {

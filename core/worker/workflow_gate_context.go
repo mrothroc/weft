@@ -110,6 +110,7 @@ func ValidateWorkerGateContext(ctx context.Context, def *process.ProcessDefiniti
 	if validator == nil {
 		return process.ValidateGateContext(def, nil, scope)
 	}
+	scope.LoadPolicy = true
 	validate, err := validator.ObserveGateContext(ctx, def, scope)
 	if err != nil {
 		return err
@@ -149,7 +150,7 @@ func (w *WorkflowRunner) observeGateScope(ctx context.Context, def *process.Proc
 			unseen = append(unseen, i)
 		}
 	}
-	if len(unseen) == 0 {
+	if len(unseen) == 0 && !scope.LoadPolicy {
 		return nil
 	}
 	scope.Bindings = unseen
@@ -176,6 +177,8 @@ func (w *WorkflowRunner) observeWorkerGateContext(ctx context.Context, def *proc
 	if err != nil {
 		return err
 	}
+	scope.LoadPolicy = w.gateContextObserved == nil
+	scope.RunDeadline, _ = ctx.Deadline()
 	return w.observeGateScope(ctx, def, scope)
 }
 func hasBindingOptions(def *process.ProcessDefinition) bool {

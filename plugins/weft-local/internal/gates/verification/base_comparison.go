@@ -48,7 +48,7 @@ func (g *BuildTestGate) compareBaseTestFailures(ctx context.Context, input Verif
 	var comparisonErr error
 	if err == nil && (len(object) == 20 || len(object) == 32) && comparableExit(raw) && !candidate.incomplete {
 		base, argv, comparisonErr = g.rerunBaseTests(ctx, input, policy, fullSuite, candidate)
-		if policy.qualifiedPrefix() && isObservationError(comparisonErr) {
+		if isObservationError(comparisonErr) || errors.As(comparisonErr, new(*phaseTimeout)) {
 			return Evaluation{}, comparisonErr
 		}
 	}
@@ -89,10 +89,19 @@ func (g *BuildTestGate) compareBaseTestFailures(ctx context.Context, input Verif
 		} else if envErr, ok := errors.AsType[*EnvironmentError](comparisonErr); ok {
 			message += ": " + envErr.Error()
 		}
+		if timeout, ok := errors.AsType[*baseTimeout](comparisonErr); ok {
+			failure.Blocked = true
+			failure.TimeoutSummary = timeout.Error()
+			if policy.qualifiedPrefix() {
+				message += ": " + timeout.Error()
+			}
+		}
 		failure.Findings = append(failure.Findings, gate.Finding{Severity: "INFO", Category: "environment", Message: message, ActionClass: "HUMAN_DECISION", Recommendation: new("")})
 	}
 	return failure, nil
 }
+
+type baseTimeout struct{ error }
 
 func (g *BuildTestGate) rerunBaseTests(ctx context.Context, input VerificationInput, policy Policy, fullSuite bool, candidate testReport) (report testReport, argv string, err error) {
 	if len(candidate.failures) == 0 {
@@ -113,6 +122,9 @@ func (g *BuildTestGate) rerunBaseTests(ctx context.Context, input VerificationIn
 		return testReport{}, argv, fmt.Errorf("create temporary base directory: %w", err)
 	}
 	defer func() {
+		if !drained(ctx) {
+			return
+		}
 		if cleanupErr := os.RemoveAll(dir); cleanupErr != nil {
 			err = errors.Join(err, fmt.Errorf("remove temporary base clone: %w", cleanupErr))
 		}
@@ -127,6 +139,9 @@ func (g *BuildTestGate) rerunBaseTests(ctx context.Context, input VerificationIn
 	dir = resolved
 	source, err := filepath.Abs(input.Root)
 	if err != nil {
+		return testReport{}, argv, err
+	}
+	if err := reserve(ctx, "base checkout", 3, 1); err != nil {
 		return testReport{}, argv, err
 	}
 	materialize, cancel := context.WithTimeout(ctx, commandTimeout)
@@ -161,12 +176,15 @@ func (g *BuildTestGate) rerunBaseTests(ctx context.Context, input VerificationIn
 	if policy.TestTimeout > 0 {
 		timeout = policy.TestTimeout
 	}
+	if err := reserve(ctx, "base tests", 2, 1); err != nil {
+		return testReport{}, argv, err
+	}
 	raw, result := g.runTestProcess(ctx, dir, timeout, env, paths.binary(name), args)
-	if policy.qualifiedPrefix() && isObservationError(raw.Err) {
+	if isObservationError(raw.Err) {
 		return testReport{}, argv, raw.Err
 	}
 	if result.DeadlineExceeded {
-		return testReport{}, argv, fmt.Errorf("`%s` timed out", argv)
+		return testReport{}, argv, &baseTimeout{errors.New(commandTimeoutMessage(policy, "Base test", timeout, name, args))}
 	}
 	if result.RunErr != nil && (raw.Class != execproc.ExitError || raw.ExitCode < 1) {
 		return testReport{}, argv, fmt.Errorf("`%s` did not complete: %w", argv, result.RunErr)
@@ -199,11 +217,14 @@ func localGitSettings(args []string) (argv, env []string) {
 
 func baseGit(ctx context.Context, root string, args ...string) (string, error) {
 	argv, env := localGitSettings(args)
-	result := execproc.Run(ctx, execproc.Spec{Dir: root, Binary: "git",
+	result := runChecked(ctx, execproc.Spec{Dir: root, Binary: "git",
 		Args: argv, Env: env, ReplaceEnv: true,
 		Timeout: commandTimeout, WaitDelay: execproc.CLIWaitDelay})
 	if result.Err != nil {
 		return "", fmt.Errorf("git %s: %w: %s", strings.Join(args, " "), result.Err, truncateOutput(combineOutputs(result.Stdout, result.Stderr), 500))
+	}
+	if result.StdoutTruncated {
+		return "", errors.New("git output truncated")
 	}
 	return result.Stdout, nil
 }
@@ -221,12 +242,18 @@ func excludeAbsentBasePackages(ctx context.Context, root, launcher string, env [
 	if len(sharedPackages) == 0 {
 		return nil
 	}
+	if err := reserve(ctx, "base package lookup", 2, 0); err != nil {
+		return err
+	}
 	packages := slices.Sorted(maps.Keys(sharedPackages))
-	result := execproc.Run(ctx, execproc.Spec{Dir: root, Binary: launcher,
+	result := runChecked(ctx, execproc.Spec{Dir: root, Binary: launcher,
 		Args: append([]string{"list", "-e", "-find", "-json=ImportPath,Dir"}, packages...), Env: env, ReplaceEnv: env != nil,
 		Timeout: commandTimeout, WaitDelay: execproc.CLIWaitDelay})
 	if result.Err != nil {
 		return fmt.Errorf("locate base packages with go list: %w: %s", result.Err, truncateOutput(result.Stderr, 500))
+	}
+	if result.StdoutTruncated {
+		return errors.New("base package list truncated")
 	}
 	locations := make(map[string]string, len(packages))
 	decoder := json.NewDecoder(strings.NewReader(result.Stdout))

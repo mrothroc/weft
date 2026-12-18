@@ -135,7 +135,7 @@ func init() {
 	gateRunCmd.Flags().String("evidence", "", "one JSON evidence object")
 	gateRunCmd.Flags().String("evidence-file", "", "file containing one JSON evidence object (not JSONL)")
 	gateRunCmd.Flags().String("surface", "auto", "auto, gates, or review")
-	gateRunCmd.Flags().Duration("timeout", 15*time.Minute, "positive evaluation timeout after startup")
+	gateRunCmd.Flags().Duration("timeout", 15*time.Minute, "positive evaluation timeout after startup (omission uses the declared gate budget when available)")
 	gateRunCmd.SetHelpFunc(func(cmd *cobra.Command, args []string) {
 		cmd.Long = gateHelp + "\n\n" + gateEvidenceHelp()
 		gateCmd.HelpFunc()(cmd, args)
@@ -215,8 +215,13 @@ func runGate(cmd *cobra.Command, args []string, inputs runtimepath.ProcessInputs
 	if !router.HasComponentProvider(surface) {
 		return gateFailure(e, 5, "no active provider for selected component", map[string]any{"reason": "provider_unavailable"})
 	}
-	ctx, cancel := context.WithTimeout(cmd.Context(), timeout)
-	defer cancel()
+	ctx := cmd.Context()
+	// Leave the implicit limit to the selected transport for declared gates.
+	if cmd.Flags().Changed("timeout") || surface != "gates" || router.WorkerGateDeclaration(args[0]).EvaluationTimeout == 0 {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(ctx, timeout)
+		defer cancel()
+	}
 	evaluation, err := plugin.EvaluateGateComponent(ctx, router, surface, args[0], raw)
 	if err != nil {
 		err = plugin.NormalizeGateEvaluationError(err)

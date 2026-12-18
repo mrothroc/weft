@@ -16,8 +16,9 @@ import (
 )
 
 type refusingContext struct {
-	calls int
-	start string
+	loadPolicy bool
+	calls      int
+	start      string
 }
 type contextCreator struct{ calls int }
 
@@ -31,6 +32,7 @@ var errContextRefused = errors.New("worker context refused")
 func (v *refusingContext) ObserveGateContext(_ context.Context, _ *coreprocess.ProcessDefinition, s coreprocess.GateContextScope) (func(context.Context) error, error) {
 	v.calls++
 	v.start = s.Start
+	v.loadPolicy = s.LoadPolicy
 	return nil, errContextRefused
 }
 
@@ -60,7 +62,7 @@ func TestWorkerContextPromptPoolBeforeCreation(t *testing.T) {
 	if prepared != nil {
 		defer prepared.FinalizeSession(t.Context())
 	}
-	if !errors.Is(err, errContextRefused) || v.calls != 1 || v.start != "alpha" || creator.calls != 0 || len(c.effects) != 0 {
+	if !errors.Is(err, errContextRefused) || v.calls != 1 || !v.loadPolicy || v.start != "alpha" || creator.calls != 0 || len(c.effects) != 0 {
 		t.Fatalf("refusal=%v validation=%+v creator=%+v effects=%v", err, v, creator, c.effects)
 	}
 }
@@ -73,8 +75,8 @@ func TestWorkerContextAdhocBeforeAdmission(t *testing.T) {
 	if p != nil {
 		defer p.FinalizeSession(t.Context())
 	}
-	if !errors.Is(err, errContextRefused) || v.calls != 1 {
-		t.Fatalf("refusal=%v validation=%d", err, v.calls)
+	if !errors.Is(err, errContextRefused) || v.calls != 1 || !v.loadPolicy {
+		t.Fatalf("refusal=%v validation=%+v", err, v)
 	}
 	if _, err := os.Stat(filepath.Join(root, ".weft", "daemon.db")); !os.IsNotExist(err) {
 		t.Errorf("admission database created before refusal: %v", err)

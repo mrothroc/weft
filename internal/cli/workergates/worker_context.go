@@ -6,9 +6,11 @@ import (
 	"fmt"
 	"reflect"
 	"strings"
+	"time"
 
 	"wefthq.dev/weft/core/executor"
 	"wefthq.dev/weft/core/gate"
+	"wefthq.dev/weft/core/plugin/transport"
 	"wefthq.dev/weft/core/process"
 	"wefthq.dev/weft/core/worker"
 	"wefthq.dev/weft/internal/plugin"
@@ -103,14 +105,31 @@ func (a *PluginGateRunnerAdapter) ObserveGateContext(ctx context.Context, def *p
 	if !scope.Worker {
 		return nil, process.ValidateGateContext(def, nil, scope)
 	}
-	return a.checkBindings(ctx, names, func(decls map[string]process.GateContextDeclaration, call process.BindingValidator) error {
+	if scope.LoadPolicy && def != nil {
+		// A successful path walk can stop at an artifact hook before it
+		// sees the binding. Preflight policy for the entire loaded definition.
+		seen := make(map[string]bool)
+		for _, name := range names {
+			seen[name] = true
+		}
+		for _, b := range def.GateBindings {
+			if seen[b.Gate] {
+				continue
+			}
+			seen[b.Gate] = true
+			if route, _ := a.selectRoute(b.Gate); route == "gates" && a.router.ComponentRouter().WorkerGateDeclaration(b.Gate).ValidateEvaluationPolicy {
+				names = append(names, b.Gate)
+			}
+		}
+	}
+	return a.checkBindings(ctx, names, scope, func(decls map[string]process.GateContextDeclaration, call process.BindingValidator) error {
 		return process.ValidateGateBindings(def, decls, scope, call)
 	})
 }
 
 // Recheck the captured selection even when validation failed. A restart,
 // lease loss or parent cancellation takes precedence over a configuration error.
-func (a *PluginGateRunnerAdapter) checkBindings(ctx context.Context, names []string, check func(map[string]process.GateContextDeclaration, process.BindingValidator) error) (func(context.Context) error, error) {
+func (a *PluginGateRunnerAdapter) checkBindings(ctx context.Context, names []string, scope process.GateContextScope, check func(map[string]process.GateContextDeclaration, process.BindingValidator) error) (func(context.Context) error, error) {
 	declarations, validate, err := a.ObserveGateContexts(ctx, names)
 	if err != nil {
 		return nil, err
@@ -118,12 +137,13 @@ func (a *PluginGateRunnerAdapter) checkBindings(ctx context.Context, names []str
 	if err := validate(ctx); err != nil {
 		return nil, err
 	}
+	// Option checks and policy preflight use the same owner and lease fences.
 	var fatal error
-	err = check(declarations, func(_ int, b process.GateBinding) error {
+	guarded := func(call func() error) error {
 		if fatal = validate(ctx); fatal != nil {
 			return fatal
 		}
-		err := plugin.ValidateGateBinding(ctx, a.router.ComponentRouter(), b.Gate, b.Options)
+		err := call()
 		if fatal = executor.LeaseLossFromContext(ctx); fatal != nil {
 			return fatal
 		}
@@ -134,6 +154,31 @@ func (a *PluginGateRunnerAdapter) checkBindings(ctx context.Context, names []str
 			fatal = err
 		}
 		return err
+	}
+	checked := map[string]bool{}
+	for _, name := range names {
+		d := declarations[name]
+		if checked[name] || d.EvaluationTimeout == 0 {
+			continue
+		}
+		checked[name] = true
+		if !scope.RunDeadline.IsZero() {
+			available, required := time.Until(scope.RunDeadline), transport.GateRequestLimit(d.EvaluationTimeout)
+			if available < required {
+				return nil, fmt.Errorf("gate %q requires %s, worker run has %s remaining", name, required, available)
+			}
+		}
+		if scope.LoadPolicy && d.ValidateEvaluationPolicy {
+			err := guarded(func() error {
+				return plugin.ValidateGatePolicy(ctx, a.router.ComponentRouter(), name, d.EvaluationTimeout)
+			})
+			if err != nil {
+				return nil, fmt.Errorf("gate %q evaluation policy: %w", name, err)
+			}
+		}
+	}
+	err = check(declarations, func(_ int, b process.GateBinding) error {
+		return guarded(func() error { return plugin.ValidateGateBinding(ctx, a.router.ComponentRouter(), b.Gate, b.Options) })
 	})
 	if fatal != nil {
 		return nil, fatal
@@ -169,6 +214,7 @@ func (a *PluginGateRunnerAdapter) validateWorkerInput(ctx context.Context, names
 		return nil, nil
 	}
 	scope := process.GateContextScope{Worker: true, Source: "direct worker gate input"}
+	scope.RunDeadline, _ = ctx.Deadline()
 	var validate func(context.Context) error
 	var err error
 	if binding != nil {
@@ -177,7 +223,7 @@ func (a *PluginGateRunnerAdapter) validateWorkerInput(ctx context.Context, names
 		}
 		b := process.GateBinding{Gate: binding.Gate, From: binding.From, To: binding.To, Options: binding.Options}
 		scope.Start, scope.Target = b.From, b.To
-		validate, err = a.checkBindings(ctx, names, func(decls map[string]process.GateContextDeclaration, call process.BindingValidator) error {
+		validate, err = a.checkBindings(ctx, names, scope, func(decls map[string]process.GateContextDeclaration, call process.BindingValidator) error {
 			return process.ValidateGateOccurrence(binding.Index, b, decls[b.Gate], scope, call)
 		})
 	} else {

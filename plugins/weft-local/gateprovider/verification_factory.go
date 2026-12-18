@@ -76,7 +76,7 @@ func (g *verificationJSONGate) evaluate(ctx context.Context, input verifygate.Ve
 	rr, err := pipeline.Run(ctx, input)
 	if evaluation.Blocked {
 		rr.Disposition = review.DispositionNeedsRevision
-		rr.Summary = evaluation.Findings[0].Message
+		rr.Summary = evaluation.BlockReason()
 	} else if evaluation.DegradedSummary != "" {
 		rr.Summary = evaluation.DegradedSummary
 	} else if evaluation.Declared {

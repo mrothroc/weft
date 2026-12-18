@@ -591,8 +591,22 @@
         },
         "worker_context": {
           "$ref": "#/$defs/worker_context"
+        },
+        "evaluation_timeout": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Positive Go duration for this gate's complete evaluation, up to 75 minutes."
+        },
+        "validate_evaluation_policy": {
+          "type": "boolean",
+          "description": "Check the project policy against evaluation_timeout at workflow load."
         }
-      }
+      },
+      "if": {
+        "required": ["validate_evaluation_policy"],
+        "properties": {"validate_evaluation_policy": {"const": true}}
+      },
+      "then": {"required": ["evaluation_timeout"]}
     },
     "bundle": {
       "type": "object",

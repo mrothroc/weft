@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"time"
 
 	"gopkg.in/yaml.v3"
 	"wefthq.dev/weft/core/jsonstrict"
@@ -100,14 +101,18 @@ func (s *WorkerContextSupport) UnmarshalYAML(node *yaml.Node) error {
 // GateContextDeclaration describes the evaluator selected for one opaque name.
 // It is separate from the union used for static name membership.
 type GateContextDeclaration struct {
-	Name          string
-	Source        string
-	WorkerContext *WorkerContextSupport
+	EvaluationTimeout        time.Duration
+	ValidateEvaluationPolicy bool
+	Name                     string
+	Source                   string
+	WorkerContext            *WorkerContextSupport
 }
 
 // GateContextScope identifies exact binding occurrences in one execution.
 // Worker=false leaves evidence-rich non-worker evaluation unrestricted.
 type GateContextScope struct {
+	RunDeadline           time.Time // Enclosing worker run only. Dispatch preparation has its own clock.
+	LoadPolicy            bool      // Initial load, even if an artifact boundary hides later occurrences.
 	Source, Start, Target string
 	Bindings              []int
 	Worker                bool

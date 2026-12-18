@@ -115,8 +115,17 @@ func (t *HTTPTransport) Send(ctx context.Context, req *Request) (response *Respo
 			return nil, err
 		}
 	}
-	ctx, cancel := t.requestContext(ctx)
+	caller := ctx
+	limit, declared := requestLimit(ctx, req, t.requestTimeout)
+	ctx, cancel := t.boundedContext(ctx, limit)
 	defer cancel()
+	if declared {
+		defer func() {
+			if resultErr != nil && caller.Err() == nil && ctx.Err() == context.DeadlineExceeded {
+				resultErr = declaredDeadline(limit)
+			}
+		}()
+	}
 	if err := refusePrivateHTTP(ctx); err != nil {
 		return nil, err
 	}
@@ -233,7 +242,9 @@ func WithHTTPRequestTimeout(timeout time.Duration) HTTPTransportOption {
 }
 
 func (t *HTTPTransport) requestContext(ctx context.Context) (context.Context, context.CancelFunc) {
-	timeout := t.requestTimeout
+	return t.boundedContext(ctx, t.requestTimeout)
+}
+func (t *HTTPTransport) boundedContext(ctx context.Context, timeout time.Duration) (context.Context, context.CancelFunc) {
 	if timeout <= 0 {
 		timeout = DefaultRecoveryConfig().RequestTimeout
 	}

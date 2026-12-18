@@ -251,3 +251,31 @@ func TestBoundScriptPermitLoss(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestValidateVerificationBudgetAtLoad(t *testing.T) {
+	r, root, _ := bindingRegistry(t)
+	dir := filepath.Join(root, ".weft")
+	if err := os.MkdirAll(dir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	for _, d := range []string{"21m", "15m"} {
+		if err := os.WriteFile(filepath.Join(dir, "process.yaml"), []byte(`process: {name: fixture}
+initial: ready
+states:
+  - {name: ready}
+  - {name: done, terminal: true, terminal_kind: success}
+transitions:
+  - {from: ready, to: [done]}
+`+"verification: {test_timeout: "+d+"}\n"), 0600); err != nil {
+			t.Fatal(err)
+		}
+		reply, err := r.HandleRequest(t.Context(), "probe", "gates", "validate_binding", json.RawMessage(`{"gate_name":"verification","evaluation_timeout":"75m"}`))
+		if d == "21m" {
+			if err == nil || !strings.Contains(err.Error(), "21m") || !strings.Contains(err.Error(), "20m") {
+				t.Fatalf("refusal: %v", err)
+			}
+		} else if err != nil || !strings.Contains(string(reply), `"valid":true`) {
+			t.Fatalf("preflight: %s %v", reply, err)
+		}
+	}
+}

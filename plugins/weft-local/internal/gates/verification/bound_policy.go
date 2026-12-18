@@ -7,13 +7,12 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"os/exec"
+
 	"path/filepath"
 	"reflect"
 	"strings"
 
 	"wefthq.dev/weft/core/executor"
-	"wefthq.dev/weft/plugins/weft-local/internal/gitutil"
 )
 
 const maxPolicyBytes = 64 << 10
@@ -86,7 +85,7 @@ func LoadBoundPolicy(ctx context.Context, root, head string) (policy Policy, err
 			policy = Policy{}
 			err = errors.New("verification environment differs from the committed plan")
 		}
-		if err == nil || ctx.Err() != nil {
+		if err == nil || ctx.Err() != nil || isObservationError(err) || errors.As(err, new(*budgetError)) {
 			return
 		}
 		if standaloneSelected {
@@ -171,13 +170,7 @@ func committedPolicyFile(ctx context.Context, root, head, path string) ([]byte, 
 }
 
 func readBoundGit(ctx context.Context, root string, args ...string) (string, error) {
-	// Use the gate's Git query path even when the caller carries a launch collector.
-	ctx, cancel := context.WithTimeout(ctx, commandTimeout)
-	defer cancel()
-	argv, env := localGitSettings(args)
-	cmd := exec.CommandContext(ctx, "git", argv...)
-	cmd.Dir, cmd.Env = root, env
-	return gitutil.RunGitCommand(cmd)
+	return baseGit(ctx, root, args...)
 }
 
 func checkBoundCheckout(ctx context.Context, root string, ref executor.WorkspaceResultRef) error {

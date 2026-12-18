@@ -54,6 +54,12 @@ func generate(path, reviewSchemas string) error {
 		help, _ := json.Marshal(entry.EvidenceHelp)
 		fmt.Fprintf(&out, "    - name: %s\n      type: %s\n", entry.Name, entry.Type)
 		fmt.Fprintf(&out, "      evidence_help: %s\n", help)
+		if entry.EvaluationTimeout > 0 {
+			fmt.Fprintf(&out, "      evaluation_timeout: %s\n", entry.EvaluationTimeout)
+		}
+		if entry.ValidateEvaluationPolicy {
+			out.WriteString("      validate_evaluation_policy: true\n")
+		}
 		declaration, _ := json.Marshal(entry.WorkerContext)
 		fmt.Fprintf(&out, "      worker_context: %s\n", declaration)
 	}

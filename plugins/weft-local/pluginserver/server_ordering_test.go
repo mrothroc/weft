@@ -282,3 +282,58 @@ func TestServerGateRefusalsDoNotCreateBarriers(t *testing.T) {
 		t.Fatalf("held reply: %+v", reply)
 	}
 }
+
+func TestVerificationReservesRenewalCapacity(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		registry := NewRegistry()
+		hold, release := framedBarrier(t)
+		entered := make(chan struct{}, maxConcurrentRequests)
+		registry.Register("gates", "evaluate", func(ctx context.Context, _ json.RawMessage) (json.RawMessage, error) {
+			if err := checkGateAdmission(ctx, 75*time.Minute); err != nil {
+				return nil, err
+			}
+			entered <- struct{}{}
+			select {
+			case <-hold:
+				return json.RawMessage("true"), nil
+			case <-ctx.Done():
+				return nil, ctx.Err()
+			}
+		})
+		registry.Register("daemon", "worker_renew", func(context.Context, json.RawMessage) (json.RawMessage, error) { return json.RawMessage("true"), nil })
+		session := startFramedTestSession(t, registry, nil)
+		send := func(id string, limit time.Duration) {
+			req := framedRequest("gates", "evaluate", id, map[string]string{"gate_name": "verification", "evidence_json": "{}"})
+			req.Deadline = timefmt.Format(time.Now().Add(limit))
+			session.send(req)
+		}
+		busy := func(id string) {
+			reply := session.response()
+			if reply.RequestID != id || reply.Error == nil || reply.Error.Code != "RESOURCE_EXHAUSTED" || reply.Error.ErrorKind() != transport.GateAdmissionBusy {
+				t.Fatalf("expected prelaunch refusal for %s: %+v", id, reply)
+			}
+		}
+		send("short", 75*time.Minute)
+		busy("short")
+		for i := range maxConcurrentRequests - 1 {
+			send(fmt.Sprint(i), 77*time.Minute)
+			requireFramedEvent(t, entered, "gate entered")
+		}
+		send("excess", 77*time.Minute)
+		busy("excess")
+		session.send(orderedWorkerRequest("renew", "live"))
+		if reply := session.response(); reply.RequestID != "renew" || reply.Error != nil {
+			t.Fatalf("renewal blocked: %+v", reply)
+		}
+		time.Sleep(65 * time.Minute) // synctest advances virtual time only
+		release()
+		for range maxConcurrentRequests - 1 {
+			if reply := session.response(); reply.Error != nil {
+				t.Fatalf("premature deadline: %+v", reply)
+			}
+		}
+		if len(entered) != 0 {
+			t.Fatal("refused gate ran")
+		}
+	})
+}

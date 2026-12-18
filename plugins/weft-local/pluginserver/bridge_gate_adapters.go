@@ -5,13 +5,20 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"time"
 
+	"wefthq.dev/weft/core/execproc"
+	"wefthq.dev/weft/core/executor"
 	"wefthq.dev/weft/core/gate"
 	coreplugin "wefthq.dev/weft/core/plugin"
+	"wefthq.dev/weft/core/plugin/transport"
 	coreworker "wefthq.dev/weft/core/worker"
+	"wefthq.dev/weft/internal/procidentity"
 	"wefthq.dev/weft/plugins/weft-local/internal/gatecatalog"
 	"wefthq.dev/weft/plugins/weft-local/internal/gates"
 	"wefthq.dev/weft/plugins/weft-local/internal/gates/runevidence"
+	"wefthq.dev/weft/plugins/weft-local/internal/verificationbudget"
+	"wefthq.dev/weft/plugins/weft-local/workflow"
 )
 
 type planStructureGate struct {
@@ -122,6 +129,13 @@ func (g *runtimeGateAdapter) Check(ctx context.Context, output gate.StageOutput)
 	if err != nil {
 		return gate.GateResult{}, malformedGateEvidence(err)
 	}
+	managed := input.WorkspaceManaged && g.name == gatecatalog.Verification
+	if managed {
+		if err := checkGateAdmission(ctx, verificationbudget.Maximum); err != nil {
+			return gate.GateResult{}, err
+		}
+		ctx = verificationbudget.WithStart(ctx)
+	}
 	var permit *coreplugin.LeaseRootPermit
 	if g.roots != nil {
 		ctx, input.Root, permit, err = admitGateRoot(ctx, g.roots, g.verifier, input.Root, input.TaskID)
@@ -135,7 +149,26 @@ func (g *runtimeGateAdapter) Check(ctx context.Context, output gate.StageOutput)
 			}
 		}
 	}
-	result, err := g.runner.RunLocal(ctx, g.name, gate.StageOutput{Stage: g.name, Data: input})
+	run := ctx
+	if managed {
+		var cancel context.CancelFunc
+		run, cancel = context.WithDeadline(ctx, verificationbudget.Start(ctx).Add(verificationbudget.Maximum))
+		defer cancel()
+		run = executor.WithAttemptDrain(run)
+		run = execproc.WithProcessEvidenceCollector(run, executor.AttemptDrainFromContext(run))
+		if !execproc.HasProcessIdentityProbe(run) {
+			run = execproc.WithProcessIdentityProbe(run, procidentity.ExecutionProbe{})
+		}
+	}
+	result, err := g.runner.RunLocal(run, g.name, gate.StageOutput{Stage: g.name, Data: input})
+	if managed && (executor.AttemptDrainFromContext(run).Unknown() || executor.ProcessObservationFailure(err) != nil) {
+		return gate.GateResult{}, &transport.ProtocolError{Code: transport.ProtocolCodeForbidden, Message: "verification process drain unconfirmed", Details: map[string]any{"error_kind": transport.GateDrainUnconfirmed}}
+	}
+	if managed && ctx.Err() == nil && run.Err() == context.DeadlineExceeded {
+		message := fmt.Sprintf("Verification evaluation timed out after %s", verificationbudget.Maximum)
+		result = &gate.GateResult{Reason: message, Violations: []gate.Violation{{Type: "environment", Severity: "INFO", Description: message}}, Annotations: []any{workflow.ViolationPolicy{ActionClass: workflow.ActionHumanDecision}}}
+		err = nil
+	}
 	if err != nil {
 		var invalid *runevidence.InvalidError
 		if errors.As(err, &invalid) {
@@ -170,4 +203,20 @@ func (g *runtimeGateAdapter) decodeInput(data any) (coreworker.WorkflowGateInput
 		input.Root = g.projectRoot
 	}
 	return input, nil
+}
+
+func gateBusy(reason string) error {
+	return &transport.ProtocolError{Code: "RESOURCE_EXHAUSTED", Message: reason, Details: map[string]any{"error_kind": transport.GateAdmissionBusy}}
+}
+func checkGateAdmission(ctx context.Context, limit time.Duration) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if deadline, ok := ctx.Deadline(); ok {
+		remaining, required := time.Until(deadline), limit+transport.RequestGrace
+		if remaining < required {
+			return gateBusy(fmt.Sprintf("verification needs %s, request has %s remaining", required, remaining))
+		}
+	}
+	return nil
 }

@@ -220,6 +220,9 @@ func TestVerificationBaseComparisonTimeoutFailsClosed(t *testing.T) {
 	if err != nil || len(got.Findings) != 2 {
 		t.Fatalf("Evaluate() = %+v, %v, want change failure and comparison timeout", got, err)
 	}
+	if !got.Blocked || got.CheckSucceeded || !strings.Contains(got.BlockReason(), "Base test command timed out after 5m0s") || !strings.Contains(got.BlockReason(), "go test -v") {
+		t.Fatalf("lost base timeout: %+v", got)
+	}
 	if budget != scaleTimeout(1) {
 		t.Errorf("base test timeout = %s, want %s", budget, scaleTimeout(1))
 	}
