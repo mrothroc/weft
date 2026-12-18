@@ -501,7 +501,10 @@ git diff <same base> HEAD | wc -c
 ```
 
 When the file count or diff size approaches what your review provider
-can cover in one call, stop adding work to this release. Move the
+can cover in one call, stop adding work to this release. Do not count on
+the provider splitting an oversized release review unless its docs say it
+does. If the deploy review will use a `release_range`, other work merged
+in the same window counts toward the size too. Move the
 remaining unstarted tasks to a follow-up release with an explicit
 dependency, and say so in both release descriptions. Moving tasks is
 cheap during burndown; at deploy the only options left are an incomplete
