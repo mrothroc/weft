@@ -23,6 +23,7 @@ import (
 	"reflect"
 	"time"
 
+	"wefthq.dev/weft/core/executor"
 	coreGate "wefthq.dev/weft/core/gate"
 	corePlugin "wefthq.dev/weft/core/plugin"
 	"wefthq.dev/weft/core/plugin/transport"
@@ -145,7 +146,11 @@ func (a *PluginGateRunnerAdapter) RunGatesWithCredential(ctx context.Context, ga
 		var err error
 		switch selected {
 		case "review":
-			cr, err = a.router.EvaluateGateWithCredential(ctx, &process.GateRouteRequest{GateName: name, Artifact: output.Data}, reader)
+			routeReq := &process.GateRouteRequest{GateName: name, Artifact: output.Data}
+			if dispatch := executor.GateDisputeDispatchFromContext(ctx, name); dispatch != nil {
+				routeReq.Disputes = dispatch.Disputes
+			}
+			cr, err = a.router.EvaluateGateWithCredential(ctx, routeReq, reader)
 		case "gates":
 			route = "gates.evaluate"
 			var evidence json.RawMessage

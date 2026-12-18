@@ -284,6 +284,18 @@ func DecodeGateResult(name, component string, raw json.RawMessage) (*coreresult.
 			return nil, badGateResult("evidence requires an object from an evaluated pass")
 		}
 	}
+	if field, ok := fields["dispute_acknowledgements"]; ok {
+		if !strings.HasPrefix(strings.TrimSpace(string(field)), "[") {
+			return nil, badGateResult("dispute_acknowledgements must be an array")
+		}
+		var acks []coreresult.DisputeAcknowledgement
+		if err := jsonstrict.Decode(field, &acks, jsonstrict.WithMaxDepth(8), jsonstrict.WithMaxBytes(jsonstrict.OpenMaxBytes)); err != nil {
+			return nil, badGateResult("dispute_acknowledgements must contain valid acknowledgement objects")
+		}
+		if err := coreresult.ValidateDisputeAcknowledgements(acks); err != nil {
+			return nil, badGateResult(err.Error())
+		}
+	}
 
 	return &r, nil
 }

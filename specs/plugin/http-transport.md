@@ -175,6 +175,13 @@ The host refuses a different, empty, missing, or null result name with
 A review result can omit that array and carry provider-specific evidence
 under `details`.
 
+A neutral gate result may also carry an optional `dispute_acknowledgements`
+array. Each entry has `dispute_id`, `reviewed_head`, `resolution`
+(`upheld` or `withdrawn`), and a bounded nonblank `reason`. The member is
+omitted when empty; an explicit null, a non-array value, unknown fields, or an
+invalid entry is refused as `INVALID_RESULT`.
+
+
 **Catalog gate over stdio**
 
 ```json

@@ -471,19 +471,19 @@ func TestSingleShotWorkflowDispute(t *testing.T) {
 	}
 }
 
-func TestCheckpointDisputeDiagnosticOutput(t *testing.T) {
+func TestDisputeDiagnosticOutput(t *testing.T) {
 	outcome := dispatchCompletedFixture()
 	outcome.Result = nil
 	outcome.Observation.Terminal.Kind = executor.TerminalReportEscalate
 	event := &executor.RunEvent{
 		Kind:    "gate_evaluation",
-		Payload: json.RawMessage(`{"gate_name":"fixture_check","evaluation_id":"checkpoint-evaluation","outcome":"rejected","dispute_diagnostic":{"code":"DISPUTE_CHECKPOINT_UNSUPPORTED","message":"Gate finding disputes are unavailable for runs with checkpoint replay"}}`),
+		Payload: json.RawMessage(`{"gate_name":"fixture_check","evaluation_id":"fixture-evaluation","outcome":"rejected","dispute_diagnostic":{"code":"DISPUTE_NOT_EVALUATED","message":"The provider did not evaluate the dispute"}}`),
 	}
 	outcome.Observation.Events = []executor.EventReceipt{{Accepted: true, Event: event}}
-	const code = "DISPUTE_CHECKPOINT_UNSUPPORTED"
+	const code = "DISPUTE_NOT_EVALUATED"
 	workerText, err := dispatchEventText(dispatchDisplayEvent{event: *event, confirmed: true})
 	if err != nil || !strings.Contains(workerText, code) || !strings.Contains(workerText, "outcome=rejected") {
-		t.Errorf("worker text did not disclose checkpoint dispute refusal and rejection: %s (%v)", workerText, err)
+		t.Errorf("worker text did not disclose unevaluated dispute and rejection: %s (%v)", workerText, err)
 	}
 	for _, format := range []string{"text", "json"} {
 		t.Run(format, func(t *testing.T) {
@@ -491,11 +491,11 @@ func TestCheckpointDisputeDiagnosticOutput(t *testing.T) {
 			err := renderDispatchAs(format, &output, outcome, &executor.HandledRunError{Reason: "GATE_REJECTED_ON_RESUME"})
 			var coded interface{ ExitCode() int }
 			if !errors.As(err, &coded) || coded.ExitCode() != 3 {
-				t.Fatalf("checkpoint diagnostic changed the terminal outcome: %v", err)
+				t.Fatalf("dispute diagnostic changed the terminal outcome: %v", err)
 			}
 			if format == "text" {
 				if !strings.Contains(output.String(), code) {
-					t.Errorf("checkpoint refusal missing in foreground text: %s", output.String())
+					t.Errorf("dispute diagnostic missing in foreground text: %s", output.String())
 				}
 				return
 			}
@@ -505,7 +505,7 @@ func TestCheckpointDisputeDiagnosticOutput(t *testing.T) {
 				} `json:"dispute_diagnostics"`
 			}
 			if json.Unmarshal(output.Bytes(), &result) != nil || len(result.Diagnostics) != 1 || result.Diagnostics[0].Code != code {
-				t.Errorf("checkpoint refusal missing from foreground JSON: %s", output.String())
+				t.Errorf("dispute diagnostic missing from foreground JSON: %s", output.String())
 			}
 		})
 	}

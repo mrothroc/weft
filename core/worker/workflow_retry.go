@@ -16,6 +16,10 @@ import (
 	"wefthq.dev/weft/core/process"
 )
 
+// disputeRevisionInstruction is the engine-facing sentence pinned by the
+// runner-contract documentation and prompt tests.
+const disputeRevisionInstruction = "If a finding is wrong, copy its `finding_ref` into one `<weft-gate-disputes>` block in your final output and explain why with exact file and line references. You may dispute a finding without changing the code."
+
 // BuildRetryPrompt formats gate violations into a structured retry prompt.
 // Violations are grouped by the action label returned by the plugin's
 // RetryPolicyProvider; the active process state's retry prompt can
@@ -70,6 +74,9 @@ func BuildRetryPrompt(template string, violations []gate.Violation, annotations 
 
 	b.WriteString("## Retry Findings\n\n")
 	b.WriteString("Use the retry guidance declared for the active process state and the findings below for the next attempt.\n\n")
+	b.WriteString(disputeRevisionInstruction + "\n\n")
+	b.WriteString("```\n<weft-gate-disputes>\n{\"version\":1,\"disputes\":[{\"finding_ref\":\"<evaluation_id>/<one-based index>\",\"claim\":\"<why the finding is wrong>\",\"evidence\":[{\"path\":\"<workspace-relative path>\",\"line\":1}]}]}\n</weft-gate-disputes>\n```\n\n")
+	b.WriteString("Place one `<weft-gate-disputes>` block at the end of your final output or immediately before a final `<weft-no-change>` block. Submit at most four disputes, one per finding, with a nonblank claim of at most 1024 bytes and one to four evidence references of at most 100 lines each. Cite workspace-relative paths or, for a path outside the workspace, include a dependency locator with id, immutable revision, and dependency-relative path.\n\n")
 
 	if len(autoFix) > 0 {
 		b.WriteString("### AUTO_FIX\n\n")
@@ -196,7 +203,7 @@ func (w *WorkflowRunner) executeWorkAttempt(
 		if pending.artifactRewrite {
 			guidance = "Rewrite only the declared verdict file to correct the validation error. Keep the same review input."
 		}
-		injectRevisionIntoLease(lease, w.revisionBudget.Used(), pending.lastGateName, pending.lastFindings, pending.lastAnnotations, w.retryPolicy(), guidance, pending.lastOutput)
+		injectRevisionIntoLeaseWithRefs(lease, w.revisionBudget.Used(), pending.lastGateName, pending.lastFindings, pending.lastAnnotations, w.retryPolicy(), guidance, pending.lastOutput, pending.findingRefs)
 		w.pendingRevision = nil
 	}
 	plan, err := w.planArtifactStage(ctx, lease, def, workState)
@@ -480,9 +487,12 @@ func (w *WorkflowRunner) evaluateGateSequence(
 		if err := w.applyWorkflowGateVerdict(ctx, lease, gateFrom, gateTo, gn, attempt, result, input.WorkspaceSnapshot, inputSuperseded); err != nil {
 			return gateSequenceResult{}, err
 		}
-
-		if w.dispute.targets(gateFrom, gateTo, gn) || (!result.Accepted && len(w.dispute.request.Disputes) != 0) {
+		w.persistDisputeGuardClear(ctx, lease, workspace, passedGateResults, gateOutput, attempt, plan)
+		if w.dispute.requiresEscalation() {
 			return gateSequenceResult{}, w.escalateDispute(ctx, lease, workspace, def, gateFrom, workState, gateTo)
+		}
+		if w.dispute.resolved {
+			w.dispute.resolve()
 		}
 
 		allViolations = append(allViolations, result.Violations...)
@@ -530,6 +540,9 @@ func (w *WorkflowRunner) recordWorkflowGateEvaluation(ctx context.Context, lease
 
 func (w *WorkflowRunner) applyWorkflowGateVerdict(ctx context.Context, lease *executor.TaskLease, from, to, gn string, attempt int, result *gate.RunResult, snapshot *executor.WorkspaceGateSnapshot, inputSuperseded bool) error {
 	record := evaluationRecord(lease, from, to, gn, attempt)
+	if snapshot != nil {
+		record.ReviewedHead = snapshot.ResultRef.HeadCommit
+	}
 	record.ApplyVerdict(result)
 	stop := inputSuperseded && record.Outcome == executor.GateEvaluationOutcomeRejected && len(w.dispute.request.Disputes) == 0
 	if stop {
@@ -572,7 +585,7 @@ func (w *WorkflowRunner) handleWorkflowGateError(
 	if err := w.recordWorkflowGateError(ctx, lease, gateFrom, gateTo, gn, attempt, gateErr); err != nil {
 		return gateSequenceResult{}, err
 	}
-	if len(w.dispute.request.Disputes) != 0 {
+	if w.dispute.requiresEscalation() {
 		return gateSequenceResult{}, w.escalateDispute(ctx, lease, workspace, def, gateFrom, workState, gateTo)
 	}
 	// Exhausted evaluation deadlines are classified above. Parent cancellation
@@ -742,6 +755,7 @@ func (w *WorkflowRunner) runWorkStage(
 		outputCopy := output
 		w.pendingRevision = &workStageAttemptState{
 			lastFindings:    append([]gate.Violation(nil), rejectionResult.allViolations...),
+			findingRefs:     findingRefsForRejection(w.lastRejectedGate, rejectionResult.allViolations),
 			lastAnnotations: append([]any(nil), rejectionResult.allAnnotations...),
 			lastGateName:    gateResult.rejectedGate, lastOutput: &outputCopy,
 			gateFrom: gateFrom, gateTo: gateTo, evaluationAttempt: attempt + 1,
@@ -880,6 +894,10 @@ func (w *WorkflowRunner) handleBudgetExhaustion(
 // annotations slice is aligned-by-index with findings and supplies
 // human-decision policy via the plugin-owned RetryPolicyProvider.
 func injectRevisionIntoLease(lease *executor.TaskLease, attempt int, gateName string, findings []gate.Violation, annotations []any, policy RetryPolicyProvider, retryPrompt string, priorOutput *gate.StageOutput) {
+	injectRevisionIntoLeaseWithRefs(lease, attempt, gateName, findings, annotations, policy, retryPrompt, priorOutput, nil)
+}
+
+func injectRevisionIntoLeaseWithRefs(lease *executor.TaskLease, attempt int, gateName string, findings []gate.Violation, annotations []any, policy RetryPolicyProvider, retryPrompt string, priorOutput *gate.StageOutput, findingRefs []string) {
 	if len(findings) == 0 {
 		return
 	}
@@ -895,6 +913,15 @@ func injectRevisionIntoLease(lease *executor.TaskLease, attempt int, gateName st
 		spec["revision"] = executor.RevisionSpecFields(attempt, gateName, findings, priorOutput)
 		if instructions != "" {
 			spec["revision"].(map[string]any)["instructions"] = instructions
+		}
+		if len(findingRefs) > 0 {
+			if refs, ok := spec["revision"].(map[string]any)["findings"].([]map[string]any); ok {
+				for i := range refs {
+					if i < len(findingRefs) && strings.TrimSpace(findingRefs[i]) != "" {
+						refs[i]["finding_ref"] = findingRefs[i]
+					}
+				}
+			}
 		}
 		// Hook rejections use the same revision envelope as ordinary gates.
 		// Retain exact acknowledged source identity and typed recommendations.

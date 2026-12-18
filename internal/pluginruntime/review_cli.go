@@ -47,18 +47,22 @@ func GateResultFromNeutralResult(name string, cr *coreresult.Result) (coregate.G
 	if cr == nil {
 		return coregate.GateResult{}, "", fmt.Errorf("nil review result")
 	}
+	if err := coreresult.ValidateDisputeAcknowledgements(cr.DisputeAcknowledgements); err != nil {
+		return coregate.GateResult{}, "", err
+	}
 	gateName := name
 	if gateName == "" {
 		gateName = cr.GateName
 	}
 	gr := coregate.GateResult{
-		GateName:          gateName,
-		Passed:            cr.Passed,
-		NotApplicable:     cr.NotApplicable,
-		EvaluationSkipped: cr.EvaluationSkipped,
-		NoChangeValidated: cr.NoChangeValidated,
-		Evidence:          cr.Evidence,
-		Reason:            cr.Reason,
+		GateName:                gateName,
+		Passed:                  cr.Passed,
+		NotApplicable:           cr.NotApplicable,
+		EvaluationSkipped:       cr.EvaluationSkipped,
+		NoChangeValidated:       cr.NoChangeValidated,
+		Evidence:                cr.Evidence,
+		Reason:                  cr.Reason,
+		DisputeAcknowledgements: append([]coreresult.DisputeAcknowledgement(nil), cr.DisputeAcknowledgements...),
 	}
 	// coregate.Violation is an alias for coreresult.Violation, so the neutral
 	// result's violations are used directly — no per-field conversion.

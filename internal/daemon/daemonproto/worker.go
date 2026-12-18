@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"wefthq.dev/weft/core/executor"
 	public "wefthq.dev/weft/core/plugin/daemonproto"
+	coreresult "wefthq.dev/weft/core/result"
 	"wefthq.dev/weft/core/worker"
 	workercred "wefthq.dev/weft/internal/worker"
 )
@@ -115,6 +116,12 @@ type WorkerOutputParams struct {
 type WorkerGateEvaluationParams struct {
 	public.WorkerExecutionBinding
 	Record executor.GateEvaluationRecord `json:"record"`
+}
+
+// Validate enforces strict acknowledgement semantics for the shared gate audit
+// record at the worker daemonproto boundary.
+func (p WorkerGateEvaluationParams) Validate() error {
+	return coreresult.ValidateDisputeAcknowledgements(p.Record.DisputeAcknowledgements)
 }
 
 // WorkerRefreshParams is the worker_refresh request. The daemon plugin reads

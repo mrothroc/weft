@@ -310,7 +310,7 @@ func TestViolation_RoundTripJSON(t *testing.T) {
 }
 
 func TestResult_FieldSet_Neutrality(t *testing.T) {
-	expected := []string{"Details", "EvaluationSkipped", "Evidence", "GateName", "NoChangeValidated", "NotApplicable", "Passed", "Reason", "ViolationAnnotations", "Violations"}
+	expected := []string{"Details", "DisputeAcknowledgements", "EvaluationSkipped", "Evidence", "GateName", "NoChangeValidated", "NotApplicable", "Passed", "Reason", "ViolationAnnotations", "Violations"}
 
 	got := fieldNames(reflect.TypeOf(result.Result{}))
 	sort.Strings(got)

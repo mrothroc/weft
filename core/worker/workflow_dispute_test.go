@@ -25,8 +25,8 @@ func TestWorkflowDisputeEngineOutput(t *testing.T) {
 		code  string
 	}{
 		{name: "adjacent", code: "DISPUTE_NOT_EVALUATED"},
-		{name: "ordinary_store", store: newResumeMockCheckpointStore(), code: "DISPUTE_CHECKPOINT_UNSUPPORTED"},
-		{name: "scoped_store", store: newInvocationStore("dispute-tests"), code: "DISPUTE_CHECKPOINT_UNSUPPORTED"},
+		{name: "ordinary_store", store: newResumeMockCheckpointStore(), code: "DISPUTE_NOT_EVALUATED"},
+		{name: "scoped_store", store: newInvocationStore("dispute-tests"), code: "DISPUTE_NOT_EVALUATED"},
 		{name: "unknown_key", edit: func(block string) string {
 			return strings.Replace(block, `"version":1`, `"version":1,"unknown":true`, 1)
 		}, code: "DISPUTE_INVALID"},
@@ -121,13 +121,12 @@ func TestWorkflowDisputeRefusedOnStartupReplay(t *testing.T) {
 			if err := newWorkerLoopForResume(reporter, gates, store).resumePendingCheckpoints(t.Context()); err != nil {
 				t.Fatal(err)
 			}
-			if len(gates.calls) != 1 || len(reporter.completeCalls) != 0 || len(reporter.escalateCalls) != 1 || reporter.escalateCalls[0].event.Reason != "GATE_REJECTED_ON_RESUME" {
-				t.Fatalf("unexpected replay result: gates=%v complete=%v escalations=%v", gates.calls, reporter.completeCalls, reporter.escalateCalls)
+			if len(gates.calls) != 0 || len(reporter.completeCalls) != 0 || len(reporter.escalateCalls) != 0 {
+				t.Fatalf("startup replay must retain the checkpoint without evaluating: gates=%v complete=%v escalations=%v", gates.calls, reporter.completeCalls, reporter.escalateCalls)
 			}
-			if len(reporter.audit) != 1 {
-				t.Fatalf("expected one real replay evaluation audit, got %d", len(reporter.audit))
+			if store.count() != 1 {
+				t.Fatalf("checkpoint was not retained for inspection: count=%d", store.count())
 			}
-			assertDisputeAudit(t, reporter.audit[0], "DISPUTE_CHECKPOINT_UNSUPPORTED")
 		})
 	}
 }

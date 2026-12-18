@@ -43,6 +43,7 @@ type GateCheckpointParams struct {
 	RetryCount      int
 	GateNames       []string
 	Invocations     []GateInvocation
+	DisputeGuard    *GateDisputeGuard
 }
 
 // BuildGateCheckpoint creates a checkpoint with a fresh TTL.
@@ -51,6 +52,7 @@ func BuildGateCheckpoint(p GateCheckpointParams) GateCheckpoint {
 	return GateCheckpoint{
 		CommandID:       newCheckpointCommandID(),
 		Invocations:     cloneGateInvocations(p.Invocations),
+		DisputeGuard:    cloneGateDisputeGuard(p.DisputeGuard),
 		TaskID:          p.TaskID,
 		LeaseToken:      p.LeaseToken,
 		LeaseGeneration: p.LeaseGeneration,
@@ -74,6 +76,15 @@ func BuildGateCheckpoint(p GateCheckpointParams) GateCheckpoint {
 func ReissueCheckpointCommand(cp GateCheckpoint) GateCheckpoint {
 	cp.CommandID = newCheckpointCommandID()
 	return cp
+}
+
+func cloneGateDisputeGuard(guard *GateDisputeGuard) *GateDisputeGuard {
+	if guard == nil {
+		return nil
+	}
+	copy := *guard
+	copy.Disputes = cloneGateDisputes(guard.Disputes)
+	return &copy
 }
 
 func newCheckpointCommandID() string { return uuid.NewString() }

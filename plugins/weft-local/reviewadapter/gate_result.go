@@ -22,8 +22,19 @@ func (CommandRuntime) GateResultFromCoreResult(name string, cr *coreresult.Resul
 // GateResultFromCoreResult maps a neutral gate envelope to the executor gate
 // result shape used by worker mode.
 func GateResultFromCoreResult(name string, cr *coreresult.Result) (coregate.GateResult, string, error) {
+	if cr != nil {
+		if err := coreresult.ValidateDisputeAcknowledgements(cr.DisputeAcknowledgements); err != nil {
+			return coregate.GateResult{}, "", err
+		}
+	}
+	acks := func() []coreresult.DisputeAcknowledgement {
+		if cr == nil {
+			return nil
+		}
+		return append([]coreresult.DisputeAcknowledgement(nil), cr.DisputeAcknowledgements...)
+	}()
 	if cr != nil && cr.NotApplicable && name != designReviewGateName {
-		return coregate.GateResult{GateName: name, Reason: cr.Reason, NotApplicable: true}, "not_applicable", nil
+		return coregate.GateResult{GateName: name, Reason: cr.Reason, NotApplicable: true, DisputeAcknowledgements: acks}, "not_applicable", nil
 	}
 	var scope string
 	if cr != nil && len(cr.Details) > 0 {
@@ -45,7 +56,7 @@ func GateResultFromCoreResult(name string, cr *coreresult.Result) (coregate.Gate
 		if err != nil {
 			return coregate.GateResult{}, "", err
 		}
-		return coregate.GateResult{GateName: name, Passed: false, Reason: cr.Reason, Violations: structural.GateViolations()}, structural.Disposition, nil
+		return coregate.GateResult{GateName: name, Passed: false, Reason: cr.Reason, Violations: structural.GateViolations(), DisputeAcknowledgements: acks}, structural.Disposition, nil
 	}
 	if name == designReviewGateName {
 		// weft-local's design review is structural and never approves; approval
@@ -63,10 +74,11 @@ func GateResultFromCoreResult(name string, cr *coreresult.Result) (coregate.Gate
 		return coregate.GateResult{}, "", fmt.Errorf("nil review result")
 	}
 	gr := coregate.GateResult{
-		GateName:          name,
-		Reason:            cr.Reason,
-		Passed:            rr.Disposition == pluginreview.DispositionApproved,
-		EvaluationSkipped: cr.EvaluationSkipped && rr.Disposition == pluginreview.DispositionApproved,
+		GateName:                name,
+		Reason:                  cr.Reason,
+		Passed:                  rr.Disposition == pluginreview.DispositionApproved,
+		EvaluationSkipped:       cr.EvaluationSkipped && rr.Disposition == pluginreview.DispositionApproved,
+		DisputeAcknowledgements: acks,
 	}
 	for _, f := range rr.Findings {
 		gr.Violations = append(gr.Violations, coregate.Violation{

@@ -601,7 +601,7 @@ func (w *WorkflowRunner) runWorkflow(ctx context.Context, lease *executor.TaskLe
 						if err := w.recordWorkflowGateError(ctx, lease, current, next, gb.Gate, 0, gErr); err != nil {
 							return err
 						}
-						if len(w.dispute.request.Disputes) != 0 {
+						if w.dispute.requiresEscalation() {
 							return w.escalateDispute(ctx, lease, workspace, def, current, "", next)
 						}
 						return fmt.Errorf("auto gate %q at %q->%q: %w", gb.Gate, current, next, gErr)
@@ -622,9 +622,13 @@ func (w *WorkflowRunner) runWorkflow(ctx context.Context, lease *executor.TaskLe
 				if err := w.recordWorkflowGateEvaluation(ctx, lease, current, next, gb.Gate, 0, result, input.WorkspaceSnapshot); err != nil {
 					return err
 				}
-
-				if w.dispute.targets(current, next, gb.Gate) || (!result.Accepted && len(w.dispute.request.Disputes) != 0) {
+				gateOutput := gate.StageOutput{Data: input.forBinding(plan.bindings[0])}
+				w.persistDisputeGuardClear(ctx, lease, workspace, nil, gateOutput, 0, plan)
+				if w.dispute.requiresEscalation() {
 					return w.escalateDispute(ctx, lease, workspace, def, current, "", next)
+				}
+				if w.dispute.resolved {
+					w.dispute.resolve()
 				}
 
 				if result.Accepted {
@@ -660,6 +664,7 @@ func (w *WorkflowRunner) runWorkflow(ctx context.Context, lease *executor.TaskLe
 					}
 					w.pendingRevision = &workStageAttemptState{
 						lastFindings:    append([]gate.Violation(nil), result.Violations...),
+						findingRefs:     findingRefsForRejection(w.lastRejectedGate, result.Violations),
 						lastAnnotations: append([]any(nil), result.Annotations...),
 						lastGateName:    gb.Gate, lastOutput: w.lastWorkOutput,
 						gateFrom: current, gateTo: next, evaluationAttempt: 1,

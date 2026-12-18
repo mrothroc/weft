@@ -79,6 +79,7 @@ type RevisionInfo struct {
 
 // GateFinding is a single gate violation surfaced to the executor.
 type GateFinding struct {
+	FindingRef     string `json:"finding_ref,omitempty"`
 	Recommendation string `json:"recommendation,omitempty"`
 	Severity       string `json:"severity"`
 	Message        string `json:"message"`

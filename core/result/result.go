@@ -2,6 +2,7 @@ package result
 
 import (
 	"encoding/json"
+	"fmt"
 	"strings"
 )
 
@@ -46,6 +47,63 @@ type Result struct {
 
 	// ViolationAnnotations carries opaque policy objects aligned with Violations.
 	ViolationAnnotations []map[string]any `json:"violation_annotations,omitempty"`
+
+	// DisputeAcknowledgements carries the provider's correlated dispositions
+	// for gate finding disputes submitted with this evaluation. Core validates
+	// the wire shape; orchestration correlates each acknowledgement with the
+	// request, evaluated HEAD, and serving provider.
+	DisputeAcknowledgements []DisputeAcknowledgement `json:"dispute_acknowledgements,omitempty"`
+}
+
+// DisputeAcknowledgement is one provider disposition of a submitted finding
+// dispute. DisputeID is the submitted finding_ref.
+type DisputeAcknowledgement struct {
+	DisputeID    string `json:"dispute_id"`
+	ReviewedHead string `json:"reviewed_head"`
+	Resolution   string `json:"resolution"`
+	Reason       string `json:"reason"`
+}
+
+const (
+	// DisputeResolutionUpheld means the provider evaluated the dispute and
+	// maintained the finding.
+	DisputeResolutionUpheld = "upheld"
+	// DisputeResolutionWithdrawn means the provider evaluated the dispute and
+	// withdrew the finding.
+	DisputeResolutionWithdrawn = "withdrawn"
+	// MaxDisputeAcknowledgementReasonBytes bounds provider explanation text.
+	MaxDisputeAcknowledgementReasonBytes = 1024
+	// MaxDisputeAcknowledgements bounds one result to the dispute request cap.
+	MaxDisputeAcknowledgements = 4
+)
+
+// ValidateDisputeAcknowledgements refuses malformed or unsupported
+// acknowledgement members at both plugin and daemon decoder boundaries.
+func ValidateDisputeAcknowledgements(acks []DisputeAcknowledgement) error {
+	if len(acks) > MaxDisputeAcknowledgements {
+		return fmt.Errorf("dispute_acknowledgements must contain at most %d entries", MaxDisputeAcknowledgements)
+	}
+	for _, ack := range acks {
+		if !disputeAckText(ack.DisputeID, 1024) {
+			return fmt.Errorf("dispute_acknowledgements requires a nonblank dispute_id")
+		}
+		if !disputeAckText(ack.ReviewedHead, 256) {
+			return fmt.Errorf("dispute_acknowledgements requires a nonblank reviewed_head")
+		}
+		switch ack.Resolution {
+		case DisputeResolutionUpheld, DisputeResolutionWithdrawn:
+		default:
+			return fmt.Errorf("dispute_acknowledgements resolution must be %q or %q", DisputeResolutionUpheld, DisputeResolutionWithdrawn)
+		}
+		if !disputeAckText(ack.Reason, MaxDisputeAcknowledgementReasonBytes) || strings.ContainsRune(ack.Reason, 0) {
+			return fmt.Errorf("dispute_acknowledgements requires a nonblank bounded reason")
+		}
+	}
+	return nil
+}
+
+func disputeAckText(value string, maxBytes int) bool {
+	return len(value) <= maxBytes && strings.TrimSpace(value) != "" && !strings.ContainsRune(value, 0)
 }
 
 // ValidNotApplicable checks the invariant for a result claiming no applicable criteria.

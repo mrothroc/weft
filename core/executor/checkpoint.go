@@ -23,6 +23,11 @@ type GateCheckpoint struct {
 	// store; see GateInvocationLedger.
 	Invocations []GateInvocation `json:"gate_invocations,omitempty"`
 
+	// DisputeGuard is set before a dispute-enabled rerun and cleared only
+	// after the resulting adjudication audit is acknowledged. Startup holds an
+	// outstanding guard for inspection instead of settling from saved state.
+	DisputeGuard *GateDisputeGuard `json:"dispute_guard,omitempty"`
+
 	// TaskID identifies the task whose gate pipeline is checkpointed.
 	TaskID string `json:"task_id"`
 
