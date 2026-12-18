@@ -104,6 +104,14 @@ func dispatchDisputeDiagnostics(result dispatch.DispatchOutcome) []executor.Gate
 
 func renderDispatchJSON(out io.Writer, result dispatch.DispatchOutcome, err error) error {
 	status, code := classifyDispatch(result, err)
+	resultRef := result.Result
+	if resultRef != nil {
+		if head := retainedResultHead(result, status); head != resultRef.HeadCommit {
+			copied := *resultRef
+			copied.HeadCommit = head
+			resultRef = &copied
+		}
+	}
 	view := result.TerminalView(status, code, err)
 	code = view.Code
 	if publishErr := result.PublishTerminal(view); publishErr != nil {
@@ -142,7 +150,7 @@ func renderDispatchJSON(out io.Writer, result dispatch.DispatchOutcome, err erro
 	}{
 		EnqueueResult: view.EnqueueResult, Outcome: status, ExitCode: code, Placement: "adhoc", RunID: result.RunID,
 		AdmissionKey: result.AdmissionKey, DispatchedAt: result.DispatchedAt,
-		ProviderTerminal: view.Provider, ReportKind: view.Kind, CodeReviewStatus: view.CodeReviewStatus, Result: result.Result, Range: result.RangeCompletion,
+		ProviderTerminal: view.Provider, ReportKind: view.Kind, CodeReviewStatus: view.CodeReviewStatus, Result: resultRef, Range: result.RangeCompletion,
 		Gates: dispatchGateRoster(result.Observation), GateRosterSource: dispatchGateRosterSource(result.Observation),
 		SnapshotStatus: result.SnapshotStatus, SnapshotDeadline: result.SnapshotDeadline,
 		LeaseBranchDisposition: result.LeaseBranchDisposition,

@@ -7,9 +7,11 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"os/exec"
 	"strings"
 	"sync"
 	"sync/atomic"
+	"time"
 
 	"wefthq.dev/weft/core/executor"
 	"wefthq.dev/weft/internal/daemon/dispatch"
@@ -310,7 +312,7 @@ func renderDispatchOutcome(out io.Writer, result dispatch.DispatchOutcome, err e
 		if r.ResultKind == executor.UncommittedSnapshotReason {
 			status = r.ResultKind
 		}
-		resultErr := dispatchWriteText(out, fmt.Sprintf("result=%s repository=%q ref=%q base=%q head=%q\n", status, r.RepositoryLocator, r.RefName, r.BaseCommit, r.HeadCommit))
+		resultErr := dispatchWriteText(out, fmt.Sprintf("result=%s repository=%q ref=%q base=%q head=%q\n", status, r.RepositoryLocator, r.RefName, r.BaseCommit, retainedResultHead(result, outcome)))
 		writeErr = errors.Join(writeErr, resultErr)
 	}
 	if branch := result.LeaseBranchDisposition; branch != nil {
@@ -369,6 +371,58 @@ func renderDispatchOutcome(out io.Writer, result dispatch.DispatchOutcome, err e
 		return nil
 	}
 	return &DispatchExitError{Outcome: outcome, Code: code, Cause: err}
+}
+
+// retainedResultHead returns the head named by an escalated dispatch result.
+// When the advisory branch head was not captured, the retained ref can still
+// prove a commit beyond the base; an unmoved branch names no head.
+func retainedResultHead(result dispatch.DispatchOutcome, outcome string) string {
+	r := result.Result
+	if r == nil {
+		return ""
+	}
+	if outcome != "escalated" {
+		return r.HeadCommit
+	}
+	if r.HeadCommit != "" && r.HeadCommit != r.BaseCommit {
+		return r.HeadCommit
+	}
+	tip := retainedBranchTip(r.RepositoryLocator, r.RefName)
+	if tip != "" && tip != r.BaseCommit {
+		return tip
+	}
+	if r.HeadCommit == r.BaseCommit {
+		return ""
+	}
+	return r.HeadCommit
+}
+
+// retainedBranchTip reads the exact retained ref tip from its repository. The
+// snapshot marker is intentionally not inspected: a snapshot commit is a
+// retained branch head like any other for result disclosure.
+func retainedBranchTip(repository, ref string) string {
+	if repository == "" || ref == "" {
+		return ""
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	refs := []string{ref}
+	if !strings.HasPrefix(ref, "refs/") {
+		refs = append(refs, "refs/heads/"+ref)
+	}
+	for _, candidate := range refs {
+		cmd := exec.CommandContext(ctx, "git", "--no-optional-locks", "-C", repository, "rev-parse", "--verify", "--quiet", candidate+"^{commit}")
+		out, err := cmd.Output()
+		if err == nil {
+			if tip := strings.TrimSpace(string(out)); tip != "" {
+				return tip
+			}
+		}
+		if ctx.Err() != nil {
+			return ""
+		}
+	}
+	return ""
 }
 
 func renderConfirmedEngineFailure(out io.Writer, events []executor.EventReceipt) error {
