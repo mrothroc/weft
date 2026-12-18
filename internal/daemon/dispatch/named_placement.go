@@ -188,6 +188,9 @@ func (s *Service) prepareNamedPlacement(ctx context.Context, p *PreparedDispatch
 			return nil, err
 		}
 	}
+	if len(record.ProviderAdmissionKey) > maxNamedAdmissionKeyBytes {
+		return nil, &namedAdmissionKeyTooLong{placement: input.Placement}
+	}
 	p.admission = record
 	p.named = &preparedNamedPlacement{call: provider.Call, snapshot: snapshot, replay: found}
 	return p, nil

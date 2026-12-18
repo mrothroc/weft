@@ -2,13 +2,17 @@ package admissionstore
 
 import (
 	"context"
+	"crypto/sha256"
 	"database/sql"
+	"encoding/binary"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
 	"reflect"
 	"sort"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -316,5 +320,80 @@ func TestEscalationFirstJournalLookupCreatesNoTables(t *testing.T) {
 	})
 	if _, err := reopened.ListPendingEscalations(t.Context()); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestProviderAdmissionKeyEncoding(t *testing.T) {
+	check := func(t *testing.T, r Record, prefix string, fields ...string) {
+		t.Helper()
+		h := sha256.New()
+		for _, field := range fields {
+			if err := binary.Write(h, binary.BigEndian, uint64(len(field))); err != nil {
+				t.Fatal(err)
+			}
+			h.Write([]byte(field))
+		}
+		if len(r.ProviderAdmissionKey) != 84 || r.ProviderAdmissionKey != fmt.Sprintf("%s%x", prefix, h.Sum(nil)) {
+			t.Errorf("expected %s and full tuple digest (84 bytes), got %d bytes", prefix, len(r.ProviderAdmissionKey))
+		}
+	}
+	t.Run("v1", func(t *testing.T) {
+		s := New(filepath.Join(t.TempDir(), "daemon.db"))
+		seen := map[string]bool{}
+		for _, scope := range []string{"one", "two"} {
+			for _, key := range []string{"producer", strings.Repeat("é", 128)} {
+				c := candidate()
+				c.Scope, c.Key, c.SessionRef = scope, key, ""
+				r, _, err := s.Resolve(t.Context(), c, func() string { return fmt.Sprintf("run-%d", len(seen)) })
+				if err != nil {
+					t.Fatal(err)
+				}
+				check(t, r, "admission:v1:sha256:", r.Scope, c.Kind, c.Key)
+				if seen[r.ProviderAdmissionKey] {
+					t.Fatal("distinct occurrences shared a key")
+				}
+				seen[r.ProviderAdmissionKey] = true
+			}
+		}
+	})
+	t.Run("v2", func(t *testing.T) {
+		_, r := publishedPreparation(t)
+		check(t, r, "admission:v2:sha256:", r.Scope, r.Kind, r.Key, r.Run.RunID)
+	})
+}
+
+func TestLegacyPreparedProviderKeyReplay(t *testing.T) {
+	s, r := publishedPreparation(t)
+	tuple, err := json.Marshal([]string{r.Scope, r.Kind, r.Key, r.Run.RunID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	legacy := "admission:v2:" + string(tuple)
+	ctx := t.Context()
+	err = s.immediate(ctx, func(c *sql.Conn) error {
+		state, err := loadSubmission(ctx, c, r)
+		if err != nil {
+			return err
+		}
+		state.Provider.Binding.ProviderAdmissionKey = legacy
+		if _, err = c.ExecContext(ctx, "UPDATE dispatch_admissions SET provider_admission_key=? WHERE run_id=?", legacy, r.Run.RunID); err != nil {
+			return err
+		}
+		if _, err = c.ExecContext(ctx, "UPDATE dispatch_enqueue_submissions SET provider_admission_key=? WHERE run_id=?", legacy, r.Run.RunID); err != nil {
+			return err
+		}
+		return saveSubmission(ctx, c, r, state)
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	reopened := New(s.path)
+	got, err := reopened.Lookup(ctx, candidate().Scope, r.Kind, r.Key, r.Digest)
+	if err != nil || got.Run.RunID != r.Run.RunID || got.ProviderAdmissionKey != legacy {
+		t.Fatalf("legacy lookup lost stored identity: %v", err)
+	}
+	epoch, err := reopened.BeginProviderEpoch(ctx, got)
+	if err != nil || epoch.Binding.ProviderAdmissionKey != legacy || epoch.Binding.RunID != r.Run.RunID || epoch.Generation != "1" {
+		t.Fatalf("legacy epoch lost stored binding: %v", err)
 	}
 }
