@@ -39,8 +39,13 @@ type GateInvocation struct {
 	State         string `json:"state"`
 	GateName      string `json:"gate_name"`
 	// InputHash is GateInputHash of the checkpointed stage output bytes.
-	InputHash    string `json:"input_hash"`
-	InvocationID string `json:"invocation_id"`
+	InputHash string `json:"input_hash"`
+	// DisputeDigest is GateDisputeDigest of the dispute request carried by
+	// this evaluation, empty for ordinary evaluations. It participates in the
+	// invocation identity so a dispute-enabled rerun cannot reuse the digest of
+	// an ordinary dispatch over the same input.
+	DisputeDigest string `json:"dispute_digest,omitempty"`
+	InvocationID  string `json:"invocation_id"`
 	// SessionID and ReservationID are opaque evaluator attachments.
 	SessionID     string               `json:"session_id,omitempty"`
 	ReservationID string               `json:"reservation_id,omitempty"`
@@ -134,8 +139,23 @@ func GateInvocationEscalationMetadata(e *GateInvocationBlockedError) map[string]
 // UTF-8 value is prefixed by its unsigned 8-byte big-endian byte length, so
 // no two distinct tuples share an encoding.
 func GateInvocationID(scope, taskID, state, gateName, inputHash, runID string) string {
+	return hashGateInvocationParts(scope, taskID, state, gateName, inputHash, runID)
+}
+
+// GateInvocationIDWithDispute extends the stable six-part invocation identity
+// with the canonical dispute request digest. The digest is appended only when
+// present, so ordinary evaluations keep the exact coordinator-parity vectors
+// produced by GateInvocationID.
+func GateInvocationIDWithDispute(scope, taskID, state, gateName, inputHash, runID, disputeDigest string) string {
+	if disputeDigest == "" {
+		return GateInvocationID(scope, taskID, state, gateName, inputHash, runID)
+	}
+	return hashGateInvocationParts(scope, taskID, state, gateName, inputHash, runID, disputeDigest)
+}
+
+func hashGateInvocationParts(parts ...string) string {
 	var data []byte
-	for _, part := range []string{scope, taskID, state, gateName, inputHash, runID} {
+	for _, part := range parts {
 		data = binary.BigEndian.AppendUint64(data, uint64(len(part)))
 		data = append(data, part...)
 	}
@@ -242,7 +262,9 @@ type GateDispatchRequest struct {
 	GateNames []string
 	// Input is the stage output exactly as the checkpoint stores it.
 	Input json.RawMessage
-	Save  func(context.Context) bool
+	// Disputes is the actual dispute request carried by this dispatch, if any.
+	Disputes []GateDispute
+	Save     func(context.Context) bool
 }
 
 // GateDispatch is one recorded dispatch. A nil dispatch records nothing.
@@ -276,6 +298,7 @@ func (l *GateInvocationLedger) BeginDispatch(ctx context.Context, req GateDispat
 		return ctx, nil, fmt.Errorf("%w: dispatch has no state or gate", ErrGateInvocationIdentity)
 	}
 	inputHash := GateInputHash(req.Input)
+	disputeDigest := GateDisputeDigest(req.Disputes)
 	d := &GateDispatch{ledger: l, ids: map[string]string{}, save: req.Save}
 	l.mu.Lock()
 	if held, blocked := l.blockLocked(req.RunID); blocked {
@@ -284,14 +307,14 @@ func (l *GateInvocationLedger) BeginDispatch(ctx context.Context, req GateDispat
 	}
 	unsaved := false
 	for _, name := range req.GateNames {
-		id := GateInvocationID(scope, req.TaskID, req.State, name, inputHash, req.RunID)
+		id := GateInvocationIDWithDispute(scope, req.TaskID, req.State, name, inputHash, req.RunID, disputeDigest)
 		d.ids[name] = id
 		d.order = append(d.order, id)
 		i := l.indexLocked(id)
 		if i < 0 {
 			l.entries = append(l.entries, gateInvocationEntry{invocation: GateInvocation{
 				ExplicitRunID: req.RunID, State: req.State, GateName: name, InputHash: inputHash,
-				InvocationID: id, Status: GateInvocationPending,
+				DisputeDigest: disputeDigest, InvocationID: id, Status: GateInvocationPending,
 			}})
 			i = len(l.entries) - 1
 		}
@@ -457,6 +480,6 @@ func sameGateInvocation(a, b GateInvocation) bool {
 		return false
 	}
 	return a.ExplicitRunID == b.ExplicitRunID && a.State == b.State && a.GateName == b.GateName &&
-		a.InputHash == b.InputHash && a.InvocationID == b.InvocationID && a.SessionID == b.SessionID &&
+		a.InputHash == b.InputHash && a.DisputeDigest == b.DisputeDigest && a.InvocationID == b.InvocationID && a.SessionID == b.SessionID &&
 		a.ReservationID == b.ReservationID && a.Status == b.Status
 }

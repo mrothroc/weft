@@ -151,9 +151,23 @@ func (w *WorkflowRunner) beginGateDispatch(
 	if plan.configured() && len(raw) == 0 {
 		return ctx, nil, errors.New("cannot serialize configured gate input")
 	}
+	// Stores without invocation scoping still need the dispute guard durable
+	// before the dispute-enabled rerun can dispatch.
+	if w.checkpointStore != nil && w.dispute.activeGuard() != nil && !w.dispute.guardPersisted {
+		if _, scoped := w.checkpointStore.(executor.InvocationScoper); !scoped {
+			if !w.saveWorkflowCheckpoint(ctx, lease, workspace, passedGates, output, attempt, plan) {
+				return ctx, nil, &executor.GateInvocationPersistError{GateNames: []string{gateName}}
+			}
+			w.dispute.guardPersisted = true
+		}
+	}
+	var disputes []executor.GateDispute
+	if dispatch := executor.GateDisputeDispatchFromContext(ctx, gateName); dispatch != nil {
+		disputes = dispatch.Disputes
+	}
 	return w.invocations.BeginDispatch(ctx, executor.GateDispatchRequest{
 		Store: w.checkpointStore, TaskID: lease.TaskID, RunID: lease.Run.RunID, State: state,
-		GateNames: []string{gateName}, Input: raw,
+		GateNames: []string{gateName}, Input: raw, Disputes: disputes,
 		Save: func(ctx context.Context) bool {
 			return w.saveWorkflowCheckpoint(ctx, lease, workspace, passedGates, output, attempt, plan)
 		},

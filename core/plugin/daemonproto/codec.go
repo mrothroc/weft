@@ -28,6 +28,11 @@ func DecodeParams(params json.RawMessage, out any, what string) error {
 		}
 		return pe
 	}
+	if validator, ok := out.(interface{ ValidateRaw(json.RawMessage) error }); ok {
+		if err := validator.ValidateRaw(params); err != nil {
+			return Error(CodeInvalidParams, fmt.Sprintf("validate %s params: %v", what, err))
+		}
+	}
 	return ValidateWorkerRunJSON(params, what == "worker")
 }
 

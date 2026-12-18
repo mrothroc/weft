@@ -57,6 +57,14 @@ func (w *WorkerLoop) processCheckpoint(ctx context.Context, cp *executor.GateChe
 	taskID := cp.TaskID
 	leaseToken := cp.LeaseToken
 
+	// An outstanding dispute guard is retained for inspection: the dispute
+	// adjudication audit has not been acknowledged, so settling from saved
+	// gate results would bypass the disputed objection and its evidence.
+	if cp.DisputeGuard != nil {
+		slog.Error("checkpoint retained for inspection", "task_id", taskID, "reason", "dispute_guard_pending",
+			"gate", cp.DisputeGuard.GateName, "evaluation_id", cp.DisputeGuard.SourceEvaluationID)
+		return &executor.RunStateRecoveryError{Err: errors.New("workflow checkpoint retains an unacknowledged gate dispute guard")}
+	}
 	if _, bound := ctx.Value(leaseHandleKey{}).(*LeaseHandle); !bound {
 		if taskID == "" || leaseToken == "" || cp.ExecutionID == "" || cp.LeaseGeneration == "" {
 			return &RunAdmissionError{Cause: fmt.Errorf("%w: checkpoint lacks complete acquisition identity", executor.ErrInvalidRunBinding)}
@@ -289,12 +297,10 @@ func (w *WorkerLoop) resumeGateEvaluation(ctx context.Context, cp *executor.Gate
 	if _, text := input.Artifact.(string); !text && restored.artifact != nil {
 		input.Artifact = restored.artifact
 	}
-	var refusal *executor.GateDisputeDiagnostic
 	if text, ok := input.Artifact.(string); ok {
-		if clean, block := stripDisputeBlock(text); block.present {
-			input.Artifact = clean
-			refusal = checkpointDisputeRefusal()
-			slog.WarnContext(ctx, refusal.Message, "code", refusal.Code, "task_id", cp.TaskID)
+		if _, block := stripDisputeBlock(text); block.present {
+			slog.Error("checkpoint retained for inspection", "task_id", cp.TaskID, "reason", "dispute_block_unsettled")
+			return &executor.RunStateRecoveryError{Err: errors.New("workflow checkpoint retains an unsettled gate dispute block")}
 		}
 	}
 
@@ -376,16 +382,12 @@ func (w *WorkerLoop) resumeGateEvaluation(ctx context.Context, cp *executor.Gate
 			return err
 		}
 
-		if protected || result.AllNotApplicable() || refusal != nil {
+		if protected || result.AllNotApplicable() {
 			record := evaluationRecord(&executor.TaskLease{
 				TaskID: cp.TaskID, RequiredEngine: cp.RequiredEngine,
 				Contract: executor.TaskContract{Model: cp.Model},
 			}, from, to, gn, cp.RetryCount)
 			record.ApplyVerdict(result)
-			if refusal != nil {
-				refusal.GateName, refusal.EvaluationID = gn, record.EvaluationID
-				record.DisputeDiagnostic, refusal = refusal, nil
-			}
 			if err := executor.PersistGateEvaluation(ctx, w.reporter, record, nil); err != nil {
 				if protected {
 					return &executor.RunStateRecoveryError{Err: err}

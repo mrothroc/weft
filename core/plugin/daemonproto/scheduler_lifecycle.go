@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"wefthq.dev/weft/core/executor"
+	coreresult "wefthq.dev/weft/core/result"
 )
 
 const (
@@ -272,5 +273,6 @@ func DecodeSchedulerAcquisitionAckResult(raw json.RawMessage) (SchedulerAcquisit
 }
 
 func validSchedulerGateEvaluation(p SchedulerGateEvaluationParams) bool {
-	return ValidLifecycleID(p.Record.TaskID)
+	return ValidLifecycleID(p.Record.TaskID) &&
+		coreresult.ValidateDisputeAcknowledgements(p.Record.DisputeAcknowledgements) == nil
 }

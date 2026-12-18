@@ -93,6 +93,10 @@ type GateResult struct {
 	// Evidence is an opaque provider payload from an evaluated pass.
 	Evidence json.RawMessage `json:"evidence,omitempty"`
 
+	// DisputeAcknowledgements carries the provider's correlated dispositions
+	// for gate finding disputes submitted with this evaluation.
+	DisputeAcknowledgements []coreresult.DisputeAcknowledgement `json:"dispute_acknowledgements,omitempty"`
+
 	// Reason is the gate’s optional explanation of its verdict.
 	Reason string `json:"reason,omitempty"`
 

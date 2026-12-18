@@ -432,6 +432,59 @@ rather than infer that every retained row authorizes completion. The accepted
 startup replay neither promises durable deduplication nor authorizes new engine
 work under an old checkpoint.
 
+## Gate finding disputes
+
+A workflow rejection that qualifies for an engine retry may carry one
+`<weft-gate-disputes>` block in the engine's completed output. The runner
+strips the block from the opaque artifact before gate dispatch, preserves any
+adjacent no-change declaration, and validates each finding reference against
+the acknowledged rejected record (`<evaluation_id>/<one-based violation
+index>`). The revision lease and `RevisionInfo` carry the finding references,
+and the retry prompt always includes this engine-facing sentence:
+
+> If a finding is wrong, copy its `finding_ref` into one `<weft-gate-disputes>` block in your final output and explain why with exact file and line references. You may dispute a finding without changing the code.
+
+The admitted batch belongs to the same run, acquisition, and `(from, to,
+gate_name)` binding. The worker passes it alongside the artifact only for that
+binding; the routed `review.evaluate` request carries an optional top-level
+`disputes` array outside `input` and `project_data`. The neutral result may
+carry `dispute_acknowledgements` (`dispute_id`, `reviewed_head`, `resolution`
+`upheld|withdrawn`, and a bounded nonblank `reason`). Both the plugin result
+decoder and the daemon protocol decoders require strict JSON and refuse
+malformed or null acknowledgement members.
+
+The invocation digest includes the canonical dispute request. Ordinary
+evaluations retain the six-part coordinator-parity `GateInvocationID`;
+dispute-bearing evaluations append `GateDisputeDigest` as a seventh hashed
+part, and the checkpoint records the digest with the invocation. The artifact
+fingerprint is unchanged; the dispute request participates in evaluation
+identity, not in the artifact bytes.
+
+Before a dispute-enabled rerun is dispatched, the checkpoint persists a
+`GateDisputeGuard` with the source evaluation, binding, and exact dispute
+batch. The guard is retained until the adjudication audit is acknowledged and
+is cleared only by a subsequent checkpoint save. Startup replay that finds an
+outstanding guard (including a submitted dispute whose evaluation has not
+settled) retains the checkpoint for inspection and does not settle from saved
+gate results. A persisted checkpoint containing an unsettled dispute block is
+handled the same way.
+
+Adjudication is acknowledgement-driven and fail-closed. The host checks each
+acknowledgement against the requested finding references, the current request
+and reviewed HEAD, the original serving provider, and the ordinary gate
+identity. Unknown IDs, duplicates, wrong heads, skipped or unevaluated
+replies, and a withdrawal paired with the exact original finding still present
+in the returned violations supply no valid acknowledgement. Acknowledged
+withdrawal removes only that objection; the ordinary verdict and all other
+findings still govern advancement, and the audit records the withdrawn finding
+with the provider's reason. An upheld or unevaluated blocking dispute
+escalates once through `escalateForHumanReview` with the dispute IDs, audit
+reference, and reviewed HEAD, without admitting another revision. An approval
+reported without a valid acknowledgement is recorded as `passed=false` with
+`error_class=DISPUTE_NOT_EVALUATED`; a real rejection stays a rejection, and an
+unavailable evaluation remains unavailable with escalation as its action while
+the dispute is open.
+
 ## Characterization test map
 
 The two runner files are `core/executor/runner_contract_test.go` and

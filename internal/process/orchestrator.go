@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"reflect"
 
+	"wefthq.dev/weft/core/executor"
 	coreresult "wefthq.dev/weft/core/result"
 )
 
@@ -16,6 +17,9 @@ type GateRouteRequest struct {
 	ReviewType string
 	Root       string
 	Artifact   any
+	// Disputes carries the admitted finding disputes for this exact gate
+	// binding. It is optional and sits alongside the artifact, never inside it.
+	Disputes []executor.GateDispute
 }
 
 // GateRouter is the interface for routing gate evaluations through the plugin

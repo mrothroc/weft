@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"strings"
 
 	"github.com/google/uuid"
 	"wefthq.dev/weft/core/executor"
@@ -34,6 +35,9 @@ func (w *WorkflowRunner) recordEvaluation(ctx context.Context, record executor.G
 	evaluatedPass := record.EvaluatedPass != nil && *record.EvaluatedPass
 	if err := executor.PersistGateEvaluation(ctx, w.reporter, record, cause); err != nil {
 		return err
+	}
+	if w.dispute.auditDone {
+		w.dispute.guardAcknowledged = true
 	}
 	if record.Outcome == executor.GateEvaluationOutcomeRejected {
 		w.lastRejectedGate = record
@@ -107,6 +111,20 @@ func (w *WorkflowRunner) handleUnavailable(ctx context.Context, lease *executor.
 		"from_state": from, "to_state": to, "unavailability_class": string(class),
 	} {
 		metadata[k] = v
+	}
+	if len(w.dispute.request.Disputes) != 0 {
+		ids := make([]string, 0, len(w.dispute.request.Disputes))
+		for _, item := range w.dispute.request.Disputes {
+			ids = append(ids, item.FindingRef)
+		}
+		metadata["dispute_ids"] = strings.Join(ids, ",")
+		metadata["evaluation_id"] = w.dispute.source.EvaluationID
+		metadata["gate_name"] = w.dispute.source.GateName
+		if w.dispute.reviewedHead != "" {
+			metadata["reviewed_head"] = w.dispute.reviewedHead
+		} else if record.ReviewedHead != "" {
+			metadata["reviewed_head"] = record.ReviewedHead
+		}
 	}
 	question := fmt.Sprintf("Gate %q could not be evaluated (unavailability_class=%s unavailable_reason=%s policy_action=%s). Workflow paused for human review. Restore the evaluator and resume, or explicitly revise the binding policy.", name, class, reason, policy)
 	event, err := w.buildHumanReviewEvent(ctx, lease, workspace, state, handler, "GATE_UNAVAILABLE", question, nil, metadata)

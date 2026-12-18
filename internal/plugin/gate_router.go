@@ -81,7 +81,12 @@ func (r *ProcessGateRouter) EvaluateGateWithCredential(ctx context.Context, req 
 		Focus:      ReviewFocusFromContext(ctx),
 	}
 	dispute := executor.GateDisputeDispatchFromContext(ctx, req.GateName)
-	if dispute != nil {
+	if len(req.Disputes) != 0 {
+		envelope.Disputes = req.Disputes
+		if dispute != nil {
+			dispute.Disputes = append([]executor.GateDispute(nil), req.Disputes...)
+		}
+	} else if dispute != nil {
 		envelope.Disputes = dispute.Disputes
 	}
 	params, err := json.Marshal(envelope)

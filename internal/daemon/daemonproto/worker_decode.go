@@ -69,6 +69,9 @@ func DecodeWorkerGateEvaluationParams(raw json.RawMessage) (WorkerGateEvaluation
 	if p.Record.TaskID == "" {
 		return WorkerGateEvaluationParams{}, daemonproto.Error(daemonproto.CodeInvalidParams, "worker_gate_evaluation requires record.task_id")
 	}
+	if err := p.Validate(); err != nil {
+		return WorkerGateEvaluationParams{}, daemonproto.Error(daemonproto.CodeInvalidParams, "worker_gate_evaluation record: "+err.Error())
+	}
 	return p, nil
 }
 
@@ -305,4 +308,31 @@ func decodeWorkerListResult(raw json.RawMessage, opted, recovery bool) (WorkerLi
 		}
 	}
 	return p, nil
+}
+
+// ValidateRaw rejects an explicit null dispute_acknowledgements member, which
+// strict decoding otherwise conflates with an absent slice.
+func (p *WorkerGateEvaluationParams) ValidateRaw(raw json.RawMessage) error {
+	return rejectNullDisputeAcknowledgements(raw)
+}
+
+func rejectNullDisputeAcknowledgements(raw json.RawMessage) error {
+	trimmed := bytes.TrimSpace(raw)
+	if len(trimmed) == 0 || string(trimmed) == "null" {
+		return nil
+	}
+	var top struct {
+		Record json.RawMessage `json:"record"`
+	}
+	if json.Unmarshal(trimmed, &top) != nil || len(top.Record) == 0 {
+		return nil
+	}
+	var record map[string]json.RawMessage
+	if json.Unmarshal(top.Record, &record) != nil {
+		return nil
+	}
+	if value, ok := record["dispute_acknowledgements"]; ok && string(bytes.TrimSpace(value)) == "null" {
+		return errors.New("dispute_acknowledgements must be an array")
+	}
+	return nil
 }

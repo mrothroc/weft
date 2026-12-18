@@ -44,9 +44,13 @@ type restoredCompletion struct {
 	sequence                 map[string]checkpointBinding
 	inputs                   map[string]json.RawMessage
 	artifact                 json.RawMessage
+	disputeGuard             *executor.GateDisputeGuard
 }
 
 func restoreCompletionCheckpoint(cp *executor.GateCheckpoint) (restoredCompletion, error) {
+	if cp.DisputeGuard != nil {
+		return restoredCompletion{}, &executor.RunStateRecoveryError{Err: errors.New("workflow checkpoint retains an unacknowledged gate dispute guard")}
+	}
 	invalid := func() (restoredCompletion, error) {
 		return restoredCompletion{}, &executor.RunStateRecoveryError{Err: errors.New("workflow checkpoint cannot establish completion evidence")}
 	}
@@ -76,7 +80,7 @@ func restoreCompletionCheckpoint(cp *executor.GateCheckpoint) (restoredCompletio
 	if err != nil {
 		return invalid()
 	}
-	out := restoredCompletion{protected: true, evaluatedPass: *evidence.EvaluatedPass, raw: raw}
+	out := restoredCompletion{protected: true, evaluatedPass: *evidence.EvaluatedPass, raw: raw, disputeGuard: cp.DisputeGuard}
 	if evidence.Version == completionCheckpointVersion && evidence.Bindings == nil && evidence.State == "" {
 		return out, nil
 	}
@@ -140,9 +144,13 @@ func (r restoredCompletion) verified(cp *executor.GateCheckpoint, scope, runID s
 	anchor := false
 	for _, inv := range cp.Invocations {
 		b, ok := r.sequence[inv.GateName]
+		id := executor.GateInvocationID(scope, cp.TaskID, r.state, b.Gate, b.InputHash, runID)
+		if inv.DisputeDigest != "" {
+			id = executor.GateInvocationIDWithDispute(scope, cp.TaskID, r.state, b.Gate, b.InputHash, runID, inv.DisputeDigest)
+		}
 		match := ok && runID != "" && inv.ExplicitRunID == runID && inv.State == r.state &&
 			inv.InputHash == b.InputHash &&
-			inv.InvocationID == executor.GateInvocationID(scope, cp.TaskID, r.state, b.Gate, b.InputHash, runID)
+			inv.InvocationID == id
 		if inv.Status == executor.GateInvocationPending || inv.Status == executor.GateInvocationRunning {
 			if !match || len(cp.PassedGates) >= len(cp.GateNames) || cp.GateNames[len(cp.PassedGates)] != inv.GateName {
 				return false
@@ -237,6 +245,7 @@ func (w *WorkflowRunner) saveWorkflowCheckpoint(
 		RetryCount:      retryCount,
 		GateNames:       plan.names(),
 		Invocations:     invocations,
+		DisputeGuard:    w.dispute.activeGuard(),
 	})
 	if plan.configured() && len(checkpoint.StageOutput) == 0 {
 		return false

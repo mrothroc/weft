@@ -2,10 +2,14 @@ package executor
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 
 	"wefthq.dev/weft/core/gate"
+	coreresult "wefthq.dev/weft/core/result"
 )
 
 // Gate evaluation outcomes distinguish verdicts from failures to evaluate.
@@ -41,6 +45,9 @@ type GateDisputeAudit struct {
 	GateDispute
 	Delivery         string `json:"delivery"`
 	EvaluationStatus string `json:"evaluation_status"`
+	ReviewedHead     string `json:"reviewed_head,omitempty"`
+	Resolution       string `json:"resolution,omitempty"`
+	Reason           string `json:"reason,omitempty"`
 }
 
 type GateDisputeDiagnostic struct {
@@ -96,19 +103,83 @@ type GateEvaluationRecord struct {
 	// identity, not a model provider). It is host-side evidence: the host's own ad
 	// hoc records and renderers carry it, while an empty value is omitted from the
 	// shared wire encodings so the scheduler/worker digest profiles stay unchanged.
-	Provider           string                 `json:"provider,omitempty"`
-	GateName           string                 `json:"gate_name"`
-	Attempt            int                    `json:"attempt"`
-	Passed             bool                   `json:"passed"`
-	EvaluatedPass      *bool                  `json:"evaluated_pass,omitempty"`
-	Violations         []gate.Violation       `json:"violations"`
-	NotApplicableGates []string               `json:"not_applicable_gates,omitempty"`
-	Disputes           []GateDisputeAudit     `json:"disputes,omitempty"`
-	DisputeDiagnostic  *GateDisputeDiagnostic `json:"dispute_diagnostic,omitempty"`
+	Provider                string                              `json:"provider,omitempty"`
+	GateName                string                              `json:"gate_name"`
+	Attempt                 int                                 `json:"attempt"`
+	Passed                  bool                                `json:"passed"`
+	EvaluatedPass           *bool                               `json:"evaluated_pass,omitempty"`
+	Violations              []gate.Violation                    `json:"violations"`
+	NotApplicableGates      []string                            `json:"not_applicable_gates,omitempty"`
+	Disputes                []GateDisputeAudit                  `json:"disputes,omitempty"`
+	DisputeDiagnostic       *GateDisputeDiagnostic              `json:"dispute_diagnostic,omitempty"`
+	DisputeAcknowledgements []coreresult.DisputeAcknowledgement `json:"dispute_acknowledgements,omitempty"`
+	ReviewedHead            string                              `json:"reviewed_head,omitempty"`
+}
+
+// ValidateDisputeAcknowledgements validates the record's optional
+// acknowledgement member for shared daemonproto decoders.
+func (r GateEvaluationRecord) ValidateDisputeAcknowledgements() error {
+	return coreresult.ValidateDisputeAcknowledgements(r.DisputeAcknowledgements)
+}
+
+// GateDisputeGuard is the durable checkpoint guard for an in-flight dispute
+// adjudication. It is persisted before the dispute-enabled gate rerun and
+// retained until the resulting adjudication audit is acknowledged.
+type GateDisputeGuard struct {
+	SourceEvaluationID string        `json:"source_evaluation_id"`
+	GateName           string        `json:"gate_name"`
+	FromState          string        `json:"from_state"`
+	ToState            string        `json:"to_state"`
+	Disputes           []GateDispute `json:"disputes"`
+}
+
+// cloneGateDisputes deep-copies a dispute slice including nested evidence
+// pointers so checkpoints cannot alias in-memory requests.
+func cloneGateDisputes(in []GateDispute) []GateDispute {
+	if in == nil {
+		return nil
+	}
+	out := make([]GateDispute, len(in))
+	for i, d := range in {
+		d.Evidence = append([]GateDisputeEvidence(nil), d.Evidence...)
+		for j := range d.Evidence {
+			if d.Evidence[j].EndLine != nil {
+				line := *d.Evidence[j].EndLine
+				d.Evidence[j].EndLine = &line
+			}
+			if d.Evidence[j].Dependency != nil {
+				dep := *d.Evidence[j].Dependency
+				d.Evidence[j].Dependency = &dep
+			}
+		}
+		out[i] = d
+	}
+	return out
+}
+
+// GateDisputeDigest returns the canonical digest of a dispute request, or ""
+// when no dispute was submitted. The invocation identity includes this digest
+// only when a dispute is present, preserving the six-part coordinator parity
+// for ordinary evaluations.
+func GateDisputeDigest(disputes []GateDispute) string {
+	if len(disputes) == 0 {
+		return ""
+	}
+	raw, err := json.Marshal(disputes)
+	if err != nil {
+		// Typed disputes contain only JSON-safe strings, integers and slices.
+		raw = []byte(fmt.Sprintf("%v", disputes))
+	}
+	sum := sha256.Sum256(raw)
+	return hex.EncodeToString(sum[:])
 }
 
 // ApplyVerdict records the aggregate decision and preserves skipped checks.
 func (r *GateEvaluationRecord) ApplyVerdict(result *gate.RunResult) {
+	r.DisputeAcknowledgements = nil
+	for _, gr := range result.Results {
+		r.DisputeAcknowledgements = append(r.DisputeAcknowledgements, gr.DisputeAcknowledgements...)
+	}
 	r.GateReason = result.Reason
 	r.Passed = result.Accepted
 	r.Violations = result.Violations

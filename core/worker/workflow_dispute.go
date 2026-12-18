@@ -4,14 +4,15 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"log/slog"
 	"strconv"
 	"strings"
 
 	"wefthq.dev/weft/core/executor"
+	"wefthq.dev/weft/core/gate"
 	"wefthq.dev/weft/core/jsonstrict"
 	"wefthq.dev/weft/core/plugin/gatewire"
 	"wefthq.dev/weft/core/process"
+	coreresult "wefthq.dev/weft/core/result"
 )
 
 const (
@@ -22,9 +23,17 @@ const (
 )
 
 type workflowDispute struct {
-	source  executor.GateEvaluationRecord
-	request executor.GateDisputeDispatch
-	refusal *executor.GateDisputeDiagnostic
+	source              executor.GateEvaluationRecord
+	request             executor.GateDisputeDispatch
+	refusal             *executor.GateDisputeDiagnostic
+	guard               *executor.GateDisputeGuard
+	guardAcknowledged   bool
+	guardPersisted      bool
+	guardClearAttempted bool
+	auditDone           bool
+	escalate            bool
+	resolved            bool
+	reviewedHead        string
 }
 
 type disputeBlock struct {
@@ -111,13 +120,6 @@ func parseDisputes(block disputeBlock, source executor.GateEvaluationRecord) []e
 	return disputes
 }
 
-func checkpointDisputeRefusal() *executor.GateDisputeDiagnostic {
-	return &executor.GateDisputeDiagnostic{
-		Code:    "DISPUTE_CHECKPOINT_UNSUPPORTED",
-		Message: "Gate finding disputes are unavailable for runs with checkpoint replay",
-	}
-}
-
 func (w *WorkflowRunner) consumeDisputeOutput(ctx context.Context, output any, revision *workStageAttemptState) any {
 	text, ok := output.(string)
 	if !ok {
@@ -128,11 +130,6 @@ func (w *WorkflowRunner) consumeDisputeOutput(ctx context.Context, output any, r
 		return output
 	}
 	if len(w.dispute.request.Disputes) != 0 {
-		return clean
-	}
-	if w.checkpointStore != nil {
-		w.dispute.refusal = checkpointDisputeRefusal()
-		slog.WarnContext(ctx, w.dispute.refusal.Message, "code", w.dispute.refusal.Code)
 		return clean
 	}
 	source := w.lastRejectedGate
@@ -153,9 +150,123 @@ func (d *workflowDispute) targets(from, to, name string) bool {
 
 func (d *workflowDispute) gateContext(ctx context.Context, from, to, name string) context.Context {
 	if d.targets(from, to, name) {
+		if d.guard == nil && !d.guardAcknowledged {
+			d.guard = &executor.GateDisputeGuard{
+				SourceEvaluationID: d.source.EvaluationID,
+				GateName:           d.source.GateName,
+				FromState:          d.source.FromState,
+				ToState:            d.source.ToState,
+				Disputes:           cloneWorkflowDisputes(d.request.Disputes),
+			}
+			d.guardPersisted = false
+		}
 		return executor.WithGateDisputeDispatch(ctx, &d.request)
 	}
 	return ctx
+}
+
+func cloneWorkflowDisputes(in []executor.GateDispute) []executor.GateDispute {
+	out := make([]executor.GateDispute, len(in))
+	for i, d := range in {
+		d.Evidence = append([]executor.GateDisputeEvidence(nil), d.Evidence...)
+		out[i] = d
+	}
+	return out
+}
+
+func (d *workflowDispute) activeGuard() *executor.GateDisputeGuard {
+	if d.guard == nil || d.guardAcknowledged {
+		return nil
+	}
+	return d.guard
+}
+
+func (d *workflowDispute) needsGuardClear() bool {
+	return d.guard != nil && d.guardAcknowledged && !d.guardClearAttempted
+}
+
+func (d *workflowDispute) requiresEscalation() bool {
+	return d.escalate
+}
+
+func (d *workflowDispute) resolve() {
+	*d = workflowDispute{}
+}
+
+func disputeViolationForRef(source executor.GateEvaluationRecord, ref string) (gate.Violation, bool) {
+	evaluation, index, _ := strings.Cut(ref, "/")
+	n, err := strconv.Atoi(index)
+	if evaluation != source.EvaluationID || err != nil || n < 1 || n > len(source.Violations) {
+		return gate.Violation{}, false
+	}
+	return source.Violations[n-1], true
+}
+
+func containsDisputeViolation(violations []gate.Violation, want gate.Violation) bool {
+	for _, got := range violations {
+		if got == want {
+			return true
+		}
+	}
+	return false
+}
+
+func (d *workflowDispute) correlateAcknowledgements(record *executor.GateEvaluationRecord, skipped bool) map[string]coreresult.DisputeAcknowledgement {
+	acks := record.DisputeAcknowledgements
+	if len(acks) == 0 || skipped || record.Outcome == executor.GateEvaluationOutcomeNotApplicable ||
+		record.Outcome == executor.GateEvaluationOutcomeUnavailable || record.Outcome == executor.GateEvaluationOutcomeError {
+		return nil
+	}
+	requested := make(map[string]bool, len(d.request.Disputes))
+	for _, item := range d.request.Disputes {
+		requested[item.FindingRef] = true
+	}
+	provider := d.request.ProviderID
+	if provider != "" {
+		if d.source.Provider != "" && d.source.Provider != provider {
+			return nil
+		}
+		if record.Provider != "" && record.Provider != provider {
+			return nil
+		}
+	}
+	if d.source.Provider != "" && record.Provider != "" && d.source.Provider != record.Provider {
+		return nil
+	}
+	if len(acks) > len(d.request.Disputes) {
+		return nil
+	}
+	expectedHead := record.ReviewedHead
+	valid := make(map[string]coreresult.DisputeAcknowledgement, len(acks))
+	for _, ack := range acks {
+		if err := coreresult.ValidateDisputeAcknowledgements([]coreresult.DisputeAcknowledgement{ack}); err != nil {
+			return nil
+		}
+		if !requested[ack.DisputeID] {
+			return nil
+		}
+		if _, duplicate := valid[ack.DisputeID]; duplicate {
+			return nil
+		}
+		if expectedHead != "" && ack.ReviewedHead != expectedHead {
+			return nil
+		}
+		switch ack.Resolution {
+		case coreresult.DisputeResolutionWithdrawn:
+			original, ok := disputeViolationForRef(d.source, ack.DisputeID)
+			if !ok || containsDisputeViolation(record.Violations, original) {
+				return nil
+			}
+		case coreresult.DisputeResolutionUpheld:
+			if record.Outcome != executor.GateEvaluationOutcomeRejected {
+				return nil
+			}
+		default:
+			return nil
+		}
+		valid[ack.DisputeID] = ack
+	}
+	return valid
 }
 
 func (d *workflowDispute) audit(record *executor.GateEvaluationRecord) {
@@ -182,23 +293,89 @@ func (d *workflowDispute) audit(record *executor.GateEvaluationRecord) {
 	if d.request.Responded {
 		delivery = "sent"
 	}
-	record.DisputeDiagnostic = &executor.GateDisputeDiagnostic{
+	diagnostic := &executor.GateDisputeDiagnostic{
 		Code: "DISPUTE_NOT_EVALUATED", Message: message, ProviderID: d.request.ProviderID,
 		GateName: d.source.GateName, EvaluationID: record.EvaluationID,
 	}
-	for _, item := range d.request.Disputes {
-		record.Disputes = append(record.Disputes, executor.GateDisputeAudit{
-			GateDispute: item, Delivery: delivery, EvaluationStatus: "not_evaluated",
-		})
+	if d.reviewedHead == "" {
+		d.reviewedHead = record.ReviewedHead
 	}
-	if target {
-		if record.Outcome == executor.GateEvaluationOutcomePassed || record.Outcome == executor.GateEvaluationOutcomeNotApplicable {
-			record.Outcome = executor.GateEvaluationOutcomeError
-			record.ErrorClass = record.DisputeDiagnostic.Code
-			record.Passed, record.EvaluatedPass, record.NotApplicableGates = false, nil, nil
+	if !target {
+		record.DisputeDiagnostic = diagnostic
+		for _, item := range d.request.Disputes {
+			record.Disputes = append(record.Disputes, executor.GateDisputeAudit{
+				GateDispute: item, Delivery: delivery, EvaluationStatus: "not_evaluated",
+			})
 		}
 		record.PolicyAction = "escalate"
+		d.escalate, d.auditDone = true, true
+		return
 	}
+
+	d.auditDone = true
+	skipped := record.EvaluatedPass != nil && !*record.EvaluatedPass
+	valid := d.correlateAcknowledgements(record, skipped)
+	unresolved := false
+	notEvaluated := false
+	for _, item := range d.request.Disputes {
+		audit := executor.GateDisputeAudit{GateDispute: item, Delivery: delivery}
+		if ack, ok := valid[item.FindingRef]; ok {
+			if ack.ReviewedHead != "" {
+				d.reviewedHead = ack.ReviewedHead
+				if record.ReviewedHead == "" {
+					record.ReviewedHead = ack.ReviewedHead
+				}
+			}
+			audit.ReviewedHead, audit.Resolution, audit.Reason = ack.ReviewedHead, ack.Resolution, ack.Reason
+			if ack.Resolution == coreresult.DisputeResolutionWithdrawn {
+				audit.EvaluationStatus = "withdrawn"
+			} else {
+				audit.EvaluationStatus = "upheld"
+				unresolved = true
+			}
+		} else {
+			audit.EvaluationStatus = "not_evaluated"
+			unresolved, notEvaluated = true, true
+		}
+		record.Disputes = append(record.Disputes, audit)
+	}
+	if !unresolved {
+		d.resolved = true
+		d.escalate = false
+		return
+	}
+	d.escalate = true
+	if notEvaluated {
+		record.DisputeDiagnostic = diagnostic
+	}
+	if record.Outcome == executor.GateEvaluationOutcomePassed || record.Outcome == executor.GateEvaluationOutcomeNotApplicable || record.PolicyAction == "pass" {
+		record.Outcome = executor.GateEvaluationOutcomeError
+		record.ErrorClass = "DISPUTE_NOT_EVALUATED"
+		record.Passed, record.EvaluatedPass, record.NotApplicableGates = false, nil, nil
+	}
+	record.PolicyAction = "escalate"
+}
+
+func (w *WorkflowRunner) persistDisputeGuardClear(ctx context.Context, lease *executor.TaskLease, workspace *executor.Workspace, passed []gate.GateResult, output gate.StageOutput, attempt int, plan *gateSequencePlan) {
+	if !w.dispute.needsGuardClear() {
+		return
+	}
+	w.dispute.guardClearAttempted = true
+	w.saveWorkflowCheckpoint(ctx, lease, workspace, passed, output, attempt, plan)
+}
+
+func findingRefsForRejection(source executor.GateEvaluationRecord, findings []gate.Violation) []string {
+	if source.EvaluationID == "" || len(findings) == 0 || len(findings) != len(source.Violations) {
+		return nil
+	}
+	refs := make([]string, len(findings))
+	for i := range findings {
+		if findings[i] != source.Violations[i] {
+			return nil
+		}
+		refs[i] = fmt.Sprintf("%s/%d", source.EvaluationID, i+1)
+	}
+	return refs
 }
 
 func (w *WorkflowRunner) escalateDispute(ctx context.Context, lease *executor.TaskLease, workspace *executor.Workspace, def *process.ProcessDefinition, from, work, to string) error {
@@ -209,6 +386,14 @@ func (w *WorkflowRunner) escalateDispute(ctx context.Context, lease *executor.Ta
 	metadata := buildStateEscalationMetadata(state, handler, workspace)
 	metadata["evaluation_id"] = w.dispute.source.EvaluationID
 	metadata["gate_name"] = w.dispute.source.GateName
+	ids := make([]string, 0, len(w.dispute.request.Disputes))
+	for _, item := range w.dispute.request.Disputes {
+		ids = append(ids, item.FindingRef)
+	}
+	metadata["dispute_ids"] = strings.Join(ids, ",")
+	if w.dispute.reviewedHead != "" {
+		metadata["reviewed_head"] = w.dispute.reviewedHead
+	}
 	question := fmt.Sprintf("Review the unresolved dispute for gate %q in evaluation %s.", metadata["gate_name"], metadata["evaluation_id"])
 	return w.escalateForHumanReview(ctx, lease, workspace, state, handler, executor.EscalationReasonHumanReviewRequest, question, nil, metadata)
 }
