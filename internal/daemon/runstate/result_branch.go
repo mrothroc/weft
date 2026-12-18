@@ -19,13 +19,17 @@ func (s *Store) HasRangeHandoff(ctx context.Context, runID string) (bool, error)
 			return false, err
 		}
 		var orphan bool
-		err := db.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM sqlite_schema WHERE name='run_states')").Scan(&orphan)
+		err := retryTransient(ctx, func() error {
+			return db.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM sqlite_schema WHERE name='run_states')").Scan(&orphan)
+		})
 		if err == nil && orphan {
 			err = ErrConflict
 		}
 		return false, err
 	}
 	var found bool
-	err = db.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM run_states WHERE run_id=? AND handoff_json IS NOT NULL)", runID).Scan(&found)
+	err = retryTransient(ctx, func() error {
+		return db.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM run_states WHERE run_id=? AND handoff_json IS NOT NULL)", runID).Scan(&found)
+	})
 	return found, err
 }

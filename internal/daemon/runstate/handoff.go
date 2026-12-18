@@ -91,7 +91,9 @@ func (w *Writer) SealRange(ctx context.Context, conn *sql.Conn, entry, end strin
 func readRange(ctx context.Context, q rowReader, id string) (RangeHandoff, error) {
 	var h RangeHandoff
 	var raw []byte
-	if err := q.QueryRowContext(ctx, `SELECT handoff_json FROM run_states WHERE run_id=?`, id).Scan(&raw); err != nil {
+	if err := retryTransient(ctx, func() error {
+		return q.QueryRowContext(ctx, `SELECT handoff_json FROM run_states WHERE run_id=?`, id).Scan(&raw)
+	}); err != nil {
 		return h, err
 	}
 	if len(raw) == 0 {
@@ -175,7 +177,9 @@ func (s *Store) SelectRangePredecessor(ctx context.Context, scope executor.Scope
 		return nil, nil
 	}
 	var version string
-	if err = db.QueryRowContext(ctx, `SELECT value FROM _run_state_meta WHERE key='schema_version'`).Scan(&version); err != nil {
+	if err = retryTransient(ctx, func() error {
+		return db.QueryRowContext(ctx, `SELECT value FROM _run_state_meta WHERE key='schema_version'`).Scan(&version)
+	}); err != nil {
 		return nil, err
 	}
 	if version == "1" {
@@ -190,20 +194,24 @@ func (s *Store) SelectRangePredecessor(ctx context.Context, scope executor.Scope
 		query = `SELECT run_id FROM run_states WHERE run_id=?`
 		args = []any{sourceID}
 	}
-	rows, err := db.QueryContext(ctx, query, args...)
-	if err != nil {
-		return nil, err
-	}
 	var ids []string
-	for rows.Next() {
-		var id string
-		if err = rows.Scan(&id); err != nil {
-			_ = rows.Close()
-			return nil, err
+	err = retryTransient(ctx, func() error {
+		ids = ids[:0]
+		rows, err := db.QueryContext(ctx, query, args...)
+		if err != nil {
+			return err
 		}
-		ids = append(ids, id)
-	}
-	if err = errors.Join(rows.Err(), rows.Close()); err != nil {
+		for rows.Next() {
+			var id string
+			if err = rows.Scan(&id); err != nil {
+				_ = rows.Close()
+				return err
+			}
+			ids = append(ids, id)
+		}
+		return errors.Join(rows.Err(), rows.Close())
+	})
+	if err != nil {
 		return nil, err
 	}
 	var selected *RangeHandoff
@@ -278,7 +286,9 @@ func verifyRangeRecord(ctx context.Context, q rowReader, h RangeHandoff, state e
 		return executor.ErrContinuityBindingMismatch
 	}
 	var count int
-	err = q.QueryRowContext(ctx, `SELECT count(*) FROM adhoc_grants g JOIN adhoc_task_bindings b ON b.lease_token=g.lease_token JOIN adhoc_operations t ON t.operation_id=g.terminal_operation_id JOIN adhoc_operations r ON r.lease_token=g.lease_token WHERE g.run_id=? AND g.attempt=? AND g.generation=? AND g.owner_id=? AND g.source_root=? AND g.task_ref=? AND g.state='revoked' AND b.plugin_owner=? AND b.plugin_store_id=? AND b.actor_id=? AND b.phase='closed' AND t.operation_id=? AND t.request_digest=? AND t.kind='complete' AND t.state='confirmed' AND r.kind='release' AND r.state='confirmed'`, h.RunID, h.Attempt, h.Terminal.Generation, h.ExecutionID, h.Context.ScopeID, h.Context.Subject.TaskRef, h.Context.Subject.Owner, h.Context.Subject.Store, h.Context.AuthorRef, h.Terminal.OperationID, h.Terminal.Digest).Scan(&count)
+	err = retryTransient(ctx, func() error {
+		return q.QueryRowContext(ctx, `SELECT count(*) FROM adhoc_grants g JOIN adhoc_task_bindings b ON b.lease_token=g.lease_token JOIN adhoc_operations t ON t.operation_id=g.terminal_operation_id JOIN adhoc_operations r ON r.lease_token=g.lease_token WHERE g.run_id=? AND g.attempt=? AND g.generation=? AND g.owner_id=? AND g.source_root=? AND g.task_ref=? AND g.state='revoked' AND b.plugin_owner=? AND b.plugin_store_id=? AND b.actor_id=? AND b.phase='closed' AND t.operation_id=? AND t.request_digest=? AND t.kind='complete' AND t.state='confirmed' AND r.kind='release' AND r.state='confirmed'`, h.RunID, h.Attempt, h.Terminal.Generation, h.ExecutionID, h.Context.ScopeID, h.Context.Subject.TaskRef, h.Context.Subject.Owner, h.Context.Subject.Store, h.Context.AuthorRef, h.Terminal.OperationID, h.Terminal.Digest).Scan(&count)
+	})
 	if err != nil {
 		return err
 	}

@@ -41,7 +41,9 @@ func NewAdhocWriter(ctx context.Context, s *Store, a *adhoclease.Store, g adhocl
 	}
 	defer func() { _ = db.Close() }()
 	var id string
-	if err = db.QueryRowContext(ctx, `SELECT value FROM _run_state_meta WHERE key='store_id'`).Scan(&id); err != nil {
+	if err = retryTransient(ctx, func() error {
+		return db.QueryRowContext(ctx, `SELECT value FROM _run_state_meta WHERE key='store_id'`).Scan(&id)
+	}); err != nil {
 		return nil, err
 	}
 	c := executor.RunStateContext{ScopeID: stateRoot, Subject: executor.RunStateSubject{Owner: "local", Store: id}, AuthorRef: "local:" + id, Workflow: workflow, ExecutionID: g.OwnerID, Run: g.Run}
