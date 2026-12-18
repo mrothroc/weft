@@ -70,9 +70,18 @@ func TestPluginPlacementCapstone(t *testing.T) {
 		if len(run.Acquisitions) != 1 {
 			t.Fatalf("acquisitions=%d, want 1", len(run.Acquisitions))
 		}
+		// The journal binds the caller's key to the opaque provider key for this run.
+		db := e2eutil.OpenCapstoneDBReadOnly(t, filepath.Join(p.Env.Root, ".weft", "daemon.db"))
+		var producer, provider string
+		if err := db.QueryRow(`SELECT operation_key, provider_admission_key FROM dispatch_admissions WHERE run_id=?`, runID).Scan(&producer, &provider); err != nil {
+			t.Fatalf("read admission for run %s: %v", runID, err)
+		}
+		if producer != key || provider != providerKey || provider == producer || provider == "" {
+			t.Fatalf("journal does not bind the dispatch key to the provider key for run %s", runID)
+		}
 		a := run.Acquisitions[0]
 		if a.RunID != runID || a.ProviderAdmissionKey != providerKey || a.Placement != "ref-edge" || a.Attempt != 1 ||
-			run.Accepted.AdmissionKey != providerKey || !strings.Contains(providerKey, key) || run.Accepted.RunAdmission.Placement != "ref-edge" {
+			run.Accepted.AdmissionKey != providerKey || run.Accepted.RunAdmission.Placement != "ref-edge" {
 			t.Fatalf("acquisition does not match the accepted admission: %+v accepted=%+v", a, run.Accepted)
 		}
 		if len(run.Reports) != 1 || run.Reports[0] != "complete:success=true" {
