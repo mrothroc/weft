@@ -98,6 +98,7 @@ type adhocPolicyEngine struct {
 	escalate    bool
 	inspection  bool
 	afterDrain  func(context.Context, executor.TaskLease) error
+	hold        func(context.Context) error
 	root        string
 	calls       int
 	environment []string
@@ -112,6 +113,9 @@ func (e *adhocPolicyEngine) Execute(ctx context.Context, lease executor.TaskLeas
 	}
 	e.root = ws.RootDir
 	e.calls++
+	if e.hold != nil {
+		return gate.StageOutput{}, e.hold(ctx)
+	}
 	if e.deliver != nil {
 		return gate.StageOutput{Stage: "work", Data: "local delivery"}, e.deliver(ws.RootDir)
 	}
@@ -168,7 +172,7 @@ func TestAdhocTaskBackedDispatch(t *testing.T) {
 	testAdhocTaskBackedDispatch(t, false)
 }
 func TestAdhocTaskBackedDispatchRefusesPlannedReleaseBeforeEngine(t *testing.T) {
-	testAdhocTaskBackedDispatchWithRelease(t, false, true)
+	testAdhocTaskBackedDispatchWithRelease(t, adhocDispatchControl{}, false, true)
 }
 
 func fixtureEscalation() *executor.EscalationError {
@@ -190,6 +194,30 @@ func TestPlacementEscalationInbox(t *testing.T) {
 func TestAdhocTaskBackedWorkflowDispatch(t *testing.T) {
 	t.Parallel()
 	testAdhocTaskBackedDispatch(t, true)
+}
+
+// Cancelling the dispatch context while the engine holds a stage must surface
+// as a cancelled lease loss, not as a deadline or a provider-side refusal.
+func TestAdhocTaskBackedDispatchCancellationReportsLeaseLoss(t *testing.T) {
+	t.Parallel()
+	entered := make(chan struct{})
+	control := adhocDispatchControl{
+		hold: func(ctx context.Context) error {
+			close(entered)
+			<-ctx.Done()
+			return ctx.Err()
+		},
+		onContext: func(ctx context.Context, cancel context.CancelFunc) {
+			go func() {
+				select {
+				case <-entered:
+					cancel()
+				case <-ctx.Done():
+				}
+			}()
+		},
+	}
+	testAdhocTaskBackedDispatchWithRelease(t, control, false, false)
 }
 
 const taskBackedWorkflowFixture = `process: {name: coordination-fixture}
@@ -280,11 +308,20 @@ func (g *deliveryGate) RunGates(_ context.Context, names []string, output gate.S
 	}
 	return result, nil
 }
-func testAdhocTaskBackedDispatch(t *testing.T, withWorkflow bool, faults ...string) {
-	testAdhocTaskBackedDispatchWithRelease(t, withWorkflow, false, faults...)
+
+// adhocDispatchControl steers one dispatch arm: the engine hook holds a stage,
+// and onContext hands the arm the cancel function so it can end the dispatch
+// context deterministically once the engine has entered that stage.
+type adhocDispatchControl struct {
+	hold      func(context.Context) error
+	onContext func(context.Context, context.CancelFunc)
 }
 
-func testAdhocTaskBackedDispatchWithRelease(t *testing.T, withWorkflow, planned bool, faults ...string) {
+func testAdhocTaskBackedDispatch(t *testing.T, withWorkflow bool, faults ...string) {
+	testAdhocTaskBackedDispatchWithRelease(t, adhocDispatchControl{}, withWorkflow, false, faults...)
+}
+
+func testAdhocTaskBackedDispatchWithRelease(t *testing.T, control adhocDispatchControl, withWorkflow, planned bool, faults ...string) {
 	t.Helper()
 	f := newCoordFixture(t)
 	var releaseID string
@@ -360,7 +397,7 @@ func testAdhocTaskBackedDispatchWithRelease(t *testing.T, withWorkflow, planned 
 	unknownDrain := failed && faults[0] == "terminal_fail_unknown_drain"
 	refusedTerminal := failed && faults[0] == "terminal_fail_unconfirmed"
 	escalates := len(faults) > 0 && faults[0] == "engine_escalation"
-	engine := &adhocPolicyEngine{fail: failed, inspection: inspection, escalate: escalates, environment: f.environ(t)}
+	engine := &adhocPolicyEngine{fail: failed, inspection: inspection, escalate: escalates, environment: f.environ(t), hold: control.hold}
 	if check != nil {
 		engine.deliver = func(root string) error {
 			if err := os.WriteFile(filepath.Join(root, "delivery.txt"), []byte("local delivery\n"), 0600); err != nil {
@@ -444,8 +481,11 @@ func testAdhocTaskBackedDispatchWithRelease(t *testing.T, withWorkflow, planned 
 			return original(ctx, method, raw)
 		}
 	}
-	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
+	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
+	if control.onContext != nil {
+		control.onContext(ctx, cancel)
+	}
 	if planned {
 		original := deps.Adhoc.TaskCall
 		deps.Adhoc.TaskCall = func(ctx context.Context, method string, raw json.RawMessage) (json.RawMessage, error) {
@@ -465,6 +505,12 @@ func testAdhocTaskBackedDispatchWithRelease(t *testing.T, withWorkflow, planned 
 		}
 	}
 	outcome, err := dispatch.NewService(deps).Dispatch(ctx, dispatch.DispatchInput{Placement: "adhoc", EnqueueInput: dispatch.EnqueueInput{TaskID: f.task, Executor: "fixture", Force: !withWorkflow}})
+	if control.hold != nil {
+		if err == nil || !strings.Contains(err.Error(), "lease lost: cancelled") {
+			t.Fatalf("cancelled dispatch: %v (ctx.Err()=%v, context.Cause=%v)", err, ctx.Err(), context.Cause(ctx))
+		}
+		return
+	}
 	if check != nil {
 		result := check.result
 		if engine.calls != 1 || result == nil || result.Passed || len(result.Violations) != 1 || result.Violations[0].Type != "missing_env" || !strings.Contains(result.Violations[0].Description, "GOTMPDIR") {
@@ -562,7 +608,7 @@ func testAdhocTaskBackedDispatchWithRelease(t *testing.T, withWorkflow, planned 
 	}
 
 	if err != nil {
-		t.Fatalf("task-backed dispatch: %v", err)
+		t.Fatalf("task-backed dispatch: %v (ctx.Err()=%v, context.Cause=%v)", err, ctx.Err(), context.Cause(ctx))
 	}
 	if outcome.Result == nil || outcome.Result.HeadCommit == "" || !outcome.Observation.Terminal.Confirmed || engine.root == f.root {
 		t.Fatalf("task-backed result=%+v", outcome)
