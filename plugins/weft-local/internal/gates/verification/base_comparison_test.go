@@ -379,3 +379,53 @@ func TestVerificationBaseComparisonListsAllAffectedTests(t *testing.T) {
 		}
 	}
 }
+
+func TestVerificationBaseComparisonResolvesTemporaryRoot(t *testing.T) {
+	root := baseComparisonRepo(t, `import "os"
+import "path/filepath"
+func TestShared(t *testing.T) { t.Fatal("shared failure") }
+func TestBaseWorkingDirectory(t *testing.T) {
+	if _, err := os.Stat("../candidate-only"); os.IsNotExist(err) {
+		wd, err := os.Getwd()
+		if err != nil {
+			t.Fatal(err)
+		}
+		resolved, err := filepath.EvalSymlinks(wd)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(os.TempDir(), "base-working-directory"), []byte(wd+"\n"+resolved), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+`)
+	base := selectionCommit(t, root)
+	writeFile(t, filepath.Join(root, "changed", "code.go"), "package changed\nconst Candidate = true\n")
+	writeFile(t, filepath.Join(root, "candidate-only"), "candidate\n")
+
+	real := filepath.Join(t.TempDir(), "resolved-tmp")
+	if err := os.Mkdir(real, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	link := filepath.Join(t.TempDir(), "linked-tmp")
+	if err := os.Symlink(real, link); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("TMPDIR", link)
+	t.Setenv("TMP", link)
+	t.Setenv("TEMP", link)
+
+	evaluateBaseComparison(t, root, base)
+	recorded, err := os.ReadFile(filepath.Join(link, "base-working-directory"))
+	if err != nil {
+		t.Fatalf("base rerun did not record its working directory: %v", err)
+	}
+	working, resolved, ok := strings.Cut(string(recorded), "\n")
+	if !ok {
+		t.Fatalf("base rerun did not record its working directory: %q", recorded)
+	}
+	if working != resolved {
+		t.Fatalf("base rerun used unresolved working directory %q (resolved %q)", working, resolved)
+	}
+}
