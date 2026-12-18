@@ -128,6 +128,7 @@ type waitChild struct {
 	out, stderr bytes.Buffer
 	done        chan struct{}
 	err         error
+	readyPath   string
 }
 
 func launchWait(t *testing.T, root, id string, args ...string) *waitChild {
@@ -138,8 +139,9 @@ func launchWait(t *testing.T, root, id string, args ...string) *waitChild {
 	}
 	ctx, cancel := context.WithTimeout(t.Context(), 8*time.Second)
 	argv := []string{"-test.run=^TestDisabledPluginCLIChild$", "--", "--disabled-policy-cli", "run", "wait", id, "--root", root}
-	c := &waitChild{cmd: exec.CommandContext(ctx, exe, append(argv, args...)...), done: make(chan struct{})}
+	c := &waitChild{cmd: exec.CommandContext(ctx, exe, append(argv, args...)...), done: make(chan struct{}), readyPath: filepath.Join(t.TempDir(), "ready")}
 	c.cmd.Dir = root
+	c.cmd.Env = append(os.Environ(), runWaitReadyTrace+"="+c.readyPath)
 	c.cmd.Stdout = &c.out
 	c.cmd.Stderr = &c.stderr
 	if err := c.cmd.Start(); err != nil {
@@ -151,12 +153,25 @@ func launchWait(t *testing.T, root, id string, args ...string) *waitChild {
 	return c
 }
 
+// blocked waits for the child to prove its signal handler is installed. The
+// wait is bounded by the child's own lifetime: exec.CommandContext kills it at
+// its 8s context deadline, closing done, so a child that exits first fails with
+// its captured output instead of hanging.
 func (c *waitChild) blocked(t *testing.T) {
 	t.Helper()
-	select {
-	case <-c.done:
-		t.Fatalf("wait returned early: %v %s %s", c.err, c.out.String(), c.stderr.String())
-	case <-time.After(400 * time.Millisecond):
+	tick := time.NewTicker(5 * time.Millisecond)
+	defer tick.Stop()
+	for {
+		if _, err := os.Stat(c.readyPath); err == nil {
+			return
+		} else if !errors.Is(err, os.ErrNotExist) {
+			t.Fatal(err)
+		}
+		select {
+		case <-c.done:
+			t.Fatalf("wait exited before its handler was ready: %v %s %s", c.err, c.out.String(), c.stderr.String())
+		case <-tick.C:
+		}
 	}
 }
 

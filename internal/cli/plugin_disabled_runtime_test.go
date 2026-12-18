@@ -29,6 +29,10 @@ import (
 
 const disabledRemoteName = "fixture-remote-worker"
 
+// runWaitReadyTrace names a ready file this harness publishes after runWait
+// installs its signal handler. It is read only here, never by production code.
+const runWaitReadyTrace = "WEFT_TEST_RUN_WAIT_READY"
+
 // TestDisabledPluginCLIChild executes the real CLI bootstrap/app/dispatch in a
 // fresh process so no command flags or global registries leak between calls.
 func TestDisabledPluginCLIChild(t *testing.T) {
@@ -48,6 +52,13 @@ func TestDisabledPluginCLIChild(t *testing.T) {
 		resolveCoreHelpDeclarations = func() ([]app.ActiveBundleTool, error) {
 			fmt.Fprintln(os.Stderr, "core help declarations resolved")
 			return resolve()
+		}
+	}
+	if path := os.Getenv(runWaitReadyTrace); path != "" {
+		runWaitSignalReady = func() {
+			if err := os.WriteFile(path, []byte("ready"), 0600); err != nil { // #nosec G703 -- The path is the launching test's own temporary directory.
+				fmt.Fprintln(os.Stderr, "run wait ready:", err)
+			}
 		}
 	}
 	rootCmd.PersistentPostRunE = func(cmd *cobra.Command, args []string) error {
