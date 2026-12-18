@@ -61,6 +61,11 @@ func hardeningCompanionFailureDiagnostics(t *testing.T) {
 	logger.Warn("quoted level=ERROR is not an error")
 	logger.Info("unrelated companion progress")
 	_, _ = output.Write([]byte("native ERROR thirteenth refusal\nfixture_test.go:42: assertion\n"))
+	// Outcome-ordering diagnostics carry the peer index, loss reason and the
+	// shared elapsed clock; the milestone timeline rides as indented
+	// continuations under the fatal line. Both must survive the filter.
+	_, _ = output.Write([]byte("    worker_hardening_result_companion_test.go:1181: peer 3 lost authority during outcome ordering: reason=renewal_unavailable phase=cleanup_pending lease_id=24404e57fb18f961 observed_at=unset elapsed_ms=45678\n"))
+	_, _ = output.Write([]byte("    worker_hardening_result_companion_test.go:1182: confirmed completion returned a late-loss outcome: resolved=expired result=<nil>\n        ordering checkpoint_barrier@123ms\n        ordering wait_peers_start@124ms\n        ordering target_outcome@30000ms\n"))
 
 	var slogError string
 	for _, line := range strings.Split(output.String(), "\n") {
@@ -74,6 +79,19 @@ func hardeningCompanionFailureDiagnostics(t *testing.T) {
 	}
 	if !strings.Contains(got, "fixture_test.go:42: assertion") || strings.Count(got, "native ERROR legacy refusal") != 12 {
 		t.Fatalf("ordinary companion diagnostics changed: %q", got)
+	}
+	for _, want := range []string{
+		"peer 3 lost authority during outcome ordering",
+		"reason=renewal_unavailable",
+		"phase=cleanup_pending",
+		"elapsed_ms=45678",
+		"ordering checkpoint_barrier@123ms",
+		"ordering wait_peers_start@124ms",
+		"ordering target_outcome@30000ms",
+	} {
+		if !strings.Contains(got, want) {
+			t.Errorf("outcome-ordering diagnostic was dropped: %q; retained %q", want, got)
+		}
 	}
 	for _, excluded := range []string{"quoted level=ERROR", "unrelated companion progress", "thirteenth refusal"} {
 		if strings.Contains(got, excluded) {

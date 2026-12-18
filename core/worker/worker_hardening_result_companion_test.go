@@ -404,9 +404,9 @@ func hardeningResultRun(t *testing.T, root, arm string) {
 		reporter := hardeningResultReporter{client, s}
 		loops[i] = NewWorkerLoop(client, reporter, client, factory, recording, gates, identity, 1, time.Millisecond, 250*time.Millisecond)
 		if ordering != nil {
-			loops[i].SetLeaseLossObserver(func(_ executor.LeaseLoss, phase string) {
+			loops[i].SetLeaseLossObserver(func(loss executor.LeaseLoss, phase string) {
 				if i != 0 {
-					t.Error("peer lost authority during outcome ordering")
+					t.Error(ordering.peerLossDiagnostic(i, loss, phase))
 				}
 				ordering.observe(phase)
 			})
@@ -774,12 +774,15 @@ func TestWorkerHardeningResultFence(t *testing.T) {
 // Its underlying store is the same private checkpoint fake used by runner tests.
 type hardeningOutcomeCase struct {
 	before                                               bool
+	start                                                time.Time
 	checkpoints                                          *cpMockCheckpointStore
 	atDelete                                             chan *executor.TerminalOutcomeLatch
 	deleteRelease, gateReady, gateRelease, lossConfirmed chan struct{}
 	confirms                                             sync.Once
 	observers, lossReports, lossAccepted                 atomic.Int32
 	permits                                              [8]atomic.Int32
+	ordersMu                                             sync.Mutex
+	orders                                               []string
 }
 
 func hardeningClosePhase(ch chan struct{}) {
@@ -790,7 +793,7 @@ func hardeningClosePhase(ch chan struct{}) {
 	}
 }
 func newHardeningOutcomeCase(t *testing.T, before bool) *hardeningOutcomeCase {
-	c := &hardeningOutcomeCase{before: before, checkpoints: newCPMockCheckpointStore(), atDelete: make(chan *executor.TerminalOutcomeLatch, 1), deleteRelease: make(chan struct{}), gateReady: make(chan struct{}, 1), gateRelease: make(chan struct{}), lossConfirmed: make(chan struct{})}
+	c := &hardeningOutcomeCase{before: before, start: time.Now(), checkpoints: newCPMockCheckpointStore(), atDelete: make(chan *executor.TerminalOutcomeLatch, 1), deleteRelease: make(chan struct{}), gateReady: make(chan struct{}, 1), gateRelease: make(chan struct{}), lossConfirmed: make(chan struct{})}
 	t.Cleanup(func() { hardeningClosePhase(c.deleteRelease); hardeningClosePhase(c.gateRelease) })
 	return c
 }
@@ -799,6 +802,45 @@ func (c *hardeningOutcomeCase) observe(phase string) {
 	if phase == "confirmed" {
 		c.confirms.Do(func() { close(c.lossConfirmed) })
 	}
+}
+
+// hardeningOrderElapsedMillis is the one monotonic origin every outcome-ordering
+// diagnostic shares, so a peer loss and the target's barrier milestones compare
+// even when they arrive from different goroutines.
+func (c *hardeningOutcomeCase) hardeningOrderElapsedMillis() int64 {
+	return time.Since(c.start).Milliseconds()
+}
+
+// markOrder records one target-side ordering milestone. It only feeds failure
+// output; a passing run never renders the timeline.
+func (c *hardeningOutcomeCase) markOrder(name string) {
+	c.ordersMu.Lock()
+	c.orders = append(c.orders, fmt.Sprintf("%s@%dms", name, c.hardeningOrderElapsedMillis()))
+	c.ordersMu.Unlock()
+}
+
+// orderTimeline renders the milestones as indented continuation lines, so the
+// parent capstone's assertion-line filter keeps them beneath the fatal line.
+func (c *hardeningOutcomeCase) orderTimeline() string {
+	c.ordersMu.Lock()
+	defer c.ordersMu.Unlock()
+	lines := make([]string, 0, len(c.orders))
+	for _, order := range c.orders {
+		lines = append(lines, "    ordering "+order)
+	}
+	return strings.Join(lines, "\n")
+}
+
+// peerLossDiagnostic renders a peer's authority loss with the peer index, loss
+// reason, observer phase, the loss's observed time and the shared elapsed
+// clock. LeaseLoss.Lease is a bearer value; only the public LeaseID fingerprint
+// is printed.
+func (c *hardeningOutcomeCase) peerLossDiagnostic(peer int, loss executor.LeaseLoss, phase string) string {
+	observed := "unset"
+	if !loss.ObservedAt.IsZero() {
+		observed = loss.ObservedAt.UTC().Format(time.RFC3339Nano)
+	}
+	return fmt.Sprintf("peer %d lost authority during outcome ordering: reason=%s phase=%s lease_id=%s observed_at=%s elapsed_ms=%d", peer, loss.Reason, phase, LeaseID(loss.Lease), observed, c.hardeningOrderElapsedMillis())
 }
 func (c *hardeningOutcomeCase) parkGate(t *testing.T, ctx context.Context) {
 	// Native process evidence is frozen only after the engine has actually joined.
@@ -902,6 +944,7 @@ func hardeningRunOutcomeCase(t *testing.T, root, arm string, c *hardeningOutcome
 	if c.before {
 		select {
 		case <-c.gateReady:
+			c.markOrder("gate_barrier")
 		case err := <-outcomes[0]:
 			t.Fatalf("target returned before preconfirmation gate: %s", hardeningCauseChain(err))
 		case <-time.After(30 * time.Second):
@@ -915,6 +958,7 @@ func hardeningRunOutcomeCase(t *testing.T, root, arm string, c *hardeningOutcome
 		var owner *executor.TerminalOutcomeLatch
 		select {
 		case owner = <-c.atDelete:
+			c.markOrder("checkpoint_barrier")
 			deleteReleasePhase = hardeningCorePhase(t, "at-delete-to-delete-release")
 		case err := <-outcomes[0]:
 			t.Fatalf("target returned before confirmed checkpoint barrier: %s", hardeningCauseChain(err))
@@ -934,9 +978,13 @@ func hardeningRunOutcomeCase(t *testing.T, root, arm string, c *hardeningOutcome
 	if len(roster) != 1 || roster[0] != h || c.permits[0].Load() != 0 || c.observers.Load() != 0 || c.lossReports.Load() != 0 {
 		t.Fatal("outcome ordering lost pending acquisition ownership")
 	}
+	c.markOrder("wait_peers_start")
 	waitPeers(snapshot())
+	c.markOrder("wait_peers_return")
 	close(deliver)
+	c.markOrder("deliver_closed")
 	hardeningCoreAwait(t, consumed) // Joins the actual lifecycle consumer, not a receipt-before-write proxy.
+	c.markOrder("heartbeat_consumed")
 	after := h.outcome.Snapshot()
 	if c.before {
 		if after.Confirmed || after.ConfirmationTransitions != 0 || after.Loss == nil || !errors.Is(h.LossError(), executor.ErrLeaseLost) || h.CanCleanup() {
@@ -956,6 +1004,7 @@ func hardeningRunOutcomeCase(t *testing.T, root, arm string, c *hardeningOutcome
 			t.Fatal("preconfirmation loss did not publish and release exactly once")
 		}
 		hardeningClosePhase(c.gateRelease)
+		c.markOrder("gate_released")
 	} else {
 		// This assertion precedes cleanup release, retirement and all teardown. The
 		// confirmed-guard mutant cannot be hidden by a retired handle's rejection.
@@ -966,15 +1015,17 @@ func hardeningRunOutcomeCase(t *testing.T, root, arm string, c *hardeningOutcome
 			deleteReleasePhase()
 		}
 		hardeningClosePhase(c.deleteRelease)
+		c.markOrder("delete_released")
 	}
 	result := hardeningCoreAwait(t, outcomes[0])
+	c.markOrder("target_outcome")
 	resolved := executor.ResolveRunOutcome(h.Context(), result)
 	if c.before {
 		if !errors.Is(resolved, executor.ErrLeaseLost) {
-			t.Fatalf("preconfirmation result lost its authority-loss outcome: %s", hardeningCauseChain(resolved))
+			t.Fatalf("preconfirmation result lost its authority-loss outcome: %s\n%s", hardeningCauseChain(resolved), c.orderTimeline())
 		}
 	} else if resolved != nil || result != nil {
-		t.Fatalf("confirmed completion returned a late-loss outcome: resolved=%s result=%s", hardeningCauseChain(resolved), hardeningCauseChain(result))
+		t.Fatalf("confirmed completion returned a late-loss outcome: resolved=%s result=%s\n%s", hardeningCauseChain(resolved), hardeningCauseChain(result), c.orderTimeline())
 	}
 	permitsBefore := int(c.permits[0].Load())
 	loops[0].retireExecution(h)
@@ -1095,5 +1146,65 @@ func TestWorkerHardeningOutcomeOrdering(t *testing.T) {
 				t.Fatal("local outcome released permit more than once")
 			}
 		})
+	}
+}
+
+// The peer-loss observer is only reachable in the active capstone carrier, so
+// exercise the smallest seam that renders its failure text and prove the
+// capstone's filter keeps it. Before this change the legacy observer text
+// carried no peer index, reason, phase or elapsed clock.
+func TestWorkerHardeningPeerLossDiagnostic(t *testing.T) {
+	start := time.Now().Add(-2500 * time.Millisecond)
+	c := &hardeningOutcomeCase{start: start}
+	loss := executor.LeaseLoss{
+		ExecutionID: "execution-correlation",
+		TaskID:      "task-correlation",
+		Lease:       executor.LeaseRef{Token: "bearer-token-secret", Generation: "generation-secret"},
+		Reason:      executor.LeaseLossRenewalUnavailable,
+		ObservedAt:  start.Add(1200 * time.Millisecond).UTC(),
+	}
+	got := c.peerLossDiagnostic(3, loss, "cleanup_pending")
+	for _, want := range []string{
+		"peer 3 lost authority during outcome ordering",
+		"reason=" + string(loss.Reason),
+		"phase=cleanup_pending",
+		"observed_at=" + loss.ObservedAt.Format(time.RFC3339Nano),
+		"lease_id=" + LeaseID(loss.Lease),
+	} {
+		if !strings.Contains(got, want) {
+			t.Errorf("peer loss diagnostic dropped %q: %s", want, got)
+		}
+	}
+	for _, forbidden := range []string{loss.Lease.Token, loss.Lease.Generation, loss.ExecutionID, loss.TaskID} {
+		if strings.Contains(got, forbidden) {
+			t.Errorf("peer loss diagnostic leaked bearer or correlation value %q: %s", forbidden, got)
+		}
+	}
+	if at := strings.Index(got, "elapsed_ms="); at < 0 {
+		t.Errorf("peer loss diagnostic dropped the elapsed clock: %s", got)
+	} else {
+		var elapsed int64
+		if _, err := fmt.Sscanf(got[at:], "elapsed_ms=%d", &elapsed); err != nil || elapsed < 2000 {
+			t.Errorf("peer loss diagnostic did not measure elapsed from the shared scenario start: %s", got)
+		}
+	}
+	unset := c.peerLossDiagnostic(5, executor.LeaseLoss{Reason: executor.LeaseLossExpired}, "cleanup_pending")
+	if !strings.Contains(unset, "peer 5") || !strings.Contains(unset, "observed_at=unset") {
+		t.Errorf("unset observation diagnostic incomplete: %s", unset)
+	}
+	// Barrier milestones share the same clock and ride as indented continuation
+	// lines that the capstone filter keeps beneath the fatal line.
+	c.markOrder("checkpoint_barrier")
+	c.markOrder("target_outcome")
+	timeline := c.orderTimeline()
+	for _, want := range []string{"ordering checkpoint_barrier@", "ordering target_outcome@"} {
+		if !strings.Contains(timeline, want) {
+			t.Errorf("ordering timeline dropped %q: %s", want, timeline)
+		}
+	}
+	for _, line := range strings.Split(timeline, "\n") {
+		if line != "" && line[0] != ' ' {
+			t.Errorf("ordering timeline line is not indented for the filter: %q", line)
+		}
 	}
 }
