@@ -80,8 +80,9 @@ being deployed, and name the release's complete related file set:
 code action=review project_id="<project_id>" release_id="<release_id>" base_ref="<commit before the first release PR>" root="<absolute checkout>" code_files="<complete related file set>" guidance="<what shipped>"
 ```
 
-When the schema offers `release_range` (the weft-sdlc-cloud and weft-review
-plugins offer it; weft-local does not), scope by range instead of commit
+When the schema offers `release_range` (`weft code review --help` shows
+`--release-range`; an installed review provider may offer it, weft-local does
+not), scope by range instead of commit
 attribution lines: pass `review_kind="release" release_range="<base>..<deploy HEAD>"`
 and make `code_files` every path touched in that range. Commit attribution
 lines are then optional:

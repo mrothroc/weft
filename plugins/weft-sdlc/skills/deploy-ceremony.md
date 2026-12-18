@@ -157,7 +157,7 @@ The checks:
 
    `code_files` and `guidance` are BOTH REQUIRED. If the code tool's schema
    offers `release_range` (`weft code review --help` shows `--release-range`;
-   the weft-sdlc-cloud and weft-review plugins offer it, weft-local does not),
+   an installed review provider may offer it; weft-local does not),
    use it: pass `--review-kind release --release-range <base>..<deploy HEAD>`
    with full lowercase 40-hex commit SHAs, where base is the commit before the
    release's first PR, and set `code_files` to every path in
