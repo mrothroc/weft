@@ -5,6 +5,7 @@ import (
 	"time"
 	"wefthq.dev/weft/core/executor"
 	"wefthq.dev/weft/core/worker"
+	"wefthq.dev/weft/internal/daemon/adhoclease"
 	"wefthq.dev/weft/internal/daemon/dispatch"
 )
 
@@ -12,19 +13,20 @@ import (
 // carries correlation and retained result evidence, never authority tokens.
 // Error strings are diagnostic; receipts remain the terminal-report facts.
 type AdhocDispatchResult struct {
-	Placement        string                     `json:"placement"`
-	AdmissionKey     string                     `json:"admission_key"`
-	RunID            string                     `json:"run_id"`
-	DispatchedAt     time.Time                  `json:"dispatched_at"`
-	Status           string                     `json:"status"`
-	ExitCode         int                        `json:"exit_code"`
-	Observation      *AdhocRunObservation       `json:"observation,omitempty"`
-	EngineProvenance *executor.EngineProvenance `json:"engine_provenance,omitempty"`
-	Result           *dispatch.ResultReference  `json:"result_reference,omitempty"`
-	SnapshotStatus   executor.SnapshotStatus    `json:"snapshot_status,omitempty"`
-	SnapshotDeadline bool                       `json:"snapshot_deadline_exceeded,omitempty"`
-	Error            string                     `json:"error,omitempty"`
-	Recovery         *dispatch.AdhocRecovery    `json:"recovery,omitempty"`
+	Placement         string                        `json:"placement"`
+	AdmissionKey      string                        `json:"admission_key"`
+	RunID             string                        `json:"run_id"`
+	DispatchedAt      time.Time                     `json:"dispatched_at"`
+	Status            string                        `json:"status"`
+	ExitCode          int                           `json:"exit_code"`
+	Observation       *AdhocRunObservation          `json:"observation,omitempty"`
+	EngineProvenance  *executor.EngineProvenance    `json:"engine_provenance,omitempty"`
+	Result            *dispatch.ResultReference     `json:"result_reference,omitempty"`
+	SnapshotStatus    executor.SnapshotStatus       `json:"snapshot_status,omitempty"`
+	SnapshotDeadline  bool                          `json:"snapshot_deadline_exceeded,omitempty"`
+	Error             string                        `json:"error,omitempty"`
+	Recovery          *dispatch.AdhocRecovery       `json:"recovery,omitempty"`
+	BindingSettlement *adhoclease.BindingSettlement `json:"binding_settlement,omitempty"`
 	*dispatch.AdhocDiagnostic
 }
 
@@ -50,7 +52,7 @@ type AdhocTerminalReceipt struct {
 
 func adhocDispatchResult(out dispatch.DispatchOutcome, err error) AdhocDispatchResult {
 	status, exitCode := dispatch.ClassifyOutcome(out, err)
-	result := AdhocDispatchResult{Placement: out.Placement, AdmissionKey: out.AdmissionKey, RunID: out.RunID, DispatchedAt: out.DispatchedAt, Result: out.Result, SnapshotStatus: out.SnapshotStatus, SnapshotDeadline: out.SnapshotDeadline, Status: status, ExitCode: exitCode, Recovery: out.Recovery, EngineProvenance: out.EngineProvenance, AdhocDiagnostic: dispatch.DiagnoseAdhoc(out, err)}
+	result := AdhocDispatchResult{Placement: out.Placement, AdmissionKey: out.AdmissionKey, RunID: out.RunID, DispatchedAt: out.DispatchedAt, Result: out.Result, SnapshotStatus: out.SnapshotStatus, SnapshotDeadline: out.SnapshotDeadline, Status: status, ExitCode: exitCode, Recovery: out.Recovery, BindingSettlement: out.BindingSettlement, EngineProvenance: out.EngineProvenance, AdhocDiagnostic: dispatch.DiagnoseAdhoc(out, err)}
 	if err != nil {
 		result.Error = err.Error()
 	}

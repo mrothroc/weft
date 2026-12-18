@@ -95,12 +95,13 @@ type DispatchOutcome struct {
 	Observation     *worker.RunObservation `json:"observation,omitempty"`
 	// EngineProvenance names the selected engine and the effective model that
 	// ran. It is recorded for an ad hoc outcome and rendered by every surface.
-	EngineProvenance *executor.EngineProvenance `json:"engine_provenance,omitempty"`
-	Result           *ResultReference           `json:"result_reference,omitempty"`
-	ArtifactRecovery *executor.ArtifactRecovery `json:"artifact_recovery,omitempty"`
-	Recovery         *AdhocRecovery             `json:"recovery,omitempty"`
-	SnapshotStatus   executor.SnapshotStatus    `json:"snapshot_status,omitempty"`
-	SnapshotDeadline bool                       `json:"snapshot_deadline_exceeded,omitempty"`
+	EngineProvenance  *executor.EngineProvenance    `json:"engine_provenance,omitempty"`
+	Result            *ResultReference              `json:"result_reference,omitempty"`
+	ArtifactRecovery  *executor.ArtifactRecovery    `json:"artifact_recovery,omitempty"`
+	Recovery          *AdhocRecovery                `json:"recovery,omitempty"`
+	BindingSettlement *adhoclease.BindingSettlement `json:"binding_settlement,omitempty"`
+	SnapshotStatus    executor.SnapshotStatus       `json:"snapshot_status,omitempty"`
+	SnapshotDeadline  bool                          `json:"snapshot_deadline_exceeded,omitempty"`
 
 	LeaseBranchDisposition *executor.LeaseBranchDisposition `json:"lease_branch_disposition,omitempty"`
 }
@@ -677,6 +678,14 @@ func (p *PreparedDispatch) Submit(ctx context.Context) (out DispatchOutcome, err
 		}
 		fenceErr := authority.Fence(cleanup, grant)
 		err = errors.Join(err, fenceErr)
+		if coordination != nil && fenceErr == nil {
+			settlement, e := authority.SettleUnissuedTaskBinding(cleanup, grant, *taskBinding)
+			if e != nil {
+				err = errors.Join(err, e)
+			} else if settlement != nil {
+				out.BindingSettlement = settlement
+			}
+		}
 		if coordination != nil && fenceErr == nil && out.Observation != nil && out.Observation.Terminal.Confirmed {
 			release, e := coordination.Request("release", struct{}{})
 			if e == nil {
@@ -706,6 +715,13 @@ func (p *PreparedDispatch) Submit(ctx context.Context) (out DispatchOutcome, err
 		if e != nil {
 			return out, e
 		}
+		call := a.TaskCall
+		if a.AuthorityCall != nil {
+			call = a.AuthorityCall(authority, call, p.input.Root)
+		}
+		if e := taskcoord.CheckScope(ctx, grant, a.TaskOwner, p.storeID, call); e != nil {
+			return out, e
+		}
 		actor := p.rangeAuthor(grant.OwnerID)
 		if p.parked != nil {
 			actor = ContinuationActor(p.parked.start, grant.Run.RunID)
@@ -715,10 +731,6 @@ func (p *PreparedDispatch) Submit(ctx context.Context) (out DispatchOutcome, err
 			return out, e
 		}
 		taskBinding = &binding
-		call := a.TaskCall
-		if a.AuthorityCall != nil {
-			call = a.AuthorityCall(authority, call, p.input.Root)
-		}
 		coordination = &taskcoord.Adapter{Authority: authority, Grant: grant, Binding: binding, Bootstrap: bootstrap, Call: call}
 		command := daemonproto.TaskAdhocCommand{}
 		if p.rangePosition != nil {

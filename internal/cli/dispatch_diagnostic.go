@@ -10,6 +10,7 @@ import (
 
 	"wefthq.dev/weft/core/executor"
 	"wefthq.dev/weft/core/gate"
+	"wefthq.dev/weft/internal/daemon/adhoclease"
 	"wefthq.dev/weft/internal/daemon/dispatch"
 )
 
@@ -21,10 +22,10 @@ func dispatchDiagnosticLine(line string, result dispatch.DispatchOutcome, err er
 	if d == nil && result.Recovery == nil {
 		return line
 	}
-	return formatDispatchDiagnosticLine(line, d, result.Recovery)
+	return formatDispatchDiagnosticLine(line, d, result.Recovery, result.BindingSettlement)
 }
 
-func formatDispatchDiagnosticLine(line string, d *dispatch.AdhocDiagnostic, recovery *dispatch.AdhocRecovery) string {
+func formatDispatchDiagnosticLine(line string, d *dispatch.AdhocDiagnostic, recovery *dispatch.AdhocRecovery, settlement *adhoclease.BindingSettlement) string {
 	var suffix strings.Builder
 	if d != nil {
 		fmt.Fprintf(&suffix, " error_kind=%q cause=%q next_step=%q", d.ErrorKind, d.Cause, d.NextStep)
@@ -61,6 +62,9 @@ func formatDispatchDiagnosticLine(line string, d *dispatch.AdhocDiagnostic, reco
 			fmt.Fprintf(&suffix, " workspace_scan=%s", recovery.WorkspaceScan)
 		}
 	}
+	if settlement != nil {
+		fmt.Fprintf(&suffix, " binding_settlement=%q binding_settlement_operation_id=%q", settlement.Settlement, settlement.Receipt.OperationID)
+	}
 	return strings.TrimSuffix(line, "\n") + suffix.String() + "\n"
 }
 
@@ -83,7 +87,7 @@ func poolAdmissionRefusalLine(output string, diagnostic *dispatch.AdhocDiagnosti
 			line += fmt.Sprintf(" hint=%q", outcome.Hint)
 		}
 	}
-	return strings.TrimSuffix(formatDispatchDiagnosticLine(line, diagnostic, nil), "\n")
+	return strings.TrimSuffix(formatDispatchDiagnosticLine(line, diagnostic, nil, nil), "\n")
 }
 
 func dispatchDisputeDiagnostics(result dispatch.DispatchOutcome) []executor.GateDisputeDiagnostic {
@@ -119,23 +123,24 @@ func renderDispatchJSON(out io.Writer, result dispatch.DispatchOutcome, err erro
 	}
 	observation := struct {
 		dispatch.EnqueueResult
-		Outcome          string                      `json:"outcome"`
-		ExitCode         int                         `json:"exit_code"`
-		Placement        string                      `json:"placement"`
-		RunID            string                      `json:"run_id,omitempty"`
-		AdmissionKey     string                      `json:"admission_key,omitempty"`
-		DispatchedAt     time.Time                   `json:"dispatched_at,omitzero"`
-		ProviderTerminal string                      `json:"provider_terminal"`
-		ReportKind       executor.TerminalReportKind `json:"report_kind"`
-		CodeReviewStatus string                      `json:"code_review_status,omitempty"`
-		Gates            []dispatchGateRosterEntry   `json:"gates,omitempty"`
-		GateRosterSource string                      `json:"gate_roster_source,omitempty"`
-		Result           *dispatch.ResultReference   `json:"result_reference,omitempty"`
-		SnapshotStatus   executor.SnapshotStatus     `json:"snapshot_status,omitempty"`
-		SnapshotDeadline bool                        `json:"snapshot_deadline_exceeded,omitempty"`
-		Range            *dispatch.RangeCompletion   `json:"range_completion,omitempty"`
-		ArtifactRecovery *executor.ArtifactRecovery  `json:"artifact_recovery,omitempty"`
-		Recovery         *dispatch.AdhocRecovery     `json:"recovery,omitempty"`
+		Outcome           string                        `json:"outcome"`
+		ExitCode          int                           `json:"exit_code"`
+		Placement         string                        `json:"placement"`
+		RunID             string                        `json:"run_id,omitempty"`
+		AdmissionKey      string                        `json:"admission_key,omitempty"`
+		DispatchedAt      time.Time                     `json:"dispatched_at,omitzero"`
+		ProviderTerminal  string                        `json:"provider_terminal"`
+		ReportKind        executor.TerminalReportKind   `json:"report_kind"`
+		CodeReviewStatus  string                        `json:"code_review_status,omitempty"`
+		Gates             []dispatchGateRosterEntry     `json:"gates,omitempty"`
+		GateRosterSource  string                        `json:"gate_roster_source,omitempty"`
+		Result            *dispatch.ResultReference     `json:"result_reference,omitempty"`
+		SnapshotStatus    executor.SnapshotStatus       `json:"snapshot_status,omitempty"`
+		SnapshotDeadline  bool                          `json:"snapshot_deadline_exceeded,omitempty"`
+		Range             *dispatch.RangeCompletion     `json:"range_completion,omitempty"`
+		ArtifactRecovery  *executor.ArtifactRecovery    `json:"artifact_recovery,omitempty"`
+		Recovery          *dispatch.AdhocRecovery       `json:"recovery,omitempty"`
+		BindingSettlement *adhoclease.BindingSettlement `json:"binding_settlement,omitempty"`
 		// GateEvaluations projects the frozen gate audits so a JSON consumer
 		// reads each gate's serving provider, not only the live text.
 		GateEvaluations    []gateEvaluationJSON             `json:"gate_evaluations,omitempty"`
@@ -155,6 +160,7 @@ func renderDispatchJSON(out io.Writer, result dispatch.DispatchOutcome, err erro
 		SnapshotStatus: result.SnapshotStatus, SnapshotDeadline: result.SnapshotDeadline,
 		LeaseBranchDisposition: result.LeaseBranchDisposition,
 		ArtifactRecovery:       result.ArtifactRecovery, Recovery: result.Recovery,
+		BindingSettlement:      result.BindingSettlement,
 		EngineProvenance:       result.EngineProvenance,
 		GateDiagnostics:        result.GateDiagnostics(),
 		DisputeDiagnostics:     dispatchDisputeDiagnostics(result),

@@ -14,7 +14,6 @@ import (
 	"testing"
 
 	"wefthq.dev/weft/core/plugin/daemonproto"
-	"wefthq.dev/weft/core/plugin/transport"
 	"wefthq.dev/weft/internal/daemon/adhoclease"
 	"wefthq.dev/weft/internal/daemon/dispatch"
 	iexecutor "wefthq.dev/weft/internal/executor"
@@ -22,9 +21,9 @@ import (
 	"wefthq.dev/weft/internal/testutil/adhocpolicy"
 )
 
-// retainedBindingHarness wires a dispatch fixture whose provider scope lookup
-// always refuses, so the first dispatch leaves an unresolved task binding while
-// never launching the engine or claiming a reservation.
+// retainedBindingHarness wires a dispatch fixture whose provider loses the
+// reserve transport after the host issues its reference, leaving an unresolved
+// task binding without launching the engine or claiming a provider reservation.
 type retainedBindingHarness struct {
 	root         string
 	engine       *cliFixtureEngine
@@ -49,7 +48,8 @@ func newRetainedBindingHarness(t *testing.T) retainedBindingHarness {
 		return s.ReferenceBootstrap(ctx, a.TaskOwner)
 	}
 	// The task carrier publishes the contract for the dispatch source root. The
-	// scope lookup always refuses, so no reservation is ever claimed.
+	// reserve RPC loses its transport after issuance, and inspect/cancel are
+	// unreachable, so the first dispatch retains the unresolved binding.
 	a.TaskCall = func(ctx context.Context, method string, raw json.RawMessage) (json.RawMessage, error) {
 		switch method {
 		case daemonproto.MethodTaskAdhocContract:
@@ -60,10 +60,8 @@ func newRetainedBindingHarness(t *testing.T) retainedBindingHarness {
 			contract := daemonproto.NewAdhocContractResult(scope, strings.Repeat("A", 43))
 			contract.SourceRoot = source
 			return json.Marshal(contract)
-		case daemonproto.MethodTaskAdhocScope:
-			return daemonproto.DecodeDaemonResponse(method, &transport.Response{Error: &transport.ProtocolError{
-				Code: "CONFLICT", Message: "scope refused", Details: map[string]any{"error_kind": "adhoc_reference_provider_unavailable"},
-			}})
+		case daemonproto.MethodTaskAdhocReserve, daemonproto.MethodTaskAdhocInspect, daemonproto.MethodTaskAdhocCancel:
+			return nil, errors.New("fixture provider transport lost")
 		}
 		return provider.Call(ctx, method, raw)
 	}
@@ -90,8 +88,8 @@ func TestDispatchRetainedTaskBindingRefusesBeforeEffects(t *testing.T) {
 				args = append(args, "--output-format", "json")
 			}
 
-			// The first dispatch reaches the provider's scope lookup after the
-			// binding exists, so its cleanup retains the binding.
+			// The first dispatch loses the reserve transport after issuance, so its
+			// cleanup retains the unresolved binding.
 			var firstOut bytes.Buffer
 			tasksDispatchCmd.SetOut(&firstOut)
 			tasksDispatchCmd.SetArgs(args)

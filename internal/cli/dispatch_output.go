@@ -465,7 +465,7 @@ func outcomePublicationError(publication, runErr error) error {
 
 func runTerminalLine(id string, v dispatch.RunTerminal) string {
 	line := dispatchTerminalLine(v.Outcome, v.Code, id, v.Provider, string(v.Kind))
-	line = formatDispatchDiagnosticLine(line, v.Diagnostic, v.Recovery)
+	line = formatDispatchDiagnosticLine(line, v.Diagnostic, v.Recovery, v.BindingSettlement)
 	if v.CodeReviewStatus != "" {
 		line = strings.TrimSuffix(line, "\n") + " code_review_status=" + v.CodeReviewStatus
 		if v.CodeReviewStatus == dispatch.CodeReviewStatusNotPerformed && v.Outcome == "completed" {
