@@ -80,6 +80,21 @@ being deployed, and name the release's complete related file set:
 code action=review project_id="<project_id>" release_id="<release_id>" base_ref="<commit before the first release PR>" root="<absolute checkout>" code_files="<complete related file set>" guidance="<what shipped>"
 ```
 
+When the schema offers `release_range` (the weft-sdlc-cloud and weft-review
+plugins offer it; weft-local does not), scope by range instead of commit
+attribution lines: pass `review_kind="release" release_range="<base>..<deploy HEAD>"`
+and make `code_files` every path touched in that range. Commit attribution
+lines are then optional:
+
+```text
+code action=review review_kind="release" project_id="<project_id>" release_id="<release_id>" release_range="<base>..<deploy HEAD>" root="<absolute checkout>" code_files="<every path in the range>" guidance="<what shipped>"
+```
+
+Measure first: `git diff <base> <deploy HEAD> | wc -c`. A release review is one
+request unless the provider documents server-side splitting; a diff beyond the
+provider's limit comes back INCOMPLETE or refused as too large, and no re-run
+fixes that.
+
 For weft-local, pass `--base-ref` at deploy. A complete static pass suffices
 without `weft-review.yaml` and no optional release attestation opens.
 Require `attest` or a command reviewer alongside static in the tracked file

@@ -121,6 +121,27 @@ func TestReleaseAdmissionPinnedInSkills(t *testing.T) {
 				"the checks: 1. **choose the deploy commit and freeze merges.**",
 				"freeze merges into the default branch until the deploy transition finishes",
 				"a review provider may refuse a root that is behind or diverged from the live default branch, or has a detached head",
+				"release_range",
+				"git diff <base> <deploy head> | wc -c",
+			},
+		},
+		// The release review may be scoped by an explicit range instead of the
+		// release's commit attribution lines, but only where the code tool's
+		// schema offers release_range. The two review-burndown skills must say
+		// so; the range form is one request, so an oversized diff still comes
+		// back INCOMPLETE rather than being split by the provider.
+		{
+			file:    "code-review-burndown.md",
+			heading: "## Run The Review",
+			required: []string{
+				"release_range",
+			},
+		},
+		{
+			file:    "agent-dispatch-burndown.md",
+			heading: "## Keep The Release Reviewable",
+			required: []string{
+				"release_range",
 			},
 		},
 		{

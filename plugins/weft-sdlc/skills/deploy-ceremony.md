@@ -155,20 +155,33 @@ The checks:
    when collecting release evidence. If you disabled them to diagnose a
    refusal, re-enable them and obtain a fresh verdict before deploying.
 
-   `code_files` and `guidance` are BOTH REQUIRED. Derive the file set
-   yourself from the release's merged pull requests, confirming the task
-   appears in each PR's title or body, then diff those merged commits for
-   changed paths. For weft-local include every changed path in the interval,
-   including deletions, tests and staged copies. Add related callers.
-   Do not rely only on commit-message task-id searches: squash subjects often omit an id recorded in the PR body.
+   `code_files` and `guidance` are BOTH REQUIRED. If the code tool's schema
+   offers `release_range` (`weft code review --help` shows `--release-range`;
+   the weft-sdlc-cloud and weft-review plugins offer it, weft-local does not),
+   use it: pass `--review-kind release --release-range <base>..<deploy HEAD>`
+   with full lowercase 40-hex commit SHAs, where base is the commit before the
+   release's first PR, and set `code_files` to every path in
+   `git diff --name-only <base> <deploy HEAD>`, including deletions and both
+   sides of renames. Commit attribution lines are then optional. The range
+   counts every first-parent commit in the window as the release's own,
+   including other work merged in between, so deploy soon after the release's
+   last merge. Without a range parameter, derive the file set from the
+   release's merged pull requests, confirming the task appears in each PR's
+   title or body, then diff those merged commits for changed paths. For
+   weft-local include every changed path in the interval, including deletions,
+   tests and staged copies. Add related callers. Do not rely only on
+   commit-message task-id searches: squash subjects often omit an id recorded
+   in the PR body.
    Review the change's related files together in one call. Run:
    ```text
    weft code review --project-id <p> --release-id <r> \
      --base-ref <commit before the release’s first PR> \
+     [--review-kind release --release-range <base>..<deploy HEAD>] \
      --root <ABSOLUTE deploy root> \
      --code-files '["path/one.go","path/two.go","path/one_test.go"]' \
      --guidance "<what shipped + what the reviewer should scrutinize>"
    ```
+   The bracketed line applies only when the schema offers `release_range`.
    Over MCP the same review call is `code action=review project_id="<p>"
    release_id="<r>" base_ref="<pre-release commit>" root="<ABSOLUTE deploy root>" code_files=[...] guidance="..."`.
    Deploy through the CLI, as described below.
@@ -193,6 +206,11 @@ The checks:
    evidence, an incomplete attempt or a commit mismatch refuses deployment.
    Version 1 evidence is historical. On `release_review_required`, rerun the
    complete review at the deploy commit. Use the transition below with no bypass flags.
+
+   Measure first: `git diff <base> <deploy HEAD> | wc -c`. A release review
+   is one request unless the provider documents server-side splitting; a diff
+   beyond the provider's limit comes back INCOMPLETE or refused as too large,
+   and no re-run fixes that.
 
    For an installed agentic review provider, batching preserves cross-file
    findings. Split into themed groups only after a real timeout, iteration
