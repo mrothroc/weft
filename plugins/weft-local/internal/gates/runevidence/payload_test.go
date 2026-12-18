@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"wefthq.dev/weft/core/executor"
+	"wefthq.dev/weft/core/jsonstrict"
 	coreworker "wefthq.dev/weft/core/worker"
 	"wefthq.dev/weft/plugins/weft-local/internal/gatecatalog"
 )
@@ -57,6 +58,42 @@ func TestPayloadStrictBounds(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+// TestParsePayloadNamesMalformedNoChangeBlock pins that a refused no-change
+// payload is malformed engine evidence: the error names the block and, for a
+// strict-json refusal, the rule, never the host/plugin upgrade guidance, and it
+// does not expose a *jsonstrict.Error to the pluginserver boundary.
+func TestParsePayloadNamesMalformedNoChangeBlock(t *testing.T) {
+	for _, tc := range []struct{ name, raw, rule string }{
+		{"empty", "", "syntax"},
+		{"prose", "No changes were needed.", "syntax"},
+		{"truncated", `{"version":`, "syntax"},
+		{"wrong_type", `{"version":"1","reason":"x","checks":[{"name":"n","result":"r"}]}`, "conversion"},
+		{"unknown_field", `{"version":1,"reason":"x","checks":[{"name":"n","result":"r"}],"extra":true}`, "unknown_field"},
+		{"duplicate_key", `{"version":1,"version":1,"reason":"x","checks":[{"name":"n","result":"r"}]}`, "exact_duplicate"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			p, err := ParsePayload([]byte(tc.raw))
+			if p != nil || err == nil {
+				t.Fatalf("payload=%v err=%v, want a refusal", p, err)
+			}
+			var strict *jsonstrict.Error
+			if errors.As(err, &strict) {
+				t.Fatalf("malformed block payload leaked strict-json classification: %v", err)
+			}
+			if !strings.Contains(err.Error(), "<weft-no-change>") {
+				t.Fatalf("malformed block error did not name the block: %v", err)
+			}
+			if strings.Contains(err.Error(), "strict-json-v1 upgrade required") {
+				t.Fatalf("malformed block error kept the upgrade guidance: %v", err)
+			}
+			if tc.rule != "" && !strings.Contains(err.Error(), tc.rule) {
+				t.Fatalf("malformed block error omitted strict rule %q: %v", tc.rule, err)
+			}
+		})
+	}
+}
+
 func TestPayloadRefusesPlaceholderValues(t *testing.T) {
 	placeholders := []string{"n/a", "na", "none", "null", "nil", "-", "--", "tbd", "todo", "unknown", "placeholder", "...", "."}
 	for _, field := range []string{"reason", "name", "result"} {

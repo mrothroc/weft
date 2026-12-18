@@ -115,13 +115,19 @@ func runEvidenceFourArms(t *testing.T, name string) {
 				observed, runErr := runEvidenceManaged(t, name, invalid.artifact, invalid.change)
 				var protocol *transport.ProtocolError
 				if observed.err != nil {
-					strictRule := map[string]string{"invalid_json": "syntax", "wrong_version_type": "conversion", "unknown_field": "unknown_field", "duplicate_key": "exact_duplicate"}[invalid.name]
-					expectedKind := "malformed_evidence"
-					if strictRule != "" {
-						expectedKind = "strict_json_upgrade_required"
-					}
-					if !errors.As(observed.err, &protocol) || protocol.Details["error_kind"] != expectedKind || (strictRule != "" && protocol.Details["rule"] != strictRule) {
+					if !errors.As(observed.err, &protocol) || protocol.Details["error_kind"] != "malformed_evidence" {
 						t.Fatalf("invalid payload failed outside its evidence contract: protocolErr=%v runErr=%v", observed.err, runErr)
+					}
+					if strings.Contains(protocol.Message, "strict-json-v1 upgrade required") {
+						t.Fatalf("malformed no-change block reported as a strict-json upgrade: %v", protocol.Message)
+					}
+					if invalid.rule != "" {
+						if !strings.Contains(protocol.Message, "<weft-no-change>") {
+							t.Fatalf("malformed no-change block error did not name the block: %v", protocol.Message)
+						}
+						if !strings.Contains(protocol.Message, invalid.rule) {
+							t.Fatalf("malformed no-change block error omitted strict rule %q: %v", invalid.rule, protocol.Message)
+						}
 					}
 					return
 				}
@@ -132,9 +138,9 @@ func runEvidenceFourArms(t *testing.T, name string) {
 		}
 	})
 	t.Run("malformed_block_with_commit_is_correctable", func(t *testing.T) {
-		for _, tc := range []struct{ name, payload string }{
-			{"unknown_field", strings.TrimSuffix(evidencefixture.ValidRunEvidencePayload, "}") + `,"extra":"ignore"}`},
-			{"placeholder_name", strings.Replace(evidencefixture.ValidRunEvidencePayload, "Inspect answer.txt", "placeholder", 1)},
+		for _, tc := range []struct{ name, payload, rule string }{
+			{"unknown_field", strings.TrimSuffix(evidencefixture.ValidRunEvidencePayload, "}") + `,"extra":"ignore"}`, "unknown_field"},
+			{"placeholder_name", strings.Replace(evidencefixture.ValidRunEvidencePayload, "Inspect answer.txt", "placeholder", 1), ""},
 		} {
 			t.Run(tc.name, func(t *testing.T) {
 				observed, runErr := runEvidenceManaged(t, name, runEvidenceBlock(tc.payload), true, committedAC...)
@@ -147,6 +153,16 @@ func runEvidenceFourArms(t *testing.T, name string) {
 				if !runEvidenceHasViolation(observed.result, "completion_evidence", "") ||
 					!strings.Contains(fmt.Sprint(observed.result.Violations), "malformed no-change block") {
 					t.Fatalf("malformed block beside committed work lacked a correctable completion_evidence finding at %s: %+v runErr=%v", name, observed.result, runErr)
+				}
+				violationText := fmt.Sprint(observed.result.Violations)
+				if strings.Contains(violationText, "strict-json-v1 upgrade required") {
+					t.Fatalf("malformed block beside committed work kept the strict-json upgrade text: %v", violationText)
+				}
+				if !strings.Contains(violationText, "<weft-no-change>") {
+					t.Fatalf("malformed block beside committed work did not name the block: %v", violationText)
+				}
+				if tc.rule != "" && !strings.Contains(violationText, tc.rule) {
+					t.Fatalf("malformed block beside committed work omitted strict rule %q: %v", tc.rule, violationText)
 				}
 				if runErr == nil {
 					t.Fatalf("malformed block beside committed work was not rejected by %s", name)
@@ -185,6 +201,9 @@ func runEvidenceFourArms(t *testing.T, name string) {
 type runEvidenceInvalidArtifact struct {
 	name, artifact string
 	change         bool
+	// rule is the strict-json rule a malformed block payload trips. It is empty
+	// for semantic refusals and structural marker errors.
+	rule string
 }
 
 func runEvidenceInvalidArtifacts() []runEvidenceInvalidArtifact {
@@ -192,29 +211,32 @@ func runEvidenceInvalidArtifacts() []runEvidenceInvalidArtifact {
 	for i := range checks {
 		checks[i] = `{"name":"check-` + strconv.Itoa(i) + `","result":"observed"}`
 	}
-	invalid := []struct{ name, payload string }{
-		{"empty_object", `{}`},
-		{"null", `null`},
-		{"invalid_json", `{"version":`},
-		{"blank_reason", `{"version":1,"reason":"  ","checks":[{"name":"inspect","result":"observed"}]}`},
-		{"excessive_check_count", `{"version":1,"reason":"Already correct","checks":[` + strings.Join(checks, ",") + `]}`},
-		{"duplicate_check_names", `{"version":1,"reason":"Already correct","checks":[{"name":"inspect","result":"observed"},{"name":" inspect ","result":"observed"}]}`},
-		{"empty_checks", `{"version":1,"reason":"Already correct","checks":[]}`},
-		{"blank_check_result", `{"version":1,"reason":"Already correct","checks":[{"name":"inspect","result":" "}]}`},
-		{"wrong_version_type", `{"version":"1","reason":"Already correct","checks":[{"name":"inspect","result":"observed"}]}`},
-		{"unsupported_version", `{"version":2,"reason":"Already correct","checks":[{"name":"inspect","result":"observed"}]}`},
-		{"unknown_field", strings.TrimSuffix(evidencefixture.ValidRunEvidencePayload, "}") + `,"extra":true}`},
-		{"placeholder_name", strings.Replace(evidencefixture.ValidRunEvidencePayload, "Inspect answer.txt", "placeholder", 1)},
-		{"duplicate_key", strings.Replace(evidencefixture.ValidRunEvidencePayload, `"version":1`, `"version":1,"version":1`, 1)},
-		{"oversized_reason", strings.Replace(evidencefixture.ValidRunEvidencePayload, "Investigation found the existing answer correct.", strings.Repeat("r", 4097), 1)},
-		{"oversized_payload", strings.Replace(evidencefixture.ValidRunEvidencePayload, "Investigation found the existing answer correct.", strings.Repeat("r", 16385), 1)},
+	invalid := []struct{ name, payload, rule string }{
+		{"empty_object", `{}`, ""},
+		{"null", `null`, ""},
+		{"invalid_json", `{"version":`, "syntax"},
+		{"blank_reason", `{"version":1,"reason":"  ","checks":[{"name":"inspect","result":"observed"}]}`, ""},
+		{"excessive_check_count", `{"version":1,"reason":"Already correct","checks":[` + strings.Join(checks, ",") + `]}`, ""},
+		{"duplicate_check_names", `{"version":1,"reason":"Already correct","checks":[{"name":"inspect","result":"observed"},{"name":" inspect ","result":"observed"}]}`, ""},
+		{"empty_checks", `{"version":1,"reason":"Already correct","checks":[]}`, ""},
+		{"blank_check_result", `{"version":1,"reason":"Already correct","checks":[{"name":"inspect","result":" "}]}`, ""},
+		{"wrong_version_type", `{"version":"1","reason":"Already correct","checks":[{"name":"inspect","result":"observed"}]}`, "conversion"},
+		{"unsupported_version", `{"version":2,"reason":"Already correct","checks":[{"name":"inspect","result":"observed"}]}`, ""},
+		{"unknown_field", strings.TrimSuffix(evidencefixture.ValidRunEvidencePayload, "}") + `,"extra":true}`, "unknown_field"},
+		{"placeholder_name", strings.Replace(evidencefixture.ValidRunEvidencePayload, "Inspect answer.txt", "placeholder", 1), ""},
+		{"duplicate_key", strings.Replace(evidencefixture.ValidRunEvidencePayload, `"version":1`, `"version":1,"version":1`, 1), "exact_duplicate"},
+		{"oversized_reason", strings.Replace(evidencefixture.ValidRunEvidencePayload, "Investigation found the existing answer correct.", strings.Repeat("r", 4097), 1), ""},
+		{"oversized_payload", strings.Replace(evidencefixture.ValidRunEvidencePayload, "Investigation found the existing answer correct.", strings.Repeat("r", 16385), 1), ""},
 	}
-	artifacts := make([]runEvidenceInvalidArtifact, 0, len(invalid)+3)
+	artifacts := make([]runEvidenceInvalidArtifact, 0, len(invalid)+6)
 	for _, entry := range invalid {
-		artifacts = append(artifacts, runEvidenceInvalidArtifact{name: entry.name, artifact: runEvidenceBlock(entry.payload)})
+		artifacts = append(artifacts, runEvidenceInvalidArtifact{name: entry.name, artifact: runEvidenceBlock(entry.payload), rule: entry.rule})
 	}
 	valid := runEvidenceBlock(evidencefixture.ValidRunEvidencePayload)
 	return append(artifacts,
+		runEvidenceInvalidArtifact{name: "empty_body", artifact: runEvidenceBlock(""), rule: "syntax"},
+		runEvidenceInvalidArtifact{name: "adjacent_markers", artifact: "<weft-no-change>\n</weft-no-change>", rule: "syntax"},
+		runEvidenceInvalidArtifact{name: "prose_body", artifact: runEvidenceBlock("No changes were needed."), rule: "syntax"},
 		runEvidenceInvalidArtifact{name: "incomplete_block", artifact: "<weft-no-change>\n" + evidencefixture.ValidRunEvidencePayload},
 		runEvidenceInvalidArtifact{name: "repeated_block", artifact: valid + "\n" + valid},
 		runEvidenceInvalidArtifact{name: "nonterminal_block", artifact: valid + "\nTrailing answer."},
