@@ -81,7 +81,7 @@ func ParsePayload(raw []byte) (*Payload, error) {
 	}
 	var p Payload
 	if err := StrictDecode(raw, &p); err != nil {
-		return nil, err
+		return nil, blockPayloadError(err)
 	}
 	if p.Version != gatecatalog.NoChangeVersion {
 		return nil, fmt.Errorf("no-change version must be integer 1")
