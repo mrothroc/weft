@@ -70,7 +70,7 @@ type daemonWorkerBackend struct {
 	registered                bool
 	requestRevision           uint64
 	requestsInFlight          uint64
-	admissionBudget           time.Duration
+	admissionDeadline         func(context.Context) (context.Context, context.CancelFunc)
 	admissionNow              func() time.Time
 	captureProcessHost        func(context.Context) (daemonproto.ProcessHostIdentity, error)
 	pruneTimeout              func(context.Context, time.Duration) (context.Context, context.CancelFunc)
@@ -135,7 +135,9 @@ func newDaemonWorkerBackend(p *weftlocal.Plugin, initialize ...func() error) (*d
 	// rebuild (buildWorkerBinding) installs them too.
 	taskSvcOpts := []service.TaskServiceOption{service.WithEscalationPauseStore(escalationPause)}
 	b := &daemonWorkerBackend{runtimeInputs: p.RuntimeInputs(), caps: caps, store: store, taskSvcOpts: taskSvcOpts,
-		admissionBudget: workerBindingAdmissionBudget, admissionNow: func() time.Time { return time.Now().UTC() }, pruneTimeout: context.WithTimeout,
+		admissionDeadline: func(ctx context.Context) (context.Context, context.CancelFunc) {
+			return context.WithTimeout(ctx, workerBindingAdmissionBudget)
+		}, admissionNow: func() time.Time { return time.Now().UTC() }, pruneTimeout: context.WithTimeout,
 		pruneTicks: func(interval time.Duration) (<-chan time.Time, func()) {
 			ticker := time.NewTicker(interval)
 			return ticker.C, ticker.Stop

@@ -110,7 +110,7 @@ func hardeningProviderBackend(p *weftlocal.Plugin) (*daemonWorkerBackend, error)
 	if hardeningBackendOverride != nil {
 		return hardeningBackendOverride, nil
 	}
-	b, err := newDaemonWorkerBackend(p)
+	b, err := newTestDaemonWorkerBackend(p)
 	if err != nil {
 		return nil, err
 	}

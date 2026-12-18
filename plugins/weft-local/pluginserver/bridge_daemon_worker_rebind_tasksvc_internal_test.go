@@ -157,7 +157,7 @@ func newRebindInternalBackend(t *testing.T, store *sqlite.SQLiteStore) *daemonWo
 	if err != nil {
 		t.Fatalf("construct plugin: %v", err)
 	}
-	b, err := newDaemonWorkerBackend(plugin)
+	b, err := newTestDaemonWorkerBackend(plugin)
 	if err != nil {
 		t.Fatalf("construct worker backend: %v", err)
 	}

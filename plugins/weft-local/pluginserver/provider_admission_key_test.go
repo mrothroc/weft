@@ -165,7 +165,7 @@ func TestProviderAdmissionKeyRestartRecovery(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			after, err := newDaemonWorkerBackend(plugin)
+			after, err := newTestDaemonWorkerBackend(plugin)
 			if err != nil {
 				t.Fatal(err)
 			}

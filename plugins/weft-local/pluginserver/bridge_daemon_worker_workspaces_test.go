@@ -132,7 +132,7 @@ func (f *workspacePruneFixture) acquire(t *testing.T, ref executor.LeaseRef, sta
 func (f *workspacePruneFixture) start(t *testing.T) {
 	t.Helper()
 	f.composeRuntimeInputs()
-	b, err := newDaemonWorkerBackend(f.plugin)
+	b, err := newTestDaemonWorkerBackend(f.plugin)
 	if err != nil {
 		t.Fatal(err)
 	}

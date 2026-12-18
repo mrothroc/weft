@@ -486,7 +486,7 @@ func TestProcessHoldLegacyLossDoesNotInterpretUnusedAttemptMetadata(t *testing.T
 	if err != nil {
 		t.Fatal(err)
 	}
-	cold, err := newDaemonWorkerBackend(p)
+	cold, err := newTestDaemonWorkerBackend(p)
 	if err != nil {
 		t.Fatal(err)
 	}

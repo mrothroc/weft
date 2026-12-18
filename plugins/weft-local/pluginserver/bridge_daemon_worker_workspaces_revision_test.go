@@ -33,7 +33,7 @@ func registerPruneFixture(t *testing.T, f *workspacePruneFixture) error {
 func newPruneFixtureBackend(t *testing.T, f *workspacePruneFixture) *daemonWorkerBackend {
 	t.Helper()
 	f.composeRuntimeInputs()
-	b, err := newDaemonWorkerBackend(f.plugin)
+	b, err := newTestDaemonWorkerBackend(f.plugin)
 	if err != nil {
 		t.Fatal(err)
 	}

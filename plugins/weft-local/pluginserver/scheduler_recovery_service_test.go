@@ -64,7 +64,7 @@ func TestSchedulerProducer_RegrantUsesRecoveryFence(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = p.Close() })
-	successor, err := newDaemonWorkerBackend(p)
+	successor, err := newTestDaemonWorkerBackend(p)
 	if err != nil {
 		t.Fatal(err)
 	}

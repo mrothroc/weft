@@ -348,7 +348,7 @@ func newEscalateCrashBackend(t *testing.T, store *sqlite.SQLiteStore, root strin
 	if err != nil {
 		t.Fatalf("construct plugin: %v", err)
 	}
-	b, err := newDaemonWorkerBackend(plugin)
+	b, err := newTestDaemonWorkerBackend(plugin)
 	if err != nil {
 		t.Fatalf("construct worker backend: %v", err)
 	}

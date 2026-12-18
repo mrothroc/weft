@@ -232,11 +232,13 @@ func (b *daemonWorkerBackend) handleRegister(ctx context.Context, params json.Ra
 	if active {
 		return nil, bindingAdmissionError(workerBindingBusyErrorKind, "worker requests active; retry registration")
 	}
-	budget := b.admissionBudget
-	if budget <= 0 {
-		budget = workerBindingAdmissionBudget
+	deadline := b.admissionDeadline
+	if deadline == nil {
+		deadline = func(ctx context.Context) (context.Context, context.CancelFunc) {
+			return context.WithTimeout(ctx, workerBindingAdmissionBudget)
+		}
 	}
-	preparation, cancel := context.WithTimeout(ctx, budget)
+	preparation, cancel := deadline(ctx)
 	defer cancel()
 	candidate, err := b.constructBinding(id, root, engines, old)
 	if err != nil {

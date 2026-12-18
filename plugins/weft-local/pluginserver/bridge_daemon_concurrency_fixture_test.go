@@ -257,7 +257,7 @@ func newConcurrencyFixture(t *testing.T) *concurrencyFixture {
 	if err := embeddedstorage.RegisterBuiltinStorageOnRegistrar(&registryStorageAdapter{f.registry}, f.store); err != nil {
 		t.Fatal(err)
 	}
-	backend, err := newDaemonWorkerBackend(f.plugin)
+	backend, err := newTestDaemonWorkerBackend(f.plugin)
 	if err != nil {
 		t.Fatal(err)
 	}

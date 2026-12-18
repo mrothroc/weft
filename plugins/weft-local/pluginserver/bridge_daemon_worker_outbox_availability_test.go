@@ -64,7 +64,7 @@ func constructRecoveryBackend(t *testing.T, s storage.Store, root string) *daemo
 	if err != nil {
 		t.Fatal(err)
 	}
-	b, err := newDaemonWorkerBackend(p)
+	b, err := newTestDaemonWorkerBackend(p)
 	if err != nil {
 		t.Fatalf("recovery blocked backend construction: %v", err)
 	}

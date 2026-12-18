@@ -508,6 +508,13 @@ func TestWorkerBinding_RegisterAdmissionBudget(t *testing.T) {
 			}}
 			ctx := t.Context()
 			var cancel context.CancelFunc
+			var preparationDeadline *fixtureDeadline
+			if name == "default" {
+				preparationDeadline = newFixtureDeadline(ctx, time.Hour)
+				f.b.admissionDeadline = func(context.Context) (context.Context, context.CancelFunc) {
+					return preparationDeadline, func() { preparationDeadline.stop() }
+				}
+			}
 			if name == "caller_deadline" {
 				ctx, cancel = context.WithTimeout(ctx, 50*time.Millisecond)
 				defer cancel()
@@ -520,6 +527,9 @@ func TestWorkerBinding_RegisterAdmissionBudget(t *testing.T) {
 			}()
 			bindingWait(t, entered, "budget preflight")
 			bindingHeartbeat(t, f)
+			if preparationDeadline != nil {
+				preparationDeadline.expire()
+			}
 			assertWorkerBindingError(t, bindingResult(t, result), "CONFLICT", workerBindingBusyErrorKind)
 			if f.b.snapshotBinding().workerID != "worker-a" {
 				t.Fatal("expired preparation published")
@@ -576,7 +586,7 @@ func TestWorkerBinding_PreflightRevision(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			f := newWorkerBindingFixture(t)
 			f.register(t, "worker-a", f.rootA)
-			f.b.admissionBudget = 10 * time.Second
+			f.b.admissionDeadline = cancelOnlyAdmissionDeadline
 			if name == "revision_exhausted" {
 				f.b.requestRevision = math.MaxUint64
 				bindingRefusalKeeps(t, f, workerBindingUnavailableErrorKind)
@@ -883,7 +893,7 @@ func TestWorkerBinding_RejectedRedispatchCompensation_BothFailures(t *testing.T)
 func TestWorkerBinding_PreflightPointerChanged(t *testing.T) {
 	f := newWorkerBindingFixture(t)
 	f.register(t, "worker-a", f.rootA)
-	f.b.admissionBudget = 10 * time.Second
+	f.b.admissionDeadline = cancelOnlyAdmissionDeadline
 	entered, release := make(chan struct{}), make(chan struct{})
 	defer close(release)
 	// Only the first preparation is paused. The second register can publish.

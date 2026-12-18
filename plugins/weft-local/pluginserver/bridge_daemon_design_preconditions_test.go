@@ -221,7 +221,7 @@ func daemonDesignEntry(t *testing.T, bridge string, p *weftlocal.Plugin, store *
 func workerDesignEntry(t *testing.T, p *weftlocal.Plugin, taskID, actor string) func(string) error {
 	t.Helper()
 	ctx := t.Context()
-	b, err := newDaemonWorkerBackend(p)
+	b, err := newTestDaemonWorkerBackend(p)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -276,7 +276,7 @@ func TestNativeWorkerLegacyStartupUnchanged(t *testing.T) {
 			t.Error(err)
 		}
 	})
-	backend, err := newDaemonWorkerBackend(legacy)
+	backend, err := newTestDaemonWorkerBackend(legacy)
 	if backend != nil {
 		f.audit.track(t, backend)
 	}
