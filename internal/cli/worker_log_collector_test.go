@@ -28,6 +28,10 @@ func TestWorkerCollectorTransportChild(t *testing.T) {
 	if mode == "" {
 		t.Skip("subprocess helper")
 	}
+	if mode == "fail-fast" {
+		// Dies before writing any receipt: the parent must still explain it.
+		t.Fatal("transport fail-fast sentinel")
+	}
 	path := os.Getenv("WEFT_TEST_CAPTURE_LOG")
 	control := os.NewFile(3, "test-control")
 	syscall.CloseOnExec(3)
@@ -262,13 +266,44 @@ func TestStructuredCaptureShortWritesAndHandlerDerivatives(t *testing.T) {
 	}
 }
 
-func transportFixture(t *testing.T, mode, binary string) string {
+// transportChild is one re-exec'd TestWorkerCollectorTransportChild plus the
+// pipes and files a failure needs explained. Every waiter goes through Wait so
+// the status survives to the diagnostics.
+type transportChild struct {
+	cmd        *exec.Cmd
+	ctx        context.Context
+	control    *os.File
+	release    *os.File
+	logPath    string
+	stdoutPath string
+	stderrPath string
+	waitErr    error
+	waited     bool
+}
+
+// Wait reaps the child once and remembers its status. Callers must use this
+// instead of cmd.Wait so diagnostics can still report the status.
+func (c *transportChild) Wait() error {
+	if !c.waited {
+		c.waited = true
+		c.waitErr = c.cmd.Wait()
+	}
+	return c.waitErr
+}
+
+// startTransportChild launches the helper with its original stdout and stderr
+// bound to regular files under t.TempDir(). Regular files never block a child
+// that is not drained concurrently, and they keep every mode's descriptor-type
+// and identity assertions unchanged: startCapture still redirects fd 1/2 to its
+// own named pipes, and the supervisor's post-loss check still observes
+// nullCaptureOutput's /dev/null character device.
+func startTransportChild(t *testing.T, mode, binary string) *transportChild {
 	t.Helper()
 	exe, err := os.Executable()
 	if err != nil {
 		t.Fatal(err)
 	}
-	outR, outW, err := os.Pipe()
+	control, controlW, err := os.Pipe()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -276,35 +311,116 @@ func transportFixture(t *testing.T, mode, binary string) string {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer func() { _ = outR.Close(); _ = outW.Close(); _ = releaseR.Close(); _ = releaseW.Close() }()
-	path := filepath.Join(t.TempDir(), "worker.log")
+	dir := t.TempDir()
+	logPath := filepath.Join(dir, "worker.log")
+	stdoutPath := filepath.Join(dir, "child.stdout")
+	stderrPath := filepath.Join(dir, "child.stderr")
+	stdoutFile, err := os.Create(stdoutPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	stderrFile, err := os.Create(stderrPath)
+	if err != nil {
+		t.Fatal(err)
+	}
 	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
-	defer cancel()
+	t.Cleanup(cancel)
 	cmd := exec.CommandContext(ctx, exe, "-test.run=^TestWorkerCollectorTransportChild$")
-	cmd.Env = append(os.Environ(), "WEFT_TEST_TRANSPORT_ROLE="+mode, "WEFT_TEST_CAPTURE_LOG="+path, "WEFT_TEST_COLLECTOR_BINARY="+binary)
-	cmd.ExtraFiles = []*os.File{outW, releaseR}
+	cmd.Env = append(os.Environ(), "WEFT_TEST_TRANSPORT_ROLE="+mode, "WEFT_TEST_CAPTURE_LOG="+logPath, "WEFT_TEST_COLLECTOR_BINARY="+binary)
+	cmd.ExtraFiles = []*os.File{controlW, releaseR}
+	cmd.Stdout = stdoutFile
+	cmd.Stderr = stderrFile
 	if err = cmd.Start(); err != nil {
 		t.Fatal(err)
 	}
-	_ = outW.Close()
+	_ = controlW.Close()
 	_ = releaseR.Close()
+	_ = stdoutFile.Close()
+	_ = stderrFile.Close()
 	t.Cleanup(func() { _ = cmd.Process.Kill() })
-	if err = outR.SetReadDeadline(time.Now().Add(10 * time.Second)); err != nil {
+	if err = control.SetReadDeadline(time.Now().Add(10 * time.Second)); err != nil {
 		t.Fatal(err)
 	}
+	child := &transportChild{cmd: cmd, ctx: ctx, control: control, release: releaseW, logPath: logPath, stdoutPath: stdoutPath, stderrPath: stderrPath}
+	t.Cleanup(func() { _ = child.control.Close(); _ = child.release.Close() })
+	return child
+}
+
+// transportDiagnosticTail bounds each diagnostic excerpt; a tail is enough to
+// explain a failure without dumping an unbounded collector log.
+const transportDiagnosticTail = 64 << 10
+
+// diagnostics renders the child status and everything it wrote before
+// redirecting fd 1/2, plus the collector log and receipt where post-redirect
+// output lands. Files that are absent or empty are omitted, so a passing run
+// adds nothing.
+func (c *transportChild) diagnostics() string {
+	_ = c.Wait()
+	var b strings.Builder
+	fmt.Fprintf(&b, "child exit status: %v", c.waitErr)
+	for _, part := range []struct{ label, path string }{
+		{"child stdout (tail)", c.stdoutPath},
+		{"child stderr (tail)", c.stderrPath},
+		{"capture log (tail)", c.logPath},
+		{"capture receipt (tail)", c.logPath + logsink.CaptureReceiptSuffix},
+	} {
+		data, err := readBoundedTail(part.path)
+		if err != nil || len(data) == 0 {
+			continue
+		}
+		fmt.Fprintf(&b, "\n%s:\n%s", part.label, data)
+	}
+	return b.String()
+}
+
+// readBoundedTail returns at most the final transportDiagnosticTail bytes of a
+// file, so a failed child cannot make the test output unbounded.
+func readBoundedTail(path string) ([]byte, error) {
+	f, err := os.Open(path)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = f.Close() }()
+	info, err := f.Stat()
+	if err != nil {
+		return nil, err
+	}
+	offset := info.Size() - transportDiagnosticTail
+	if offset < 0 {
+		offset = 0
+	}
+	if _, err = f.Seek(offset, io.SeekStart); err != nil {
+		return nil, err
+	}
+	return io.ReadAll(f)
+}
+
+func transportFail(t *testing.T, child *transportChild, format string, args ...any) {
+	t.Helper()
+	t.Fatalf("%s\n%s", fmt.Sprintf(format, args...), child.diagnostics())
+}
+
+func transportFixture(t *testing.T, mode, binary string) string {
+	t.Helper()
+	child := startTransportChild(t, mode, binary)
+	cmd := child.cmd
+	ctx := child.ctx
+	outR := child.control
+	releaseW := child.release
+	path := child.logPath
 	reader := bufio.NewReader(outR)
 	line, err := reader.ReadString('\n')
 	if err != nil {
 		_ = cmd.Process.Kill()
-		_ = cmd.Wait()
-		t.Fatal(err)
+		_ = child.Wait()
+		transportFail(t, child, "%v", err)
 	}
 	if mode == "live-engine" {
-		var leader, child int
-		if _, err = fmt.Sscanf(line, "ENGINE_GROUP %d %d", &leader, &child); err != nil {
+		var leader, workerChild int
+		if _, err = fmt.Sscanf(line, "ENGINE_GROUP %d %d", &leader, &workerChild); err != nil {
 			t.Fatal("missing owned engine group", line, err)
 		}
-		for _, pid := range []int{leader, child} {
+		for _, pid := range []int{leader, workerChild} {
 			identity, captureErr := (procidentity.ExecutionProbe{}).Capture(ctx, pid)
 			if captureErr == nil {
 				if identity.Group != leader || (identity.ParentPID != cmd.Process.Pid && identity.ParentPID != leader) {
@@ -339,8 +455,8 @@ func transportFixture(t *testing.T, mode, binary string) string {
 		line, err = reader.ReadString('\n')
 		if err != nil {
 			_ = cmd.Process.Kill()
-			_ = cmd.Wait()
-			t.Fatal("engine drain receipt missing", err)
+			_ = child.Wait()
+			transportFail(t, child, "engine drain receipt missing %v", err)
 		}
 		if line != "ENGINE_UNWOUND\n" {
 			t.Fatal("engine did not unwind", line)
@@ -354,25 +470,25 @@ func transportFixture(t *testing.T, mode, binary string) string {
 			t.Fatal(err)
 		}
 		if mode == "fatal-dead-reader" {
-			err = cmd.Wait()
+			err = child.Wait()
 			var fatal *exec.ExitError
 			if !errors.As(err, &fatal) || fatal.ExitCode() != 2 {
-				t.Fatalf("fatal dead-reader outcome: %v", err)
+				transportFail(t, child, "fatal dead-reader outcome: %v", err)
 			}
 			data, readErr := os.ReadFile(path + logsink.CaptureReceiptSuffix)
 			if readErr != nil || !bytes.Contains(data, []byte(`"crash":"lost"`)) {
-				t.Fatalf("dead-reader durable lost receipt: %v %s", readErr, data)
+				transportFail(t, child, "dead-reader durable lost receipt: %v %s", readErr, data)
 			}
 			if _, err := os.Stat(path + ".crash"); err == nil {
-				t.Fatal("dead-reader crash must not fall back to a raw file")
+				transportFail(t, child, "dead-reader crash must not fall back to a raw file")
 			}
 			return "FATAL_EXITED"
 		}
 		line, err = reader.ReadString('\n')
 		if err != nil {
 			_ = cmd.Process.Kill()
-			waitErr := cmd.Wait()
-			t.Fatalf("write receipt missing: %v; child=%v", err, waitErr)
+			waitErr := child.Wait()
+			transportFail(t, child, "write receipt missing: %v; child=%v", err, waitErr)
 		}
 		fd := 1
 		wantN := 0
@@ -384,8 +500,8 @@ func transportFixture(t *testing.T, mode, binary string) string {
 		}
 		if line != fmt.Sprintf("WRITE_RETURNED fd=%d n=%d errno=EPIPE\n", fd, wantN) {
 			_ = cmd.Process.Kill()
-			_ = cmd.Wait()
-			t.Fatalf("actual capture write: %q", line)
+			_ = child.Wait()
+			transportFail(t, child, "actual capture write: %q", line)
 		}
 	}
 	if mode == "outer-fuse" {
@@ -395,15 +511,15 @@ func transportFixture(t *testing.T, mode, binary string) string {
 		if _, err = releaseW.Write([]byte("F")); err != nil {
 			t.Fatal(err)
 		}
-		err = cmd.Wait()
+		err = child.Wait()
 		var exited *exec.ExitError
 		if !errors.As(err, &exited) || exited.ExitCode() != 1 {
-			t.Fatalf("hard fuse did not exit nonzero: %v", err)
+			transportFail(t, child, "hard fuse did not exit nonzero: %v", err)
 		}
 		return strings.TrimSpace(line)
 	}
-	if err = cmd.Wait(); err != nil {
-		t.Fatalf("transport helper failed: %v (%s)", err, line)
+	if err = child.Wait(); err != nil {
+		transportFail(t, child, "transport helper failed: %v (%s)", err, line)
 	}
 	return strings.TrimSpace(line)
 }
@@ -465,6 +581,18 @@ func TestWorkerLogCollectorEOF(t *testing.T) {
 	cliartifact.ParallelProcess(t)
 	if transportFixture(t, "live", actualCollectorBinary(t)) != "CLOSED" {
 		t.Fatal("no drain")
+	}
+}
+func TestTransportChildFailureDiagnostics(t *testing.T) {
+	cliartifact.ParallelProcess(t)
+	child := startTransportChild(t, "fail-fast", "")
+	_ = child.Wait()
+	diag := child.diagnostics()
+	if !strings.Contains(diag, "transport fail-fast sentinel") {
+		t.Fatalf("diagnostics lost the child failure text: %q", diag)
+	}
+	if !strings.Contains(diag, "exit status 1") {
+		t.Fatalf("diagnostics lost the child exit status: %q", diag)
 	}
 }
 func TestWorkerLogCollectorRejectsBootArguments(t *testing.T) {
