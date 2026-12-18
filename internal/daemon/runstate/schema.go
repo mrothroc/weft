@@ -58,7 +58,10 @@ type rowReader interface {
 // database is shared with other bounded contexts, so it can exist without it.
 func schemaPresent(ctx context.Context, q rowReader) (bool, error) {
 	var exists int
-	if err := q.QueryRowContext(ctx, `SELECT count(*) FROM sqlite_master WHERE type='table' AND name='_run_state_meta'`).Scan(&exists); err != nil {
+	err := retryTransient(ctx, func() error {
+		return q.QueryRowContext(ctx, `SELECT count(*) FROM sqlite_master WHERE type='table' AND name='_run_state_meta'`).Scan(&exists)
+	})
+	if err != nil {
 		return false, err
 	}
 	return exists != 0, nil
@@ -78,18 +81,20 @@ func checkReadSchema(ctx context.Context, q rowReader) error {
 }
 
 func checkSchema(ctx context.Context, q rowReader) error {
-	var version, id string
-	if err := q.QueryRowContext(ctx, `SELECT value FROM _run_state_meta WHERE key='schema_version'`).Scan(&version); err != nil {
-		return err
-	}
-	if version != "2" {
-		return fmt.Errorf("unsupported run-state schema %q", version)
-	}
-	if err := q.QueryRowContext(ctx, `SELECT value FROM _run_state_meta WHERE key='store_id'`).Scan(&id); err != nil {
-		return err
-	}
-	if id == "" {
-		return errors.New("missing run-state store identity")
-	}
-	return nil
+	return retryTransient(ctx, func() error {
+		var version, id string
+		if err := q.QueryRowContext(ctx, `SELECT value FROM _run_state_meta WHERE key='schema_version'`).Scan(&version); err != nil {
+			return err
+		}
+		if version != "2" {
+			return fmt.Errorf("unsupported run-state schema %q", version)
+		}
+		if err := q.QueryRowContext(ctx, `SELECT value FROM _run_state_meta WHERE key='store_id'`).Scan(&id); err != nil {
+			return err
+		}
+		if id == "" {
+			return errors.New("missing run-state store identity")
+		}
+		return nil
+	})
 }

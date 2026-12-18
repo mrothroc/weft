@@ -76,22 +76,26 @@ func (w *Writer) Lookup(ctx context.Context, scope executor.ScopeTask) ([]execut
 	if err = checkReadSchema(ctx, db); err != nil {
 		return nil, err
 	}
-	rows, err := db.QueryContext(ctx, "SELECT "+runStateColumns+" FROM run_states WHERE scope_id=? AND subject_owner=? AND subject_store=? AND COALESCE(task_ref,'')=? ORDER BY run_id", scope.ScopeID, scope.Subject.Owner, scope.Subject.Store, scope.Subject.TaskRef)
-	if err != nil {
-		return nil, err
-	}
-	defer func() { _ = rows.Close() }()
 	states := make([]executor.RunState, 0)
-	for rows.Next() {
-		state, err := scanState(rows)
+	err = retryTransient(ctx, func() error {
+		states = make([]executor.RunState, 0)
+		rows, err := db.QueryContext(ctx, "SELECT "+runStateColumns+" FROM run_states WHERE scope_id=? AND subject_owner=? AND subject_store=? AND COALESCE(task_ref,'')=? ORDER BY run_id", scope.ScopeID, scope.Subject.Owner, scope.Subject.Store, scope.Subject.TaskRef)
 		if err != nil {
-			return nil, err
+			return err
 		}
-		if sameSubject(state.Context, w.context) {
-			states = append(states, state)
+		for rows.Next() {
+			state, err := scanState(rows)
+			if err != nil {
+				_ = rows.Close()
+				return err
+			}
+			if sameSubject(state.Context, w.context) {
+				states = append(states, state)
+			}
 		}
-	}
-	if err = errors.Join(rows.Err(), rows.Close()); err != nil {
+		return errors.Join(rows.Err(), rows.Close())
+	})
+	if err != nil {
 		return nil, err
 	}
 	return states, nil

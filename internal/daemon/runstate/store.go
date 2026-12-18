@@ -62,6 +62,7 @@ func (s *Store) connectionURI(mode string) string {
 }
 
 func retryBusy(ctx context.Context, fn func() error) error {
+	var last error
 	for {
 		err := fn()
 		if err == nil {
@@ -69,16 +70,32 @@ func retryBusy(ctx context.Context, fn func() error) error {
 		}
 		var coded interface{ Code() int }
 		if !errors.As(err, &coded) || (coded.Code()&255 != 5 && coded.Code()&255 != 6) {
+			if last != nil && ctx.Err() != nil {
+				// The bound expired inside the statement: keep the contention that used it up.
+				return errors.Join(err, last)
+			}
 			return err
 		}
+		last = err
 		timer := time.NewTimer(5 * time.Millisecond)
 		select {
 		case <-ctx.Done():
 			timer.Stop()
-			return ctx.Err()
+			return errors.Join(ctx.Err(), last)
 		case <-timer.C:
 		}
 	}
+}
+
+// retryTransient retries a read or an idempotent setup statement on Go's clock
+// within the operation's 5-second bound, the same way BEGIN IMMEDIATE is
+// retried. The run-state connection is zero-wait, so a checkpoint, WAL recovery
+// or a closing writer can surface a transient SQLITE_BUSY at once. Never use it
+// for COMMIT or a statement that may have taken effect outside a transaction.
+func retryTransient(ctx context.Context, fn func() error) error {
+	bounded, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	return retryBusy(bounded, fn)
 }
 func immediate(ctx context.Context, db *sql.DB, fn func(*sql.Conn) error) (err error) {
 	bounded, cancel := context.WithTimeout(ctx, 5*time.Second)
@@ -137,7 +154,13 @@ func scanState(row stateRow) (executor.RunState, error) {
 	return state, nil
 }
 func load(ctx context.Context, q rowReader, id string) (executor.RunState, error) {
-	return scanState(q.QueryRowContext(ctx, "SELECT "+runStateColumns+" FROM run_states WHERE run_id=?", id))
+	var state executor.RunState
+	err := retryTransient(ctx, func() error {
+		var e error
+		state, e = scanState(q.QueryRowContext(ctx, "SELECT "+runStateColumns+" FROM run_states WHERE run_id=?", id))
+		return e
+	})
+	return state, err
 }
 
 func sameSubject(a, b executor.RunStateContext) bool {

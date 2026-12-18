@@ -904,8 +904,8 @@ func TestMutationRunStateOpenBusy(t *testing.T) {
 					if err == nil || mutationCount(statements, "begin") != 1 {
 						t.Errorf("entered Apply must not replay: %v", err)
 					}
-				} else if err != nil || mutationCount(statements, "begin") != 2 {
-					t.Errorf("read-only RunState busy must recover once: %v", err)
+				} else if err != nil || mutationCount(statements, "begin") != 1 {
+					t.Errorf("read-only RunState busy must be retried inside the store without a bridge replay: %v", err)
 				}
 				if revision, e := f.revision(); e != nil || revision != 1 {
 					t.Errorf("open-fault control changed physical revision: %d %v", revision, e)
