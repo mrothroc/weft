@@ -95,7 +95,6 @@ func TestDispatchRefusalDiagnostics(t *testing.T) {
 					t.Fatalf("result=%+v error=%v", result, err)
 				}
 				line := result.Content[0].(gomcp.TextContent).Text
-				shown = line
 				t.Logf("MCP IsError=%t result=%s", result.IsError, line)
 				checkPublicDispatchJSON(t, line, providerKind, providerMessage)
 				if !strings.Contains(line, "CONFLICT: "+providerMessage) {
@@ -150,8 +149,8 @@ func TestDispatchRefusalDiagnostics(t *testing.T) {
 							}
 						}
 					}
-					if strings.HasSuffix(mode, "-scope") && !strings.Contains(shown, "recover-binding") {
-						t.Error("retained binding recovery command absent")
+					if strings.HasSuffix(mode, "-scope") && strings.Contains(shown, "recover-binding") {
+						t.Error("scope refusal before binding reported a retained binding")
 					}
 					if strings.HasPrefix(mode, "cli-reserve") && strings.Contains(shown, "recover-binding") {
 						t.Error("closed binding reported retained")
@@ -163,6 +162,16 @@ func TestDispatchRefusalDiagnostics(t *testing.T) {
 				t.Fatal(err)
 			}
 			defer func() { _ = db.Close() }()
+			if strings.HasSuffix(mode, "-scope") {
+				var bindings, refs, drains int
+				if err := db.QueryRow("SELECT (SELECT count(*) FROM adhoc_task_bindings),(SELECT count(*) FROM adhoc_issued_references),(SELECT count(*) FROM adhoc_execution_drains)").Scan(&bindings, &refs, &drains); err != nil {
+					t.Fatal(err)
+				}
+				if bindings != 0 || refs != 0 || drains != 0 || engine.calls != 0 {
+					t.Fatalf("scope refusal before binding persisted state: bindings=%d refs=%d drains=%d launches=%d", bindings, refs, drains, engine.calls)
+				}
+				return
+			}
 			var id, phase, state string
 			var absent bool
 			var refs, drains int
@@ -173,16 +182,6 @@ func TestDispatchRefusalDiagnostics(t *testing.T) {
 			t.Logf("phase=%s grant=%s guard_absent=%t issued=%d drains=%d launches=%d calls=%v", phase, state, absent, refs, drains, engine.calls, calls)
 			if mode == "cli-reserve-expired" && (phase != "closed" || state != "revoked" || !absent || refs != 1 || drains != 0 || engine.calls != 0) {
 				t.Fatal("reserve refusal did not close the binding before any engine launch")
-			}
-			if strings.HasSuffix(mode, "-scope") && (phase != "close_pending" || state != "revoked" || absent || refs != 0 || drains != 0 || engine.calls != 0) {
-				t.Fatal("fixture did not retain a never-issued binding")
-			}
-			if strings.HasSuffix(mode, "-scope") {
-				for _, want := range []string{id, "recover-binding " + id, root, "--expected-record", "--reason", "your audit reason"} {
-					if !strings.Contains(shown, want) {
-						t.Errorf("retained binding output missing %q", want)
-					}
-				}
 			}
 		})
 	}

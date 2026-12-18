@@ -52,35 +52,53 @@ func method(kind string) string {
 		return daemonproto.MethodTaskAdhocApply
 	}
 }
+
+// CheckScope verifies the provider can resolve this task's ad hoc scope before
+// the host records a binding. The coordinator still resolves its own scope when
+// it issues effects; this preflight only prevents a refused scope from leaving
+// a binding that never reached issuance.
+func CheckScope(ctx context.Context, grant adhoclease.Grant, owner, storeID string, call Call) error {
+	_, err := resolveTaskScope(ctx, grant.SourceRoot, grant.TaskRef, owner, storeID, call)
+	return err
+}
+
+func resolveTaskScope(ctx context.Context, sourceRoot, taskRef, owner, storeID string, call Call) (daemonproto.AdhocEffectScope, error) {
+	raw, err := call(ctx, daemonproto.MethodTaskAdhocContract, json.RawMessage(`{"version":2}`))
+	if err != nil {
+		return daemonproto.AdhocEffectScope{}, err
+	}
+	contract, err := daemonproto.DecodeAdhocContractResult(raw)
+	if err != nil {
+		return daemonproto.AdhocEffectScope{}, err
+	}
+	if contract.Audience != owner || contract.StoreID != storeID || contract.SourceRoot != sourceRoot {
+		return daemonproto.AdhocEffectScope{}, daemonproto.AdhocReferenceFailure("adhoc_reference_scope_mismatch")
+	}
+	request := daemonproto.AdhocScopeParams{Version: 2, TaskRef: taskRef, ExpectedScope: contract.AdhocAttachmentScope}
+	params, err := json.Marshal(request)
+	if err != nil {
+		return daemonproto.AdhocEffectScope{}, err
+	}
+	raw, err = call(ctx, daemonproto.MethodTaskAdhocScope, params)
+	if err != nil {
+		return daemonproto.AdhocEffectScope{}, &scopeLookupError{err}
+	}
+	result, err := daemonproto.DecodeAdhocScopeResult(raw, request)
+	if err != nil {
+		return daemonproto.AdhocEffectScope{}, err
+	}
+	return result.AdhocEffectScope, nil
+}
+
 func (a *Adapter) ensureScope(ctx context.Context) error {
 	if a.Scope.TaskLifetime != "" {
 		return nil
 	}
-	raw, err := a.Call(ctx, daemonproto.MethodTaskAdhocContract, json.RawMessage(`{"version":2}`))
+	scope, err := resolveTaskScope(ctx, a.Grant.SourceRoot, a.Grant.TaskRef, a.Binding.PluginOwner, a.Binding.StoreID, a.Call)
 	if err != nil {
 		return err
 	}
-	contract, err := daemonproto.DecodeAdhocContractResult(raw)
-	if err != nil {
-		return err
-	}
-	if contract.Audience != a.Binding.PluginOwner || contract.StoreID != a.Binding.StoreID || contract.SourceRoot != a.Grant.SourceRoot {
-		return daemonproto.AdhocReferenceFailure("adhoc_reference_scope_mismatch")
-	}
-	request := daemonproto.AdhocScopeParams{Version: 2, TaskRef: a.Grant.TaskRef, ExpectedScope: contract.AdhocAttachmentScope}
-	params, err := json.Marshal(request)
-	if err != nil {
-		return err
-	}
-	raw, err = a.Call(ctx, daemonproto.MethodTaskAdhocScope, params)
-	if err != nil {
-		return &scopeLookupError{err}
-	}
-	result, err := daemonproto.DecodeAdhocScopeResult(raw, request)
-	if err != nil {
-		return err
-	}
-	a.Scope = result.AdhocEffectScope
+	a.Scope = scope
 	return nil
 }
 

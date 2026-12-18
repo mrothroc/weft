@@ -185,6 +185,104 @@ func (r *BindingRecovery) Fence(ctx context.Context) error {
 	return r.store.Fence(ctx, r.grant)
 }
 
+// BindingSettlement is the public-safe receipt for closing an unissued task
+// binding locally. It proves no provider reservation was ever issued.
+type BindingSettlement struct {
+	BindingID  string  `json:"binding_id"`
+	RunID      string  `json:"run_id"`
+	TaskRef    string  `json:"task_ref"`
+	Settlement string  `json:"settlement"`
+	Receipt    Receipt `json:"receipt"`
+}
+
+const bindingSettlementKind = "binding_settlement"
+
+// SettleUnissuedTaskBinding closes a fenced binding only when the host journal
+// proves no provider reservation was ever issued: no provider receipt, no
+// issued reference, no pending effect and no execution drain. A binding that
+// cannot meet that proof is left untouched for audited recovery.
+func (s *Store) SettleUnissuedTaskBinding(ctx context.Context, g Grant, b TaskBinding) (*BindingSettlement, error) {
+	var result *BindingSettlement
+	err := s.withGate(ctx, g.Run.RunID, false, func() error {
+		return s.write(ctx, func(q *sql.Conn) error {
+			var token, grantState, phase, owner, storeID, taskRef, actor, reservation string
+			var absent bool
+			err := q.QueryRowContext(ctx, `SELECT b.lease_token,g.state,b.phase,b.plugin_owner,b.plugin_store_id,b.task_ref,b.actor_id,b.reservation_id,x.guard_absent
+FROM adhoc_task_bindings b JOIN adhoc_grants g USING(lease_token) JOIN adhoc_binding_epochs x USING(binding_id)
+WHERE b.binding_id=?`, b.ID).Scan(&token, &grantState, &phase, &owner, &storeID, &taskRef, &actor, &reservation, &absent)
+			if errors.Is(err, sql.ErrNoRows) {
+				return nil
+			}
+			if err != nil {
+				return err
+			}
+			if token != g.Run.Lease.Token || owner != b.PluginOwner || storeID != b.StoreID || taskRef != g.TaskRef || actor != b.ActorID || reservation != b.ReservationID {
+				return ErrConflict
+			}
+			if !GrantReleased(grantState) {
+				return ErrConflict
+			}
+			if phase == "closed" {
+				return nil
+			}
+			settlement, err := bindingSettlement(ctx, q, b.ID, token)
+			if err != nil {
+				return err
+			}
+			if settlement != settlementNeverReserved {
+				return nil
+			}
+			var pending, drains int
+			if err := q.QueryRowContext(ctx, `SELECT (SELECT count(*) FROM adhoc_operations WHERE lease_token=? AND state IN ('pending','uncertain')),(SELECT count(*) FROM adhoc_execution_drains WHERE lease_token=?)`, token, token).Scan(&pending, &drains); err != nil {
+				return err
+			}
+			if pending != 0 || drains != 0 {
+				return nil
+			}
+			op, err := NewOperation(bindingSettlementKind, struct {
+				BindingID  string `json:"binding_id"`
+				Settlement string `json:"settlement"`
+			}{b.ID, settlement})
+			if err != nil {
+				return err
+			}
+			op.ID = bindingOperationID(s.authorityID, b.ID, bindingSettlementKind)
+			if err := s.insertConfirmedBindingOperation(ctx, q, g, op); err != nil {
+				return err
+			}
+			updated, err := q.ExecContext(ctx, `UPDATE adhoc_task_bindings SET phase='closed' WHERE binding_id=? AND lease_token=? AND phase<>'closed'`, b.ID, token)
+			if err != nil {
+				return err
+			}
+			n, err := updated.RowsAffected()
+			if err != nil {
+				return err
+			}
+			if n != 1 {
+				return ErrConflict
+			}
+			updated, err = q.ExecContext(ctx, `UPDATE adhoc_binding_epochs SET guard_absent=1 WHERE binding_id=? AND NOT EXISTS(SELECT 1 FROM adhoc_issued_references WHERE binding_id=?)`, b.ID, b.ID)
+			if err != nil {
+				return err
+			}
+			n, err = updated.RowsAffected()
+			if err != nil {
+				return err
+			}
+			if n != 1 {
+				return ErrConflict
+			}
+			receipt := s.Receipt(g, op)
+			result = &BindingSettlement{BindingID: b.ID, RunID: g.Run.RunID, TaskRef: g.TaskRef, Settlement: settlement, Receipt: receipt}
+			return nil
+		})
+	})
+	if err != nil {
+		return nil, err
+	}
+	return result, nil
+}
+
 // AbandonUnissued extends the unadmitted-reserve rule to the crash before
 // creation of any signed reserve. Both absence checks share the fenced writer.
 const settlementNeverReserved = "never-reserved"

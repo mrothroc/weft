@@ -14,6 +14,7 @@ import (
 	"github.com/google/uuid"
 	"wefthq.dev/weft/core/executor"
 	"wefthq.dev/weft/core/jsonstrict"
+	"wefthq.dev/weft/internal/daemon/adhoclease"
 	"wefthq.dev/weft/internal/daemon/maintenance"
 	"wefthq.dev/weft/internal/landqueue/ingress"
 	"wefthq.dev/weft/internal/worker/runtimepath"
@@ -25,20 +26,21 @@ const outcomeLimit = 1 << 20
 // and cannot establish delivery for any consumer of a finalizer receipt.
 type RunTerminal struct {
 	EnqueueResult
-	Outcome          string                      `json:"outcome"`
-	Code             int                         `json:"exit_code"`
-	Provider         string                      `json:"provider_terminal"`
-	Kind             executor.TerminalReportKind `json:"report_kind"`
-	CodeReviewStatus string                      `json:"code_review_status,omitempty"`
-	Diagnostic       *AdhocDiagnostic            `json:"diagnostic,omitempty"`
-	Recovery         *AdhocRecovery              `json:"recovery,omitempty"`
-	Dropped          int64                       `json:"dropped_live_events,omitempty"`
+	Outcome           string                        `json:"outcome"`
+	Code              int                           `json:"exit_code"`
+	Provider          string                        `json:"provider_terminal"`
+	Kind              executor.TerminalReportKind   `json:"report_kind"`
+	CodeReviewStatus  string                        `json:"code_review_status,omitempty"`
+	Diagnostic        *AdhocDiagnostic              `json:"diagnostic,omitempty"`
+	Recovery          *AdhocRecovery                `json:"recovery,omitempty"`
+	BindingSettlement *adhoclease.BindingSettlement `json:"binding_settlement,omitempty"`
+	Dropped           int64                         `json:"dropped_live_events,omitempty"`
 }
 
 // TerminalView captures only fields printed on the outcome line. The caller
 // supplies the classification after accounting for any presentation failure.
 func (out DispatchOutcome) TerminalView(outcome string, code int, err error) RunTerminal {
-	v := RunTerminal{Outcome: outcome, Code: code, Provider: "none", CodeReviewStatus: out.CodeReviewStatus(), Diagnostic: DiagnoseAdhoc(out, err), Recovery: out.Recovery}
+	v := RunTerminal{Outcome: outcome, Code: code, Provider: "none", CodeReviewStatus: out.CodeReviewStatus(), Diagnostic: DiagnoseAdhoc(out, err), Recovery: out.Recovery, BindingSettlement: out.BindingSettlement}
 	if out.Observation != nil {
 		t := out.Observation.Terminal
 		v.Kind = t.Kind
