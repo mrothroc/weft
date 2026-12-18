@@ -235,6 +235,21 @@ func (w *WorkerLoop) Run(ctx context.Context) (runErr error) {
 				break
 			}
 			if !errors.Is(err, executor.ErrRegistrationBusy) {
+				// A cancellation of the caller's own context while Register was in
+				// flight is an ordinary shutdown, not a failure. The provider may
+				// still have recorded the registration even though we never saw the
+				// reply, so release it through the same Close the drain path uses.
+				// The deferred shutdown is not installed yet, so this is the only
+				// Close call. A non-context error is returned unchanged even when
+				// the caller's context happens to be done: a real transport or
+				// protocol failure must not be mistaken for a clean stop.
+				if ctx.Err() != nil && isContextError(err) {
+					slog.Info("worker stopped during registration", "worker_id", w.identity.WorkerID)
+					if closeErr := w.lifecycle.Close(); closeErr != nil {
+						slog.Warn("worker lifecycle close failed", "error", closeErr)
+					}
+					return nil
+				}
 				return err
 			}
 			slog.Warn("worker registration busy, retrying", "error", err)
@@ -462,6 +477,14 @@ func (w *WorkerLoop) Run(ctx context.Context) (runErr error) {
 			w.runCapturedTask(ctx, handle, lease, stopForHook, sleepOrDone)
 		}(lease)
 	}
+}
+
+// isContextError reports whether err is a context cancellation or deadline
+// error. A non-context error keeps its own identity even when the caller's
+// context happens to be done, so a genuine transport or protocol failure is
+// never mistaken for an ordinary shutdown.
+func isContextError(err error) bool {
+	return errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded)
 }
 
 // sleepOrDone blocks for the given duration or until ctx is cancelled.
