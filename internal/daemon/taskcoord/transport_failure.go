@@ -15,12 +15,17 @@ import (
 type TaskBindingRecoveryError struct {
 	BindingID   string
 	OperationID string
+	Owner       string
 	Err         error
 	publicError *transport.ProtocolError
 }
 
 // PublicAdhocError exposes only the envelope decoded at the provider boundary.
 func (e *TaskBindingRecoveryError) PublicAdhocError() *transport.ProtocolError { return e.publicError }
+
+// PluginOwner names the provider that owns the retained binding, so failure
+// diagnostics can attribute the refusal without changing the error text.
+func (e *TaskBindingRecoveryError) PluginOwner() string { return e.Owner }
 
 func (e *TaskBindingRecoveryError) Error() string {
 	return fmt.Sprintf("task binding %s requires receipt recovery for operation %s: %v", e.BindingID, e.OperationID, e.Err)
@@ -48,5 +53,5 @@ func (a *Adapter) retainAfterTransportFailure(ctx context.Context, p daemonproto
 	// hold permits replay or release. Hard fencing remains a recovery operation.
 	revoked := a.Authority.RequestRevocation(cleanup, a.Grant)
 	held := a.Authority.HoldTaskBinding(cleanup, a.Grant, a.Binding, cause.Error())
-	return &TaskBindingRecoveryError{BindingID: a.Binding.ID, OperationID: p.Operation.OperationID, publicError: publicError, Err: errors.Join(cause, sanitizeDiagnostic(revoked), sanitizeDiagnostic(held))}
+	return &TaskBindingRecoveryError{BindingID: a.Binding.ID, OperationID: p.Operation.OperationID, Owner: a.Binding.PluginOwner, publicError: publicError, Err: errors.Join(cause, sanitizeDiagnostic(revoked), sanitizeDiagnostic(held))}
 }
