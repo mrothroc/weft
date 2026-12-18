@@ -6,6 +6,7 @@ import (
 	"errors"
 	"strings"
 	"testing"
+	"time"
 
 	"wefthq.dev/weft/core/executor"
 	"wefthq.dev/weft/core/gate"
@@ -176,5 +177,39 @@ func TestWorkerBindingValidationPrecedence(t *testing.T) {
 				t.Fatalf("fault %s: %v rpc=%d", fault, err, len(tr.requests))
 			}
 		})
+	}
+}
+
+func TestGatePolicyPreflightBeforeFirstOccurrence(t *testing.T) {
+	a, tr, m := unsupportedAdapter(t)
+	m.Bundle.Gates[0] = plugin.BundleGate{Name: "inspect", EvaluationTimeout: "75m", ValidateEvaluationPolicy: true}
+	tr.response = &plugin.Response{Error: &plugin.ProtocolError{Code: "INVALID_PARAMS", Message: "requested 21m, maximum 20m"}}
+	def := &process.ProcessDefinition{GateBindings: []process.GateBinding{{Gate: "inspect"}, {Gate: "inspect"}}}
+	scope := process.GateContextScope{Worker: true, LoadPolicy: true}
+	_, err := a.ObserveGateContext(t.Context(), def, scope)
+	if err == nil || !strings.Contains(err.Error(), "requested 21m, maximum 20m") || len(tr.requests) != 1 {
+		t.Fatalf("preflight %v calls=%v", err, tr.requests)
+	}
+	if r := tr.requests[0]; r.Method != "validate_binding" || string(r.Params) != `{"gate_name":"inspect","evaluation_timeout":"1h15m0s"}` {
+		t.Fatalf("wrong policy request %s %s", r.Method, r.Params)
+	}
+	tr.response = &plugin.Response{Result: json.RawMessage(`{"gate_name":"inspect","valid":true}`)}
+	validate, err := a.ObserveGateContext(t.Context(), def, scope)
+	if err != nil || len(tr.requests) != 2 {
+		t.Fatalf("valid preflight %v calls=%d", err, len(tr.requests))
+	}
+	m.Bundle.Gates[0].EvaluationTimeout = "70m"
+	if err := validate(t.Context()); err == nil {
+		t.Fatal("accepted changed declaration")
+	}
+}
+
+func TestWorkerRejectsInsufficientGateWindow(t *testing.T) {
+	a, tr, m := unsupportedAdapter(t)
+	m.Bundle.Gates[0] = plugin.BundleGate{Name: "inspect", EvaluationTimeout: "75m", ValidateEvaluationPolicy: true}
+	scope := process.GateContextScope{Worker: true, LoadPolicy: true, RunDeadline: time.Now().Add(60 * time.Minute)}
+	_, err := a.ObserveGateContext(t.Context(), &process.ProcessDefinition{GateBindings: []process.GateBinding{{Gate: "inspect"}}}, scope)
+	if err == nil || !strings.Contains(err.Error(), "1h17m") || !strings.Contains(err.Error(), "remaining") || len(tr.requests) != 0 {
+		t.Fatalf("expected early refusal: %v, calls=%d", err, len(tr.requests))
 	}
 }

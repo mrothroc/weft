@@ -240,10 +240,12 @@ type BundleWorkflow struct {
 
 // BundleGate declares a gate provided by the plugin.
 type BundleGate struct {
-	WorkerContext *process.WorkerContextSupport `yaml:"worker_context,omitempty" json:"worker_context,omitempty"`
-	EvidenceHelp  string                        `yaml:"evidence_help,omitempty" json:"evidence_help,omitempty"`
-	Name          string                        `yaml:"name" json:"name"`
-	Type          string                        `yaml:"type" json:"type"` // "deterministic", "stochastic", "script"
+	EvaluationTimeout        string                        `yaml:"evaluation_timeout,omitempty" json:"evaluation_timeout,omitempty"`
+	ValidateEvaluationPolicy bool                          `yaml:"validate_evaluation_policy,omitempty" json:"validate_evaluation_policy,omitempty"`
+	WorkerContext            *process.WorkerContextSupport `yaml:"worker_context,omitempty" json:"worker_context,omitempty"`
+	EvidenceHelp             string                        `yaml:"evidence_help,omitempty" json:"evidence_help,omitempty"`
+	Name                     string                        `yaml:"name" json:"name"`
+	Type                     string                        `yaml:"type" json:"type"` // "deterministic", "stochastic", "script"
 }
 
 // BundleExecutor declares an executor adapter provided by the plugin.
@@ -571,6 +573,9 @@ func validateBundle(prefix, pluginName string, b *Bundle, components ComponentMa
 			return fmt.Errorf("%s: duplicate bundle gate %q", prefix, g.Name)
 		}
 		seenGates[g.Name] = true
+		if _, err := g.evaluationLimit(); err != nil {
+			return fmt.Errorf("%s: %w", prefix, err)
+		}
 		if g.WorkerContext != nil {
 			if g.Name == "" {
 				return fmt.Errorf("%s: worker_context requires a gate name", prefix)

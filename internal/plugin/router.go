@@ -458,6 +458,7 @@ func (r *ComponentRouter) routeInvocation(ctx context.Context, component string,
 			}
 			return err
 		}
+		ctx = withGateBudget(ctx, req, gate, binding.gateLimits)
 		return r.sendBoundInvocation(ctx, component, req, gate, transport, binding.servingIdentity, binding.delegatedGateMethods, validate)
 	}
 	r.mu.RLock()
@@ -469,6 +470,9 @@ func (r *ComponentRouter) routeInvocation(ctx context.Context, component string,
 	target := mp.Transport
 	identity := ServingIdentityFromDiscovered(mp.Discovered)
 	methods := providerDelegatedGateMethods(mp, component)
+	if gate != nil && component == "gates" {
+		ctx = withGateBudget(ctx, req, gate, gateLimits(mp.Discovered.Manifest))
+	}
 	r.mu.RUnlock()
 	validate := func() error {
 		if err := r.ValidateBindings(component); err != nil {

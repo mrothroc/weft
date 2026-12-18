@@ -17,7 +17,7 @@ func TestHostSynthesisedErrorsAreNotPluginOrigin(t *testing.T) {
 	defer cancel()
 	time.Sleep(time.Millisecond)
 	recovery := &RecoverableTransport{config: RecoveryConfig{RequestTimeout: time.Second}}
-	timeout, ok := recovery.requestError(context.Background(), bounded, context.DeadlineExceeded).(*ProtocolError)
+	timeout, ok := requestError(context.Background(), bounded, context.DeadlineExceeded, recovery.config.RequestTimeout, false).(*ProtocolError)
 	if !ok || timeout.Code != "TIMEOUT" {
 		t.Fatalf("recovery did not synthesise a timeout ProtocolError: %v", timeout)
 	}

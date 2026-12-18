@@ -3,6 +3,7 @@ package plugin
 import (
 	"encoding/json"
 	"fmt"
+	"maps"
 	"strings"
 )
 
@@ -61,6 +62,7 @@ func (pm *PluginManager) closeDaemonRouting() {
 // ComponentBinding is an immutable admission snapshot. The manager owns ranking;
 // consumers decide how to handle a changed binding.
 type ComponentBinding struct {
+	gateLimits           map[string]gateLimit
 	servingIdentity      ServingPluginIdentity
 	declarationError     string
 	delegatedGateMethods map[string][]string
@@ -101,6 +103,9 @@ func (pm *PluginManager) componentBindingsLocked(components ...string) []Compone
 		if mp := pm.plugins[owner]; mp != nil && mp.Discovered.Manifest != nil {
 			b.provider, b.transport, b.revision = mp, mp.Transport, mp.bindingRevision
 			b.servingIdentity = ServingIdentityFromDiscovered(mp.Discovered)
+			if component == "gates" {
+				b.gateLimits = gateLimits(mp.Discovered.Manifest)
+			}
 			b.Source, b.Dir, b.TransportKind = mp.Discovered.Source, mp.Discovered.Dir, mp.Discovered.Manifest.Transport
 			b.active = mp.State == StateActive && mp.ActiveComps[component] && mp.Transport != nil
 			if c := componentOf(mp.Discovered.Manifest.Components, component); c != nil {
@@ -141,7 +146,7 @@ func (b ComponentBinding) Validate() error {
 
 // Same compares only this component's binding facts, not the global catalog.
 func (b ComponentBinding) Same(next ComponentBinding) bool {
-	return b.Owner == next.Owner && b.Preferred == next.Preferred && b.Source == next.Source && b.Dir == next.Dir && b.TransportKind == next.TransportKind && b.provider == next.provider && b.transport == next.transport && b.revision == next.revision && b.declaration == next.declaration && b.active == next.active && b.declarationError == next.declarationError
+	return maps.Equal(b.gateLimits, next.gateLimits) && b.Owner == next.Owner && b.Preferred == next.Preferred && b.Source == next.Source && b.Dir == next.Dir && b.TransportKind == next.TransportKind && b.provider == next.provider && b.transport == next.transport && b.revision == next.revision && b.declaration == next.declaration && b.active == next.active && b.declarationError == next.declarationError
 }
 
 // NewPinnedComponentRouter preserves other routing surfaces while pinning these
@@ -236,7 +241,7 @@ func (b ComponentBinding) ChangeReason(next ComponentBinding) string {
 		return "preferred declaration changed"
 	case b.Source != next.Source || b.Dir != next.Dir:
 		return "provider source or path changed"
-	case b.declaration != next.declaration || b.TransportKind != next.TransportKind:
+	case !maps.Equal(b.gateLimits, next.gateLimits) || b.declaration != next.declaration || b.TransportKind != next.TransportKind:
 		return "provider declaration changed"
 	case b.provider != next.provider || b.transport != next.transport || b.revision != next.revision:
 		return "selected transport reloaded"

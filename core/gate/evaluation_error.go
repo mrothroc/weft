@@ -6,6 +6,10 @@ import (
 	"strings"
 )
 
+// ErrEvaluationBudgetExhausted marks a host-enforced declared budget. It
+// preserves unavailability classification but forbids automatic replay.
+var ErrEvaluationBudgetExhausted = errors.New("declared gate request budget exhausted")
+
 // EvaluationError identifies a failure to obtain an evaluation, not a negative verdict.
 // Reasons are neutral transport/execution categories; the cause remains inspectable.
 type EvaluationError struct {

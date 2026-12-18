@@ -1,13 +1,14 @@
 package pluginserver
 
 import (
-	"gopkg.in/yaml.v3"
 	"os"
 	"reflect"
 	"sort"
 	"testing"
-	"wefthq.dev/weft/core/process"
 
+	"gopkg.in/yaml.v3"
+
+	"wefthq.dev/weft/core/process"
 	weftlocal "wefthq.dev/weft/plugins/weft-local"
 	"wefthq.dev/weft/plugins/weft-local/internal/gatecatalog"
 )
@@ -42,9 +43,11 @@ func TestManifestGateInventoryMatchesRuntime(t *testing.T) {
 	var manifest struct {
 		Bundle struct {
 			Gates []struct {
-				Name          string
-				Type          string
-				WorkerContext *process.WorkerContextSupport `yaml:"worker_context"`
+				EvaluationTimeout        string `yaml:"evaluation_timeout"`
+				ValidateEvaluationPolicy bool   `yaml:"validate_evaluation_policy"`
+				Name                     string
+				Type                     string
+				WorkerContext            *process.WorkerContextSupport `yaml:"worker_context"`
 			}
 		}
 	}
@@ -66,7 +69,17 @@ func TestManifestGateInventoryMatchesRuntime(t *testing.T) {
 			t.Fatalf("manifest declaration %+v differs from runtime", entry)
 		}
 		for _, canonical := range gatecatalog.Entries {
-			if canonical.Name == entry.Name && (entry.WorkerContext == nil || *entry.WorkerContext != *canonical.WorkerContext) {
+			if canonical.Name != entry.Name {
+				continue
+			}
+			wantLimit := ""
+			if canonical.EvaluationTimeout != 0 {
+				wantLimit = canonical.EvaluationTimeout.String()
+			}
+			if entry.EvaluationTimeout != wantLimit || entry.ValidateEvaluationPolicy != canonical.ValidateEvaluationPolicy {
+				t.Fatalf("gate budget drift for %q: %+v", entry.Name, entry)
+			}
+			if entry.WorkerContext == nil || *entry.WorkerContext != *canonical.WorkerContext {
 				t.Fatalf("manifest worker context for %s differs from catalog: %+v", entry.Name, entry.WorkerContext)
 			}
 		}

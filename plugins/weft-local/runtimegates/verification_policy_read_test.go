@@ -1,6 +1,7 @@
 package runtimegates
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"os"
@@ -28,13 +29,18 @@ func TestManagedVerificationPolicyReadWithCollector(t *testing.T) {
 				input.WorkspaceSnapshot.ResultRef.HeadCommit = head
 			}
 
-			// Model the composed gate call with a launch collector and no census
-			// probe. Existing read-only Git queries can run in this context.
+			// Exercise the observed path without requiring a native host census.
+			// Both policy reads and the ordered command must be joined.
 			ctx := executor.WithAttemptDrain(t.Context())
 			ctx = execproc.WithProcessEvidenceCollector(ctx, executor.AttemptDrainFromContext(ctx))
+			ctx = execproc.WithProcessIdentityProbe(ctx, policyProbe{})
 			result, err := NewVerificationGateRunner(root).RunLocal(ctx, "verification", gate.StageOutput{Data: input})
 			if err != nil || result == nil || !result.IsEvaluatedPass() {
 				t.Fatalf("managed verification must produce an evaluated pass: %+v, %v", result, err)
+			}
+			drain := executor.AttemptDrainFromContext(ctx)
+			if drain.Unknown() || len(drain.Snapshot().Evidence) == 0 {
+				t.Fatal("no confirmed process drain")
 			}
 			if (len(result.Evidence) != 0) != (name == "declared") {
 				t.Fatalf("unexpected declared verification evidence: %s", result.Evidence)
@@ -135,3 +141,10 @@ func writeVerificationFixturePolicy(t *testing.T, root, path, content string) {
 		t.Fatal(err)
 	}
 }
+
+type policyProbe struct{}
+
+func (policyProbe) Capture(_ context.Context, pid int) (execproc.ProcessIdentity, error) {
+	return execproc.ProcessIdentity{PID: pid, Group: pid, Birth: "fixture"}, nil
+}
+func (policyProbe) Census(context.Context) ([]execproc.ProcessIdentity, error) { return nil, nil }

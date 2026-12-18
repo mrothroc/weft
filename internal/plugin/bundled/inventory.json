@@ -42,8 +42,8 @@
     },
     {
       "path": "staged/weft-local/docs/first-use-recipes.md",
-      "size_bytes": 8779,
-      "sha256": "20b1334717673a9b8ddec4a1bc5732ce04d2d791cac267a5c9e43a8c3d1e70ae"
+      "size_bytes": 8964,
+      "sha256": "75627ef5aa98b04dfe31a9bf6adcc03bde99b4663d59d9b16b466a57a55a96fe"
     },
     {
       "path": "staged/weft-local/docs/first-use.md",
@@ -87,8 +87,8 @@
     },
     {
       "path": "staged/weft-local/plugin.yaml",
-      "size_bytes": 25380,
-      "sha256": "dacac8e58321aadb767d979201eefb5e48749ac6ddf02b35586450b2be7268bf"
+      "size_bytes": 25453,
+      "sha256": "e36c3f7b886accd5aff821f801a369be9e13854ada77ab29c6a32ae048c88910"
     },
     {
       "path": "staged/weft-local/schemas/code.json",
@@ -196,5 +196,5 @@
       "sha256": "7200862fc78bf4199a6a190e47e4f3ca7fc40d79aab1ca3a1728528ec8076a18"
     }
   ],
-  "aggregate_size_bytes": 465648
+  "aggregate_size_bytes": 465906
 }

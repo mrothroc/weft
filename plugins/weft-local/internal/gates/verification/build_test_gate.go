@@ -16,6 +16,7 @@ import (
 	"wefthq.dev/weft/core/executor"
 	gate "wefthq.dev/weft/plugins/weft-local/internal/review"
 	execcore "wefthq.dev/weft/plugins/weft-local/internal/verification"
+	"wefthq.dev/weft/plugins/weft-local/internal/verificationbudget"
 )
 
 // VerificationInput captures the project root needed by verification gates.
@@ -48,6 +49,7 @@ var ErrNotApplicable = errors.New("no verification commands declared and no go.m
 
 // Evaluation carries findings and whether the command plan completed.
 type Evaluation struct {
+	TimeoutSummary     string
 	Findings           []gate.Finding
 	NotApplicable      bool
 	Blocked            bool
@@ -80,14 +82,23 @@ func (g *BuildTestGate) Evaluate(ctx context.Context, input VerificationInput) (
 	if !info.IsDir() {
 		return Evaluation{}, fmt.Errorf("project root %s is not a directory", input.Root)
 	}
+	start := verificationbudget.Start(ctx)
+	load, stop := context.WithTimeout(ctx, commandTimeout)
+	defer stop()
 	var policy Policy
 	switch {
 	case input.LandingEnv != nil && input.LandingPolicy != nil:
 		policy = *input.LandingPolicy
 	case input.ResultRef != nil:
-		policy, err = LoadBoundPolicy(ctx, input.Root, input.ResultRef.HeadCommit)
+		policy, err = LoadBoundPolicy(load, input.Root, input.ResultRef.HeadCommit)
 	default:
 		policy, err = loadVerificationPolicy(input.Root)
+	}
+	if ctx.Err() != nil {
+		return Evaluation{}, ctx.Err()
+	}
+	if load.Err() != nil && input.LandingEnv == nil {
+		return timeoutEvaluation(fmt.Sprintf("Initial policy check timed out after %s", commandTimeout)), nil
 	}
 	if err != nil {
 		if input.LandingEnv == nil {
@@ -98,8 +109,34 @@ func (g *BuildTestGate) Evaluate(ctx context.Context, input VerificationInput) (
 	if input.LandingEnv != nil {
 		return g.evaluateLanding(ctx, input, policy)
 	}
+	duration := verificationbudget.Duration(len(policy.Commands), policy.TestTimeout)
+	// A tighter authority deadline remains cancellation, never a plan timeout.
+	if deadline, ok := ctx.Deadline(); ok && deadline.Before(start.Add(duration)) {
+		return g.evaluatePlan(ctx, load, input, policy)
+	}
+	plan, cancel := context.WithDeadline(ctx, start.Add(duration))
+	defer cancel()
+	test := policy.TestTimeout
+	if test == 0 {
+		test = maxTimeout
+	}
+	plan = context.WithValue(plan, planKey{}, planWindow{start.Add(duration), duration, test})
+	result, err := g.evaluatePlan(plan, load, input, policy)
+	if ctx.Err() != nil {
+		return Evaluation{}, ctx.Err()
+	}
+	if failure, ok := errors.AsType[*phaseTimeout](err); ok {
+		return timeoutEvaluation(failure.Error()), nil
+	}
+	if plan.Err() != nil {
+		return timeoutEvaluation(fmt.Sprintf("Verification evaluation timed out after %s", duration)), nil
+	}
+	return result, err
+}
+
+func (g *BuildTestGate) evaluatePlan(ctx, load context.Context, input VerificationInput, policy Policy) (Evaluation, error) {
 	if len(policy.Commands) != 0 || policy.qualifiedPrefix() {
-		result, err := g.evaluateDeclared(ctx, input, policy)
+		result, err := g.evaluateDeclared(ctx, load, input, policy)
 		if err != nil {
 			return environmentFailure(err)
 		}
@@ -125,12 +162,16 @@ func environmentFailure(err error) (Evaluation, error) {
 	return Evaluation{Blocked: true, Declared: true, Findings: []gate.Finding{finding}}, nil
 }
 
-func (g *BuildTestGate) evaluateDeclared(ctx context.Context, input VerificationInput, policy Policy) (Evaluation, error) {
+func (g *BuildTestGate) evaluateDeclared(ctx, load context.Context, input VerificationInput, policy Policy) (Evaluation, error) {
 	strict := policy.Source == standalonePolicyPath || policy.Environment != nil
 	eligible := input.ResultRef != nil && policy.bound
 	if eligible {
-		if err := checkBoundCheckout(ctx, input.Root, *input.ResultRef); err != nil {
-			if strict {
+		err := checkBoundCheckout(load, input.Root, *input.ResultRef)
+		if load.Err() != nil && ctx.Err() == nil {
+			return timeoutEvaluation(fmt.Sprintf("Initial checkout check timed out after %s", commandTimeout)), nil
+		}
+		if err != nil {
+			if strict || isObservationError(err) {
 				return Evaluation{}, &PolicyBindingError{Path: policy.Source, Head: input.ResultRef.HeadCommit, Err: err}
 			}
 			eligible = false
@@ -151,13 +192,18 @@ func (g *BuildTestGate) evaluateDeclared(ctx context.Context, input Verification
 		}
 	}
 	for index, argv := range policy.Commands {
+		if err := reserve(ctx, "declared command", len(policy.Commands)-index+1, 0); err != nil {
+			return Evaluation{}, err
+		}
 		findings, _, raw := executeCommand(ctx, input.Root, commandTimeout, env, paths.binary(argv[0]), argv[1:]...)
 		if err := ctx.Err(); err != nil {
 			return Evaluation{}, err
 		}
-		if raw.DeadlineExceeded && raw.RunErr == nil {
-			raw.RunErr = context.DeadlineExceeded
-			findings, _ = commandFindings(ctx, raw, argv[0], argv[1:])
+		if isObservationError(raw.RunErr) {
+			return Evaluation{}, raw.RunErr
+		}
+		if raw.DeadlineExceeded {
+			return timeoutEvaluation(commandTimeoutMessage(policy, fmt.Sprintf("verification.commands[%d]", index), commandTimeout, argv[0], argv[1:])), nil
 		}
 		rc := raw.ExitCode()
 		if len(findings) != 0 {
@@ -166,7 +212,7 @@ func (g *BuildTestGate) evaluateDeclared(ctx context.Context, input Verification
 					findings[i].Message = fmt.Sprintf("declared command %d failed", index+1)
 				}
 			}
-			if rc > 0 && !raw.DeadlineExceeded {
+			if rc > 0 {
 				status := fmt.Sprintf("exit status %d", rc)
 				if !strings.Contains(findings[0].Message, status) {
 					findings[0].Message += " (" + status + ")"
@@ -187,16 +233,24 @@ func (g *BuildTestGate) evaluateDeclared(ctx context.Context, input Verification
 		}
 	}
 	if eligible {
-		err := checkBoundCheckout(ctx, input.Root, *input.ResultRef)
+		if err := reserve(ctx, "final checkout", 1, 0); err != nil {
+			return Evaluation{}, err
+		}
+		final, stop := context.WithTimeout(ctx, commandTimeout)
+		defer stop()
+		err := checkBoundCheckout(final, input.Root, *input.ResultRef)
 		if err == nil {
 			var after Policy
-			after, err = LoadBoundPolicy(ctx, input.Root, input.ResultRef.HeadCommit)
+			after, err = LoadBoundPolicy(final, input.Root, input.ResultRef.HeadCommit)
 			if err == nil && !reflect.DeepEqual(after, policy) {
 				err = errors.New("verification policy changed during evaluation")
 			}
 		}
+		if final.Err() != nil && ctx.Err() == nil {
+			return timeoutEvaluation(fmt.Sprintf("Final checkout check timed out after %s", commandTimeout)), nil
+		}
 		if err != nil {
-			if strict {
+			if strict || isObservationError(err) || errors.As(err, new(*budgetError)) {
 				return Evaluation{}, &PolicyBindingError{Path: policy.Source, Head: input.ResultRef.HeadCommit, Err: err}
 			}
 			return result, ctx.Err()
@@ -235,12 +289,24 @@ func selectTests(ctx context.Context, input VerificationInput, policy Policy) ([
 // A qualified prefix shares one checked environment across both phases.
 // A legacy build inherits its original ambient environment.
 func (g *BuildTestGate) evaluateGo(ctx context.Context, input VerificationInput, policy Policy, env []string, paths resolvedTools) (Evaluation, *ReceiptBuild, error) {
+	if err := reserve(ctx, "build", 5, 2); err != nil {
+		return Evaluation{}, nil, err
+	}
 	findings, blocked, build := executeCommand(ctx, input.Root, commandTimeout, env, paths.binary("go"), "build", "./...")
 	if err := ctx.Err(); err != nil {
 		return Evaluation{}, nil, err
 	}
-	if len(findings) > 0 || build.RunErr != nil || build.DeadlineExceeded {
+	if isObservationError(build.RunErr) {
+		return Evaluation{}, nil, build.RunErr
+	}
+	if build.DeadlineExceeded {
+		return timeoutEvaluation(commandTimeoutMessage(policy, "Build", commandTimeout, "go", []string{"build", "./..."})), nil, nil
+	}
+	if len(findings) > 0 || build.RunErr != nil {
 		return prefixFailure(policy, "build", build, findings, blocked), nil, nil
+	}
+	if err := reserve(ctx, "package selection", 4, 2); err != nil {
+		return Evaluation{}, nil, err
 	}
 	pkgs, timeout := selectTests(ctx, input, policy)
 	if err := ctx.Err(); err != nil {
@@ -254,14 +320,20 @@ func (g *BuildTestGate) evaluateGo(ctx context.Context, input VerificationInput,
 		env = declaredCommandEnvironment(input.Root)
 	}
 	name, args := goTestCommand(policy.GoTest, pkgs)
+	if err := reserve(ctx, "candidate tests", 3, 2); err != nil {
+		return Evaluation{}, nil, err
+	}
 	raw, result := g.runTestProcess(ctx, input.Root, timeout, env, paths.binary(name), args)
 	if err := ctx.Err(); err != nil {
 		return Evaluation{}, nil, err
 	}
-	if policy.qualifiedPrefix() && executor.ProcessObservationFailure(raw.Err) != nil {
+	if executor.ProcessObservationFailure(raw.Err) != nil {
 		return Evaluation{}, nil, raw.Err
 	}
-	findings, blocked = commandFindings(ctx, result, name, args)
+	if result.DeadlineExceeded {
+		return timeoutEvaluation(commandTimeoutMessage(policy, "Candidate test", timeout, name, args)), nil, nil
+	}
+	findings, blocked = commandFindings(ctx, result, timeout, name, args)
 	if result.RunErr != nil || len(findings) > 0 || raw.Class != execproc.Success || raw.ExitCode != 0 {
 		failure := prefixFailure(policy, "test", result, findings, blocked)
 		failure, err := g.compareBaseTestFailures(ctx, input, policy, isFullSuiteSentinel(pkgs), raw, renderVerificationCommand(name, args), failure)
@@ -351,11 +423,13 @@ func (g *BuildTestGate) evaluateLanding(ctx context.Context, input VerificationI
 	return run(timeout, append([]string{name}, args...))
 }
 
-// Test commands use execproc to tear down wrapper descendants on Unix timeouts (go run -> runner -> go test -> test binary). RunCommandWithEnv cancels only the direct child.
+// All verification commands need group cancellation, including build and ordered commands.
 func (g *BuildTestGate) runTestProcess(ctx context.Context, dir string, timeout time.Duration, env []string, name string, args []string) (execproc.Result, execcore.ExecResult) {
-	run := g.testRunner
+	return runProcess(ctx, g.testRunner, dir, timeout, env, name, args)
+}
+func runProcess(ctx context.Context, run func(context.Context, execproc.Spec) execproc.Result, dir string, timeout time.Duration, env []string, name string, args []string) (execproc.Result, execcore.ExecResult) {
 	if run == nil {
-		run = execproc.Run
+		run = runChecked
 	}
 	raw := run(ctx, execproc.Spec{
 		Dir: dir, Binary: name, Args: args, Env: env, ReplaceEnv: env != nil,
@@ -372,26 +446,25 @@ func (g *BuildTestGate) runTestProcess(ctx context.Context, dir string, timeout 
 }
 
 func executeCommand(ctx context.Context, dir string, timeout time.Duration, env []string, name string, args ...string) ([]gate.Finding, bool, execcore.ExecResult) {
-	res := execcore.RunCommandWithEnv(ctx, dir, timeout, env, name, args...)
-	findings, blocked := commandFindings(ctx, res, name, args)
+	_, res := runProcess(ctx, nil, dir, timeout, env, name, args)
+	findings, blocked := commandFindings(ctx, res, timeout, name, args)
 	return findings, blocked, res
 }
 
-func commandFindings(ctx context.Context, res execcore.ExecResult, name string, args []string) ([]gate.Finding, bool) {
+func commandFindings(ctx context.Context, res execcore.ExecResult, limit time.Duration, name string, args []string) ([]gate.Finding, bool) {
 	if res.RunErr == nil || ctx.Err() != nil {
 		return nil, false
 	}
 	cmdStr := renderVerificationCommand(name, args)
 
 	if res.DeadlineExceeded {
-		elapsed := res.Duration.Truncate(time.Second)
 		return []gate.Finding{{
 			Severity:       "INFO",
 			Category:       "environment",
-			Message:        fmt.Sprintf("`%s`: command timed out after %s (environment constraint, not a code error)", cmdStr, elapsed),
+			Message:        fmt.Sprintf("command timed out after %s — `%.512s`", limit, cmdStr),
 			ActionClass:    "HUMAN_DECISION",
 			Recommendation: new(""),
-		}}, false
+		}}, true
 	}
 	if res.StartErr != nil {
 		return []gate.Finding{{

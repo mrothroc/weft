@@ -6,6 +6,8 @@ import (
 	"math/rand/v2"
 	"strings"
 	"time"
+
+	"wefthq.dev/weft/core/gate"
 )
 
 // IsGateTimeout is a pure timeout-vs-parent-cancel classifier shared by
@@ -17,7 +19,7 @@ func IsGateTimeout(parentCtx context.Context, err error) bool {
 	}
 	// If the parent context is done, this is a worker-level cancellation,
 	// not a gate-specific timeout.
-	if parentCtx.Err() != nil {
+	if parentCtx.Err() != nil || errors.Is(err, gate.ErrEvaluationBudgetExhausted) {
 		return false
 	}
 	if errors.Is(err, context.DeadlineExceeded) {

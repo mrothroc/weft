@@ -464,6 +464,23 @@ that gate, not to evidence-rich direct calls or to another provider's route.
 See [gate authoring surfaces](../../docs/architecture/gate-authoring-surfaces.md#declaring-worker-input-compatibility)
 for binding scope and the required author remedy.
 
+### `bundle.gates[]` evaluation limits
+
+Declare `evaluation_timeout` as a positive Go duration up to 75 minutes.
+Include every phase of one evaluation, including any fallback or comparison.
+For that catalog gate, the host allows the larger of the existing plugin
+request limit and the declared duration plus one minute each for admission
+and reply. A caller deadline still applies. Omitting the field preserves the
+existing request limit.
+
+Set `validate_evaluation_policy: true` alongside the duration when project
+configuration can exceed that limit. At workflow load the host calls
+`gates.validate_binding` with the selected name and duration, for example
+`{"gate_name":"inspect","evaluation_timeout":"25m0s"}`. Check the policy
+without running the gate. Return the same name and `valid: true`, or
+`INVALID_PARAMS` naming the requested and supported values. This check is
+independent of worker input compatibility and occurrence options.
+
 ### `bundle.skills[]`
 
 Markdown skill assets installable into AI-client skill directories.

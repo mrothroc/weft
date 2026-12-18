@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"wefthq.dev/weft/core/execproc"
 	"wefthq.dev/weft/core/gate"
 	coreworker "wefthq.dev/weft/core/worker"
 	"wefthq.dev/weft/plugins/weft-local/internal/gatecatalog"
@@ -76,7 +77,7 @@ func Evaluate(ctx context.Context, data any) (decision Decision, err error) {
 	d.Dirty = snapshot.Dirty
 	d.Unchanged = ref.BaseCommit == ref.HeadCommit
 	if !d.Unchanged {
-		trees, err := gitutil.RunGit(ctx, ref.RepositoryCommonDir, treeTimeout, "rev-parse", ref.BaseCommit+"^{tree}", ref.HeadCommit+"^{tree}")
+		trees, err := compareTrees(ctx, ref.RepositoryCommonDir, "rev-parse", ref.BaseCommit+"^{tree}", ref.HeadCommit+"^{tree}")
 		if err != nil {
 			return d, err
 		}
@@ -134,4 +135,18 @@ func LabelStandalone(result *gate.GateResult, d Decision) {
 		result.Annotations = append(result.Annotations, nil)
 	}
 	result.Violations = append(result.Violations, gate.Violation{Type: "standalone_check_verdict", Severity: "INFO", Description: gatecatalog.StandaloneVerdictLabel})
+}
+
+func compareTrees(ctx context.Context, root string, args ...string) (string, error) {
+	if !execproc.HasProcessEvidenceCollector(ctx) {
+		return gitutil.RunGit(ctx, root, treeTimeout, args...)
+	}
+	r := execproc.Run(ctx, execproc.Spec{Binary: "git", Args: args, Dir: root, Timeout: treeTimeout, WaitDelay: execproc.CLIWaitDelay})
+	if r.Err != nil {
+		return "", r.Err
+	}
+	if r.StdoutTruncated {
+		return "", fmt.Errorf("truncated tree comparison")
+	}
+	return r.Stdout, nil
 }

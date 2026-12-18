@@ -175,12 +175,12 @@ func TestStdinDeadlineBeforeContextTimer(t *testing.T) {
 		t.Errorf("physical deadline lost context identity before timer ran: %v", err)
 	}
 	rt := NewRecoverableTransport("unused", RecoveryConfig{RequestTimeout: 25 * time.Millisecond})
-	err = rt.requestError(context.Background(), ctx, context.DeadlineExceeded)
+	err = requestError(context.Background(), ctx, context.DeadlineExceeded, rt.config.RequestTimeout, false)
 	var protocol *ProtocolError
 	if !errors.As(err, &protocol) || protocol.Code != "TIMEOUT" {
 		t.Errorf("physical backstop lost TIMEOUT before timer ran: %v", err)
 	}
-	if err := rt.requestError(ctx, ctx, context.DeadlineExceeded); !errors.Is(err, context.DeadlineExceeded) {
+	if err := requestError(ctx, ctx, context.DeadlineExceeded, rt.config.RequestTimeout, false); !errors.Is(err, context.DeadlineExceeded) {
 		t.Errorf("earlier caller deadline became backstop: %v", err)
 	}
 }

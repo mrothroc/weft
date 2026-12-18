@@ -6,7 +6,11 @@ package gatecatalog
 import (
 	"fmt"
 	"strings"
+	"time"
+
+	"wefthq.dev/weft/core/plugin/transport"
 	"wefthq.dev/weft/core/process"
+	"wefthq.dev/weft/plugins/weft-local/internal/verificationbudget"
 )
 
 const (
@@ -31,16 +35,18 @@ const ScriptOutputContract = "stdout must contain only JSON Lines findings; diag
 
 // Entry describes one executable gate in the public protocol catalog.
 type Entry struct {
-	WorkerContext *process.WorkerContextSupport `json:"worker_context"`
-	EvidenceHelp  string
-	Name          string
-	Type          string
-	Purpose       string
+	EvaluationTimeout        time.Duration
+	ValidateEvaluationPolicy bool
+	WorkerContext            *process.WorkerContextSupport `json:"worker_context"`
+	EvidenceHelp             string
+	Name                     string
+	Type                     string
+	Purpose                  string
 }
 
 // Entries is ordered for stable user-facing documentation.
 var Entries = []Entry{
-	{Name: Verification, WorkerContext: &process.WorkerContextSupport{Supported: true}, Type: Deterministic, Purpose: "Run repository build/test verification.", EvidenceHelp: "Runs local build/test policy; INFO environment findings may accompany a pass. Does not verify every module in a multi-module workspace."},
+	{Name: Verification, EvaluationTimeout: verificationbudget.Maximum, ValidateEvaluationPolicy: true, WorkerContext: &process.WorkerContextSupport{Supported: true}, Type: Deterministic, Purpose: "Run repository build/test verification.", EvidenceHelp: "Runs local build/test policy; INFO environment findings may accompany a pass. Does not verify every module in a multi-module workspace."},
 	{Name: AcceptanceCheck, WorkerContext: &process.WorkerContextSupport{Supported: true}, Type: Deterministic, Purpose: "Check for workspace changes and overlap with file paths named in acceptance criteria.", EvidenceHelp: "Checks for a nonempty diff and overlap with named paths. With workspace changes and no eligible paths, the deterministic check reports not_applicable (AC not evaluated) and supplies no pass evidence."},
 	{Name: PlanStructure, WorkerContext: &process.WorkerContextSupport{Supported: false, Reason: "requires the canonical six document sections with nonempty content; worker context supplies no sections"}, Type: Deterministic, Purpose: "Check plan document structure.", EvidenceHelp: "Missing/empty sections are findings, not malformed input. Worker context supplies no plan sections."},
 	{Name: DesignCompleteness, WorkerContext: &process.WorkerContextSupport{Supported: false, Reason: "requires the canonical six document sections with substantive content; worker context supplies no sections"}, Type: Deterministic, Purpose: "Check design document completeness.", EvidenceHelp: "Structural completeness only, not design approval; each required section must contain at least 10 characters. Worker context supplies no design sections."},
@@ -60,6 +66,9 @@ func Validate() error {
 			return fmt.Errorf("runtime gate catalog is degenerate: %q", entry.Name)
 		}
 		seen[entry.Name] = true
+		if entry.EvaluationTimeout < 0 || entry.EvaluationTimeout > transport.MaxGateEvaluation || (entry.ValidateEvaluationPolicy && entry.EvaluationTimeout == 0) {
+			return fmt.Errorf("catalog gate %q evaluation timeout %s outside supported limit %s", entry.Name, entry.EvaluationTimeout, transport.MaxGateEvaluation)
+		}
 		if entry.WorkerContext == nil {
 			return fmt.Errorf("catalog gate %q requires explicit worker_context", entry.Name)
 		}

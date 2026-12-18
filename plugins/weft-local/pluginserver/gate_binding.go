@@ -5,10 +5,13 @@ import (
 	"encoding/json"
 	"fmt"
 	"strings"
+	"time"
+
 	"wefthq.dev/weft/core/gate"
 	"wefthq.dev/weft/core/jsonstrict"
 	"wefthq.dev/weft/core/plugin/transport"
 	"wefthq.dev/weft/plugins/weft-local/internal/gatecatalog"
+	"wefthq.dev/weft/plugins/weft-local/internal/gates/verification"
 	"wefthq.dev/weft/plugins/weft-local/scriptrun"
 )
 
@@ -19,11 +22,27 @@ func gatesValidateBindingHandler(registry map[string]gate.Gate) MethodHandler {
 			return nil, err
 		}
 		var req struct {
-			Name    string          `json:"gate_name"`
-			Options json.RawMessage `json:"options"`
+			Name              string          `json:"gate_name"`
+			EvaluationTimeout json.RawMessage `json:"evaluation_timeout"`
+			Options           json.RawMessage `json:"options"`
 		}
 		if err := jsonstrict.Decode(raw, &req, jsonstrict.WithMaxBytes(transport.DefaultMaxFrameBytes)); err != nil {
 			return nil, malformedGateEvidence(err)
+		}
+		if req.EvaluationTimeout != nil {
+			g, ok := registry[req.Name].(*runtimeGateAdapter)
+			var value string
+			if !ok || req.Name != gatecatalog.Verification || req.Options != nil || json.Unmarshal(req.EvaluationTimeout, &value) != nil {
+				return nil, malformedGateEvidence(fmt.Errorf("invalid evaluation policy request"))
+			}
+			limit, err := time.ParseDuration(value)
+			if err != nil || limit <= 0 {
+				return nil, malformedGateEvidence(fmt.Errorf("invalid evaluation_timeout"))
+			}
+			if err := verification.ValidateProjectBudget(g.projectRoot, limit); err != nil {
+				return nil, malformedGateEvidence(fmt.Errorf("%.900s", err.Error()))
+			}
+			return json.Marshal(map[string]any{"gate_name": req.Name, "valid": true})
 		}
 		g, ok := registry[req.Name].(interface{ validateBinding(json.RawMessage) error })
 		if !ok {

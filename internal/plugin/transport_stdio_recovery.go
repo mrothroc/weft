@@ -39,7 +39,7 @@ func DefaultRecoveryConfig() RecoveryConfig {
 // recoveryRequestGrace is the margin added to a plugin's largest declared tool
 // timeout when deriving its per-request plugin backstop, so the transport
 // envelope stays a little wider than the slowest tool it is asked to serve.
-const recoveryRequestGrace = 60 * time.Second
+const recoveryRequestGrace = coretransport.RequestGrace
 
 // RecoveryRequestTimeout derives a plugin's per-request stdio/HTTP backstop from
 // its manifest: the largest declared tool timeout plus a 60s grace margin,
@@ -207,7 +207,7 @@ func (rt *RecoverableTransport) send(ctx context.Context, req *Request, delegate
 	defer atomic.AddInt32(&rt.activeRequests, -1)
 	private := hasPrivateDiagnostics(ctx)
 
-	requestTimeout := rt.config.RequestTimeout
+	requestTimeout, declared := requestLimit(ctx, req, rt.config.RequestTimeout)
 	timeoutContext := rt.timeoutContext
 	if timeoutContext == nil {
 		timeoutContext = context.WithTimeout
@@ -227,7 +227,7 @@ func (rt *RecoverableTransport) send(ctx context.Context, req *Request, delegate
 		return nil, err
 	}
 	if err := rt.mu.LockContext(timeoutCtx); err != nil {
-		return nil, rt.requestError(ctx, timeoutCtx, err)
+		return nil, requestError(ctx, timeoutCtx, err, requestTimeout, declared)
 	}
 	if private {
 		rt.privateDiagnostics = true
@@ -239,7 +239,7 @@ func (rt *RecoverableTransport) send(ctx context.Context, req *Request, delegate
 				rt.failedAt = time.Now()
 				rt.mu.Unlock()
 				if timeoutCtx.Err() != nil {
-					return nil, rt.requestError(ctx, timeoutCtx, timeoutCtx.Err())
+					return nil, requestError(ctx, timeoutCtx, timeoutCtx.Err(), requestTimeout, declared)
 				}
 				return nil, &ProtocolError{Code: "PLUGIN_CRASHED", Message: fmt.Sprintf("plugin restart after cooldown failed: %v", err)}
 			}
@@ -287,7 +287,7 @@ func (rt *RecoverableTransport) send(ctx context.Context, req *Request, delegate
 			return rt.handleCrash(timeoutCtx, transport)
 		}
 
-		return nil, rt.requestError(ctx, timeoutCtx, err)
+		return nil, requestError(ctx, timeoutCtx, err, requestTimeout, declared)
 	}
 
 	return resp, nil
@@ -526,12 +526,15 @@ func isPluginCrash(err error) bool {
 }
 
 // requestError keeps caller cancellation distinct from the wrapper's backstop.
-func (rt *RecoverableTransport) requestError(caller, bounded context.Context, err error) error {
+func requestError(caller, bounded context.Context, err error, limit time.Duration, declared bool) error {
 	if (errors.Is(err, context.DeadlineExceeded) || bounded.Err() == context.DeadlineExceeded) && caller.Err() == nil {
 		deadline, boundedDeadline := bounded.Deadline()
 		callerDeadline, callerBounded := caller.Deadline()
 		if !callerBounded || boundedDeadline && deadline.Before(callerDeadline) {
-			return &ProtocolError{Code: "TIMEOUT", Message: fmt.Sprintf("request timed out after %s", rt.config.RequestTimeout)}
+			if declared && (bounded.Err() == context.DeadlineExceeded || boundedDeadline && !time.Now().Before(deadline)) {
+				return declaredDeadline(limit)
+			}
+			return &ProtocolError{Code: "TIMEOUT", Message: fmt.Sprintf("request timed out after %s", limit)}
 		}
 	}
 	return err

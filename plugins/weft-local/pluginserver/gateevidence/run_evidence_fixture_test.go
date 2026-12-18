@@ -11,15 +11,19 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"wefthq.dev/weft/core/executor"
 	"wefthq.dev/weft/core/gate"
+	"wefthq.dev/weft/core/plugin/transport"
 	coreworker "wefthq.dev/weft/core/worker"
 	"wefthq.dev/weft/internal/plugin"
 	"wefthq.dev/weft/internal/pluginruntime"
 	"wefthq.dev/weft/internal/process"
 	"wefthq.dev/weft/plugins/weft-local/internal/docregions/docregionstest"
+	"wefthq.dev/weft/plugins/weft-local/internal/gatecatalog"
+	"wefthq.dev/weft/plugins/weft-local/internal/verificationbudget"
 	"wefthq.dev/weft/plugins/weft-local/pluginserver"
 	"wefthq.dev/weft/plugins/weft-local/runtimegates"
 	"wefthq.dev/weft/plugins/weft-local/workflow"
@@ -164,6 +168,35 @@ type runEvidenceProtocolRunner struct {
 	evaluations []executor.GateEvaluationRecord
 }
 
+func runEvidenceWorkflowContext(t *testing.T) context.Context {
+	// The fixture watchdog cancels a stuck test independently of the
+	// request deadline the gate uses to decide whether it can start.
+	ctx, cancel := context.WithCancel(t.Context())
+	t.Cleanup(cancel)
+	watchdog := time.AfterFunc(30*time.Second, cancel)
+	t.Cleanup(func() { watchdog.Stop() })
+	return ctx
+}
+
+func TestRunEvidenceRequestDeadline(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		ctx := runEvidenceWorkflowContext(t)
+		runner := runEvidenceProtocolRunner{handler: func(request context.Context, _ json.RawMessage) (json.RawMessage, error) {
+			deadline, ok := request.Deadline()
+			want := transport.GateRequestLimit(verificationbudget.Maximum)
+			if !ok || time.Until(deadline) != want {
+				t.Fatalf("verification request deadline = %v, want %v", deadline, time.Now().Add(want))
+			}
+			time.Sleep(30 * time.Second)
+			synctest.Wait()
+			return nil, request.Err()
+		}}
+		if _, err := runner.RunGates(ctx, []string{gatecatalog.Verification}, gate.StageOutput{}); err != context.Canceled {
+			t.Fatalf("fixture watchdog returned %v, want cancellation", err)
+		}
+	})
+}
+
 func (r *runEvidenceProtocolRunner) RunGates(ctx context.Context, names []string, output gate.StageOutput) (*gate.RunResult, error) {
 	r.calls++
 	if len(names) != 1 {
@@ -179,6 +212,16 @@ func (r *runEvidenceProtocolRunner) RunGates(ctx context.Context, names []string
 	params, err := json.Marshal(map[string]string{"gate_name": names[0], "evidence_json": string(raw)})
 	if err != nil {
 		return nil, err
+	}
+	// Direct registry dispatch bypasses the host transport. Start its request
+	// clock here using the same declaration that generates the manifest.
+	for _, entry := range gatecatalog.Entries {
+		if entry.Name == names[0] && entry.EvaluationTimeout > 0 {
+			var cancel context.CancelFunc
+			ctx, cancel = context.WithTimeout(ctx, transport.GateRequestLimit(entry.EvaluationTimeout))
+			defer cancel()
+			break
+		}
 	}
 	response, err := r.handler(ctx, params)
 	r.err = err
@@ -265,8 +308,7 @@ gate_bindings:
 	if len(acceptance) > 0 {
 		runner.SetPromptContextExtractor(workflow.NewPromptContextExtractor())
 	}
-	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
-	defer cancel()
+	ctx := runEvidenceWorkflowContext(t)
 	runErr := runner.RunWorkflow(withEvidenceFixtureGrant(ctx, lease), lease)
 	if protocol.calls != 1 {
 		t.Fatalf("gate fixture did not evaluate exactly once: calls=%d runErr=%v", protocol.calls, runErr)

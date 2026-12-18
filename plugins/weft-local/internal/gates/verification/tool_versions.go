@@ -132,7 +132,7 @@ func probeVersion(ctx context.Context, name, path, search string) (string, error
 	if name == "go" {
 		env = append(env, "GOENV=off", "GOWORK=off", "GOTOOLCHAIN=path", "GOPROXY=off", "GOSUMDB=off")
 	}
-	raw := execproc.Run(ctx, execproc.Spec{Binary: path, Args: []string{probe.arg}, Dir: "/", Env: env, ReplaceEnv: true, Timeout: 2 * time.Second, WaitDelay: execproc.CLIWaitDelay, MaxCaptureBytes: 4096})
+	raw := runChecked(ctx, execproc.Spec{Binary: path, Args: []string{probe.arg}, Dir: "/", Env: env, ReplaceEnv: true, Timeout: 2 * time.Second, WaitDelay: execproc.CLIWaitDelay, MaxCaptureBytes: 4096})
 	var observation *execproc.ProcessObservationError
 	var launch *execproc.StartFailureError
 	// An observed start failure has proof when the executable itself failed

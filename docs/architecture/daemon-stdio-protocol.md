@@ -848,6 +848,21 @@ the caller's context in the envelope before waiting for transport admission,
 so queueing consumes the same budget as writing and waiting for a response.
 Encoded-size refusal still precedes context refusal and writes no bytes.
 
+A catalog gate can declare a positive Go duration in
+`bundle.gates[].evaluation_timeout`. The host rejects values above
+`transport.MaxGateEvaluation`. For that gate's `gates.evaluate` request,
+stdio and HTTP use the greater of the ordinary plugin limit and
+`transport.GateRequestLimit`, which adds admission and reply time. A declared
+backstop expiry remains unavailable and exhausts automatic retries. Other
+calls retain the ordinary limit. The selected binding supplies the duration.
+Evidence cannot change it.
+
+A gate that also declares `validate_evaluation_policy: true` receives
+`gates.validate_binding` with `gate_name` and `evaluation_timeout` during
+dispatch and worker load. The provider validates its project policy before
+execution and returns the matching name and `valid: true`, or a refusal.
+This request carries neither occurrence options nor evaluation credentials.
+
 On the deadline arm, the host checks the invocation's mailbox once without
 waiting. A complete decoded response with matching request ID and no protocol
 error takes precedence over the deadline or a later child exit. This can return

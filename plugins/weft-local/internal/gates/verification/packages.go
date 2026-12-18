@@ -5,10 +5,11 @@ import (
 	"encoding/hex"
 	"fmt"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"sort"
 	"strings"
+
+	"wefthq.dev/weft/core/execproc"
 )
 
 func changedGoPackages(ctx context.Context, dir, baseCommit string) ([]string, error) {
@@ -26,13 +27,14 @@ func changedGoPackages(ctx context.Context, dir, baseCommit string) ([]string, e
 		{"diff", "--name-only", "-z", "--no-renames", baseCommit, "--"},
 		{"ls-files", "--others", "--exclude-standard", "-z", "--"},
 	} {
-		cmd := exec.CommandContext(ctx, "git", args...)
-		cmd.Dir = dir
-		output, err := cmd.Output()
-		if err != nil {
-			return nil, err
+		result := runChecked(ctx, execproc.Spec{Dir: dir, Binary: "git", Args: args, WaitDelay: execproc.CLIWaitDelay})
+		if result.Err != nil {
+			return nil, result.Err
 		}
-		paths = append(paths, strings.Split(string(output), "\x00")...)
+		if result.StdoutTruncated {
+			return nil, fmt.Errorf("git package selection truncated")
+		}
+		paths = append(paths, strings.Split(result.Stdout, "\x00")...)
 	}
 
 	packages := make(map[string]struct{})

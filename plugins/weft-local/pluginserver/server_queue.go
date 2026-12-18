@@ -2,15 +2,18 @@ package pluginserver
 
 import (
 	"context"
+	"encoding/json"
 	"log/slog"
 	"slices"
 
 	"wefthq.dev/weft/core/plugin/transport"
+	"wefthq.dev/weft/plugins/weft-local/internal/gatecatalog"
 )
 
 const maxWaitingRequests = 8
 
 type queuedRequest struct {
+	longGate bool
 	ctx      context.Context
 	cancel   context.CancelFunc
 	id       string
@@ -126,9 +129,12 @@ func (q *requestQueue) startReady(s *serveSession, pending []*queuedRequest, act
 		}
 	}
 
-	observers := 0
+	observers, longGates := 0, 0
 	blocked := make(map[orderingKey]bool)
 	for r := range active {
+		if r.longGate {
+			longGates++
+		}
 		if r.order.observer {
 			observers++
 		}
@@ -149,10 +155,14 @@ func (q *requestQueue) startReady(s *serveSession, pending []*queuedRequest, act
 		}
 		// Reserve one handler slot for a writer. As with deadline refusals,
 		// the waiting slot remains owned until the response is acknowledged.
-		if r.order.observer && observers >= maxConcurrentRequests-1 && !r.refusing {
+		if (r.order.observer || r.longGate) && observers+longGates >= maxConcurrentRequests-1 && !r.refusing {
 			r.refusing = true
 			r.stop()
 			go q.run(r, func() {
+				if r.longGate {
+					_ = s.send(s.output, requestErrorResponse(r.id, gateBusy("verification capacity reserved for other handlers")))
+					return
+				}
 				_ = s.send(s.output, protocolErrorResponse(r.id, "RESOURCE_EXHAUSTED", "too many concurrent decision waits"))
 			})
 		}
@@ -190,6 +200,9 @@ func (q *requestQueue) startReady(s *serveSession, pending []*queuedRequest, act
 		// context again before calling a handler.
 		r.stop()
 		active[r] = struct{}{}
+		if r.longGate {
+			longGates++
+		}
 		if r.order.observer {
 			observers++
 		}
@@ -221,8 +234,14 @@ func (r *queuedRequest) noteWait(reason string) {
 }
 
 func (s *Server) queueRequest(session *serveSession, ctx context.Context, cancel context.CancelFunc, req transport.Request) error {
+	// Scheduling hint only. The handler still strictly decodes the full request.
+	var key struct {
+		GateName string `json:"gate_name"`
+	}
+	longGate := req.Component == "gates" && req.Method == "evaluate" && json.Unmarshal(req.Params, &key) == nil && key.GateName == gatecatalog.Verification
 	request := &queuedRequest{
-		ctx: ctx, cancel: cancel, id: req.RequestID,
+		longGate: longGate,
+		ctx:      ctx, cancel: cancel, id: req.RequestID,
 		order: s.requestOrder(req),
 		run:   func() { s.respond(session, ctx, req) },
 	}

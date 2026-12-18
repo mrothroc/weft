@@ -386,3 +386,35 @@ func TestWorkflowGateRetry_CancelledDuringBackoffReturnsImmediately(t *testing.T
 		t.Fatalf("expected cancellation during backoff, elapsed=%s", elapsed)
 	}
 }
+
+func TestGateTestTimeoutIsNotRetried(t *testing.T) {
+	const reason = "Candidate test command timed out after 15m0s — `go test -v ./...`"
+	rejection := &gate.RunResult{Reason: reason, Violations: []gate.Violation{{Description: reason}}}
+	for _, tc := range []struct {
+		name    string
+		failure error
+	}{
+		{"evaluated rejection", nil},
+		{"declared backstop", &gate.EvaluationError{Reason: "evaluation_deadline", Err: gate.ErrEvaluationBudgetExhausted}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			gr := &wfSequenceGateRunner{errs: []error{tc.failure}, results: []*gate.RunResult{rejection}}
+			wf := NewWorkflowRunner(&wfMockBackend{}, nil, &wfMockProvisioner{}, gr)
+			store := newWfMockCheckpointStore()
+			wf.SetCheckpointStore(store)
+			wf.SetRetryWaitFunc(func(context.Context, time.Duration) error { t.Fatal("unexpected gate retry"); return nil })
+			lease := newTestLease("workflow", "active", "done")
+			got, err := wf.retryWorkflowGate(t.Context(), "active", "check", gate.StageOutput{Data: "work"}, &lease, &executor.Workspace{}, nil, 0, 50, nil)
+			if len(gr.calls) != 1 || store.saveCount != 0 {
+				t.Fatalf("calls=%v saves=%d", gr.calls, store.saveCount)
+			}
+			if tc.failure != nil {
+				if !errors.Is(err, gate.ErrEvaluationBudgetExhausted) || gate.ClassifyEvaluationError(t.Context(), err) != "evaluation_deadline" {
+					t.Fatalf("lost backstop cause: %v", err)
+				}
+			} else if err != nil || got == nil || got.Accepted || got.Reason != reason || len(got.Violations) != 1 || got.Violations[0].Description != reason {
+				t.Fatalf("lost test timeout: %+v %v", got, err)
+			}
+		})
+	}
+}

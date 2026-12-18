@@ -13,6 +13,7 @@ import (
 	"gopkg.in/yaml.v3"
 
 	"wefthq.dev/weft/core/process"
+	"wefthq.dev/weft/plugins/weft-local/internal/verificationbudget"
 )
 
 const (
@@ -135,6 +136,9 @@ func compileWorkflowPolicy(path string, block *yaml.Node) (Policy, error) {
 			return Policy{}, commandSchemaError(path, keyPath, "unknown key")
 		}
 		if entries[keyPath] != nil {
+			if keyPath == testTimeoutKey {
+				return Policy{}, &budgetError{commandSchemaError(path, keyPath, "duplicate key")}
+			}
 			return Policy{}, commandSchemaError(path, keyPath, "duplicate key")
 		}
 		entries[keyPath] = block.Content[i+1]
@@ -159,11 +163,11 @@ func compileWorkflowPolicy(path string, block *yaml.Node) (Policy, error) {
 			return Policy{}, commandSchemaError(path, testTimeoutKey, "cannot be used with "+commandsKey)
 		}
 		if timeout.Kind != yaml.ScalarNode || timeout.Tag != "!!str" {
-			return Policy{}, commandSchemaError(path, testTimeoutKey, "expected a positive Go duration string")
+			return Policy{}, &budgetError{commandSchemaError(path, testTimeoutKey, "expected a positive Go duration string")}
 		}
 		parsed, err := time.ParseDuration(timeout.Value)
 		if err != nil || parsed <= 0 {
-			return Policy{}, commandSchemaError(path, testTimeoutKey, "expected a positive Go duration string")
+			return Policy{}, &budgetError{commandSchemaError(path, testTimeoutKey, fmt.Sprintf("expected a positive Go duration string up to %s, got %.80q", maxTimeout, timeout.Value))}
 		}
 		policy.TestTimeout = parsed
 	}
@@ -177,7 +181,12 @@ func compileWorkflowPolicy(path string, block *yaml.Node) (Policy, error) {
 	if commands != nil {
 		var err error
 		policy.Commands, err = parseCommandList(path, commands)
-		return policy, err
+		if err != nil {
+			return Policy{}, err
+		}
+	}
+	if err := policy.validateBudget(path, verificationbudget.Maximum); err != nil {
+		return Policy{}, err
 	}
 	return policy, nil
 }

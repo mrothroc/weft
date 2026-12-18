@@ -582,6 +582,8 @@ bundle:
     - name: verification
       type: deterministic
       evidence_help: "Runs local build/test policy; INFO environment findings may accompany a pass. Does not verify every module in a multi-module workspace."
+      evaluation_timeout: 1h15m0s
+      validate_evaluation_policy: true
       worker_context: {"supported":true}
     - name: acceptance_check
       type: deterministic

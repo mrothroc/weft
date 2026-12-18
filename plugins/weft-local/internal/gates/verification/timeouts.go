@@ -1,8 +1,12 @@
 package verification
 
-import "time"
+import (
+	"time"
 
-const commandTimeout = 5 * time.Minute
+	"wefthq.dev/weft/plugins/weft-local/internal/verificationbudget"
+)
+
+const commandTimeout = verificationbudget.Command
 
 // largeDiffThreshold is the number of changed packages at which we fall back
 // to `go test ./...` instead of listing individual packages, because Go can
@@ -10,7 +14,7 @@ const commandTimeout = 5 * time.Minute
 const largeDiffThreshold = 30
 
 // maxTimeout caps the adaptive timeout to avoid unbounded waits.
-const maxTimeout = 20 * time.Minute
+const maxTimeout = verificationbudget.MaxTest
 
 // scaleTimeout returns an adaptive timeout based on the number of packages:
 // base (5m) + 1m per 5 packages, capped at 20m.

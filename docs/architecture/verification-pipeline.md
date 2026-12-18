@@ -117,6 +117,25 @@ containing the command and launch error for plans without environment requiremen
 another engine turn. The check uses the candidate's current declaration and
 root admission establishes permission to evaluate that workspace.
 
+Weft-local accepts at most 20 minutes per test invocation or 12 ordered
+commands. The Go plan reserves 35 minutes for the build, package selection,
+base checkout, package lookup, initial and final policy checks and other work,
+plus two test budgets. An explicit 15-minute test limit allows 65 minutes
+overall. Adaptive selection reserves its 20-minute maximum twice. An ordered
+plan reserves 15 minutes plus five minutes per command. Policy validation
+rejects unsupported plans before engine execution.
+
+The generated verification declaration covers the longest plan (75 minutes).
+Admission and reply each have one additional minute in the host request.
+Renewals keep the lease live during evaluation. Lease loss or a shorter
+enclosing deadline still takes precedence. Quiet builds and tests can consume
+their entire phase without output. Output never extends a deadline. A timed
+out candidate stops before base comparison. A base timeout retains candidate
+failures. Both reject with the phase, command and limit for human review,
+without a gate retry. Environment-qualified commands withhold their arguments.
+The managed evaluator waits for process cleanup and refuses an unconfirmed
+drain.
+
 If the tier-one workflow has no verification block, weft-local also reads
 `.weft/verification.yaml`. This file contains one `verification` mapping
 with nonempty `commands` and an optional `environment`. A workflow block
