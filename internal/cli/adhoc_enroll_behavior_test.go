@@ -162,6 +162,7 @@ func TestAdhocEnrollConcurrent(t *testing.T) {
 		f := newB1EnrollmentFixture(t, base)
 		changes := map[string][]byte{}
 		enrollmentFailureTraceOverlay(t, changes)
+		enrollmentBootstrapSiteOverlay(t, changes)
 		recorderEnv, mergeRecorder := enrollmentNaturalRecorder(t, changes, f.root, f.inputs)
 		f.setenv("GO_WEFT_ENROLL_TEST_BINARY", buildB1EnrollmentOverlay(t, f.inputs, changes))
 		start := make(chan struct{})
