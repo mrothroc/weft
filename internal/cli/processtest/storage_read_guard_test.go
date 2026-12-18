@@ -534,6 +534,7 @@ func TestStorageReadCLI(t *testing.T) {
 							t.Fatal(err)
 						}
 						child.Stderr = log
+						session.captureStderr()
 						if err := child.Start(); err != nil {
 							cancel()
 							t.Fatal(err)
@@ -543,7 +544,7 @@ func TestStorageReadCLI(t *testing.T) {
 							if err := session.input.Close(); err != nil {
 								t.Errorf("close MCP stdin: %v", err)
 							}
-							if err := child.Wait(); err != nil {
+							if err := child.Wait(); err != nil && !session.dumped {
 								t.Errorf("MCP child failed: %v", err)
 							}
 							if err := log.Close(); err != nil {

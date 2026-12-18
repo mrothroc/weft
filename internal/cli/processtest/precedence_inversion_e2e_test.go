@@ -331,6 +331,10 @@ type precedenceMCP struct {
 	input  io.WriteCloser
 	frames chan []byte
 	id     int
+	stderr *mcpStderrCapture
+	// dumped records that a timeout already collected a SIGQUIT dump, so a
+	// cleanup that would otherwise report the fatal exit status stays quiet.
+	dumped bool
 }
 
 func startPrecedenceMCP(t *testing.T, f *precedenceFixture) *precedenceMCP {
@@ -358,6 +362,7 @@ func startPrecedenceMCP(t *testing.T, f *precedenceFixture) *precedenceMCP {
 		t.Fatal(err)
 	}
 	s.cmd.Stderr = log
+	s.captureStderr()
 	if err = s.cmd.Start(); err != nil {
 		cancel()
 		t.Fatal(err)
@@ -417,7 +422,9 @@ func (s *precedenceMCP) rpc(t *testing.T, method string, params any) json.RawMes
 			}
 			return response.Result
 		case <-timer.C:
-			t.Fatalf("MCP timeout: %s", method)
+			s.dumped = true
+			diagnostics := mcpTimeoutDiagnostics(s.cmd, s.stderr)
+			t.Fatalf("MCP timeout: %s\n%s", method, diagnostics)
 		}
 	}
 }

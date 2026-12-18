@@ -556,24 +556,26 @@ func checkOutsideProjectMCP(t *testing.T, legacy, seeded bool) {
 func startStoreMCP(t *testing.T, cmd *exec.Cmd) *precedenceMCP {
 	t.Helper()
 	cmd.Env = append(cmd.Env, "WEFT_MCP_DISABLE_STALENESS_CHECK=1")
+	session := &precedenceMCP{cmd: cmd, frames: make(chan []byte, 64)}
 	in, err := cmd.StdinPipe()
 	if err != nil {
 		t.Fatal(err)
 	}
+	session.input = in
 	out, err := cmd.StdoutPipe()
 	if err != nil {
 		t.Fatal(err)
 	}
+	session.captureStderr()
 	if err := cmd.Start(); err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() {
 		_ = in.Close()
-		if err := cmd.Wait(); err != nil {
+		if err := cmd.Wait(); err != nil && !session.dumped {
 			t.Error(err)
 		}
 	})
-	session := &precedenceMCP{cmd: cmd, input: in, frames: make(chan []byte, 64)}
 	go func() {
 		defer close(session.frames)
 		scanner := bufio.NewScanner(out)
