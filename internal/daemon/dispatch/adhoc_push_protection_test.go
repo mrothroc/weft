@@ -116,7 +116,10 @@ func newAdhocPushEvidence(t *testing.T) string {
 func newAdhocPushBareRemote(t *testing.T, evidence string) string {
 	t.Helper()
 	bare := filepath.Join(evidence, "outside.git")
+	// `git init --bare` creates the repository at bare, not at the cwd, so the
+	// maintenance config is written to bare.
 	fixtureGit(t, evidence, "init", "-q", "--bare", bare)
+	fixtureGitDisableBackgroundMaintenance(t, bare)
 	return bare
 }
 

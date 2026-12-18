@@ -102,6 +102,29 @@ func fixtureGit(t *testing.T, root string, args ...string) string {
 	}
 	return strings.TrimSpace(string(out))
 }
+
+// fixtureGitDisableBackgroundMaintenance turns off Git's background maintenance
+// at repository scope. Recent Git runs `git maintenance run --auto --detach`
+// (and `git gc --auto`) after commands such as `git commit`; the detached
+// process creates and removes lock files under `.git` while a test snapshots the
+// tree. A per-command `-c` only covers the command that carries it, and the code
+// under test later runs Git in this repository without any `-c` hook, so the two
+// keys are written to the repository config: that is the only scope that covers
+// both the fixture build and every later command.
+func fixtureGitDisableBackgroundMaintenance(t *testing.T, root string) {
+	t.Helper()
+	fixtureGit(t, root, "config", "maintenance.auto", "false")
+	fixtureGit(t, root, "config", "gc.auto", "0")
+}
+
+// fixtureGitInit initializes a fixture repository and immediately disables its
+// background maintenance (see fixtureGitDisableBackgroundMaintenance).
+func fixtureGitInit(t *testing.T, root string, args ...string) string {
+	t.Helper()
+	out := fixtureGit(t, root, append([]string{"init", "-q"}, args...)...)
+	fixtureGitDisableBackgroundMaintenance(t, root)
+	return out
+}
 func adhocFixture(t *testing.T, workflow bool) (string, *adhocEngine, *contentGate, *dispatch.AdhocDeps, dispatch.Deps) {
 	t.Helper()
 	root := t.TempDir()
@@ -109,7 +132,7 @@ func adhocFixture(t *testing.T, workflow bool) (string, *adhocEngine, *contentGa
 	if err != nil {
 		t.Fatal(err)
 	}
-	fixtureGit(t, root, "init", "-q")
+	fixtureGitInit(t, root)
 	fixtureGit(t, root, "config", "user.name", "Fixture")
 	fixtureGit(t, root, "config", "user.email", "fixture@example.invalid")
 	if err := os.WriteFile(filepath.Join(root, "source.txt"), []byte("initial\n"), 0600); err != nil {

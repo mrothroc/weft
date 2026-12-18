@@ -39,6 +39,7 @@ func TestAdhocPrivateRemoteRefusalAndEngineEnvironment(t *testing.T) {
 			served := t.TempDir()
 			bare := filepath.Join(served, "destination.git")
 			fixtureGit(t, root, "clone", "--bare", "-q", root, bare)
+			fixtureGitDisableBackgroundMaintenance(t, bare)
 			fixtureGit(t, bare, "update-server-info")
 			files := http.FileServer(http.Dir(served))
 			server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
