@@ -117,6 +117,14 @@ func (g *BuildTestGate) rerunBaseTests(ctx context.Context, input VerificationIn
 			err = errors.Join(err, fmt.Errorf("remove temporary base clone: %w", cleanupErr))
 		}
 	}()
+	// Resolve a symlinked temporary root so the clone and its PWD name the
+	// physical directory; an unresolved spelling can miss a root-keyed overlay.
+	// Keep dir on failure so the deferred cleanup still removes it.
+	resolved, err := filepath.EvalSymlinks(dir)
+	if err != nil {
+		return testReport{}, argv, fmt.Errorf("resolve temporary base directory: %w", err)
+	}
+	dir = resolved
 	source, err := filepath.Abs(input.Root)
 	if err != nil {
 		return testReport{}, argv, err
