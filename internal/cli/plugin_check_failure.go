@@ -88,18 +88,32 @@ func emitPluginFailureDiagnosticsWith(w io.Writer, err error, startup bool, insp
 	_, _ = fmt.Fprintf(w, "To disable automatic failure diagnostics explicitly, set %s=1; this does not establish alignment or suppress the original command failure.\n", plugincheck.DisableDiagnostics)
 }
 
+// errorKindAdhocReferenceInvalid and errorKindStrictJSONUpgradeRequired name a
+// decoder that rejected a field it did not recognize. That is the signature of
+// a plugin built against an older core contract: the host's newer wire shape
+// reaches an older strict JSON decoder.
+const (
+	errorKindAdhocReferenceInvalid     = "adhoc_reference_invalid"
+	errorKindStrictJSONUpgradeRequired = "strict_json_upgrade_required"
+)
+
 // Build skew is plausible at startup (including typed startup failures) or with
-// typed evidence of incompatible versions, framing, or a missing method/action.
-// ProtocolError also carries domain refusals, so only specific codes and kinds
-// qualify. Error text and plugin ownership alone are insufficient.
+// typed evidence of incompatible versions, framing, a missing method/action, or
+// a strict-decoder refusal of a newer wire field. ProtocolError also carries
+// domain refusals, so only specific codes and kinds qualify. Error text and
+// plugin ownership alone are insufficient.
 func pluginSkewPlausible(err error, startup bool) bool {
 	var frame *transport.FrameSizeError
 	if startup || errors.Is(err, plugin.ErrVersionMismatch) || errors.As(err, &frame) {
 		return true
 	}
-	var protocol *transport.ProtocolError
-	if !errors.As(err, &protocol) || protocol == nil {
+	protocol := publishedProtocolError(err)
+	if protocol == nil {
 		return false
+	}
+	switch protocol.ErrorKind() {
+	case errorKindAdhocReferenceInvalid, errorKindStrictJSONUpgradeRequired:
+		return true
 	}
 	switch protocol.Code {
 	case transport.ProtocolCodeFrameTooLarge, transport.ProtocolCodeInvalidMessage, transport.ProtocolCodeInvalidRequest,
@@ -110,4 +124,22 @@ func pluginSkewPlausible(err error, startup bool) bool {
 	default:
 		return false
 	}
+}
+
+// publishedProtocolError returns the sanitized provider envelope a typed failure
+// publishes behind PublicAdhocError, falling back to the error chain. Ad hoc
+// recovery errors keep the provider envelope out of Unwrap, so errors.As on
+// *transport.ProtocolError alone would miss the refusal kind.
+func publishedProtocolError(err error) *transport.ProtocolError {
+	var published interface {
+		PublicAdhocError() *transport.ProtocolError
+	}
+	if errors.As(err, &published) {
+		if protocol := published.PublicAdhocError(); protocol != nil {
+			return protocol
+		}
+	}
+	var protocol *transport.ProtocolError
+	errors.As(err, &protocol)
+	return protocol
 }

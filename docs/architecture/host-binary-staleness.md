@@ -463,8 +463,11 @@ labelled candidate inventory. Evidence describes the discovered on-disk
 artifact at inspection time, not necessarily the image of an already-running
 child. Diagnostics go directly to stderr because ordinary logging suppresses
 warnings. An explicit environment opt-out disables automatic reporting, while
-the dedicated command still evaluates evidence. The original command failure
-and exit status remain authoritative.
+the dedicated command still evaluates evidence. Automatic diagnostics are
+limited to typed evidence of skew: a version handshake mismatch, a framing or
+unknown-method refusal, or a strict decoder refusing a newer wire field (an ad
+hoc reference or strict-JSON upgrade refusal). An unrelated domain refusal is
+not skew. The original command failure and exit status remain authoritative.
 
 Bundled and embedded distributions are outside the independently installed
 artifact comparison. An empty applicable inventory is an explicit non-success

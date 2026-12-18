@@ -194,6 +194,57 @@ func TestPluginFailureDiagnostics(t *testing.T) {
 	}
 }
 
+// publishedCheckFailure carries its provider envelope only behind
+// PublicAdhocError, the way an ad hoc recovery error does.
+type publishedCheckFailure struct{ protocol *transport.ProtocolError }
+
+func (publishedCheckFailure) Error() string       { return "published refusal" }
+func (publishedCheckFailure) PluginOwner() string { return "probe" }
+func (f publishedCheckFailure) PublicAdhocError() *transport.ProtocolError {
+	return f.protocol
+}
+
+// TestPluginSkewPlausibleForStrictRefusalKinds pins the strict-decoder refusal
+// kinds as plausible build skew, while an unrelated INVALID_PARAMS refusal is
+// not. Each plausible case must reach the build-version check output, whether
+// the envelope is in the error chain or published behind PublicAdhocError.
+func TestPluginSkewPlausibleForStrictRefusalKinds(t *testing.T) {
+	for _, tc := range []struct {
+		kind string
+		want bool
+	}{
+		{"adhoc_reference_invalid", true},
+		{"strict_json_upgrade_required", true},
+		{"adhoc_reference_expired", false},
+		{"adhoc_reference_required", false},
+	} {
+		t.Run(tc.kind, func(t *testing.T) {
+			refusal := daemonproto.ErrorWithKind(transport.ProtocolCodeInvalid, "ad hoc reference refused", tc.kind)
+			for label, err := range map[string]error{
+				"chain":     ownedCheckFailure{refusal},
+				"published": publishedCheckFailure{refusal},
+			} {
+				if got := pluginSkewPlausible(err, false); got != tc.want {
+					t.Fatalf("pluginSkewPlausible(%s, %s) = %t; want %t", tc.kind, label, got, tc.want)
+				}
+			}
+			var out bytes.Buffer
+			calls := 0
+			emitPluginFailureDiagnosticsWith(&out, publishedCheckFailure{refusal}, false, func(string) pluginCheckReport {
+				calls++
+				return pluginCheckReport{Outcome: PluginOutcomeAbsent, ExitCode: 3}
+			})
+			wantCalls := 0
+			if tc.want {
+				wantCalls = 1
+			}
+			if calls != wantCalls {
+				t.Fatalf("build inspections for %s = %d; want %d; output=%q", tc.kind, calls, wantCalls, out.String())
+			}
+		})
+	}
+}
+
 func TestPluginFailureDiagnosticsOptOut(t *testing.T) {
 	t.Setenv(plugincheck.DisableDiagnostics, "1")
 	for _, code := range []string{"UNKNOWN_METHOD", "REVIEW_ROOT_REMOTE_UNREACHABLE"} {

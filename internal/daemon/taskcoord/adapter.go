@@ -236,7 +236,7 @@ func (a *Adapter) ResolveOutstanding(ctx context.Context) error {
 			continue
 		}
 		if e := a.Cancel(ctx, p); e != nil {
-			return &TaskBindingRecoveryError{BindingID: a.Binding.ID, OperationID: p.Operation.OperationID, Err: sanitizeDiagnostic(e)}
+			return &TaskBindingRecoveryError{BindingID: a.Binding.ID, OperationID: p.Operation.OperationID, Owner: a.Binding.PluginOwner, Err: sanitizeDiagnostic(e)}
 		}
 	}
 	return nil
