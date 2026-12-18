@@ -317,7 +317,7 @@ func TestWorkerHeldListProjectsOrphansAndPlainCompatibility(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	orphanReader, err := newDaemonWorkerBackend(p)
+	orphanReader, err := newTestDaemonWorkerBackend(p)
 	if err != nil {
 		t.Fatal(err)
 	}

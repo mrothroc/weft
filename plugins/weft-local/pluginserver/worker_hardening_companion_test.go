@@ -807,7 +807,7 @@ func hardeningFenceControl(t *testing.T, root string, store *sqlite.SQLiteStore)
 	if err != nil {
 		t.Fatal(err)
 	}
-	b, err := newDaemonWorkerBackend(native)
+	b, err := newTestDaemonWorkerBackend(native)
 	if err != nil {
 		t.Fatal(err)
 	}

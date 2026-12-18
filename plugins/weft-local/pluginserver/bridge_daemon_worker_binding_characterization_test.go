@@ -51,7 +51,7 @@ func newBindingCharacterizationFixture(t *testing.T) *bindingCharacterizationFix
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = p.Close() })
-	b, err := newDaemonWorkerBackend(p)
+	b, err := newTestDaemonWorkerBackend(p)
 	if err != nil {
 		t.Fatal(err)
 	}

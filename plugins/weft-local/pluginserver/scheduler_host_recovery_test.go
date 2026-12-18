@@ -88,7 +88,7 @@ func schedulerHostWorkerWithKind(t *testing.T, f *redispatchFixture, kind string
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = p.Close() })
-	b, err := newDaemonWorkerBackend(p)
+	b, err := newTestDaemonWorkerBackend(p)
 	if err != nil {
 		t.Fatal(err)
 	}

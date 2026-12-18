@@ -26,7 +26,7 @@ func TestDaemonWorkerBackend_InvalidRegisterPreservesState(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = p.Close() })
-	b, err := newDaemonWorkerBackend(p)
+	b, err := newTestDaemonWorkerBackend(p)
 	if err != nil {
 		t.Fatal(err)
 	}
