@@ -185,6 +185,7 @@ func TestAuthExecProcessSecretBoundaries(t *testing.T) {
 		defer func() { _ = log.Close() }()
 		var stdout, stderr bytes.Buffer
 		command.Stderr = io.MultiWriter(&stderr, log)
+		session.captureStderr()
 		if err := command.Start(); err != nil {
 			t.Fatal(err)
 		}
