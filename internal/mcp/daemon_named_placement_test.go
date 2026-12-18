@@ -2,6 +2,7 @@ package mcp
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -188,5 +189,91 @@ func TestDaemonNamedPlacementTerminalProjection(t *testing.T) {
 				t.Errorf("terminal receipt reads = %d, want 1", receiptReads)
 			}
 		})
+	}
+}
+
+func TestDaemonNamedPlacementAdmissionKeyRefusal(t *testing.T) {
+	root, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	const marker = "private-marker"
+	contract := daemonproto.PlacementProviderContractResult{
+		Placement: "edge", Contract: daemonproto.PlacementProviderContractV1, RunContractVersion: daemonproto.RunContractVersion,
+		WorkerRunContractVersion: daemonproto.WorkerRunContractVersion, ExecutionSettingsVersion: coreexecutor.ExecutionSettingsVersion,
+		RunStateVersion: 1, DelegatedGatesVersion: 1, ManagedWorkspace: true, DedupNamespaceID: "edge-ledger",
+		ExecutorDefaults: coreexecutor.ExecutionSettingsSnapshot{"fixture": {Adapter: "codex"}},
+	}
+	provider := dispatch.NamedPlacementProvider{Owner: "fixture", Component: "daemon", SameOwner: true, Call: func(_ context.Context, method string, _ json.RawMessage) (json.RawMessage, error) {
+		if method != daemonproto.MethodPlacementProviderContract {
+			t.Fatalf("unexpected call %s", method)
+		}
+		return json.Marshal(contract)
+	}}
+	tool := NewDaemonToolWithDeps(executor.NewExecutorRegistry(), DaemonToolDeps{
+		ProjectRoot: root, ProcessResolver: fixtureresolver.New(t),
+		DispatchDeps:       &DispatchDeps{Hydrator: stubDispatchHydrator{}, Lifecycle: stubDispatchLifecycle{}},
+		PrerequisitePolicy: allowDispatchPrerequisitePolicy,
+		SourceRevision:     func(context.Context, string) (string, error) { return strings.Repeat("a", 40), nil },
+		Placements:         namedPlacementFunc(func(context.Context, string) (dispatch.NamedPlacementProvider, error) { return provider, nil }),
+	})
+	var req gomcp.CallToolRequest
+	req.Params.Arguments = map[string]any{"action": "enqueue", "task_id": "task", "placement": "edge", "admission_key": "key", "workflow": "simple-pipeline"}
+	input, err := decodeDispatchInput(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	prepared, err := tool.ForegroundDispatchService(nil).PrepareDispatch(t.Context(), input, dispatch.ConfigSnapshot{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	prepared.FinalizeSession(t.Context())
+	db, err := sql.Open("sqlite", filepath.Join(root, ".weft", "daemon.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = db.Close() }()
+	tx, err := db.Begin()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = tx.Rollback() }()
+	for _, stmt := range []string{
+		"UPDATE dispatch_admissions SET provider_admission_key=?",
+		"UPDATE dispatch_enqueue_submissions SET provider_admission_key=?",
+	} {
+		if _, err := tx.Exec(stmt, strings.Repeat(marker, 40)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := tx.Commit(); err != nil {
+		t.Fatal(err)
+	}
+	out, err := tool.Handle(t.Context(), req)
+	if err != nil || out == nil || !out.IsError {
+		t.Fatalf("expected MCP refusal: %v", err)
+	}
+	body, _ := resultText(out)
+	var wire transport.ProtocolError
+	if json.Unmarshal([]byte(body), &wire) != nil || wire.Code != daemonproto.CodeInvalidParams ||
+		wire.ErrorKind() != "admission_key_too_long" || wire.Details["rule"] != "admission_key" ||
+		wire.Details["max_bytes"] != float64(512) || wire.Details["retryable"] != false || wire.Details["placement"] != "edge" ||
+		!strings.Contains(wire.Message, "admission_key") || !strings.Contains(wire.Message, "512 bytes") || strings.Contains(body, marker) {
+		t.Errorf("missing safe MCP diagnostic: %s", body)
+	}
+	_, err = tool.DispatchTask(t.Context(), DispatchParams{TaskID: "task", Placement: "edge", AdmissionKey: "key", Workflow: "simple-pipeline"})
+	displayed := dispatch.PlacementRefusalForDisplay(err)
+	if displayed == nil || displayed.Message != wire.Message || strings.Contains(err.Error(), marker) {
+		t.Errorf("missing safe CLI diagnostic: %v", err)
+	}
+
+	// Provider-controlled text must stay private even with matching details.
+	wire.Message = marker
+	masked, err := namedDispatchFailure("edge", &wire)
+	if err != nil || masked == nil || !masked.IsError {
+		t.Fatal("expected masked provider failure")
+	}
+	if text, _ := resultText(masked); strings.Contains(text, marker) || !strings.Contains(text, "provider request failed") {
+		t.Fatal("provider diagnostics escaped")
 	}
 }

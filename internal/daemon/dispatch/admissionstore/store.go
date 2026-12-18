@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"database/sql"
+	"encoding/binary"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -145,7 +146,11 @@ type Record struct {
 }
 
 func validateKey(scope, kind, key, digest string) error {
-	if strings.TrimSpace(scope) == "" || (kind != "enqueue" && kind != "redispatch" && kind != "scheduler") || strings.TrimSpace(key) == "" || len(key) > 256 || digest == "" {
+	const maxKeyBytes = 256
+	if len(key) > maxKeyBytes {
+		return fmt.Errorf("admission_key exceeds %d bytes; supply a shorter producer key", maxKeyBytes)
+	}
+	if strings.TrimSpace(scope) == "" || (kind != "enqueue" && kind != "redispatch" && kind != "scheduler") || strings.TrimSpace(key) == "" || digest == "" {
 		return errors.New("admission requires scope, operation kind, bounded nonblank key and input digest")
 	}
 	return nil
@@ -255,10 +260,20 @@ func (s *Store) resolve(ctx context.Context, c Candidate, preparationID, escalat
 		if err := run.Validate(); err != nil {
 			return err
 		}
-		providerKey := "admission:v1:" + scopedAuthority(scope, c.Kind, c.Key)
+		// Bound only newly minted provider keys. Replay keeps the stored key
+		// verbatim, including legacy JSON keys already known to a provider.
+		prefix := "admission:v1:sha256:"
+		fields := []string{scope, c.Kind, c.Key}
 		if preparationID != "" {
-			providerKey = "admission:v2:" + scopedAuthority(scope, c.Kind, c.Key, run.RunID)
+			prefix = "admission:v2:sha256:"
+			fields = append(fields, run.RunID)
 		}
+		var tuple []byte
+		for _, field := range fields {
+			tuple = binary.BigEndian.AppendUint64(tuple, uint64(len(field)))
+			tuple = append(tuple, field...)
+		}
+		providerKey := prefix + digest(tuple)
 		if replacing {
 			_, err = conn.ExecContext(ctx, "UPDATE dispatch_admissions SET run_id=?,predecessor_run_id=?,dispatched_at=NULL,session_ref=?,frozen_request=?,provider_admission_key=? WHERE authority_scope=? AND operation_key=? AND run_id=?", run.RunID, nullableString(run.PredecessorRunID), c.SessionRef, c.FrozenRequest, providerKey, scope, c.Key, c.RetiringRun)
 		} else {
