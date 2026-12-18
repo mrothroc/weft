@@ -34,8 +34,9 @@ type Config struct {
 	Now    func() time.Time
 	// IssuerDirectory is required and supplied by host composition. The authority
 	// never resolves HOME or chooses a default persistent state directory.
-	IssuerDirectory string
-	verified        *issuerEnrollmentProof
+	IssuerDirectory     string
+	verified            *issuerEnrollmentProof
+	checkEnrollmentRoot bool
 }
 
 // Store owns a writer and optional pre-opened renewal connections. Healthy renewal uses
@@ -178,8 +179,16 @@ func openStore(ctx context.Context, cfg Config, administrative bool) (*Store, er
 		if _, e := conn.ExecContext(ctx, "INSERT INTO _dispatch_admission_meta(key,value) VALUES('adhoc_lock_root',?) ON CONFLICT(key) DO NOTHING", physical); e != nil {
 			return e
 		}
-		if _, e := conn.ExecContext(ctx, "INSERT INTO _dispatch_admission_meta(key,value) VALUES(?,?) ON CONFLICT(key) DO NOTHING", AuthorityRootKey, filepath.Dir(placement.IssuerDirectory)); e != nil {
+		parent := filepath.Dir(placement.IssuerDirectory)
+		if _, e := conn.ExecContext(ctx, "INSERT INTO _dispatch_admission_meta(key,value) VALUES(?,?) ON CONFLICT(key) DO NOTHING", AuthorityRootKey, parent); e != nil {
 			return e
+		}
+		// Another opener can have recorded a legacy store's first locator
+		// since classification. Verify the winning row before committing.
+		if administrative {
+			if e := checkAuthorityRoot(ctx, conn, parent, true); e != nil {
+				return e
+			}
 		}
 		var pinned string
 		if e := conn.QueryRowContext(ctx, "SELECT value FROM _dispatch_admission_meta WHERE key='adhoc_lock_root'").Scan(&pinned); e != nil {

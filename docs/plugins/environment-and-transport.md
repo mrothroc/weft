@@ -218,8 +218,15 @@ vocabulary; the canonical list lives in `internal/plugin/plugin_env_allowlist.go
 as `PluginEnvAllowlist`):
 
 <!-- weft:generated id=plugin-env-allowlist -->
-`HOME`, `LANG`, `LC_ALL`, `LC_CTYPE`, `PATH`, `SYSTEMROOT`, `TEMP`, `TMP`, `TMPDIR`, `TZ`, `USERPROFILE`, `WEFT_BUNDLED_PLUGIN_CACHE`, `WEFT_GATE_SCRIPT_ROOT`, `WEFT_HEARTBEAT_INTERVAL`, `WEFT_HEARTBEAT_MAX_MISSES`, `WEFT_LOG_FILE`, `WEFT_LOG_LEVEL`, `WEFT_NO_KEYCHAIN`, `WEFT_REVIEW_MAX_BYTES`, `WEFT_RUNTIME_DIR`.
+`HOME`, `LANG`, `LC_ALL`, `LC_CTYPE`, `PATH`, `SYSTEMROOT`, `TEMP`, `TMP`, `TMPDIR`, `TZ`, `USERPROFILE`, `WEFT_ADHOC_AUTHORITY_ROOT`, `WEFT_BUNDLED_PLUGIN_CACHE`, `WEFT_GATE_SCRIPT_ROOT`, `WEFT_HEARTBEAT_INTERVAL`, `WEFT_HEARTBEAT_MAX_MISSES`, `WEFT_LOG_FILE`, `WEFT_LOG_LEVEL`, `WEFT_NO_KEYCHAIN`, `WEFT_REVIEW_MAX_BYTES`, `WEFT_RUNTIME_DIR`.
 <!-- /weft:generated id=plugin-env-allowlist -->
+
+`WEFT_ADHOC_AUTHORITY_ROOT` selects the persistent parent of ad hoc issuer
+directories. Plugins that launch `weft adhoc enroll` must preserve this setting
+unchanged and remove `WEFT_DB` from the child environment. If the launcher
+cannot preserve the setting, stop before launching the command. Never retry
+with the override removed. The host validates the path during
+[enrollment](../architecture/adhoc-issuer-context.md#preferred-enrollment-path).
 
 `WEFT_RUNTIME_DIR` and `WEFT_BUNDLED_PLUGIN_CACHE` are non-secret path settings;
 they also survive the bounded replacement environment used by repository doc

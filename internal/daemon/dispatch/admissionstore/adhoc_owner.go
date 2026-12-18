@@ -69,7 +69,7 @@ func (s *Store) bootstrapAdhocAuthority(ctx context.Context, layout runtimepath.
 			// handoff. Otherwise the creator's last WAL close can take an
 			// exclusive lock between classification and the next probe.
 			var initialBusy bool
-			initialBusy, err = adhoclease.WithEnrollmentReaderStatus(ctx, cfg, func(eligible bool) error {
+			initialBusy, err = adhoclease.WithEnrollmentReaderStatus(ctx, cfg.ForEnrollment(), func(eligible bool) error {
 				provision = eligible
 				if eligible {
 					return nil
@@ -177,6 +177,9 @@ func (s *Store) bootstrapAdhocAuthority(ctx context.Context, layout runtimepath.
 					return classificationErr
 				}
 			} else {
+				if administrative {
+					fresh = fresh.ForEnrollment()
+				}
 				eligible, eligibilityErr := adhoclease.EnrollmentEligible(scoped, fresh)
 				if eligibilityErr != nil {
 					var pending interface{ EnrollmentState() string }

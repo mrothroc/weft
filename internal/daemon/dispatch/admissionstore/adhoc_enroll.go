@@ -151,6 +151,10 @@ func (s *Store) bootstrapAdhocAuthorityHeld(ctx context.Context, layout runtimep
 		return nil, out, err
 	}
 
+	if filepath.Dir(cfg.IssuerDirectory) != parent {
+		return nil, out, daemonproto.AdhocReferenceFailure("adhoc_reference_journal_rollback")
+	}
+	cfg = cfg.ForEnrollment()
 	err = adhoclease.WithEnrollmentReader(ctx, cfg, func(eligible bool) error {
 		// The reader has classified again after any pending owner's native lock.
 		var err error

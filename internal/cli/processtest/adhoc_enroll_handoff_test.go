@@ -10,11 +10,13 @@ import (
 	"wefthq.dev/weft/internal/daemon/adhoclease/enrollmentlock"
 	"wefthq.dev/weft/internal/daemon/dispatch/admissionstore"
 	"wefthq.dev/weft/internal/testutil/enrollmenttest"
+	"wefthq.dev/weft/internal/worker/runtimepath"
 )
 
 func TestAdhocEnrollmentBootstrapOwnerHandoff(t *testing.T) {
 	binary := buildEnrollmentWALOverlay(t)
-	t.Run("converges", func(t *testing.T) { testBootstrapOwnerHandoff(t, binary) })
+	t.Run("converges", func(t *testing.T) { testBootstrapOwnerHandoff(t, binary, false) })
+	t.Run("different_root", func(t *testing.T) { testBootstrapOwnerHandoff(t, binary, true) })
 	t.Run("native_wait", func(t *testing.T) {
 		f := enrollmenttest.NewFixture(t)
 		cfg := f.Seed(t, admissionstore.New)
@@ -38,13 +40,17 @@ func TestAdhocEnrollmentBootstrapOwnerHandoff(t *testing.T) {
 	})
 }
 
-func testBootstrapOwnerHandoff(t *testing.T, binary string) {
+func testBootstrapOwnerHandoff(t *testing.T, binary string, differentRoot bool) {
 	t.Helper()
 	f := enrollmenttest.NewFixture(t)
 	f.Setenv("GO_WEFT_ENROLL_TEST_BINARY", binary)
 	creator := enrollmenttest.StartBarrier(t, f, enrollmenttest.WALFault{Protocol: enrollmenttest.WALHandoff, Mode: enrollmenttest.WALOwnerHandoff, Role: enrollmenttest.WALCreator})
 	creator.Expect(t, 'K')
-	loser := enrollmenttest.StartBarrier(t, f, enrollmenttest.WALFault{Protocol: enrollmenttest.WALHandoff, Mode: enrollmenttest.WALOwnerHandoff, Role: enrollmenttest.WALLoser})
+	contender := f
+	if differentRoot {
+		contender.Setenv(runtimepath.AuthorityEnv, filepath.Join(t.TempDir(), "other"))
+	}
+	loser := enrollmenttest.StartBarrier(t, contender, enrollmenttest.WALFault{Protocol: enrollmenttest.WALHandoff, Mode: enrollmenttest.WALOwnerHandoff, Role: enrollmenttest.WALLoser})
 	loser.Expect(t, 'E')
 	creator.Resume(t)
 	creator.Expect(t, 'P')
@@ -56,6 +62,21 @@ func testBootstrapOwnerHandoff(t *testing.T, binary string) {
 	t.Logf("contender boundary %c (J=initializer writer, L=native owner wait)", stage)
 	creator.Resume(t)
 	ce := creator.Cmd.Wait()
+	if differentRoot {
+		// After native contention the fresh eligibility read must see the
+		// winner's root before even taking the initializer writer (J).
+		if stage != 'L' {
+			t.Fatalf("contender entered initializer before ownership: %q", stage)
+		}
+		loser.Expect(t, 0)
+		le := loser.Cmd.Wait()
+		enrollmenttest.ResultFromOutput(t, f.Root, creator.Out.Bytes(), creator.Diag.Bytes(), ce)
+		enrollmenttest.RequireKind(t, loser.Out.Bytes(), loser.Diag.Bytes(), le, "adhoc_enrollment_authority_root_mismatch")
+		if _, err := os.Lstat(contender.Inputs.AuthorityDir); !os.IsNotExist(err) {
+			t.Fatalf("contender created authority root: %v", err)
+		}
+		return
+	}
 	if stage == 'J' {
 		loser.Resume(t)
 	} else {
