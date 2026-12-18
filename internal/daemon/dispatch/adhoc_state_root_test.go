@@ -5,6 +5,7 @@ package dispatch_test
 import (
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"io/fs"
 	"os"
@@ -32,7 +33,7 @@ func nonProjectAdhocFixture(t *testing.T) (string, dispatch.Deps) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	fixtureGit(t, root, "init", "-q")
+	fixtureGitInit(t, root)
 	fixtureGit(t, root, "config", "user.name", "Fixture")
 	fixtureGit(t, root, "config", "user.email", "fixture@example.invalid")
 	if err := os.WriteFile(filepath.Join(root, "source.txt"), []byte("initial\n"), 0600); err != nil {
@@ -52,6 +53,46 @@ func nonProjectAdhocFixture(t *testing.T) (string, dispatch.Deps) {
 		t.Fatal(err)
 	}
 	return root, dispatch.Deps{ProjectRoot: root, ProcessResolver: resolver, Adhoc: a}
+}
+
+// TestNonProjectAdhocFixtureStartsNoBackgroundMaintenance proves the fixture
+// disables Git's background maintenance. Recent Git spawns
+// `git maintenance run --auto --quiet --detach` after `git commit`; that
+// detached process creates and removes `.git/objects/maintenance.lock` while
+// snapshotDir walks and then reads `.git`, which is the recorded flake.
+func TestNonProjectAdhocFixtureStartsNoBackgroundMaintenance(t *testing.T) {
+	trace := filepath.Join(t.TempDir(), "git-trace2.json")
+	t.Setenv("GIT_TRACE2_EVENT", trace)
+
+	root, _ := nonProjectAdhocFixture(t)
+
+	raw, err := os.ReadFile(trace)
+	if err != nil {
+		t.Fatalf("read fixture Git trace: %v", err)
+	}
+	for _, line := range strings.Split(string(raw), "\n") {
+		if !strings.Contains(line, `"maintenance"`) {
+			continue
+		}
+		var event struct {
+			Event string   `json:"event"`
+			Argv  []string `json:"argv"`
+		}
+		if err := json.Unmarshal([]byte(line), &event); err != nil {
+			continue
+		}
+		if event.Event == "child_start" && len(event.Argv) > 1 && event.Argv[1] == "maintenance" {
+			t.Fatalf("fixture started background Git maintenance: %v", event.Argv)
+		}
+	}
+	// Commands the code under test runs later in this repository cannot carry a
+	// `-c` flag, so the repository config is what suppresses maintenance there.
+	if got := fixtureGit(t, root, "config", "--get", "maintenance.auto"); got != "false" {
+		t.Errorf("fixture maintenance.auto = %q, want false", got)
+	}
+	if got := fixtureGit(t, root, "config", "--get", "gc.auto"); got != "0" {
+		t.Errorf("fixture gc.auto = %q, want 0", got)
+	}
 }
 
 func snapshotDir(t *testing.T, root string, skip func(rel string) bool) map[string]string {
@@ -187,7 +228,7 @@ func TestAdhocWorktreeUsesProjectStore(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	fixtureGit(t, main, "init", "-q")
+	fixtureGitInit(t, main)
 	fixtureGit(t, main, "config", "user.name", "Fixture")
 	fixtureGit(t, main, "config", "user.email", "fixture@example.invalid")
 	if err := os.MkdirAll(filepath.Join(main, ".weft"), 0700); err != nil {
