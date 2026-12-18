@@ -87,6 +87,11 @@ func RunCLICompileContext(ctx context.Context, cmd *exec.Cmd, kind DriverDelta) 
 
 type driverCompiler func(context.Context, string, []string, map[string][]byte, []string, []string) (string, error)
 
+// driverBuildCompiler is the single compile boundary. It is a variable only so
+// a unit test can drive the compile phase without a real toolchain; production
+// always compiles through the artifact cache.
+var driverBuildCompiler driverCompiler = buildArtifactEnvironment
+
 func compileDriverArtifact(ctx context.Context, p driverPlan, compile driverCompiler) (string, error) {
 	if err := ctx.Err(); err != nil {
 		return "", err
@@ -94,7 +99,81 @@ func compileDriverArtifact(ctx context.Context, p driverPlan, compile driverComp
 	return compile(ctx, "./internal/cli", p.Flags, p.Overlay, nil, p.Environment)
 }
 
-func acquireCLIDriver(ctx context.Context, kind DriverDelta, fixtureFlags, environment []string) (string, error) {
+// The fixed phase vocabulary and order a driver build bound can expire in.
+// Diagnostics carry names and milliseconds only: never a path, environment
+// value, flag or command line.
+const (
+	driverPhaseEnvironment = "environment"
+	driverPhaseInputs      = "inputs"
+	driverPhaseFlightWait  = "flight_wait"
+	driverPhaseSource      = "source"
+	driverPhaseGoLock      = "go_lock"
+	driverPhaseCompile     = "compile"
+	driverPhaseVerify      = "verify"
+	driverPhaseAttest      = "attest"
+	driverPhaseList        = "list"
+	driverPhasePublish     = "publish"
+)
+
+var driverBuildPhaseOrder = []string{
+	driverPhaseEnvironment, driverPhaseInputs, driverPhaseFlightWait,
+	driverPhaseSource, driverPhaseGoLock, driverPhaseCompile,
+	driverPhaseVerify, driverPhaseAttest, driverPhaseList, driverPhasePublish,
+}
+
+type driverBuildTimer struct {
+	elapsed map[string]time.Duration
+	current string
+	started time.Time
+}
+
+func newDriverBuildTimer() *driverBuildTimer {
+	return &driverBuildTimer{elapsed: make(map[string]time.Duration, len(driverBuildPhaseOrder))}
+}
+
+func (t *driverBuildTimer) enter(phase string) {
+	now := time.Now()
+	if t.current != "" {
+		t.elapsed[t.current] += now.Sub(t.started)
+	}
+	t.current = phase
+	t.started = now
+}
+
+func (t *driverBuildTimer) finish() {
+	if t.current == "" {
+		return
+	}
+	t.elapsed[t.current] += time.Since(t.started)
+	t.current = ""
+}
+
+// driverBuildBoundError names the phase running when the bounded context is
+// done and reports the elapsed milliseconds of every reached phase, in fixed
+// order. Any other error is returned unchanged, and the original error stays
+// reachable through errors.Is and errors.As.
+func driverBuildBoundError(ctx context.Context, timer *driverBuildTimer, err error) error {
+	if err == nil || ctx.Err() == nil {
+		return err
+	}
+	phase := timer.current
+	if phase == "" {
+		phase = driverPhaseEnvironment
+	}
+	timer.finish()
+	var b strings.Builder
+	fmt.Fprintf(&b, "driver build bound expired in phase=%s:", phase)
+	for _, name := range driverBuildPhaseOrder {
+		elapsed, ok := timer.elapsed[name]
+		if !ok {
+			continue
+		}
+		fmt.Fprintf(&b, " %s=%dms", name, elapsed.Milliseconds())
+	}
+	return fmt.Errorf("%s: %w", b.String(), err)
+}
+
+func acquireCLIDriver(ctx context.Context, kind DriverDelta, fixtureFlags, environment []string) (_ string, err error) {
 	if err := ctx.Err(); err != nil {
 		return "", err
 	}
@@ -109,6 +188,9 @@ func acquireCLIDriver(ctx context.Context, kind DriverDelta, fixtureFlags, envir
 	}
 	ctx, cancel := context.WithTimeout(ctx, 3*time.Minute)
 	defer cancel()
+	timer := newDriverBuildTimer()
+	defer func() { err = driverBuildBoundError(ctx, timer, err) }()
+	timer.enter(driverPhaseEnvironment)
 	if deferSource {
 		environment, err = driverEnvironmentForScope(c, environment, scope)
 	} else {
@@ -117,6 +199,7 @@ func acquireCLIDriver(ctx context.Context, kind DriverDelta, fixtureFlags, envir
 	if err != nil {
 		return "", err
 	}
+	timer.enter(driverPhaseInputs)
 	p, err := prepareDriverInputs(c, kind, fixtureFlags, environment)
 	if err != nil {
 		return "", err
@@ -126,19 +209,23 @@ func acquireCLIDriver(ctx context.Context, kind DriverDelta, fixtureFlags, envir
 	p.Environment = replaceEnv(p.Environment, recipeEnv, recipePath)
 	var stamp string
 	var published driverProofContent
+	timer.enter(driverPhaseFlightWait)
 	binary, err := artifacts.proofs.acquireWithContent(ctx, key, func(path string) bool {
 		current, err := proofFileStamp(path, recipePath, path+".verified.json")
 		return proofStampMatches(stamp, current, err)
 	}, func() (string, error) {
 		if deferSource {
+			timer.enter(driverPhaseSource)
 			if sourceErr := validateSourceOnce(c); sourceErr != nil {
 				return "", sourceErr
 			}
 		}
+		timer.enter(driverPhaseGoLock)
 		if err = waitGo(); err != nil {
 			return "", err
 		}
-		binary, err := compileDriverArtifact(ctx, p, buildArtifactEnvironment)
+		timer.enter(driverPhaseCompile)
+		binary, err := compileDriverArtifact(ctx, p, driverBuildCompiler)
 		if err != nil {
 			if canceled := ctx.Err(); canceled != nil {
 				return "", canceled
@@ -148,6 +235,7 @@ func acquireCLIDriver(ctx context.Context, kind DriverDelta, fixtureFlags, envir
 		if err = ctx.Err(); err != nil {
 			return "", err
 		}
+		timer.enter(driverPhaseVerify)
 		before, err := proofFileStamp(binary, recipePath)
 		if err != nil {
 			return "", err
@@ -170,6 +258,7 @@ func acquireCLIDriver(ctx context.Context, kind DriverDelta, fixtureFlags, envir
 		if err = verifyEffectiveDriverInputs(p.Inputs, *receipt.Effective); err != nil {
 			return "", err
 		}
+		timer.enter(driverPhaseAttest)
 		preflight := exec.CommandContext(ctx, binary, "-test.run=^$")
 		preflight.Dir = filepath.Join(c.Root, "internal/cli")
 		preflight.Env = replaceEnv(p.Environment, attestEnv, "1")
@@ -191,6 +280,7 @@ func acquireCLIDriver(ctx context.Context, kind DriverDelta, fixtureFlags, envir
 		if err = verifyDeltaAttestation(p.Inputs, a.Delta); err != nil {
 			return "", err
 		}
+		timer.enter(driverPhaseList)
 		listing := exec.CommandContext(ctx, binary, "-test.list=.*")
 		listing.Dir = filepath.Join(c.Root, "internal/cli")
 		listing.Env = p.Environment
@@ -202,6 +292,7 @@ func acquireCLIDriver(ctx context.Context, kind DriverDelta, fixtureFlags, envir
 		if err = validateChildList(string(listed), driverChildren()); err != nil {
 			return "", err
 		}
+		timer.enter(driverPhasePublish)
 		verified, err := json.Marshal(verifiedDriver{Recipe: receipt, ContextDigest: contextDigest(c), SourceSHA: c.SourceSHA, RecipeSHA: bytesDigest(receiptBytes), Attestation: a.DriverAttestation, Inputs: p.Inputs, DeltaAttestation: a.Delta, ReceiptPath: recipePath})
 		if err != nil {
 			return "", err
