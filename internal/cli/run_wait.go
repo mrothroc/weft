@@ -47,6 +47,11 @@ func (e *runWaitError) Error() string {
 	return e.Reason
 }
 
+// runWaitSignalReady is nil in production, where it is never called. The
+// child-process test harness sets it to record that the signal handler is
+// installed, so a test never delivers a signal before NotifyContext returned.
+var runWaitSignalReady func()
+
 func runWait(cmd *cobra.Command, args []string, inputs runtimepath.ProcessInputs) error {
 	id := args[0]
 	if strings.TrimSpace(id) == "" {
@@ -54,6 +59,9 @@ func runWait(cmd *cobra.Command, args []string, inputs runtimepath.ProcessInputs
 	}
 	ctx, stop := signal.NotifyContext(cmd.Context(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
+	if runWaitSignalReady != nil {
+		runWaitSignalReady()
+	}
 	if cmd.Flags().Changed("timeout") {
 		raw, _ := cmd.Flags().GetString("timeout")
 		d, err := time.ParseDuration(raw)
