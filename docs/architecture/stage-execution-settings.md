@@ -129,6 +129,62 @@ states:
 
 Validate a workflow with `weft workflow show`; it refuses what the loader refuses.
 
+### Checkout-local stage overrides
+
+Create `.weft/execution.local.yaml` at the project root used for dispatch.
+For a workflow with work states named `draft` and `inspect`, this raises the
+author's effort and switches the reviewer to another configured executor.
+
+```yaml
+stages:
+  draft:
+    options: {effort: high}
+  inspect:
+    engine: pi
+    model: "provider/model:variant"
+```
+
+Check `git check-ignore -v .weft/execution.local.yaml` before use. This
+repository's `.weft/*` rule covers the file. Other projects should ignore it
+locally or in project rules. The settings apply to everyone using that checkout.
+Keep secrets out of the file. They would appear in diagnostics and frozen requests.
+
+The shared project loader selects and validates tier 1 (`.weft/process.yaml`),
+using tier 2 (`.weft/workflows/default.yaml`) only when tier 1 is absent.
+The local file then overrides individual keys on that selected workflow.
+An invalid tier 1 still fails. A local file without a project workflow fails too.
+Remove the file to restore tracked settings for new dispatches.
+
+Use one regular YAML file with one nonempty `stages` mapping. Each name must
+identify an existing nonterminal state with an executor action. Only `engine`
+(nonblank string), `model` (string) and `options` (string keys and values)
+are allowed. Quote numeric and boolean strings. Each entry must supply at least
+one setting. Duplicate keys, aliases, nulls and unknown fields are errors.
+You cannot change states, transitions, gate bindings, session affinity,
+independence, timeouts, fallbacks or other workflow policy here.
+
+Options merge by key. Omitted values inherit the tracked stage settings even
+when switching engines, so check that the model and options suit the new
+adapter. An explicit empty model counts as supplied and still undergoes model
+validation. The resulting stage settings have the usual stage precedence over
+applicable run and executor defaults. Fallback behavior stays unchanged.
+
+`weft workflow show` writes the original workflow to stdout. On stderr it
+identifies the selected tier and lists each local value with its source, for
+example `state="draft" execution.options["effort"]="high" source=".weft/execution.local.yaml"`.
+
+Both ad hoc and pool dispatch freeze these choices separately from the original
+workflow bytes. The worker uses the submitted snapshot, so the file need only
+exist in the dispatch checkout. Replay keeps that snapshot. Range handoff and
+parked continuation require matching choices. Workflow digests and landing
+verification still use the original bytes.
+
+Patched runs use settings contract v2 with the existing staged runtime.
+For pool use, upgrade the provider and workers first. The provider must
+acknowledge `stage_overrides_version: 1` and grant patched jobs only to workers
+registered with support. There is no legacy downgrade for these jobs.
+Named placements currently refuse overrides.
+
 ### Oversized Codex native output
 
 Weft's Codex adapter limits native JSON records to 1 MiB before the terminating
@@ -346,7 +402,7 @@ modes keep their existing cache behavior.
 
 Both placements honour per-stage settings, session affinity and declared artifacts
 through the same staged runner. A run is staged when its lease carries the v1
-settings contract and the runtime serves it; dispatch freezes that contract from the
+or v2 settings contract and the runtime serves it. Dispatch freezes that contract from the
 attempt's config snapshot with one builder for both placements
 (`executionSettingsContract` in `internal/daemon/dispatch/pool_execution.go`), so a
 replay reuses the recorded request rather than current defaults.

@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"time"
 
+	public "wefthq.dev/weft/core/plugin/daemonproto"
 	"wefthq.dev/weft/core/plugin/transport"
 	"wefthq.dev/weft/internal/daemon/daemonproto"
 	"wefthq.dev/weft/internal/daemon/dispatch"
@@ -409,7 +410,7 @@ func (e *ProtocolEnqueuer) ValidateExecutionContract(ctx context.Context, req di
 	if e == nil || e.invoke == nil {
 		return dispatch.ValidatePoolExecutionSupport(req, 0, 0, 0)
 	}
-	raw, err := e.invoke(ctx, daemonproto.MethodRunContract, nil)
+	raw, err := e.invoke(ctx, daemonproto.MethodRunContract, public.StageOverrideProbe(req.Workflow))
 	if err != nil {
 		return err
 	}
@@ -417,7 +418,7 @@ func (e *ProtocolEnqueuer) ValidateExecutionContract(ctx context.Context, req di
 	if err != nil {
 		return err
 	}
-	return dispatch.ValidatePoolExecutionSupport(req, contract.ExecutionSettingsVersion, contract.RunStateVersion, contract.PoolArtifactHooksVersion)
+	return dispatch.ValidatePoolExecutionSupport(req, contract.ExecutionSettingsVersion, contract.RunStateVersion, contract.PoolArtifactHooksVersion, contract.StageOverridesVersion)
 }
 
 // SubmissionDedupContract asks the pinned provider for its exact durable namespace.

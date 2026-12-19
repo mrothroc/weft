@@ -83,6 +83,9 @@ func (b *daemonWorkerBackend) leasePrepared(ctx context.Context, fixed *workerBi
 		if err = b.leaseStepError(phase, err); err != nil {
 			return err
 		}
+		if lease.Workflow.HasStageOverrides() && !fixed.stageOverrides {
+			return &executor.ExecutionPlacementError{Reason: executor.ExecutionContractUnsupported, Placement: "pool", Capability: "stage_overrides_v1"}
+		}
 		phase = "task_read"
 		_, err = fixed.taskSvc.InTransaction(scoped).Get(ctx, lease.TaskID)
 		if errors.Is(err, model.ErrNotFound) {

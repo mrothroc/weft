@@ -4,8 +4,11 @@ import (
 	"bytes"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
+	"slices"
+	"strings"
 
 	"github.com/spf13/cobra"
 	"gopkg.in/yaml.v3"
@@ -40,7 +43,8 @@ workflow reset' to restore the bundled default workflow file.
 var workflowShowCmd = &cobra.Command{
 	Use:   "show",
 	Short: "Print the active workflow YAML to stdout",
-	Long: `Validate and print the active workflow YAML to stdout. Resolution matches
+	Long: `Validate and print the active workflow YAML to stdout. Local execution
+choices from .weft/execution.local.yaml are reported separately on stderr. Resolution matches
 runtime file precedence: .weft/process.yaml, then
 .weft/workflows/default.yaml, then the bundled default. Invalid YAML is
 reported instead of printing an unrelated fallback workflow.
@@ -75,6 +79,9 @@ func runWorkflowShow(cmd *cobra.Command, args []string) error {
 	}
 	if file != nil {
 		if err := validateWorkflowDefinitionInventory(cmd, root, file.Definition, file.Path); err != nil {
+			return err
+		}
+		if err := reportLocalExecution(cmd, root, file); err != nil {
 			return err
 		}
 		return writeWorkflowShow(cmd, file.Data, file.Definition.Gates, project && file.Tier != 1)
@@ -221,4 +228,34 @@ func validateWorkflowDefinitionInventory(cmd *cobra.Command, root string, def *p
 		return fmt.Errorf("load process %q: %w", source, err)
 	}
 	return nil
+}
+
+// reportLocalExecution keeps the YAML stream usable for redirection.
+func reportLocalExecution(cmd *cobra.Command, root string, file *process.ProjectWorkflowFile) error {
+	if len(file.StageOverrides) == 0 {
+		return nil
+	}
+	var summary strings.Builder
+	rel, err := filepath.Rel(root, file.Path)
+	if err != nil {
+		return err
+	}
+	fmt.Fprintf(&summary, "workflow=%q tier=%d\n", filepath.ToSlash(rel), file.Tier)
+	for _, name := range slices.Sorted(maps.Keys(file.StageOverrides)) {
+		v := file.StageOverrides[name]
+		write := func(field, value string) {
+			fmt.Fprintf(&summary, "state=%q execution.%s=%q source=%q\n", name, field, value, process.LocalExecutionPath)
+		}
+		if v.Engine != nil {
+			write("engine", *v.Engine)
+		}
+		if v.Model != nil {
+			write("model", *v.Model)
+		}
+		for _, k := range slices.Sorted(maps.Keys(v.Options)) {
+			write(fmt.Sprintf("options[%q]", k), v.Options[k])
+		}
+	}
+	_, err = fmt.Fprint(cmd.ErrOrStderr(), summary.String())
+	return err
 }

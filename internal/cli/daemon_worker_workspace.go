@@ -319,6 +319,7 @@ func declaredWorkerWorkspaceIdentity(identity coreworker.WorkerIdentity, kind wo
 	for key, value := range identity.Labels {
 		labels[key] = value
 	}
+	labels[public.StageOverrideLabel] = "v1"
 	delete(labels, public.RunContinuationLabel)
 	if _, ok := p.(executor.ManagedStartProvisioner); ok && kind == workspaceManaged && !executor.RequiresFleetPublication(p) {
 		// Local candidate only. Registration also requires the selected provider.

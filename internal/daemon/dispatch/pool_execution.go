@@ -16,10 +16,10 @@ type ExecutionContractProvider interface {
 }
 
 // executionSettingsContract freezes, by value from the attempt's config
-// snapshot, the v1 settings contract that stage declarations, outputs or
+// snapshot, the settings contract that stage declarations, outputs or
 // explicit options require. Both placements build it here. A request that
 // needs none keeps its legacy absent-field contract.
-func executionSettingsContract(def *process.ProcessDefinition, engine string, options map[string]string, defaults executor.ExecutionSettingsSnapshot) executor.TaskContract {
+func executionSettingsContract(wf *executor.WorkflowSpec, def *process.ProcessDefinition, engine string, options map[string]string, defaults executor.ExecutionSettingsSnapshot) executor.TaskContract {
 	needed := options != nil || defaults.HasOptions(engine)
 	if def != nil {
 		for _, state := range def.States {
@@ -31,7 +31,11 @@ func executionSettingsContract(def *process.ProcessDefinition, engine string, op
 	if !needed {
 		return executor.TaskContract{}
 	}
-	return freezeExecutionSettings(options, defaults)
+	contract := freezeExecutionSettings(options, defaults)
+	if wf.HasStageOverrides() {
+		contract.ExecutionSettingsVersion = executor.StageOverridesVersion
+	}
+	return contract
 }
 
 func freezeExecutionSettings(options map[string]string, defaults executor.ExecutionSettingsSnapshot) executor.TaskContract {
@@ -41,15 +45,15 @@ func freezeExecutionSettings(options map[string]string, defaults executor.Execut
 // checkStageModels applies the shared native-session model rule
 // (executor.CheckStageModels) to a staged request from its mapped cursor. Both
 // placements call it before any task, session, workspace or queue effect.
-func checkStageModels(processYAML, start, target, engine string, contract executor.TaskContract) error {
-	if contract.ExecutionSettingsVersion == 0 || processYAML == "" {
+func checkStageModels(wf *executor.WorkflowSpec, engine string, contract executor.TaskContract) error {
+	if contract.ExecutionSettingsVersion == 0 || wf == nil || wf.ProcessYAML == "" {
 		return nil
 	}
-	def, err := process.ParseProcessYAML([]byte(processYAML))
+	def, err := wf.EffectiveDefinition()
 	if err != nil {
 		return err
 	}
-	return executor.CheckStageModels(def, start, target, executor.TaskLease{RequiredEngine: engine, Contract: contract})
+	return executor.CheckStageModels(def, wf.StartState, wf.TargetState, executor.TaskLease{RequiredEngine: engine, Contract: contract})
 }
 
 // poolSettingsContract selects what the selected provider serves: the frozen
@@ -63,7 +67,7 @@ func poolSettingsContract(ctx context.Context, enqueuer TaskEnqueuer, workflow *
 	}
 	err := validatePoolExecution(ctx, enqueuer, EnqueueRequest{Workflow: workflow, Contract: withExecutionSettings(daemonproto.EnqueueContract{}, settings)}, artifacts)
 	var refusal *executor.ExecutionPlacementError
-	if err == nil || explicit || !errors.As(err, &refusal) || refusal.Reason != executor.ExecutionContractUnsupported {
+	if err == nil || explicit || workflow.HasStageOverrides() || !errors.As(err, &refusal) || refusal.Reason != executor.ExecutionContractUnsupported {
 		return settings, err
 	}
 	return executor.TaskContract{}, nil
@@ -86,7 +90,7 @@ func executionRequirements(req EnqueueRequest, artifacts bool) (poolRequirements
 	if !wanted.settings || req.Workflow == nil || req.Workflow.ProcessYAML == "" {
 		return wanted, nil
 	}
-	def, err := process.ParseProcessYAML([]byte(req.Workflow.ProcessYAML))
+	def, err := req.Workflow.EffectiveDefinition()
 	if err != nil {
 		return wanted, err
 	}
@@ -96,7 +100,7 @@ func executionRequirements(req EnqueueRequest, artifacts bool) (poolRequirements
 			wanted.state = true
 		}
 	}
-	if !artifacts {
+	if !artifacts || req.deferArtifactCheck {
 		return wanted, nil
 	}
 	stages, err := executor.RequiredAdmissionStages(def, req.Workflow.StartState, req.Workflow.TargetState)
@@ -119,7 +123,10 @@ func executionUnsupported(capability string) error {
 }
 
 // ValidatePoolExecutionSupport is shared by the protocol and local adapters.
-func ValidatePoolExecutionSupport(req EnqueueRequest, settings, state, artifacts int) error {
+func ValidatePoolExecutionSupport(req EnqueueRequest, settings, state, artifacts int, overrides ...int) error {
+	if req.Workflow.HasStageOverrides() && (len(overrides) != 1 || overrides[0] != 1) {
+		return executionUnsupported("stage_overrides_v1")
+	}
 	if err := CheckPoolExecutionRequest(req); err != nil {
 		return err
 	}
@@ -165,7 +172,11 @@ func validatePoolExecution(ctx context.Context, enqueuer TaskEnqueuer, req Enque
 	if !artifacts {
 		// The provider selects required stages from the start. Before the start
 		// is mapped, ask only for what the settings contract itself requires.
-		req.Workflow = nil
+		if req.Workflow.HasStageOverrides() {
+			req.deferArtifactCheck = true
+		} else {
+			req.Workflow = nil
+		}
 	}
 	return provider.ValidateExecutionContract(ctx, req)
 }

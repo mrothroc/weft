@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"wefthq.dev/weft/core/gate"
+	"wefthq.dev/weft/core/process"
 )
 
 // RunnerState represents a state in the RunnerRuntime state machine.
@@ -31,6 +32,9 @@ const (
 // a single execution. When present in a TaskLease, the worker delegates
 // to the WorkflowRunner instead of RunnerRuntime.
 type WorkflowSpec struct {
+	// StageOverrides supplies a frozen execution-only patch for inline YAML.
+	// Required and allowed only with execution_settings_version 2.
+	StageOverrides process.StageOverrides `json:"stage_overrides,omitempty"`
 	// ProcessName is the name of the process definition to use
 	// (e.g., "software-engineering"). The worker resolves this against
 	// its loaded process definitions.

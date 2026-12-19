@@ -225,10 +225,11 @@ func LocalQueueSpecFromRequest(req EnqueueRequest) (LocalQueueSpec, error) {
 	var workflow *coreexec.WorkflowSpec
 	if req.Workflow != nil {
 		workflow = &coreexec.WorkflowSpec{
-			ProcessName: req.Workflow.ProcessName,
-			ProcessYAML: req.Workflow.ProcessYAML,
-			StartState:  req.Workflow.StartState,
-			TargetState: req.Workflow.TargetState,
+			StageOverrides: req.Workflow.StageOverrides.Clone(),
+			ProcessName:    req.Workflow.ProcessName,
+			ProcessYAML:    req.Workflow.ProcessYAML,
+			StartState:     req.Workflow.StartState,
+			TargetState:    req.Workflow.TargetState,
 		}
 	}
 
@@ -266,6 +267,7 @@ func LocalQueueSpecFromRequest(req EnqueueRequest) (LocalQueueSpec, error) {
 // EnqueueRequest is the wire format for submitting a task to the remote
 // dispatch queue.
 type EnqueueRequest struct {
+	deferArtifactCheck       bool
 	ExpectedDedupNamespaceID string `json:"-"`
 	// Run and AdmissionKey carry immutable admission facts to queue adapters.
 	// Version negotiation and mandatory protocol checks are separate from this DTO.
@@ -282,20 +284,10 @@ type EnqueueRequest struct {
 // WorkflowEnqueueSpec specifies a multi-stage workflow for the enqueued task.
 // When present, the worker delegates to the WorkflowRunner instead of
 // running a single execution cycle.
-type WorkflowEnqueueSpec struct {
-	ProcessName string `json:"process_name"`
-	ProcessYAML string `json:"process_yaml,omitempty"`
-	StartState  string `json:"start_state,omitempty"`
-	TargetState string `json:"target_state,omitempty"`
-}
+type WorkflowEnqueueSpec = coreexec.WorkflowSpec
 
 // CheckPoolExecutionRequest refuses explicit settings before provider effects.
 func CheckPoolExecutionRequest(req EnqueueRequest) error {
-	var workflow *coreexec.WorkflowSpec
-	if req.Workflow != nil {
-		copy := coreexec.WorkflowSpec(*req.Workflow)
-		workflow = &copy
-	}
-	_, err := coreexec.CheckLeaseExecution(coreexec.TaskLease{Run: coreexec.RunBinding{Placement: "pool"}, Workflow: workflow, Contract: coreexec.TaskContract{ExecutionSettingsVersion: req.Contract.ExecutionSettingsVersion, ExecutorOptions: req.Contract.ExecutorOptions, ExecutorDefaults: req.Contract.ExecutorDefaults}})
+	_, err := coreexec.CheckLeaseExecution(coreexec.TaskLease{Run: coreexec.RunBinding{Placement: "pool"}, Workflow: req.Workflow, Contract: coreexec.TaskContract{ExecutionSettingsVersion: req.Contract.ExecutionSettingsVersion, ExecutorOptions: req.Contract.ExecutorOptions, ExecutorDefaults: req.Contract.ExecutorDefaults}})
 	return err
 }

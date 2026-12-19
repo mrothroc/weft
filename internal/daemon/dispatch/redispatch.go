@@ -134,17 +134,17 @@ func (s *Service) prepareRedispatch(ctx context.Context, input RedispatchInput, 
 	if execName != "" {
 		var def *coreprocess.ProcessDefinition
 		if wfSpec != nil && wfSpec.ProcessYAML != "" {
-			if def, err = coreprocess.ParseProcessYAML([]byte(wfSpec.ProcessYAML)); err != nil {
+			if def, err = wfSpec.EffectiveDefinition(); err != nil {
 				return nil, err
 			}
 		}
-		if settings, err = poolSettingsContract(ctx, replayEnqueuer, wfSpec, executionSettingsContract(def, execName, nil, dispatchCfg.ExecutorDefaults), dispatchCfg.ExecutorDefaults.HasOptions(execName), true); err != nil {
+		if settings, err = poolSettingsContract(ctx, replayEnqueuer, wfSpec, executionSettingsContract(wfSpec, def, execName, nil, dispatchCfg.ExecutorDefaults), dispatchCfg.ExecutorDefaults.HasOptions(execName), true); err != nil {
 			return nil, err
 		}
 		if wfSpec != nil {
 			staged := settings
 			staged.Model = resolvedModelName
-			if err := checkStageModels(wfSpec.ProcessYAML, wfSpec.StartState, wfSpec.TargetState, execName, staged); err != nil {
+			if err := checkStageModels(wfSpec, execName, staged); err != nil {
 				return nil, err
 			}
 		}

@@ -48,5 +48,10 @@ func DecodeValidated(raw json.RawMessage) (Spec, error) {
 	if len(spec.TaskSpec) > 0 && string(spec.TaskSpec) != "null" && !json.Valid(spec.TaskSpec) {
 		return Spec{}, errors.New("invalid task input")
 	}
+	if spec.Workflow.HasStageOverrides() || spec.Contract.ExecutionSettingsVersion == executor.StageOverridesVersion {
+		if _, err := executor.CheckLeaseExecution(executor.TaskLease{Run: executor.RunBinding{Placement: "pool"}, Workflow: spec.Workflow, Contract: spec.Contract}); err != nil {
+			return Spec{}, err
+		}
+	}
 	return spec, nil
 }

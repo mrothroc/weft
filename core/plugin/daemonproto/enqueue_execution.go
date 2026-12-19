@@ -39,7 +39,7 @@ func ValidatePoolExecutionContract(raw json.RawMessage) error {
 	if err := jsonstrict.Project(raw, &values, jsonstrict.WithMaxDepth(jsonstrict.CompatibleMaxDepth), jsonstrict.WithMaxBytes(jsonstrict.OpenMaxBytes)); err != nil {
 		return err
 	}
-	if values.Version != executor.ExecutionSettingsVersion || string(fields.Options) == "null" || string(fields.Defaults) == "null" {
+	if (values.Version != executor.ExecutionSettingsVersion && values.Version != executor.StageOverridesVersion) || string(fields.Options) == "null" || string(fields.Defaults) == "null" {
 		return ExecutionRefusal(&executor.ExecutionPlacementError{Reason: executor.ExecutionContractUnsupported, Placement: "pool", Capability: "execution_settings_v1"})
 	}
 	return nil

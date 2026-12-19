@@ -187,14 +187,14 @@ func (s *Service) prepareEnqueue(ctx context.Context, input EnqueueInput, dispat
 	}
 	var def *coreprocess.ProcessDefinition
 	if frozenWorkflow != nil {
-		def, err = coreprocess.ParseProcessYAML([]byte(frozenWorkflow.ProcessYAML))
+		def, err = frozenWorkflow.EffectiveDefinition()
 		if err != nil {
 			return nil, err
 		}
 	}
 	// The settings contract is frozen here, from this attempt's snapshot; a
 	// replay reuses the recorded request rather than current defaults.
-	settings := executionSettingsContract(def, execName, input.ExecutorOptions, dispatchCfg.ExecutorDefaults)
+	settings := executionSettingsContract(frozenWorkflow, def, execName, input.ExecutorOptions, dispatchCfg.ExecutorDefaults)
 	if workflowErr == nil {
 		// Provider support is settled before task, session or upload effects.
 		// A prompt-created task keeps the definition-initial cursor supplied by
@@ -231,7 +231,7 @@ func (s *Service) prepareEnqueue(ctx context.Context, input EnqueueInput, dispat
 	if frozenWorkflow != nil && workflowErr == nil {
 		staged := settings
 		staged.Model = resolvedModelName
-		if err := checkStageModels(frozenWorkflow.ProcessYAML, frozenWorkflow.StartState, frozenWorkflow.TargetState, execName, staged); err != nil {
+		if err := checkStageModels(frozenWorkflow, execName, staged); err != nil {
 			return nil, err
 		}
 	}

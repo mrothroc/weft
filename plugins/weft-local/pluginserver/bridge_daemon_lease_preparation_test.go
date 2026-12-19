@@ -10,8 +10,10 @@ import (
 	"time"
 	"wefthq.dev/weft/internal/procidentity"
 
+	"wefthq.dev/weft/core/executor"
 	"wefthq.dev/weft/core/plugin/daemonproto"
 	"wefthq.dev/weft/core/plugin/transport"
+	"wefthq.dev/weft/core/process"
 	"wefthq.dev/weft/plugins/weft-local/internal/model"
 	"wefthq.dev/weft/plugins/weft-local/internal/queuepayload"
 	"wefthq.dev/weft/plugins/weft-local/internal/service"
@@ -259,5 +261,38 @@ func TestWorkerLeasePreparationInvalidDecode(t *testing.T) {
 	requireAcquisitionOutcome(t, err, "not_granted", "decode")
 	if n := f.leased(t); n != 0 {
 		t.Fatalf("invalid decoded Run left %d leased rows", n)
+	}
+}
+
+func TestStageOverrideWorkerGrant(t *testing.T) {
+	f := newPreparationFixture(t)
+	const source = "process: {name: test}\ninitial: work\nstates: [{name: work, executor_action: compose}]\n"
+	spec := queuepayload.Spec{
+		TaskSpec: json.RawMessage(`{"prompt":"work"}`), RequiredEngine: "engine",
+		Contract: executor.TaskContract{ExecutionSettingsVersion: executor.StageOverridesVersion},
+		Workflow: &executor.WorkflowSpec{ProcessYAML: source, StageOverrides: process.StageOverrides{"work": {Options: map[string]string{"effort": "high"}}}},
+	}
+	raw, err := queuepayload.EncodeQueuePayload(spec)
+	if err != nil {
+		t.Fatal(err)
+	}
+	err = f.b.ownerLeaser().Enqueue(t.Context(), sqlite.QueueTaskRecord{AdmissionKey: poolidentity.Key(), Run: poolidentity.Admission(), TaskID: f.task, ProjectRoot: f.root, RawPayload: raw})
+	if err != nil {
+		t.Fatal(err)
+	}
+	binding := f.b.snapshotBinding()
+	_, err = f.b.leasePrepared(t.Context(), binding, 1)
+	requireAcquisitionOutcome(t, err, "not_granted", "decode")
+	if f.leased(t) != 0 {
+		t.Fatal("legacy worker received patched grant")
+	}
+	binding.stageOverrides = true
+	raw, err = f.b.leasePrepared(t.Context(), binding, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	grant, err := daemonproto.DecodeWorkerLease(raw)
+	if err != nil || !reflect.DeepEqual(spec.Workflow, grant.Workflow) || grant.Contract.ExecutionSettingsVersion != executor.StageOverridesVersion {
+		t.Fatalf("lost patched workflow: %+v %v", grant, err)
 	}
 }
