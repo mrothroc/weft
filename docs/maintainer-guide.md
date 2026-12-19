@@ -485,6 +485,8 @@ weft is developed with weft. These traps are in the product today:
 
 ## Deploying a release
 
+Before switching lanes or users to a new host release, run `weft plugin check <name>` with the new binary for each installed out-of-tree provider and confirm its core version matches the host’s or the change is explicitly declared compatible with that provider’s version.
+
 Run `weft releases update --release-id <id> --status deployed` **from the repo checkout via
 the CLI**, never over MCP: the `release_shipped` gate reads the calling process's cwd. Never
 `force=true`. `cancelled` tasks are excluded from the completeness basis by design, so never
