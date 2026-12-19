@@ -22,6 +22,43 @@ const (
 	disputeSize   = 8 << 10
 )
 
+type gateRouteKey struct{}
+
+type gateDisputeRoute struct {
+	name     string
+	selected string
+	reported bool
+}
+
+func observeGateRoute(ctx context.Context, name string) context.Context {
+	return context.WithValue(ctx, gateRouteKey{}, &gateDisputeRoute{name: name})
+}
+
+// RecordGateDisputeRoute reports the adapter's selection synchronously during
+// RunGates. A transport retry replaces the previous attempt's selection.
+func RecordGateDisputeRoute(ctx context.Context, name, selected string) {
+	if r, _ := ctx.Value(gateRouteKey{}).(*gateDisputeRoute); r != nil && r.name == name {
+		r.selected, r.reported = selected, true
+	}
+}
+
+func observedGateRoute(ctx context.Context, name string) gateDisputeRoute {
+	if r, _ := ctx.Value(gateRouteKey{}).(*gateDisputeRoute); r != nil && r.name == name {
+		return *r
+	}
+	return gateDisputeRoute{}
+}
+
+func (r gateDisputeRoute) supportsDisputes() bool {
+	// Direct runners without host routing retain the original dispatch contract.
+	return !r.reported || r.selected == "review"
+}
+
+func (w *WorkflowRunner) matchesRejection(revision *workStageAttemptState) bool {
+	source := w.lastRejectedGate
+	return revision != nil && source.GateName == revision.lastGateName && source.FromState == revision.gateFrom && source.ToState == revision.gateTo
+}
+
 type workflowDispute struct {
 	source              executor.GateEvaluationRecord
 	request             executor.GateDisputeDispatch
@@ -133,8 +170,16 @@ func (w *WorkflowRunner) consumeDisputeOutput(ctx context.Context, output any, r
 		return clean
 	}
 	source := w.lastRejectedGate
-	if revision != nil && source.GateName == revision.lastGateName && source.FromState == revision.gateFrom && source.ToState == revision.gateTo {
+	if w.matchesRejection(revision) {
 		if disputes := parseDisputes(block, source); len(disputes) != 0 {
+			if !w.lastRejectedRoute.supportsDisputes() {
+				w.dispute.refusal = &executor.GateDisputeDiagnostic{
+					Code:     "DISPUTE_ROUTE_UNSUPPORTED",
+					Message:  fmt.Sprintf("The %s route cannot evaluate disputes. Address the finding and rerun the gate.", w.lastRejectedRoute.selected),
+					GateName: source.GateName, EvaluationID: source.EvaluationID, ProviderID: source.Provider,
+				}
+				return clean
+			}
 			w.dispute.source = source
 			w.dispute.request = executor.GateDisputeDispatch{GateName: source.GateName, Disputes: disputes}
 			return clean
@@ -272,7 +317,11 @@ func (d *workflowDispute) correlateAcknowledgements(record *executor.GateEvaluat
 func (d *workflowDispute) audit(record *executor.GateEvaluationRecord) {
 	if d.refusal != nil {
 		diagnostic := *d.refusal
-		diagnostic.GateName, diagnostic.EvaluationID = record.GateName, record.EvaluationID
+		// A different gate can run first on the next attempt. Keep an
+		// identified refusal tied to the rejection that prompted it.
+		if diagnostic.EvaluationID == "" {
+			diagnostic.GateName, diagnostic.EvaluationID = record.GateName, record.EvaluationID
+		}
 		record.DisputeDiagnostic = &diagnostic
 		d.refusal = nil
 		return

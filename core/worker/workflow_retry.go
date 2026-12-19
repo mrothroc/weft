@@ -33,6 +33,10 @@ const disputeRevisionInstruction = "If a finding is wrong, copy its `finding_ref
 //
 // Returns an empty string if violations is nil or empty.
 func BuildRetryPrompt(template string, violations []gate.Violation, annotations []any, policy RetryPolicyProvider) string {
+	return buildRetryPrompt(template, violations, annotations, policy, true)
+}
+
+func buildRetryPrompt(template string, violations []gate.Violation, annotations []any, policy RetryPolicyProvider, invite bool) string {
 	if template == "" && len(violations) == 0 {
 		return ""
 	}
@@ -74,10 +78,12 @@ func BuildRetryPrompt(template string, violations []gate.Violation, annotations 
 
 	b.WriteString("## Retry Findings\n\n")
 	b.WriteString("Use the retry guidance declared for the active process state and the findings below for the next attempt.\n\n")
-	b.WriteString(disputeRevisionInstruction + "\n\n")
-	b.WriteString("```\n<weft-gate-disputes>\n{\"version\":1,\"disputes\":[{\"finding_ref\":\"<evaluation_id>/<one-based index>\",\"claim\":\"<why the finding is wrong>\",\"evidence\":[{\"path\":\"<workspace-relative path>\",\"line\":1}]}]}\n</weft-gate-disputes>\n```\n\n")
-	b.WriteString("Place one `<weft-gate-disputes>` block at the end of your final output or immediately before a final `<weft-no-change>` block. Submit at most four disputes, one per finding, with a nonblank claim of at most 1024 bytes and one to four evidence references of at most 100 lines each. Cite workspace-relative paths or, for a path outside the workspace, include a dependency locator with id, immutable revision, and dependency-relative path.\n\n")
+	if invite {
+		b.WriteString(disputeRevisionInstruction + "\n\n")
+		b.WriteString("```\n<weft-gate-disputes>\n{\"version\":1,\"disputes\":[{\"finding_ref\":\"<evaluation_id>/<one-based index>\",\"claim\":\"<why the finding is wrong>\",\"evidence\":[{\"path\":\"<workspace-relative path>\",\"line\":1}]}]}\n</weft-gate-disputes>\n```\n\n")
+		b.WriteString("Place one `<weft-gate-disputes>` block at the end of your final output or immediately before a final `<weft-no-change>` block. Submit at most four disputes, one per finding, with a nonblank claim of at most 1024 bytes and one to four evidence references of at most 100 lines each. Cite workspace-relative paths or, for a path outside the workspace, include a dependency locator with id, immutable revision, and dependency-relative path.\n\n")
 
+	}
 	if len(autoFix) > 0 {
 		b.WriteString("### AUTO_FIX\n\n")
 		for i, v := range autoFix {
@@ -203,7 +209,11 @@ func (w *WorkflowRunner) executeWorkAttempt(
 		if pending.artifactRewrite {
 			guidance = "Rewrite only the declared verdict file to correct the validation error. Keep the same review input."
 		}
-		injectRevisionIntoLeaseWithRefs(lease, w.revisionBudget.Used(), pending.lastGateName, pending.lastFindings, pending.lastAnnotations, w.retryPolicy(), guidance, pending.lastOutput, pending.findingRefs)
+		// Keep text preambles from accumulating invitations across gates.
+		originalSpec := lease.TaskSpec
+		defer func() { lease.TaskSpec = originalSpec }()
+		invite := !w.matchesRejection(pending) || w.lastRejectedRoute.supportsDisputes()
+		injectRevisionIntoLeaseWithRefs(lease, w.revisionBudget.Used(), pending.lastGateName, pending.lastFindings, pending.lastAnnotations, w.retryPolicy(), guidance, pending.lastOutput, pending.findingRefs, invite)
 		w.pendingRevision = nil
 	}
 	plan, err := w.planArtifactStage(ctx, lease, def, workState)
@@ -447,7 +457,8 @@ func (w *WorkflowRunner) evaluateGateSequence(
 			"to", gateTo,
 			"attempt", attempt+1,
 		)
-		gateCtx := w.dispute.gateContext(ctx, gateFrom, gateTo, gn)
+		routeCtx := observeGateRoute(ctx, gn)
+		gateCtx := w.dispute.gateContext(routeCtx, gateFrom, gateTo, gn)
 		result, gateErr := w.retryWorkflowGate(gateCtx, workState, gn, gateOutput, lease, workspace, passedGateResults, attempt, progressPct, plan)
 		var blocked *executor.GateInvocationBlockedError
 		if errors.As(gateErr, &blocked) {
@@ -484,7 +495,7 @@ func (w *WorkflowRunner) evaluateGateSequence(
 		}
 
 		// A verdict cannot advance the workflow until its audit is acknowledged.
-		if err := w.applyWorkflowGateVerdict(ctx, lease, gateFrom, gateTo, gn, attempt, result, input.WorkspaceSnapshot, inputSuperseded); err != nil {
+		if err := w.applyWorkflowGateVerdict(routeCtx, lease, gateFrom, gateTo, gn, attempt, result, input.WorkspaceSnapshot, inputSuperseded); err != nil {
 			return gateSequenceResult{}, err
 		}
 		w.persistDisputeGuardClear(ctx, lease, workspace, passedGateResults, gateOutput, attempt, plan)
@@ -894,15 +905,15 @@ func (w *WorkflowRunner) handleBudgetExhaustion(
 // annotations slice is aligned-by-index with findings and supplies
 // human-decision policy via the plugin-owned RetryPolicyProvider.
 func injectRevisionIntoLease(lease *executor.TaskLease, attempt int, gateName string, findings []gate.Violation, annotations []any, policy RetryPolicyProvider, retryPrompt string, priorOutput *gate.StageOutput) {
-	injectRevisionIntoLeaseWithRefs(lease, attempt, gateName, findings, annotations, policy, retryPrompt, priorOutput, nil)
+	injectRevisionIntoLeaseWithRefs(lease, attempt, gateName, findings, annotations, policy, retryPrompt, priorOutput, nil, true)
 }
 
-func injectRevisionIntoLeaseWithRefs(lease *executor.TaskLease, attempt int, gateName string, findings []gate.Violation, annotations []any, policy RetryPolicyProvider, retryPrompt string, priorOutput *gate.StageOutput, findingRefs []string) {
+func injectRevisionIntoLeaseWithRefs(lease *executor.TaskLease, attempt int, gateName string, findings []gate.Violation, annotations []any, policy RetryPolicyProvider, retryPrompt string, priorOutput *gate.StageOutput, findingRefs []string, invite bool) {
 	if len(findings) == 0 {
 		return
 	}
 
-	instructions := BuildRetryPrompt(retryPrompt, findings, annotations, policy)
+	instructions := buildRetryPrompt(retryPrompt, findings, annotations, policy, invite)
 
 	// Try JSON injection first (works for specs that are valid standalone JSON).
 	var spec map[string]any
@@ -914,7 +925,7 @@ func injectRevisionIntoLeaseWithRefs(lease *executor.TaskLease, attempt int, gat
 		if instructions != "" {
 			spec["revision"].(map[string]any)["instructions"] = instructions
 		}
-		if len(findingRefs) > 0 {
+		if invite && len(findingRefs) > 0 {
 			if refs, ok := spec["revision"].(map[string]any)["findings"].([]map[string]any); ok {
 				for i := range refs {
 					if i < len(findingRefs) && strings.TrimSpace(findingRefs[i]) != "" {
