@@ -211,13 +211,7 @@ func TestUnavailableWaiverContinuesOrderedGates(t *testing.T) {
 			w := NewWorkflowRunner(b, func(string) (executor.RuntimeEngine, error) { return &wfMockEngine{}, nil }, p, g)
 			err := w.RunWorkflow(context.Background(), &executor.TaskLease{LeaseGeneration: "1", LeaseTimeout: time.Minute, TaskID: "task", TaskSpec: []byte("{}"), Workflow: &executor.WorkflowSpec{ProcessYAML: yaml}})
 			wantCalls, wantRecords, wantComplete := "remote_check,second", 2, 1
-			if auto {
-				wantCalls, wantRecords, wantComplete = "remote_check", 1, 0
-				if !isHandledOutcome(err) || len(b.escalateCalls) != 1 || b.escalateCalls[0].event.Reason != executor.EscalationReasonNoEvaluatedGatePass {
-					t.Fatalf("first matching auto binding only waived its gate: err=%v backend=%+v", err, b)
-				}
-			}
-			if (!auto && err != nil) || strings.Join(calls, ",") != wantCalls || len(b.records) != wantRecords || len(b.completeCalls) != wantComplete {
+			if err != nil || strings.Join(calls, ",") != wantCalls || len(b.records) != wantRecords || len(b.completeCalls) != wantComplete {
 				t.Fatalf("err=%v calls=%v records=%+v", err, calls, b.records)
 			}
 		})

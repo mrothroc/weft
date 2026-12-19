@@ -87,10 +87,7 @@ func workerGateScope(ctx context.Context, def *process.ProcessDefinition, start,
 			break
 		} // Preserve the runtime's existing route refusal.
 		if !work[current] {
-			indexes, err := automaticBindings(def, current, next, plan)
-			if err != nil {
-				return scope, err
-			}
+			indexes := bindingOccurrences(def, current, next, true)
 			scope.Bindings = append(scope.Bindings, indexes...)
 		}
 		current = next
@@ -185,19 +182,8 @@ func hasBindingOptions(def *process.ProcessDefinition) bool {
 	return def != nil && slices.ContainsFunc(def.GateBindings, func(b process.GateBinding) bool { return len(b.Options) > 0 })
 }
 
-// Full runs historically stop at the first automatic gate. Refuse a
-// configured occurrence that would otherwise silently go unevaluated.
-func automaticBindings(def *process.ProcessDefinition, from, to string, plan *WorkflowRangePlan) ([]int, error) {
-	indexes := bindingOccurrences(def, from, to, true)
-	for pos, i := range indexes {
-		if plan == nil && pos > 0 && len(def.GateBindings[i].Options) > 0 {
-			return nil, fmt.Errorf("gate_bindings[%d] %q on %q -> %q is shadowed by the first automatic binding", i, def.GateBindings[i].Gate, from, to)
-		}
-	}
-	return indexes, nil
-}
-
 type gateSequencePlan struct {
+	auto     *automaticProgress
 	state    string
 	bindings []WorkflowGateBinding
 }
@@ -236,4 +222,8 @@ func (w *WorkflowRunner) observeGateEdge(ctx context.Context, def *process.Proce
 		plan.bindings = append(plan.bindings, WorkflowGateBinding{Index: i, From: b.From, To: b.To, Gate: b.Gate, Options: slices.Clone(b.Options)})
 	}
 	return plan, w.observeGateScope(ctx, def, scope)
+}
+
+func (p *gateSequencePlan) needsBindings() bool {
+	return p != nil && (p.auto != nil || p.configured())
 }

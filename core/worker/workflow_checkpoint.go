@@ -24,6 +24,7 @@ type checkpointBinding struct {
 }
 
 type completionCheckpoint struct {
+	Auto          *automaticProgress  `json:"automatic,omitempty"`
 	State         string              `json:"state,omitempty"`
 	Bindings      []checkpointBinding `json:"bindings,omitempty"`
 	Version       int                 `json:"version"`
@@ -38,6 +39,7 @@ type workflowCheckpointOutput struct {
 // The saved base always retains the original workspace and raw artifact.
 // Only the evaluator receives a rebased root after rehydration.
 type restoredCompletion struct {
+	auto                     *automaticProgress
 	protected, evaluatedPass bool
 	raw                      json.RawMessage
 	state                    string
@@ -81,10 +83,18 @@ func restoreCompletionCheckpoint(cp *executor.GateCheckpoint) (restoredCompletio
 		return invalid()
 	}
 	out := restoredCompletion{protected: true, evaluatedPass: *evidence.EvaluatedPass, raw: raw, disputeGuard: cp.DisputeGuard}
+	if evidence.Version == automaticCheckpointVersion {
+		if !evidence.Auto.valid(cp) {
+			return invalid()
+		}
+		out.auto = evidence.Auto
+	} else if evidence.Auto != nil {
+		return invalid()
+	}
 	if evidence.Version == completionCheckpointVersion && evidence.Bindings == nil && evidence.State == "" {
 		return out, nil
 	}
-	if evidence.Version != bindingCheckpointVersion || strings.TrimSpace(evidence.State) == "" || len(evidence.Bindings) != len(cp.GateNames) || len(cp.PassedGates) > len(cp.GateNames) {
+	if (out.auto == nil && evidence.Version != bindingCheckpointVersion) || strings.TrimSpace(evidence.State) == "" || len(evidence.Bindings) != len(cp.GateNames) || len(cp.PassedGates) > len(cp.GateNames) {
 		return invalid()
 	}
 	if jsonstrict.Validate(cp.StageOutput, jsonstrict.WithMaxBytes(len(cp.StageOutput)), jsonstrict.WithMaxDepth(jsonstrict.CompatibleMaxDepth)) != nil ||
@@ -115,7 +125,7 @@ func restoreCompletionCheckpoint(cp *executor.GateCheckpoint) (restoredCompletio
 			return invalid()
 		}
 		last = b.Index
-		if i < len(cp.PassedGates) && (!cp.PassedGates[i].PermitsAdvance() || cp.PassedGates[i].GateName != b.Gate) {
+		if out.auto == nil && i < len(cp.PassedGates) && (!cp.PassedGates[i].PermitsAdvance() || cp.PassedGates[i].GateName != b.Gate) {
 			return invalid()
 		}
 		if len(b.Options) > 0 {
@@ -132,7 +142,10 @@ func restoreCompletionCheckpoint(cp *executor.GateCheckpoint) (restoredCompletio
 		out.inputs[b.Gate] = data
 		out.sequence[b.Gate] = b
 	}
-	if !configured {
+	if out.auto != nil && evidence.Bindings[0].From != out.state {
+		return invalid()
+	}
+	if !configured && out.auto == nil {
 		return invalid()
 	}
 	return out, nil
@@ -152,7 +165,7 @@ func (r restoredCompletion) verified(cp *executor.GateCheckpoint, scope, runID s
 			inv.InputHash == b.InputHash &&
 			inv.InvocationID == id
 		if inv.Status == executor.GateInvocationPending || inv.Status == executor.GateInvocationRunning {
-			if !match || len(cp.PassedGates) >= len(cp.GateNames) || cp.GateNames[len(cp.PassedGates)] != inv.GateName {
+			if !match || !r.pendingMatches(cp, inv) {
 				return false
 			}
 		}
@@ -212,15 +225,21 @@ func (w *WorkflowRunner) saveWorkflowCheckpoint(
 	invocations := w.invocations.Pending()
 	checkpointOutput := output.Data
 	input, ok := output.Data.(WorkflowGateInput)
-	if plan.configured() && (!ok || w.completion == nil) {
+	if plan.needsBindings() && (!ok || w.completion == nil) {
 		return false
 	}
 	if ok && w.completion != nil {
 		input.Binding = nil
 		evidence := completionCheckpoint{Version: completionCheckpointVersion, EvaluatedPass: new(w.completion.evaluatedPass)}
-		if plan.configured() {
+		if plan.needsBindings() {
 			evidence.Version = bindingCheckpointVersion
 			evidence.State = plan.state
+			if plan.auto != nil {
+				evidence.Version = automaticCheckpointVersion
+				progress := *plan.auto
+				progress.Hold = progress.Hold || w.dispute.activeGuard() != nil || w.dispute.requiresEscalation()
+				evidence.Auto = &progress
+			}
 			for _, b := range plan.bindings {
 				raw := executor.MarshalStageOutputData(lease.TaskID, input.forBinding(b))
 				if len(raw) == 0 {
@@ -247,7 +266,7 @@ func (w *WorkflowRunner) saveWorkflowCheckpoint(
 		Invocations:     invocations,
 		DisputeGuard:    w.dispute.activeGuard(),
 	})
-	if plan.configured() && len(checkpoint.StageOutput) == 0 {
+	if plan.needsBindings() && len(checkpoint.StageOutput) == 0 {
 		return false
 	}
 	if !executor.SaveWorkspaceCheckpointMetered(ctx, w.checkpointStore, checkpoint, w.workspaceRecovery) {

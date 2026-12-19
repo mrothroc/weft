@@ -234,6 +234,23 @@ Two things it does not establish: a runnable gate is not a domain-neutral work
 unit (lightweight non-task items remain open), and it still needs an
 initialized project and normal plugin startup.
 
+## How gates on one transition compose
+
+Gate bindings on an edge compose by conjunction in YAML order.
+`transition.Run` evaluates all bindings matching the source and destination.
+On a full run, the worker's automatic step out of a non-work state evaluates
+every matching `auto: true` binding in that order. Each receives its own
+options and produces its own audit record. An ordinary rejection still lets
+later checks report findings. The edge advances only if every binding permits
+it. A later approval cannot reverse a rejection.
+
+For example, if the first evaluator is unavailable and its policy allows
+continuation, the worker still calls the second. If the second rejects,
+the worker follows the rejection policy with that gate's findings. The
+waiver supplies no evaluated pass. Terminal errors and escalations stop
+dispatch. Range runs respect the selected boundary and can rewind on the
+first rejection. Work-stage checks retain their own retry loop.
+
 ## Runtime: what happens when the judge does not answer
 
 A stochastic gate's judge can be unreachable. Before AE that condition was

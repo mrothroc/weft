@@ -206,6 +206,7 @@ func (w *WorkflowRunner) executeWorkAttempt(
 			return gate.StageOutput{}, w.handleBudgetExhaustion(ctx, lease, workspace, def, workState, pending.gateFrom, pending.gateTo, pending.lastGateName, pending.evaluationAttempt)
 		}
 		guidance := w.selectedRetryPrompt(def, workState, pending.gateFrom)
+		guidance += pending.siblingGuidance
 		if pending.artifactRewrite {
 			guidance = "Rewrite only the declared verdict file to correct the validation error. Keep the same review input."
 		}

@@ -120,8 +120,13 @@ gate_bindings:
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := ValidateWorkerGateContext(t.Context(), def, "inspect", "done", executor.ExecutionLegacy, nil, &contextObservation{}); err == nil {
-		t.Fatal("shadowed binding was accepted")
+	full := &contextObservation{}
+	if err := ValidateWorkerGateContext(t.Context(), def, "inspect", "done", executor.ExecutionLegacy, nil, full); err != nil || len(full.scope.Bindings) != 2 {
+		t.Fatalf("full %+v %v", full, err)
+	}
+	_, _, seen = runBindingFixture(t, strings.Replace(auto, "gate_bindings:\n", "gate_bindings:\n - {transition: {from: inspect, to: done}, gate: first, auto: true}\n", 1), false)
+	if len(seen) != 2 || seen[1].GateName != "remote_check" {
+		t.Fatalf("auto %+v", seen)
 	}
 	obs := &contextObservation{}
 	plan := &WorkflowRangePlan{Range: WorkflowRange{Entry: "inspect", End: "done"}, States: []string{"inspect", "done"}}
