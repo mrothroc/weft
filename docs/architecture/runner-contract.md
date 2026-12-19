@@ -434,13 +434,32 @@ work under an old checkpoint.
 
 ## Gate finding disputes
 
-A workflow rejection that qualifies for an engine retry may carry one
-`<weft-gate-disputes>` block in the engine's completed output. The runner
-strips the block from the opaque artifact before gate dispatch, preserves any
-adjacent no-change declaration, and validates each finding reference against
-the acknowledged rejected record (`<evaluation_id>/<one-based violation
-index>`). The revision lease and `RevisionInfo` carry the finding references,
-and the retry prompt always includes this engine-facing sentence:
+Of the worker's three host routes, only **`review`** can evaluate a dispute.
+This includes both declared review gates and the active review fallback.
+A **`local`** gate runs through `RunLocal`, and a **`gates`** gate receives
+catalog evidence through `gates.evaluate`. Neither route accepts disputes.
+The selected route of the acknowledged rejection governs both the retry
+prompt and admission, including automatic rewinds. Provider identity alone
+does not establish the route. Direct runners that do not report host routes
+retain the existing dispute dispatch contract.
+
+The runner strips a `<weft-gate-disputes>` block from completed engine
+output before gate dispatch, preserves any adjacent no-change declaration,
+and validates each finding reference against the acknowledged rejected
+record (`<evaluation_id>/<one-based violation index>`). Invalid blocks and
+stale references retain `DISPUTE_INVALID`.
+
+For local and catalog rejections, the retry carries corrective findings
+without dispute instructions or generated finding references. An unsolicited
+valid block is refused with `DISPUTE_ROUTE_UNSUPPORTED`. The next ordinary
+gate audit carries the diagnostic once, naming the route that cannot evaluate
+disputes and identifying the original rejected gate and evaluation. There is
+no delivery entry, dispute guard or dispute-driven escalation. The ordinary
+verdict and revision budget still apply.
+
+For a review rejection eligible for retry, the revision lease and
+`RevisionInfo` carry finding references and the retry prompt includes
+this instruction.
 
 > If a finding is wrong, copy its `finding_ref` into one `<weft-gate-disputes>` block in your final output and explain why with exact file and line references. You may dispute a finding without changing the code.
 

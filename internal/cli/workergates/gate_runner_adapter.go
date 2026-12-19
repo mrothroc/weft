@@ -108,6 +108,10 @@ func (a *PluginGateRunnerAdapter) RunGatesWithCredential(ctx context.Context, ga
 				return nil, err
 			}
 		}
+		coreworker.RecordGateDisputeRoute(ctx, name, selected)
+		if (selected == "local" || selected == "gates") && executor.GateDisputeDispatchFromContext(ctx, name) != nil {
+			return nil, &plugin.DaemonBindingsChangedError{Surface: "gate dispute", Reason: "review route changed before adjudication"}
+		}
 		if selected == "local" {
 			localRunner := a.localGates[name]
 			slog.Info("gate routed", "gate_name", name, "route", "local")
