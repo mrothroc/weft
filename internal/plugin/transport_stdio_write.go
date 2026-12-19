@@ -42,8 +42,11 @@ func probeStdinDeadline(stdin io.WriteCloser) (deadlineStdin, error) {
 }
 
 // writeStdinLocked owns the write gate through callback join and deadline reset.
-// started distinguishes admission refusal from an attempted, possibly torn frame.
-func (t *StdioTransport) writeStdinLocked(ctx context.Context, data []byte) (bool, error) {
+// torn reports that the stdin stream may be damaged: a partial frame reached the
+// pipe, or the write failed for a reason other than the request's own
+// cancellation or deadline. A false torn with a cancellation error means the
+// stream is intact and reusable for later requests.
+func (t *StdioTransport) writeStdinLocked(ctx context.Context, data []byte) (torn bool, err error) {
 	if err := ctx.Err(); err != nil {
 		return false, err
 	}
@@ -51,11 +54,13 @@ func (t *StdioTransport) writeStdinLocked(ctx context.Context, data []byte) (boo
 	if !ok {
 		return false, &StdinDeadlineError{Operation: "set", Err: os.ErrNoDeadline}
 	}
-	_, started, err := contextio.Write(ctx, w, data, func() { _ = w.Close() })
+	n, _, err := contextio.Write(ctx, w, data, func() { _ = w.Close() })
+	// Classify the stream before any error rewriting below discards its cause.
+	torn = stdinFrameMayBeTorn(n, data, err)
 	// A real broken pipe independently proves failure, even if cancellation
 	// coincides. Other errors retain the request's cancellation identity.
 	if err != nil && ctx.Err() != nil && !isPluginCrash(err) {
-		return started, ctx.Err()
+		return torn, ctx.Err()
 	}
 	var deadline *contextio.DeadlineError
 	if errors.As(err, &deadline) {
@@ -66,7 +71,28 @@ func (t *StdioTransport) writeStdinLocked(ctx context.Context, data []byte) (boo
 			err = errors.Join(err, typed)
 		}
 	}
-	return started, err
+	return torn, err
+}
+
+// stdinFrameMayBeTorn reports whether the stdin stream can no longer be trusted.
+// A partial frame reached the pipe, a deadline operation failed, or the write
+// failed for any reason other than the request's own cancellation or deadline.
+// Zero bytes written with only that cancellation or deadline leaves the stream
+// intact: no frame was torn and the next request may reuse it.
+func stdinFrameMayBeTorn(n int, data []byte, err error) bool {
+	if n > 0 && n < len(data) {
+		return true
+	}
+	if err == nil {
+		return false
+	}
+	var deadline *contextio.DeadlineError
+	if errors.As(err, &deadline) {
+		return true
+	}
+	return !errors.Is(err, context.Canceled) &&
+		!errors.Is(err, context.DeadlineExceeded) &&
+		!errors.Is(err, os.ErrDeadlineExceeded)
 }
 
 // writeControlFrame serializes init/shutdown with request frames. Closing may
@@ -84,8 +110,8 @@ func (t *StdioTransport) writeControlFrame(ctx context.Context, data []byte) err
 	if terminal != nil {
 		return terminal
 	}
-	started, err := t.writeStdinLocked(ctx, data)
-	if err != nil && started {
+	torn, err := t.writeStdinLocked(ctx, data)
+	if err != nil && torn {
 		t.abortStdio("plugin stdin frame could not be completed")
 	}
 	return err
