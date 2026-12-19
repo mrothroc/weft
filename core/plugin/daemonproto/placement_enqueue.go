@@ -107,7 +107,7 @@ func DecodePlacementEnqueueRequest(raw json.RawMessage, expected PlacementProvid
 		}
 	} else {
 		sum := sha256.Sum256([]byte(p.Workflow.ProcessYAML))
-		if !placementWorkflowFieldsValid(p.Workflow) || p.WorkflowSHA256 != hex.EncodeToString(sum[:]) {
+		if p.Workflow.HasStageOverrides() || !placementWorkflowFieldsValid(p.Workflow) || p.WorkflowSHA256 != hex.EncodeToString(sum[:]) {
 			return p, invalidPlacementParams("workflow, explicit bounds and digest must match")
 		}
 	}

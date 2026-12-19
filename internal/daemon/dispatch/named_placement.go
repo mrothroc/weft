@@ -290,6 +290,9 @@ func (s *Service) prepareNamedRequest(ctx context.Context, p *PreparedDispatch, 
 	if err != nil {
 		return request, err
 	}
+	if workflow.HasStageOverrides() {
+		return request, &executor.ExecutionPlacementError{Reason: executor.ExecutionContractUnsupported, Placement: input.Placement, Capability: "stage_overrides_v1"}
+	}
 	policy, err := s.deps.PrerequisitePolicy(ctx, *task, input.Force)
 	if err != nil {
 		return request, fmt.Errorf("prerequisite policy error: %w", err)

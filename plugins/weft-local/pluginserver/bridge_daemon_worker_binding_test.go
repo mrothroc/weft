@@ -1104,3 +1104,19 @@ func TestWorkerBinding_HoldInventoryBudgetExpiryIsBusy(t *testing.T) {
 		t.Fatalf("preparation with budget left was refused: %v", err)
 	}
 }
+
+func TestStageOverrideRegistration(t *testing.T) {
+	f := newWorkerBindingFixture(t)
+	p := bindingRegisterParams("worker-a", f.rootA)
+	for _, supported := range []bool{false, true, false} {
+		if supported {
+			p.Identity.Labels[daemonproto.StageOverrideLabel] = "v1"
+		} else {
+			delete(p.Identity.Labels, daemonproto.StageOverrideLabel)
+		}
+		f.must(t, hostproto.MethodWorkerRegister, p)
+		if f.b.snapshotBinding().stageOverrides != supported {
+			t.Fatalf("registration lost stage override support=%t", supported)
+		}
+	}
+}

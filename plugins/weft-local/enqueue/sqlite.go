@@ -102,7 +102,7 @@ func (e *SQLiteEnqueuer) ValidateExecutionContract(_ context.Context, req dispat
 	if e == nil || e.leaser == nil {
 		return dispatch.ValidatePoolExecutionSupport(req, 0, 0, 0)
 	}
-	return dispatch.ValidatePoolExecutionSupport(req, 1, 1, 1)
+	return dispatch.ValidatePoolExecutionSupport(req, 1, 1, 1, 1)
 }
 
 // SubmissionDedupContract reuses the actual queue store identity without opening another store.

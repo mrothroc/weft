@@ -22,6 +22,7 @@ const MethodEnqueue = "enqueue"
 
 // RunContractResult explicitly opts a provider into durable admission and grant identity.
 type RunContractResult struct {
+	StageOverridesVersion    int    `json:"stage_overrides_version,omitempty"`
 	ExecutionSettingsVersion int    `json:"execution_settings_version,omitempty"`
 	RunStateVersion          int    `json:"run_state_version,omitempty"`
 	PoolArtifactHooksVersion int    `json:"pool_artifact_hooks_version,omitempty"`
@@ -37,6 +38,7 @@ const PoolAdmissionDedupContract = "same-key-same-digest-retained-v1"
 func DecodeRunContractResult(raw json.RawMessage) (RunContractResult, error) {
 	var p RunContractResult
 	var complete struct {
+		StageOverridesVersion    json.RawMessage `json:"stage_overrides_version,omitempty"`
 		ExecutionSettingsVersion json.RawMessage `json:"execution_settings_version,omitempty"`
 		RunStateVersion          json.RawMessage `json:"run_state_version,omitempty"`
 		PoolArtifactHooksVersion json.RawMessage `json:"pool_artifact_hooks_version,omitempty"`
@@ -54,6 +56,7 @@ func DecodeRunContractResult(raw json.RawMessage) (RunContractResult, error) {
 		raw    json.RawMessage
 		target *int
 	}{
+		{complete.StageOverridesVersion, &p.StageOverridesVersion},
 		{complete.ExecutionSettingsVersion, &p.ExecutionSettingsVersion},
 		{complete.RunStateVersion, &p.RunStateVersion},
 		{complete.PoolArtifactHooksVersion, &p.PoolArtifactHooksVersion},

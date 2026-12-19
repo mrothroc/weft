@@ -7,11 +7,12 @@ import (
 	"errors"
 	"fmt"
 	"path/filepath"
+	"reflect"
 	"slices"
 
 	"wefthq.dev/weft/core/executor"
 	"wefthq.dev/weft/core/plugin/daemonproto"
-	"wefthq.dev/weft/core/process"
+
 	"wefthq.dev/weft/internal/config"
 	"wefthq.dev/weft/internal/daemon/adhoclease"
 	"wefthq.dev/weft/internal/daemon/dispatch/admissionstore"
@@ -32,21 +33,29 @@ func continuing(ctx context.Context) *continuation {
 
 func frozenExecution(r admissionstore.Record) (DispatchInput, *executor.WorkflowSpec, error) {
 	var frozen struct {
-		Input    DispatchInput
-		Workflow *executor.WorkflowSpec
-		Request  EnqueueRequest
+		Input     DispatchInput
+		Workflow  *executor.WorkflowSpec
+		Request   EnqueueRequest
+		Execution executor.TaskContract
 	}
 	if err := json.Unmarshal(r.FrozenRequest, &frozen); err != nil {
 		return DispatchInput{}, nil, err
 	}
 	input, w := frozen.Input, frozen.Workflow
+	version := frozen.Execution.ExecutionSettingsVersion
 	if r.Run.Placement == "pool" {
 		q := frozen.Request
 		input = DispatchInput{Placement: "pool", EnqueueInput: EnqueueInput{TaskID: q.TaskID, Executor: q.RequiredEngine, Model: q.Contract.Model, ExecutorOptions: q.Contract.ExecutorOptions}}
-		w = (*executor.WorkflowSpec)(q.Workflow)
+		w = q.Workflow
+		version = q.Contract.ExecutionSettingsVersion
 	}
-	if w == nil || input.Executor == "" || input.TaskID == "" || input.Placement != r.Run.Placement {
+	if w.HasStageOverrides() != (version == executor.StageOverridesVersion) || w == nil || input.Executor == "" || input.TaskID == "" || input.Placement != r.Run.Placement {
 		return input, nil, executor.ErrContinuityBindingMismatch
+	}
+	if w.HasStageOverrides() {
+		if _, err := w.EffectiveDefinition(); err != nil {
+			return input, nil, executor.ErrContinuityBindingMismatch
+		}
 	}
 	return input, w, nil
 }
@@ -67,7 +76,7 @@ func PlanContinuation(ctx context.Context, root string, src daemonproto.Continua
 	if err != nil || input.TaskID != src.TaskID || r.Run.Placement != e.Placement || fmt.Sprintf("%x", sha256.Sum256([]byte(w.ProcessYAML))) != e.DefinitionSHA256 {
 		return p, start, input, executor.ErrContinuityBindingMismatch
 	}
-	def, err := process.ParseProcessYAML([]byte(w.ProcessYAML))
+	def, err := w.EffectiveDefinition()
 	if err != nil {
 		return p, start, input, err
 	}
@@ -131,8 +140,23 @@ func PlanContinuation(ctx context.Context, root string, src daemonproto.Continua
 	return p, start, input, err
 }
 
+// Source identity is the raw YAML digest. Execution choices are an
+// additional continuity constraint, recovered from the frozen admission.
+func checkSourceOverrides(ctx context.Context, journal *admissionstore.Store, id string, target *executor.WorkflowSpec) error {
+	record, err := journal.ParkedAdmission(ctx, id, true)
+	if err != nil {
+		return fmt.Errorf("read predecessor admission: %w", err)
+	}
+	_, source, err := frozenExecution(record)
+	if err != nil || !reflect.DeepEqual(source.StageOverrides, target.StageOverrides) {
+		return executor.ErrContinuityBindingMismatch
+	}
+	return nil
+}
+
 func CheckContinuationBinding(ctx context.Context, root string, b daemonproto.ContinuationBinding, p daemonproto.ContinuationPlan) error {
-	r, err := NewService(Deps{ProjectRoot: root}).journal().ParkedAdmission(ctx, b.RunID, false)
+	journal := NewService(Deps{ProjectRoot: root}).journal()
+	r, err := journal.ParkedAdmission(ctx, b.RunID, false)
 	if err != nil {
 		return err
 	}
@@ -140,7 +164,7 @@ func CheckContinuationBinding(ctx context.Context, root string, b daemonproto.Co
 	if err != nil || input.TaskID != p.Source.TaskID || w.StartState != p.Source.Cursor || fmt.Sprintf("%x", sha256.Sum256([]byte(w.ProcessYAML))) != p.Source.Evidence.DefinitionSHA256 || r.Run.PredecessorRunID != p.Source.Evidence.RunID || r.Run.Placement != p.Placement || b.Placement != p.Placement || b.ProviderKey != r.ProviderAdmissionKey || b.AdmissionDigest != r.Digest {
 		return executor.ErrContinuityBindingMismatch
 	}
-	return nil
+	return checkSourceOverrides(ctx, journal, p.Source.Evidence.RunID, w)
 }
 
 func (s *Service) continuationCall(ctx context.Context, p daemonproto.RunContinuationParams) (daemonproto.RunContinuationResult, error) {

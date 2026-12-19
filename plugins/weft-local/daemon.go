@@ -6,13 +6,18 @@ import (
 	"encoding/json"
 	"errors"
 
+	public "wefthq.dev/weft/core/plugin/daemonproto"
 	"wefthq.dev/weft/internal/daemon/daemonproto"
 	"wefthq.dev/weft/plugins/weft-local/enqueue"
 	"wefthq.dev/weft/plugins/weft-local/internal/storeinit"
 )
 
 func (p *Plugin) registerDaemonHandlers() {
-	p.handlers["daemon."+daemonproto.MethodRunContract] = func(ctx context.Context, _ json.RawMessage) (json.RawMessage, error) {
+	p.handlers["daemon."+daemonproto.MethodRunContract] = func(ctx context.Context, raw json.RawMessage) (json.RawMessage, error) {
+		version, err := public.DecodeStageOverrideProbe(raw)
+		if err != nil {
+			return nil, err
+		}
 		db, err := p.sqliteDBReadContext(ctx)
 		if err != nil {
 			return nil, err
@@ -21,7 +26,7 @@ func (p *Plugin) registerDaemonHandlers() {
 		if err != nil {
 			return nil, err
 		}
-		return marshalResult(daemonproto.RunContractResult{Version: daemonproto.RunContractVersion, PoolAdmission: true, RunBinding: true, PoolAdmissionDedup: att.Contract, DedupNamespaceID: att.NamespaceID, ExecutionSettingsVersion: 1, RunStateVersion: 1, PoolArtifactHooksVersion: 1})
+		return marshalResult(daemonproto.RunContractResult{StageOverridesVersion: version, Version: daemonproto.RunContractVersion, PoolAdmission: true, RunBinding: true, PoolAdmissionDedup: att.Contract, DedupNamespaceID: att.NamespaceID, ExecutionSettingsVersion: 1, RunStateVersion: 1, PoolArtifactHooksVersion: 1})
 	}
 	p.handlers["daemon."+daemonproto.MethodEnqueue] = p.handleGuardedDaemonEnqueue
 }

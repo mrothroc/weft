@@ -4,7 +4,6 @@ import (
 	"context"
 	"wefthq.dev/weft/core/executor"
 	"wefthq.dev/weft/core/plugin/daemonproto"
-	"wefthq.dev/weft/core/process"
 	"wefthq.dev/weft/core/worker"
 )
 
@@ -14,7 +13,7 @@ func (s *Service) validateWorkflowGateContext(ctx context.Context, wf *executor.
 	if wf == nil || s.deps.GateContextValidator == nil {
 		return nil
 	}
-	def, err := process.ParseProcessYAML([]byte(wf.ProcessYAML))
+	def, err := wf.EffectiveDefinition()
 	if err != nil {
 		return err
 	}
@@ -28,6 +27,5 @@ func (s *Service) validatePoolGateContext(ctx context.Context, wf *WorkflowEnque
 	if wf == nil {
 		return nil
 	}
-	copy := executor.WorkflowSpec(*wf)
-	return s.validateWorkflowGateContext(ctx, &copy, "pool", executor.TaskContract{ExecutionSettingsVersion: contract.ExecutionSettingsVersion, ExecutorOptions: contract.ExecutorOptions, ExecutorDefaults: contract.ExecutorDefaults}, nil)
+	return s.validateWorkflowGateContext(ctx, wf, "pool", executor.TaskContract{ExecutionSettingsVersion: contract.ExecutionSettingsVersion, ExecutorOptions: contract.ExecutorOptions, ExecutorDefaults: contract.ExecutorDefaults}, nil)
 }

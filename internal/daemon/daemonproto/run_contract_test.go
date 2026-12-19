@@ -20,7 +20,7 @@ func TestRunContractLiteralPins(t *testing.T) {
 		t.Fatal("run wire vocabulary drift")
 	}
 	// Execution support versions are additive: absent for a legacy provider.
-	assertKeys(t, RunContractResult{Version: 1, PoolAdmission: true, RunBinding: true, PoolAdmissionDedup: PoolAdmissionDedupContract, DedupNamespaceID: "namespace", ExecutionSettingsVersion: 1, RunStateVersion: 1, PoolArtifactHooksVersion: 1}, []string{"version", "pool_admission", "run_binding", "pool_admission_dedup", "dedup_namespace_id", "execution_settings_version", "run_state_version", "pool_artifact_hooks_version"})
+	assertKeys(t, RunContractResult{Version: 1, PoolAdmission: true, RunBinding: true, PoolAdmissionDedup: PoolAdmissionDedupContract, DedupNamespaceID: "namespace", ExecutionSettingsVersion: 1, RunStateVersion: 1, PoolArtifactHooksVersion: 1, StageOverridesVersion: 1}, []string{"version", "pool_admission", "run_binding", "pool_admission_dedup", "dedup_namespace_id", "execution_settings_version", "run_state_version", "pool_artifact_hooks_version", "stage_overrides_version"})
 	legacy, err := json.Marshal(RunContractResult{Version: 1, PoolAdmission: true, RunBinding: true})
 	if err != nil || string(legacy) != `{"version":1,"pool_admission":true,"run_binding":true}` {
 		t.Fatalf("legacy run_contract wire changed: %s %v", legacy, err)

@@ -1,6 +1,8 @@
 package executor
 
 import (
+	"encoding/json"
+	"errors"
 	"fmt"
 	"maps"
 	"slices"
@@ -8,10 +10,53 @@ import (
 
 	"gopkg.in/yaml.v3"
 
+	"wefthq.dev/weft/core/jsonstrict"
 	"wefthq.dev/weft/core/process"
 )
 
 const ExecutionSettingsVersion = 1
+
+// StageOverridesVersion requires a frozen patch alongside the original YAML.
+const StageOverridesVersion = 2
+
+// UnmarshalJSON retains the presence of stage_overrides (including null)
+// while preserving the existing open workflow envelope.
+func (w *WorkflowSpec) UnmarshalJSON(raw []byte) error {
+	type wire WorkflowSpec
+	var value wire
+	fields, err := jsonstrict.Object(raw, []string{"stage_overrides"}, jsonstrict.WithMaxDepth(jsonstrict.CompatibleMaxDepth), jsonstrict.WithMaxBytes(jsonstrict.OpenMaxBytes))
+	if err != nil {
+		return err
+	}
+	if err := json.Unmarshal(raw, &value); err != nil {
+		return err
+	}
+	if fields["stage_overrides"] != nil {
+		if err := value.StageOverrides.DecodeJSON(fields["stage_overrides"]); err != nil {
+			return err
+		}
+	}
+	*w = WorkflowSpec(value)
+	return nil
+}
+
+func (w *WorkflowSpec) EffectiveDefinition() (*process.ProcessDefinition, error) {
+	if w == nil {
+		return nil, errors.New("missing workflow specification")
+	}
+	base, err := process.ParseProcessYAML([]byte(w.ProcessYAML))
+	if err != nil {
+		return nil, err
+	}
+	return w.StageOverrides.Apply(base)
+}
+
+func (w *WorkflowSpec) HasStageOverrides() bool { return w != nil && w.StageOverrides != nil }
+
+func (c TaskContract) StagedVersion() bool {
+	return c.ExecutionSettingsVersion == ExecutionSettingsVersion || c.ExecutionSettingsVersion == StageOverridesVersion
+}
+
 const ExecutionPlacementUnsupported = "EXECUTION_PLACEMENT_UNSUPPORTED"
 const ExecutionFeatureUnsupported = "EXECUTION_FEATURE_UNSUPPORTED"
 const ExecutionContractUnsupported = "EXECUTION_CONTRACT_UNSUPPORTED"
@@ -187,7 +232,7 @@ func executionModeForProfile(profile PlacementExecutionProfile, def *process.Pro
 			return "", err
 		}
 	}
-	if contract.ExecutionSettingsVersion != ExecutionSettingsVersion || profile.capabilities.ExecutionSettingsVersion != ExecutionSettingsVersion {
+	if !contract.StagedVersion() || profile.capabilities.ExecutionSettingsVersion != ExecutionSettingsVersion {
 		return "", profile.refusal(ExecutionContractUnsupported, "execution_settings_v1", "", "")
 	}
 	return ExecutionStaged, nil
@@ -260,6 +305,10 @@ func CheckLeaseExecutionWithProfile(profile PlacementExecutionProfile, lease Tas
 	}
 	var def *process.ProcessDefinition
 	var bounds ExecutionPlacementBounds
+	patched := lease.Workflow.HasStageOverrides()
+	if patched != (lease.Contract.ExecutionSettingsVersion == StageOverridesVersion) || patched && (lease.Workflow.ProcessYAML == "" || profile.IsNamed()) {
+		return "", profile.refusal(ExecutionContractUnsupported, "stage_overrides_v1", "", "")
+	}
 	if lease.Workflow != nil {
 		bounds.StartState, bounds.TargetState = lease.Workflow.StartState, lease.Workflow.TargetState
 		raw := []byte(lease.Workflow.ProcessYAML)
@@ -267,7 +316,7 @@ func CheckLeaseExecutionWithProfile(profile PlacementExecutionProfile, lease Tas
 			return "", profile.refusal(ExecutionContractUnsupported, "resolved_workflow", bounds.StartState, "process_yaml")
 		}
 		if len(raw) != 0 {
-			parsed, err := process.ParseProcessYAML(raw)
+			parsed, err := lease.Workflow.EffectiveDefinition()
 			if err != nil {
 				if profile.policy != placementProfileNamed && !lease.Contract.HasExecutionSettings() && !executionDeclaration(raw) {
 					return ExecutionModeWithProfile(profile, nil, lease.Contract, bounds)

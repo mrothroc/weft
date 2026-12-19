@@ -8,7 +8,6 @@ import (
 
 	"wefthq.dev/weft/core/plugin/daemonproto"
 	"wefthq.dev/weft/core/plugin/transport"
-	"wefthq.dev/weft/core/process"
 	"wefthq.dev/weft/core/worker"
 )
 
@@ -41,7 +40,7 @@ func (p *PreparedDispatch) prepareRange(ctx context.Context) (*daemonproto.TaskR
 	if p.workflow == nil {
 		return nil, &worker.RangeError{Reason: "RANGE_WORKFLOW_REQUIRED", Entry: requested.Entry, End: requested.End}
 	}
-	def, err := process.ParseProcessYAML([]byte(p.workflow.ProcessYAML))
+	def, err := p.workflow.EffectiveDefinition()
 	if err != nil {
 		return nil, err
 	}
@@ -100,7 +99,7 @@ func (p *PreparedDispatch) applyRangePosition(ctx context.Context, wf *WorkflowE
 	if err = CheckStartStateProcessAgreement(p.input.TaskID, p.workflow.ProcessName, answer.ProcessName); err != nil {
 		return err
 	}
-	def, err := process.ParseProcessYAML([]byte(wf.ProcessYAML))
+	def, err := wf.EffectiveDefinition()
 	if err != nil {
 		return err
 	}
