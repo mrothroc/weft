@@ -62,7 +62,7 @@ func (t *StdioTransport) sendPrepared(ctx context.Context, req *Request, data []
 	atomic.AddInt32(&t.activeRequests, 1)
 	defer atomic.AddInt32(&t.activeRequests, -1)
 	var credential *coretransport.GateExecutionCredential
-	var writeStarted bool
+	var writeMayHaveReachedChild bool
 	if delegated != nil {
 		secret, deadline, authority, err := readDelegatedGateCredential(ctx, delegated.reader)
 		if err != nil {
@@ -77,7 +77,7 @@ func (t *StdioTransport) sendPrepared(ctx context.Context, req *Request, data []
 			// A closed authority can cancel lock admission before the final read.
 			// Classify that refusal without reclassifying caller cancellation or
 			// a write that may already have reached the child.
-			if writeStarted || (!errors.Is(resultErr, context.Canceled) && !errors.Is(resultErr, context.DeadlineExceeded)) {
+			if writeMayHaveReachedChild || (!errors.Is(resultErr, context.Canceled) && !errors.Is(resultErr, context.DeadlineExceeded)) {
 				return
 			}
 			_, _, _, err := readDelegatedGateCredential(caller, delegated.reader)
@@ -184,9 +184,12 @@ func (t *StdioTransport) sendPrepared(ctx context.Context, req *Request, data []
 	}
 	ingress = true
 	var err error
-	writeStarted, err = t.writeStdinLocked(ctx, data)
+	torn, err := t.writeStdinLocked(ctx, data)
+	// A full or torn frame may have reached the child; only a zero-byte refusal
+	// attributable solely to the request's own cancellation leaves it untouched.
+	writeMayHaveReachedChild = err == nil || torn
 	if err != nil {
-		if writeStarted {
+		if torn {
 			t.abortStdio("plugin stdin frame could not be completed")
 		}
 		return nil, fmt.Errorf("writing to plugin stdin: %w", err)
