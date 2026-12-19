@@ -91,7 +91,7 @@ func TestVerificationTestTimeoutExceedingBudgetSuppliesNoEvidence(t *testing.T) 
 	writeFile(t, filepath.Join(root, "slow-test"), "#!/bin/sh\nexec sleep 20\n")
 	writeFile(t, filepath.Join(root, ".weft", "process.yaml"), commandPolicyWorkflow+"verification: {go_test: [./slow-test], test_timeout: 250ms}\n")
 	got, err := (&BuildTestGate{}).Evaluate(t.Context(), VerificationInput{Root: root, BaseCommit: base})
-	requireCandidateTestTimeoutWithoutEvidence(t, got, err)
+	requireCandidateTestTimeoutWithoutEvidence(t, got, err, "./slow-test -timeout=225ms -v ./changed")
 }
 
 func TestVerificationTestProcessUsesSpecTimeout(t *testing.T) {
@@ -124,7 +124,7 @@ func TestVerificationTestProcessUsesSpecTimeout(t *testing.T) {
 		return result
 	}}
 	got, err := g.Evaluate(t.Context(), VerificationInput{Root: root, BaseCommit: base})
-	requireCandidateTestTimeoutWithoutEvidence(t, got, err)
+	requireCandidateTestTimeoutWithoutEvidence(t, got, err, "./slow-test -timeout=15.3s -v ./changed")
 }
 
 type timeoutOnOutput chan struct{}
@@ -138,12 +138,12 @@ func (expired timeoutOnOutput) Write(p []byte) (int, error) {
 	return len(p), nil
 }
 
-func requireCandidateTestTimeoutWithoutEvidence(t *testing.T, got Evaluation, err error) {
+func requireCandidateTestTimeoutWithoutEvidence(t *testing.T, got Evaluation, err error, command string) {
 	t.Helper()
 	if err != nil || len(got.Findings) != 1 {
 		t.Fatalf("Evaluate() = %+v, %v, want one timeout finding", got, err)
 	}
-	requireComparisonFinding(t, got.Findings[0], "INFO", "environment", "HUMAN_DECISION", "./slow-test -v ./changed", "command timed out")
+	requireComparisonFinding(t, got.Findings[0], "INFO", "environment", "HUMAN_DECISION", command, "command timed out")
 	if got.CheckSucceeded {
 		t.Error("CheckSucceeded = true after the test command timed out")
 	}

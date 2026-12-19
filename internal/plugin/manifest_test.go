@@ -1324,3 +1324,29 @@ func equalStrSlice(a, b []string) bool {
 	}
 	return true
 }
+
+func loginManifest(t *testing.T, value string) *Manifest {
+	t.Helper()
+	m, err := ParseManifest([]byte("name: login-probe\nversion: 1.0.0\ntransport: stdio\nbinary: run\ncomponents: {gates: {enabled: true}}\n" + value))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return m
+}
+
+func TestParseManifest_ConsumesLoginName(t *testing.T) {
+	for _, value := range []string{"", "false", "true", "null"} {
+		t.Run("value="+value, func(t *testing.T) {
+			field := ""
+			if value != "" {
+				field = "consumes_login_name: " + value
+			}
+			checkLoginField(t, loginManifest(t, field), value == "true")
+		})
+	}
+	for _, bad := range []string{"maybe", "{}", "1", "[]"} {
+		if _, err := ParseManifest([]byte("name: probe\nversion: 1.0.0\ntransport: stdio\nbinary: run\nbundle: {}\nconsumes_login_name: " + bad)); err == nil || !strings.Contains(err.Error(), "parsing plugin manifest") {
+			t.Errorf("expected parse error for %s, got %v", bad, err)
+		}
+	}
+}

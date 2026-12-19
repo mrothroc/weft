@@ -70,3 +70,19 @@ func TestWeftLocalManifestPinsBundledSkills(t *testing.T) {
 		t.Error("pre-existing bundle gates were clobbered")
 	}
 }
+
+func TestWeftLocalConsumesLoginName(t *testing.T) {
+	for _, path := range []string{"../../plugins/weft-local/plugin.yaml", "bundled/staged/weft-local/plugin.yaml"} {
+		t.Run(path, func(t *testing.T) {
+			data, err := os.ReadFile(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			m, err := ParseManifest(data)
+			if err != nil {
+				t.Fatal(err)
+			}
+			checkLoginField(t, m, true)
+		})
+	}
+}

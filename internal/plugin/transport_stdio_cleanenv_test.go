@@ -282,3 +282,18 @@ func TestStdioTransport_EnforceModePassesReviewMaxBytes(t *testing.T) {
 		t.Fatalf("WEFT_REVIEW_MAX_BYTES = %q in the enforce-mode child, want 1048576", env["WEFT_REVIEW_MAX_BYTES"])
 	}
 }
+
+func TestStdioTransport_AmbientLoginNameByMode(t *testing.T) {
+	t.Setenv("USER", "first")
+	t.Setenv("LOGNAME", "second")
+	for _, mode := range []PluginEnvMode{EnvModeEnforce, EnvModeObserve} {
+		out := filepath.Join(t.TempDir(), "env")
+		child := NewStdioTransportWithMode(writeEnvDumpScript(t, out), "probe", mode)
+		env := readChildEnvKeys(t, child, out)
+		for k, want := range map[string]string{"USER": "first", "LOGNAME": "second"} {
+			if got, ok := env[k]; ok != (mode == EnvModeObserve) || (ok && got != want) {
+				t.Errorf("%s %s=%q present=%v", mode, k, got, ok)
+			}
+		}
+	}
+}

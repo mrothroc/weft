@@ -174,7 +174,7 @@ case "$*" in
     test "$FIXTURE_SENTINEL" = parent
     "$real" "$@"
     echo build >> events ;;
-  'run ./tools/verification-go-test -- test -v ./changed')
+  'run ./tools/verification-go-test -- test -timeout=14m0s -v ./changed')
     test "$TZ" = UTC && test -z "${FIXTURE_SENTINEL-}${GOPROXY-}${GOTOOLCHAIN-}" || exit 2
     echo wrapper >> events
     shift 2

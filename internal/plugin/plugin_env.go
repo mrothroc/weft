@@ -4,7 +4,10 @@ import (
 	"encoding/json"
 	"fmt"
 	"log/slog"
+	"maps"
 	"os"
+	"slices"
+
 	"wefthq.dev/weft/internal/redaction"
 	"wefthq.dev/weft/internal/workspacebinding"
 
@@ -74,10 +77,60 @@ type EnvSetter interface {
 	UnsetEnv(key string)
 }
 
+var loginNameKeys = []string{"USER", "LOGNAME"}
+
+func isLoginNameKey(key string) bool {
+	return slices.Contains(loginNameKeys, canonicalEnvKey(key))
+}
+
+// Treat an empty login as absent. Block omitted keys so a later restart
+// cannot pick them up from a changed host environment.
+func loginNameEnvironment(m *Manifest) PluginEnvironment {
+	// Undeclared observe-mode plugins inherit the ambient environment as-is.
+	if (m == nil || !m.ConsumesLoginName) && ResolvePluginEnvMode() == EnvModeObserve {
+		return PluginEnvironment{}
+	}
+	result := PluginEnvironment{Env: make(map[string]string)}
+	for _, key := range loginNameKeys {
+		if m != nil && m.ConsumesLoginName {
+			if value, ok := os.LookupEnv(key); ok && value != "" {
+				result.Env[key] = value
+				continue
+			}
+		}
+		result.BlockedEnv = append(result.BlockedEnv, key)
+	}
+	return result
+}
+
+// Scheduler and worker loaders can supply partial environments. Resolve
+// login names for enforced or declaring stdio loads and discard stale caller assignments.
+func normalizeLoginEnvironment(dp *DiscoveredPlugin) {
+	login := loginNameEnvironment(dp.Manifest)
+	if login.Env == nil {
+		return // Preserve observe-mode caller assignments and blocks.
+	}
+	for key, value := range dp.Env {
+		if !isLoginNameKey(key) {
+			login.Env[key] = value
+		}
+	}
+	blocked := slices.Clone(dp.BlockedEnv)
+	for i, key := range blocked {
+		if isLoginNameKey(key) {
+			blocked[i] = canonicalEnvKey(key)
+			delete(login.Env, blocked[i])
+		}
+	}
+	dp.Env = login.Env
+	dp.BlockedEnv = appendUniqueStrings(login.BlockedEnv, blocked...)
+}
+
 // BuildPluginEnvironment constructs the neutral environment contract for a
 // plugin process. It:
 //   - always injects every NeutralEnvKeys entry
 //     (empty values are still injected so the plugin knows the key is set)
+//   - passes nonempty host login names only to declaring plugins
 //   - passes credentialEnv entries only when manifest.ConsumesCredentials is
 //     true; for all other plugins it adds credentialKeys to BlockedEnv so they
 //     are stripped from the inherited os.Environ() copy
@@ -123,6 +176,9 @@ func BuildPluginEnvironment(
 		}
 	}
 
+	login := loginNameEnvironment(manifest)
+	maps.Copy(env, login.Env)
+	blocked = append(blocked, login.BlockedEnv...)
 	return PluginEnvironment{
 		Env:        env,
 		BlockedEnv: blocked,

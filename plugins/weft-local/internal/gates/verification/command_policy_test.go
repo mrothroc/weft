@@ -1,14 +1,17 @@
 package verification
 
 import (
+	"context"
 	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"testing"
 
+	"wefthq.dev/weft/core/execproc"
 	review "wefthq.dev/weft/plugins/weft-local/internal/review"
 	execcore "wefthq.dev/weft/plugins/weft-local/internal/verification"
 )
@@ -214,7 +217,60 @@ func TestVerificationGoFallbackKeepsExistingCommands(t *testing.T) {
 		t.Fatalf("Go fallback failed: findings=%+v err=%v", findings, err)
 	}
 	calls, err := os.ReadFile(filepath.Join(root, "calls"))
-	if err != nil || string(calls) != "build ./...\ntest -v ./...\n" {
+	if err != nil || string(calls) != "build ./...\ntest -timeout=19m0s -v ./...\n" {
 		t.Fatalf("Go fallback commands = %q, %v", calls, err)
+	}
+}
+
+func TestDeclaredLoginImports(t *testing.T) {
+	want := []string{"PATH", "HOME", "TMPDIR", "GOTMPDIR", "GOCACHE", "GOPATH", "GOMODCACHE", "XDG_CACHE_HOME", "GOMAXPROCS", "USER", "LOGNAME"}
+	if !slices.Equal(declaredImports, want) {
+		t.Errorf("declaredImports = %v, want %v", declaredImports, want)
+	}
+	t.Setenv("WEFT_FLEET_SSHD_SKIP", "excluded")
+	t.Setenv("GOTMPDIR", "")
+	for _, user := range []string{"", "first"} {
+		for _, login := range []string{"", "second"} {
+			t.Setenv("USER", user)
+			t.Setenv("LOGNAME", login)
+			expected := []string{"LANG=C", "LC_ALL=C", "TZ=UTC", "NO_COLOR=1", "GIT_TERMINAL_PROMPT=0", "PWD=root"}
+			for _, key := range want[:9] {
+				if value, ok := os.LookupEnv(key); ok {
+					expected = append(expected, key+"="+value)
+				}
+			}
+			if user != "" {
+				expected = append(expected, "USER="+user)
+			}
+			if login != "" {
+				expected = append(expected, "LOGNAME="+login)
+			}
+			if !slices.Equal(declaredCommandEnvironment("root"), expected) {
+				t.Errorf("unexpected environment for USER=%q LOGNAME=%q", user, login)
+			}
+		}
+	}
+}
+
+func TestLoginPrefixBase(t *testing.T) {
+	t.Setenv("USER", "first")
+	t.Setenv("LOGNAME", "second")
+	input, bin := prefixFixture(t, "pkg/change.go")
+	prefixLauncher(t, bin, "go1.2.3", `if [ "$1" = list ]; then printf '{"ImportPath":"fixture/pkg","Dir":"%s/pkg"}\n' "$PWD"; fi`)
+	var dirs []string
+	g := BuildTestGate{testRunner: func(_ context.Context, spec execproc.Spec) execproc.Result {
+		dirs = append(dirs, spec.Dir)
+		for _, kv := range []string{"USER=first", "LOGNAME=second", "PWD=" + spec.Dir} {
+			if !spec.ReplaceEnv || !slices.Contains(spec.Env, kv) {
+				t.Errorf("launch %d missing %s", len(dirs), kv)
+			}
+		}
+		return execproc.Result{Class: execproc.ExitError, ExitCode: 1, Err: errors.New("exit"), Stdout: "=== RUN   TestFixture\n    fixture_test.go:1: failed\n--- FAIL: TestFixture (0.00s)\nFAIL\tfixture/pkg\t0.01s\n"}
+	}}
+	if _, err := g.Evaluate(t.Context(), input); err != nil {
+		t.Fatal(err)
+	}
+	if len(dirs) != 2 || dirs[0] != input.Root || dirs[1] == input.Root {
+		t.Fatalf("expected candidate and clone, got %v", dirs)
 	}
 }

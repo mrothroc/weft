@@ -1,6 +1,6 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://wefthq.dev/schemas/plugin-manifest/1.1.0",
+  "$id": "https://wefthq.dev/schemas/plugin-manifest/1.2.0",
   "title": "Weft Plugin Manifest",
   "description": "Defines the plugin.json manifest format for weft plugin packages. v1.1.0 (v6.0.5) adds the optional `bundle` block for installable client assets (bundle.skills, bundle.slash_commands). A manifest must declare at least one of `components` or `bundle`; asset-only plugins (e.g., skill bundles) may omit `components` entirely.",
   "type": "object",
@@ -70,6 +70,11 @@
       "items": {
         "$ref": "#/$defs/credential"
       }
+    },
+    "consumes_login_name": {
+      "type": "boolean",
+      "default": false,
+      "description": "Supply each nonempty host USER and LOGNAME to this stdio process. Otherwise enforce mode strips both names and observe mode preserves ambient inheritance."
     },
     "consumes_credentials": {
       "type": "boolean",

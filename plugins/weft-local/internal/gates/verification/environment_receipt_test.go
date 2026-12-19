@@ -207,8 +207,8 @@ func TestVerificationEnvironmentPolicyDigest(t *testing.T) {
 func TestPrefixManagedReceipt(t *testing.T) {
 	for _, tc := range []struct{ change, selection, calls string }{
 		{"note", "no_packages", ""},
-		{"pkg/change.go", "tested", "test -count=1 -v ./pkg\n"},
-		{"go.sum", "tested", "test -count=1 -v ./...\n"},
+		{"pkg/change.go", "tested", "test -count=1 -timeout=6.3s -v ./pkg\n"},
+		{"go.sum", "tested", "test -count=1 -timeout=6.3s -v ./...\n"},
 	} {
 		t.Run(tc.change, func(t *testing.T) {
 			input, bin := prefixFixture(t, tc.change)
@@ -287,4 +287,84 @@ func mustPrefixDigest(t *testing.T, raw []byte) string {
 		t.Fatal(err)
 	}
 	return r.Environment.PolicyDigest
+}
+
+func loginReceipt(t *testing.T, requirements string) VerificationInput {
+	t.Helper()
+	root, ref := committedVerificationFixture(t)
+	writeFile(t, filepath.Join(root, standalonePolicyPath), "verification: {commands: [[./check]], environment: {image: build:stable"+requirements+"}}\n")
+	runGit(t, root, "commit", "-am", "login requirements")
+	ref.HeadCommit = selectionGit(t, root, "rev-parse", "HEAD")
+	return VerificationInput{Root: root, ResultRef: &ref}
+}
+
+func checkedLoginReceipt(t *testing.T, input VerificationInput, want string) (Evaluation, *EnvironmentIdentity) {
+	t.Helper()
+	ev, err := (&BuildTestGate{}).Evaluate(t.Context(), input)
+	if err != nil || !ev.CheckSucceeded {
+		t.Fatalf("expected pass: %v %+v", err, ev)
+	}
+	r, err := DecodeReceipt(ev.Evidence)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := strings.Join(r.Environment.Present, ","); got != want {
+		t.Errorf("present=%q want %q", got, want)
+	}
+	return ev, r.Environment
+}
+
+func TestVerificationReceipt_NoLoginName(t *testing.T) {
+	for _, key := range []string{"USER", "LOGNAME"} {
+		t.Setenv(key, "")
+		if err := os.Unsetenv(key); err != nil {
+			t.Fatal(err)
+		}
+	}
+	ev, _ := checkedLoginReceipt(t, loginReceipt(t, ""), "")
+	if bytes.Contains(ev.Evidence, []byte(`"present"`)) {
+		t.Fatal("unexpected present member")
+	}
+	for _, key := range []string{"USER", "LOGNAME"} {
+		t.Run(key, func(t *testing.T) {
+			input := environmentFixture(t, standalonePolicyPath, "{required: ["+key+"]}")
+			expectRefusal(t, input, "missing_env", key)
+			t.Setenv(key, "  ")
+			expectRefusal(t, input, "missing_env", key)
+		})
+	}
+}
+
+func TestVerificationReceipt_LoginNames(t *testing.T) {
+	for _, tc := range []struct{ required, want string }{{"USER", "USER"}, {"LOGNAME", "LOGNAME"}, {"USER, LOGNAME", "LOGNAME,USER"}} {
+		t.Run(tc.want, func(t *testing.T) {
+			input := loginReceipt(t, ", required: ["+tc.required+"]")
+			t.Setenv("USER", "sentinel-one")
+			t.Setenv("LOGNAME", "sentinel-two")
+			ev, id := checkedLoginReceipt(t, input, tc.want)
+			if strings.Contains(ev.EnvironmentSummary+string(ev.Evidence), "sentinel-") {
+				t.Fatal("login value in evidence")
+			}
+			t.Setenv("USER", "other")
+			t.Setenv("LOGNAME", "another")
+			_, again := checkedLoginReceipt(t, input, tc.want)
+			if id.PolicyDigest != again.PolicyDigest {
+				t.Fatal("values changed digest")
+			}
+			for _, key := range []string{"USER", "LOGNAME"} {
+				if err := os.Unsetenv(key); err != nil {
+					t.Fatal(err)
+				}
+			}
+			ref := *input.ResultRef
+			if err := CheckLandReceipt(t.Context(), ref, ref.HeadCommit, ev.Evidence); err != nil {
+				t.Fatal(err)
+			}
+			writeFile(t, filepath.Join(input.Root, standalonePolicyPath), "verification: {commands: [[./check]], environment: {required: [PATH]}}\n")
+			runGit(t, input.Root, "commit", "-am", "new requirement")
+			if err := CheckLandReceipt(t.Context(), ref, selectionGit(t, input.Root, "rev-parse", "HEAD"), ev.Evidence); err == nil {
+				t.Fatal("admitted missing requirement")
+			}
+		})
+	}
 }

@@ -66,6 +66,30 @@ func TestExtractACFilePaths_RootFiles(t *testing.T) {
 	}
 }
 
+func TestPathsIntersect(t *testing.T) {
+	tests := []struct {
+		name string
+		refs []string
+		diff []string
+		want bool
+	}{
+		{"exact path", []string{"api/c2-openapi.yaml"}, []string{"api/c2-openapi.yaml"}, true},
+		{"bare name matches nested base name", []string{"timeouts.go"}, []string{"plugins/weft-local/internal/gates/verification/timeouts.go"}, true},
+		{"bare name missing", []string{"timeouts.go"}, []string{"plugins/weft-local/internal/gates/verification/base_comparison.go"}, false},
+		{"bare name does not match extension suffix", []string{"timeouts.go"}, []string{"nested/timeouts.go.bak"}, false},
+		{"root file matches itself", []string{"go.mod", "Makefile"}, []string{"Makefile"}, true},
+		{"several diff paths share base name any satisfies", []string{"timeouts.go"}, []string{"a/timeouts.go", "b/timeouts.go"}, true},
+		{"slash reference does not suffix-match", []string{"verification/timeouts.go"}, []string{"plugins/weft-local/internal/gates/verification/timeouts.go"}, false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := PathsIntersect(tt.refs, tt.diff); got != tt.want {
+				t.Fatalf("PathsIntersect(%v, %v) = %v, want %v", tt.refs, tt.diff, got, tt.want)
+			}
+		})
+	}
+}
+
 func TestHasBehavioralPhrase_Canonical(t *testing.T) {
 	cases := []struct {
 		name string

@@ -93,7 +93,7 @@ func TestVerificationEnvironmentSchema(t *testing.T) {
 		"{image: 'build//invalid'}", "{image: 'build:tag?private'}",
 		"{}", "null", "{required: []}", "{required: [HOME, HOME]}", "{required: [UNLISTED]}", "{required: {HOME: private}}", "{required: [HOME], required: [PATH]}", "{set: {HOME: private}}", "{tools: {}}", "{tools: {go: {min: go1.2.3}}}", "{tools: {go: {exact: go1.2}}}", "{tools: {make: {exact: 1.2}}}", "{image: 'name@private:tag'}", "{image: '" + strings.Repeat("x", 161) + "'}", "{image: &name build, required: [*name]}", "{<<: {required: [HOME]}}"} {
 		input := environmentFixture(t, workflowPolicyPath, decl)
-		if _, err := loadVerificationPolicy(input.Root); err == nil || strings.Contains(err.Error(), "private") {
+		if _, err := loadVerificationPolicy(input.Root); err == nil || strings.Contains(strings.ReplaceAll(err.Error(), input.Root, "<root>"), "private") {
 			t.Errorf("invalid or disclosed %q: %v", decl, err)
 		}
 	}
