@@ -114,7 +114,7 @@ func (g *BuildTestGate) rerunBaseTests(ctx context.Context, input VerificationIn
 	selectors := slices.Sorted(maps.Keys(packages))
 	// Use the same effective budget and go test timeout derivation as the
 	// candidate run, keyed to the selected base packages.
-	name, args, timeout := goTestCommandWithBudget(policy, selectors, fullSuite)
+	name, args, baseBudget := goTestCommandWithBudget(policy, selectors, fullSuite)
 	argv = renderVerificationCommand(name, args)
 
 	// The temporary clone owns its Git metadata. Only the object store is shared,
@@ -174,12 +174,12 @@ func (g *BuildTestGate) rerunBaseTests(ctx context.Context, input VerificationIn
 	if err := reserve(ctx, "base tests", 2, 1); err != nil {
 		return testReport{}, argv, err
 	}
-	raw, result := g.runTestProcess(ctx, dir, timeout, env, paths.binary(name), args)
+	raw, result := g.runTestProcess(ctx, dir, baseBudget, env, paths.binary(name), args)
 	if isObservationError(raw.Err) {
 		return testReport{}, argv, raw.Err
 	}
 	if result.DeadlineExceeded {
-		return testReport{}, argv, &baseTimeout{errors.New(commandTimeoutMessage(policy, "Base test", timeout, name, args))}
+		return testReport{}, argv, &baseTimeout{errors.New(commandTimeoutMessage(policy, "Base test", baseBudget, name, args))}
 	}
 	if result.RunErr != nil && (raw.Class != execproc.ExitError || raw.ExitCode < 1) {
 		return testReport{}, argv, fmt.Errorf("`%s` did not complete: %w", argv, result.RunErr)

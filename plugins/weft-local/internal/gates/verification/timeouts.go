@@ -60,18 +60,24 @@ func goTestCommandWithBudget(policy Policy, pkgs []string, fullSuite bool) (stri
 	return name, args, timeout
 }
 
-// goTestPerBinaryTimeout keeps go test's per-binary limit strictly below the
-// gate's own deadline. The margin is min(1m, budget/10), so the gate always
+// goTestTimeoutMargin returns how far go test's per-binary limit must sit
+// below the gate's own deadline: min(1m, budget/10), so the gate always
 // remains authoritative while sub-minute budgets still leave a positive limit.
-func goTestPerBinaryTimeout(budget time.Duration) time.Duration {
-	if budget <= 0 {
-		return 0
-	}
+func goTestTimeoutMargin(budget time.Duration) time.Duration {
 	margin := budget / 10
 	if margin > time.Minute {
 		margin = time.Minute
 	}
-	return budget - margin
+	return margin
+}
+
+// goTestPerBinaryTimeout keeps go test's per-binary limit strictly below the
+// gate's own deadline by applying goTestTimeoutMargin.
+func goTestPerBinaryTimeout(budget time.Duration) time.Duration {
+	if budget <= 0 {
+		return 0
+	}
+	return budget - goTestTimeoutMargin(budget)
 }
 
 // isFullSuiteSentinel reports whether changedGoPackages signalled that
