@@ -4,12 +4,14 @@ import (
 	"crypto/ed25519"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"math"
 	"slices"
 	"strings"
 	"time"
 	"unicode/utf8"
 
+	"wefthq.dev/weft/core/jsonstrict"
 	"wefthq.dev/weft/core/plugin/transport"
 )
 
@@ -22,6 +24,66 @@ func AdhocReferenceFailure(kind string) *transport.ProtocolError {
 		code = CodeInvalidParams
 	}
 	return ErrorWithKind(code, "ad hoc reference refused", kind)
+}
+
+// adhocReferenceInvalid preserves the strict decoder's value-free rule and JSON
+// path when a malformed command caused the refusal. Envelope and semantic
+// failures keep the plain refusal with no strict detail.
+func adhocReferenceInvalid(err error) *transport.ProtocolError {
+	out := AdhocReferenceFailure("adhoc_reference_invalid")
+	var protocol *transport.ProtocolError
+	if errors.As(err, &protocol) {
+		copyAdhocStrictDetails(out, protocol)
+	}
+	return out
+}
+
+func copyAdhocStrictDetails(dst, src *transport.ProtocolError) {
+	if src == nil || src.ErrorKind() != "strict_json_upgrade_required" {
+		return
+	}
+	copyAdhocRulePath(dst, src)
+}
+
+// adhocCommandStrictInvalid carries the jsonstrict rule and value-free JSON path
+// for a malformed command. The path is relative to the command payload.
+func adhocCommandStrictInvalid(rule, path string) *transport.ProtocolError {
+	e := ErrorWithKind(CodeInvalidParams, "ad hoc command refused", "strict_json_upgrade_required")
+	e.Details["rule"] = rule
+	e.Details["path"] = path
+	return e
+}
+
+// strictDecodeDetail reports the strict decoder's rule and value-free path when
+// raw does not match out's strict shape. It exists so the ad hoc reference path
+// can name a malformed command key without changing any other lifecycle decoder.
+func strictDecodeDetail(raw json.RawMessage, out any) (string, string, bool) {
+	err := jsonstrict.Decode(raw, out, jsonstrict.WithMaxDepth(jsonstrict.CompatibleMaxDepth), jsonstrict.WithMaxBytes(jsonstrict.OpenMaxBytes))
+	var strict *jsonstrict.Error
+	if errors.As(err, &strict) {
+		return strict.Rule, strict.Path, true
+	}
+	return "", "", false
+}
+
+// adhocStrictPathMaxBytes bounds the value-free JSON path copied from an
+// untrusted provider error.
+const adhocStrictPathMaxBytes = 256
+
+// copyAdhocRulePath forwards only the decoder-owned metadata keys, and only when
+// both have exactly the shapes jsonstrict produces. Every other detail, including
+// any caller-supplied value, is dropped.
+func copyAdhocRulePath(dst, src *transport.ProtocolError) {
+	if dst == nil || src == nil {
+		return
+	}
+	rule, _ := src.Details["rule"].(string)
+	path, _ := src.Details["path"].(string)
+	if !jsonstrict.KnownRule(rule) || !jsonstrict.ValidPath(path) || len(path) > adhocStrictPathMaxBytes {
+		return
+	}
+	dst.Details["rule"] = rule
+	dst.Details["path"] = path
 }
 
 func adhocReferenceErrorKind(kind string) bool {
@@ -39,7 +101,11 @@ func RedactAdhocProviderError(err error) error {
 		return nil
 	}
 	if p, ok := err.(*transport.ProtocolError); ok && p != nil && adhocReferenceErrorKind(p.ErrorKind()) {
-		return AdhocReferenceFailure(p.ErrorKind())
+		out := AdhocReferenceFailure(p.ErrorKind())
+		if p.ErrorKind() == "adhoc_reference_invalid" {
+			copyAdhocRulePath(out, p)
+		}
+		return out
 	}
 	return AdhocReferenceFailure("adhoc_reference_provider_unavailable")
 }
@@ -92,10 +158,16 @@ func SignAdhocEffectReference(c AdhocEffectClaims, key ed25519.PrivateKey) (Adho
 
 func DecodeAdhocEffectParams(raw json.RawMessage) (AdhocEffectParams, error) {
 	p, err := DecodeLifecycle[AdhocEffectParams](raw, func(v any) (bool, bool) {
-		x, ok := v.(AdhocEffectParams)
-		return ok && validAdhocOperation(x.Operation) && validAdhocClaims(x.Reference.Claims) && validAdhocSignature(x.Reference.Signature), ok
+		_, ok := v.(AdhocEffectParams)
+		return ok, ok
 	})
 	if err != nil {
+		return p, AdhocReferenceFailure("adhoc_reference_invalid")
+	}
+	if err = validateAdhocOperation(p.Operation); err != nil {
+		return p, adhocReferenceInvalid(err)
+	}
+	if !validAdhocClaims(p.Reference.Claims) || !validAdhocSignature(p.Reference.Signature) {
 		return p, AdhocReferenceFailure("adhoc_reference_invalid")
 	}
 	return p, nil
@@ -133,8 +205,8 @@ func AuthenticateAdhocEffectReference(p AdhocEffectParams, trust AdhocEffectTrus
 	if err != nil {
 		return verified, err
 	}
-	if !validAdhocOperation(p.Operation) {
-		return VerifiedAdhocReference{}, AdhocReferenceFailure("adhoc_reference_invalid")
+	if err := validateAdhocOperation(p.Operation); err != nil {
+		return VerifiedAdhocReference{}, adhocReferenceInvalid(err)
 	}
 	if p.Operation.Scope != c.AdhocEffectScope {
 		return VerifiedAdhocReference{}, AdhocReferenceFailure("adhoc_reference_scope_mismatch")
@@ -235,17 +307,30 @@ func validAdhocBinding(b AdhocEffectBinding) bool {
 	return b.DrainID == "" && (b.Stage == nil || b.Kind == "artifact")
 }
 func validAdhocOperation(op AdhocEffectOperation) bool {
+	return validateAdhocOperation(op) == nil
+}
+
+func validateAdhocOperation(op AdhocEffectOperation) error {
 	if op.Version != AdhocEffectVersion || !validAdhocScope(op.Scope) || !validAdhocBinding(op.AdhocEffectBinding) {
-		return false
+		return AdhocReferenceFailure("adhoc_reference_invalid")
 	}
 	command, err := DecodeTaskAdhocCommand(op.Command)
 	if err != nil {
-		return false
+		if rule, path, ok := strictDecodeDetail(op.Command, &TaskAdhocCommand{}); ok {
+			return adhocCommandStrictInvalid(rule, path)
+		}
+		return err
 	}
 	if op.Stage != nil {
-		return command.Artifact != nil && ValidateAdhocStageWitness(*op.Stage, op, *command.Artifact) == nil
+		if command.Artifact == nil {
+			return AdhocReferenceFailure("adhoc_reference_invalid")
+		}
+		return ValidateAdhocStageWitness(*op.Stage, op, *command.Artifact)
 	}
-	return command.Artifact == nil || command.Artifact.Binding.Actor == op.ActorID
+	if command.Artifact != nil && command.Artifact.Binding.Actor != op.ActorID {
+		return AdhocReferenceFailure("adhoc_reference_invalid")
+	}
+	return nil
 }
 func validAdhocClaims(c AdhocEffectClaims) bool {
 	return c.Version == AdhocReferenceVersion && adhocID(c.IssuerID) && adhocID(c.IssuerEpoch) && adhocID(c.KeyID) && ValidAdhocNonce(c.ReferenceID) && validAdhocScope(c.AdhocEffectScope) && validAdhocBinding(c.AdhocEffectBinding) && ValidLifecycleDigest(c.RequestDigest) && validAdhocInstant(c.IssuedAt) && validAdhocInstant(c.NotBefore) && validAdhocInstant(c.AdmitUntil) && !c.IssuedAt.Before(c.NotBefore) && c.IssuedAt.Before(c.AdmitUntil)
