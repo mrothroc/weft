@@ -51,6 +51,7 @@ type WorkflowRunner struct {
 	revisionBudget             *executor.RevisionBudget
 	pendingRevision            *workStageAttemptState
 	lastRejectedGate           executor.GateEvaluationRecord
+	lastEvaluation             executor.GateEvaluationRecord
 	lastRejectedRoute          gateDisputeRoute
 	dispute                    workflowDispute
 	lastWorkOutput             *gate.StageOutput
@@ -570,119 +571,11 @@ func (w *WorkflowRunner) runWorkflow(ctx context.Context, lease *executor.TaskLe
 				return fmt.Errorf("no valid transition from state %q toward %q", current, target)
 			}
 
-			// Check if there's an auto gate on this transition.
-			rejected := false
-			indexes, err := automaticBindings(def, current, next, w.rangePlan)
+			destination, err := w.automaticEdge(ctx, lease, workspace, def, workStates, current, next)
 			if err != nil {
 				return err
 			}
-			for _, idx := range indexes {
-				gb := def.GateBindings[idx]
-				plan, err := w.observeGateEdge(ctx, def, lease, current, []int{idx}, []string{gb.Gate})
-				if err != nil {
-					return err
-				}
-				slog.Info("evaluating auto gate",
-					"task_id", lease.TaskID,
-					"gate", gb.Gate,
-					"from", current,
-					"to", next,
-				)
-				input, captureErr := w.captureWorkflowGateInput(ctx, lease, workspace)
-				if captureErr != nil {
-					return captureErr
-				}
-				routeCtx := observeGateRoute(ctx, gb.Gate)
-				gateCtx := w.dispute.gateContext(routeCtx, current, next, gb.Gate)
-				result, gErr := w.dispatchGate(gateCtx, lease, workspace, current, gb.Gate, gate.StageOutput{Data: input.forBinding(plan.bindings[0])}, nil, 0, plan)
-				var blocked *executor.GateInvocationBlockedError
-				if errors.As(gErr, &blocked) {
-					return w.handleBlockedGate(ctx, lease, workspace, current, current, next, 0, blocked)
-				}
-				if gErr != nil {
-					if gate.ClassifyEvaluationError(ctx, gErr) == "" {
-						if err := w.recordWorkflowGateError(ctx, lease, current, next, gb.Gate, 0, gErr); err != nil {
-							return err
-						}
-						if w.dispute.requiresEscalation() {
-							return w.escalateDispute(ctx, lease, workspace, def, current, "", next)
-						}
-						return fmt.Errorf("auto gate %q at %q->%q: %w", gb.Gate, current, next, gErr)
-					}
-					disposition, err := w.handleUnavailable(ctx, lease, workspace, def, "", current, next, gb.Gate, 0, gErr)
-					if err != nil {
-						return err
-					}
-					if disposition.terminal {
-						return &executor.HandledRunError{Reason: "gate unavailable"}
-					}
-					if w.rangePlan != nil {
-						continue
-					}
-					break // Preserve full-run first-matching auto-binding semantics.
-				}
-
-				if err := w.recordWorkflowGateEvaluation(routeCtx, lease, current, next, gb.Gate, 0, result, input.WorkspaceSnapshot); err != nil {
-					return err
-				}
-				gateOutput := gate.StageOutput{Data: input.forBinding(plan.bindings[0])}
-				w.persistDisputeGuardClear(ctx, lease, workspace, nil, gateOutput, 0, plan)
-				if w.dispute.requiresEscalation() {
-					return w.escalateDispute(ctx, lease, workspace, def, current, "", next)
-				}
-				if w.dispute.resolved {
-					w.dispute.resolve()
-				}
-
-				if result.Accepted {
-					if candidate := validatedNoChangeCandidate(input, result.Results); candidate != nil {
-						w.completion.noChangeCandidate = candidate
-					}
-				}
-				if !result.Accepted {
-					w.completion.noChangeCandidate = nil
-					slog.Warn("auto gate rejected, returning to previous work state",
-						"task_id", lease.TaskID,
-						"gate", gb.Gate,
-						"violations", len(result.Violations),
-					)
-					prev := selectWorkflowPredecessor(def, workStates, w.rangePlan, current)
-					if err := w.checkRangeEntry(ctx, lease, workspace, def, current, prev); err != nil {
-						return err
-					}
-					if prev == "" {
-						return fmt.Errorf("auto gate %q rejected at %q->%q but no previous work state found", gb.Gate, current, next)
-					}
-					policy := w.retryPolicy()
-					autoFix, autoAnnotations, human, humanAnnotations := policy.Partition(gb.Gate, result.Violations, result.Annotations)
-					if len(human) > 0 {
-						_, err := w.escalateGateViolations(ctx, lease, workspace, def, prev, current, next, gb.Gate, policy, autoFix, autoAnnotations, human, humanAnnotations)
-						if err != nil {
-							return err
-						}
-						return &executor.HandledRunError{Reason: "workflow escalated"}
-					}
-					if !w.revisionBudget.CanRerun() {
-						return w.handleBudgetExhaustion(ctx, lease, workspace, def, prev, current, next, gb.Gate, 1)
-					}
-					w.pendingRevision = &workStageAttemptState{
-						lastFindings:    append([]gate.Violation(nil), result.Violations...),
-						findingRefs:     findingRefsForRejection(w.lastRejectedGate, result.Violations),
-						lastAnnotations: append([]any(nil), result.Annotations...),
-						lastGateName:    gb.Gate, lastOutput: w.lastWorkOutput,
-						gateFrom: current, gateTo: next, evaluationAttempt: 1,
-					}
-					current = prev
-					rejected = true
-				}
-				if w.rangePlan == nil || rejected {
-					break
-				}
-			}
-
-			if !rejected {
-				current = next
-			}
+			current = destination
 		}
 
 		if err := prepareFinal(entryFrom, current, (stageNum+1)*10); err != nil {

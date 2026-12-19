@@ -65,6 +65,9 @@ func (w *WorkerLoop) processCheckpoint(ctx context.Context, cp *executor.GateChe
 			"gate", cp.DisputeGuard.GateName, "evaluation_id", cp.DisputeGuard.SourceEvaluationID)
 		return &executor.RunStateRecoveryError{Err: errors.New("workflow checkpoint retains an unacknowledged gate dispute guard")}
 	}
+	if automaticCheckpointHeld(cp) {
+		return &executor.RunStateRecoveryError{Err: errors.New("automatic gate checkpoint awaiting adjudication or terminal delivery")}
+	}
 	if _, bound := ctx.Value(leaseHandleKey{}).(*LeaseHandle); !bound {
 		if taskID == "" || leaseToken == "" || cp.ExecutionID == "" || cp.LeaseGeneration == "" {
 			return &RunAdmissionError{Cause: fmt.Errorf("%w: checkpoint lacks complete acquisition identity", executor.ErrInvalidRunBinding)}
@@ -277,20 +280,18 @@ func (w *WorkerLoop) resumeGateEvaluation(ctx context.Context, cp *executor.Gate
 	protected, evaluatedPass := restored.protected, restored.evaluatedPass
 	runID, _ := ctx.Value(resumeRunKey{}).(string)
 	inputHash := executor.GateInputHash(restored.raw)
-	// Build set of settled gate names for fast lookup.
-	passedSet := make(map[string]bool, len(cp.PassedGates))
-	for _, gr := range cp.PassedGates {
-		if gr.PermitsAdvance() {
-			passedSet[gr.GateName] = true
+	remainingGates := cp.GateNames
+	if restored.auto != nil {
+		// A rejected or waived binding has no entry in PassedGates.
+		remainingGates = remainingGates[len(restored.auto.Prefix):]
+	} else {
+		passedSet := make(map[string]bool, len(cp.PassedGates))
+		for _, gr := range cp.PassedGates {
+			if gr.PermitsAdvance() {
+				passedSet[gr.GateName] = true
+			}
 		}
-	}
-
-	// Determine which gates remain.
-	var remainingGates []string
-	for _, gn := range cp.GateNames {
-		if !passedSet[gn] {
-			remainingGates = append(remainingGates, gn)
-		}
+		remainingGates = slices.DeleteFunc(slices.Clone(cp.GateNames), func(name string) bool { return passedSet[name] })
 	}
 
 	input, inputErr := checkpointGateInput(cp)
@@ -318,6 +319,9 @@ func (w *WorkerLoop) resumeGateEvaluation(ctx context.Context, cp *executor.Gate
 			}
 			return &executor.HandledRunError{Reason: executor.EscalationReasonGateInvocationStateUnrecoverable}
 		}
+	}
+	if len(remainingGates) == 0 && restored.auto.rejected() {
+		return w.rejectResumedSequence(ctx, cp)
 	}
 	if len(remainingGates) == 0 {
 		return w.settleCheckpointGates(ctx, cp, cp.PassedGates, protected, evaluatedPass)
@@ -368,6 +372,12 @@ func (w *WorkerLoop) resumeGateEvaluation(ctx context.Context, cp *executor.Gate
 			},
 		})
 		var result *gate.RunResult
+		if err != nil && restored.auto != nil {
+			var held *executor.GateInvocationBlockedError
+			if !errors.As(err, &held) {
+				return &executor.RunStateRecoveryError{Err: err}
+			}
+		}
 		if err == nil {
 			result, err = w.gateRunner.RunGates(dispatchCtx, []string{gn}, gateOutput)
 			err = dispatch.Finish(dispatchCtx, err)
@@ -377,6 +387,13 @@ func (w *WorkerLoop) resumeGateEvaluation(ctx context.Context, cp *executor.Gate
 			slog.Warn("resumed gate invocation blocked, escalating and retaining the checkpoint",
 				"task_id", cp.TaskID, "gate", gn, "invocation_id", blocked.Invocation.InvocationID)
 			return w.escalateBlockedCheckpoint(ctx, cp)
+		}
+		if restored.auto != nil {
+			completedGateResults, err = w.recordResumedAutomatic(dispatchCtx, cp, restored, gn, result, err, completedGateResults, invocations)
+			if err != nil {
+				return err
+			}
+			continue
 		}
 		if err != nil {
 			return err
@@ -403,10 +420,7 @@ func (w *WorkerLoop) resumeGateEvaluation(ctx context.Context, cp *executor.Gate
 				"task_id", cp.TaskID,
 				"gate", gn,
 				"violations", len(result.Violations))
-			if escErr := w.escalateCheckpoint(ctx, cp, "GATE_REJECTED_ON_RESUME"); escErr != nil {
-				return escErr
-			}
-			return &executor.HandledRunError{Reason: "GATE_REJECTED_ON_RESUME"}
+			return w.rejectResumedSequence(ctx, cp)
 		}
 
 		completedGateResults = append(completedGateResults, result.Results...)
@@ -422,6 +436,9 @@ func (w *WorkerLoop) resumeGateEvaluation(ctx context.Context, cp *executor.Gate
 			"gate", gn)
 	}
 
+	if restored.auto.rejected() {
+		return w.rejectResumedSequence(ctx, cp)
+	}
 	return w.settleCheckpointGates(ctx, cp, completedGateResults, protected, evaluatedPass)
 }
 
@@ -769,4 +786,11 @@ func (w *WorkerLoop) cleanupCheckpoint(ctx context.Context, taskID string) bool 
 		return true
 	}
 	return executor.DeleteCheckpointMetered(cleanupCtx, w.checkpointStore, taskID)
+}
+
+func (w *WorkerLoop) rejectResumedSequence(ctx context.Context, cp *executor.GateCheckpoint) error {
+	if escErr := w.escalateCheckpoint(ctx, cp, "GATE_REJECTED_ON_RESUME"); escErr != nil {
+		return escErr
+	}
+	return &executor.HandledRunError{Reason: "GATE_REJECTED_ON_RESUME"}
 }

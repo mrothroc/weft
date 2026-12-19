@@ -36,6 +36,7 @@ func (w *WorkflowRunner) recordEvaluation(ctx context.Context, record executor.G
 	if err := executor.PersistGateEvaluation(ctx, w.reporter, record, cause); err != nil {
 		return err
 	}
+	w.lastEvaluation = record
 	if w.dispute.auditDone {
 		w.dispute.guardAcknowledged = true
 	}
@@ -66,6 +67,10 @@ func evaluationRecord(lease *executor.TaskLease, from, to, name string, attempt 
 }
 
 func (w *WorkflowRunner) handleUnavailable(ctx context.Context, lease *executor.TaskLease, workspace *executor.Workspace, def *process.ProcessDefinition, workState, from, to, name string, attempt int, cause error) (gateSequenceResult, error) {
+	return w.handleUnavailableWithStop(ctx, lease, workspace, def, workState, from, to, name, attempt, cause, nil)
+}
+
+func (w *WorkflowRunner) handleUnavailableWithStop(ctx context.Context, lease *executor.TaskLease, workspace *executor.Workspace, def *process.ProcessDefinition, workState, from, to, name string, attempt int, cause error, beforeStop func() error) (gateSequenceResult, error) {
 	binding := process.GateBinding{}
 	for _, b := range def.GateBindings {
 		if b.From == from && b.To == to && b.Gate == name {
@@ -92,6 +97,11 @@ func (w *WorkflowRunner) handleUnavailable(ctx context.Context, lease *executor.
 	slog.Warn("unavailable gate policy applied; no gate verdict was obtained",
 		"gate_name", name, "from_state", from, "to_state", to, "attempt", record.Attempt,
 		"unavailability_class", class, "unavailable_reason", reason, "policy_action", policy)
+	if policy != "pass" && beforeStop != nil {
+		if err := beforeStop(); err != nil {
+			return gateSequenceResult{}, err
+		}
+	}
 	switch policy {
 	case "pass":
 		return gateSequenceResult{allPassed: true}, nil

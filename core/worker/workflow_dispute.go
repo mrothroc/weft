@@ -68,6 +68,7 @@ type workflowDispute struct {
 	guardPersisted      bool
 	guardClearAttempted bool
 	auditDone           bool
+	targetAhead         bool
 	escalate            bool
 	resolved            bool
 	reviewedHead        string
@@ -195,19 +196,23 @@ func (d *workflowDispute) targets(from, to, name string) bool {
 
 func (d *workflowDispute) gateContext(ctx context.Context, from, to, name string) context.Context {
 	if d.targets(from, to, name) {
-		if d.guard == nil && !d.guardAcknowledged {
-			d.guard = &executor.GateDisputeGuard{
-				SourceEvaluationID: d.source.EvaluationID,
-				GateName:           d.source.GateName,
-				FromState:          d.source.FromState,
-				ToState:            d.source.ToState,
-				Disputes:           cloneWorkflowDisputes(d.request.Disputes),
-			}
-			d.guardPersisted = false
-		}
+		d.ensureGuard()
 		return executor.WithGateDisputeDispatch(ctx, &d.request)
 	}
 	return ctx
+}
+
+func (d *workflowDispute) ensureGuard() {
+	if d.guard == nil && !d.guardAcknowledged {
+		d.guard = &executor.GateDisputeGuard{
+			SourceEvaluationID: d.source.EvaluationID,
+			GateName:           d.source.GateName,
+			FromState:          d.source.FromState,
+			ToState:            d.source.ToState,
+			Disputes:           cloneWorkflowDisputes(d.request.Disputes),
+		}
+		d.guardPersisted = false
+	}
 }
 
 func cloneWorkflowDisputes(in []executor.GateDispute) []executor.GateDispute {
@@ -330,6 +335,10 @@ func (d *workflowDispute) audit(record *executor.GateEvaluationRecord) {
 		return
 	}
 	target := d.targets(record.FromState, record.ToState, record.GateName)
+	// An ordinary sibling rejection no longer prevents the target from running.
+	if !target && d.targetAhead && record.Outcome == executor.GateEvaluationOutcomeRejected {
+		return
+	}
 	if !target && (record.Outcome == executor.GateEvaluationOutcomePassed || record.Outcome == executor.GateEvaluationOutcomeNotApplicable || record.PolicyAction == "pass") {
 		return
 	}

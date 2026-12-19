@@ -148,7 +148,7 @@ func (w *WorkflowRunner) beginGateDispatch(
 		w.completion.clearGateEvidence(gateName)
 	}
 	raw := executor.MarshalStageOutputData(lease.TaskID, output.Data)
-	if plan.configured() && len(raw) == 0 {
+	if plan.needsBindings() && len(raw) == 0 {
 		return ctx, nil, errors.New("cannot serialize configured gate input")
 	}
 	// Stores without invocation scoping still need the dispute guard durable
@@ -185,13 +185,14 @@ func (w *WorkflowRunner) dispatchGate(
 	passedGates []gate.GateResult,
 	attempt int,
 	plan *gateSequencePlan,
-) (*gate.RunResult, error) {
+) (*gate.RunResult, string, error) {
 	ctx, dispatch, err := w.beginGateDispatch(ctx, lease, workspace, state, gateName, output, passedGates, attempt, plan)
 	if err != nil {
-		return nil, err
+		return nil, "", err
 	}
 	result, err := w.gateRunner.RunGates(ctx, []string{gateName}, output)
-	return result, dispatch.Finish(ctx, err)
+	inv, _ := executor.GateInvocationFromContext(ctx, gateName)
+	return result, inv.InvocationID, dispatch.Finish(ctx, err)
 }
 
 // handleBlockedGate escalates a held refusal once, never redispatches, and
