@@ -112,8 +112,9 @@ func (g *BuildTestGate) rerunBaseTests(ctx context.Context, input VerificationIn
 		packages[failure.pkg] = struct{}{}
 	}
 	selectors := slices.Sorted(maps.Keys(packages))
-	timeout := testBudget(policy, fullSuite, len(selectors))
-	name, args := goTestCommand(policy.GoTest, selectors, timeout)
+	// Use the same effective budget and go test timeout derivation as the
+	// candidate run, keyed to the selected base packages.
+	name, args, timeout := goTestCommandWithBudget(policy, selectors, fullSuite)
 	argv = renderVerificationCommand(name, args)
 
 	// The temporary clone owns its Git metadata. Only the object store is shared,

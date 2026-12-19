@@ -51,6 +51,15 @@ func testBudget(policy Policy, fullSuite bool, pkgCount int) time.Duration {
 	return scaleTimeout(pkgCount)
 }
 
+// goTestCommandWithBudget pairs the effective budget with the go test command
+// built from it, so callers that must keep candidate and base reruns on the
+// same deadline rules cannot apply the budget to only one side.
+func goTestCommandWithBudget(policy Policy, pkgs []string, fullSuite bool) (string, []string, time.Duration) {
+	timeout := testBudget(policy, fullSuite, len(pkgs))
+	name, args := goTestCommand(policy.GoTest, pkgs, timeout)
+	return name, args, timeout
+}
+
 // goTestPerBinaryTimeout keeps go test's per-binary limit strictly below the
 // gate's own deadline. The margin is min(1m, budget/10), so the gate always
 // remains authoritative while sub-minute budgets still leave a positive limit.
