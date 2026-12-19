@@ -562,7 +562,7 @@ The original "release planned but tasks already moving" symptom is prevented at 
 | Trigger | Examples | How it reaches the runner |
 |---------|----------|---------------------------|
 | **Operator-driven** | `releases action=update`, `tasks action=update`, `designs action=update`, `resolve_escalation` | MCP handler resolves the process definition, builds evidence, calls `transition.Run` |
-| **Agent-driven** | Multi-stage workflow runner in `core/worker` | Workflow runner uses the same `GateRunner` + gate registry shape that `transition.Run` exposes as a public entry point |
+| **Agent-driven** | Multi-stage workflow runner in `core/worker` | Workflow runner evaluates the active workflow's gate bindings directly and aggregates per-gate results with `gate.RunResult.Merge` |
 
 **Domain-free contract.** `transition.Run` accepts `(*process.ProcessDefinition, from, to, evidence, gates)`. It does not know about tasks, releases, or designs. Callers load definitions and provide gates via `map[string]GateFunc`. Misconfigured bindings (gate name in YAML not provided in the gates map) return `transition.ErrGateNotFound` — silent successes are impossible by construction.
 
