@@ -9,6 +9,8 @@ import (
 	"sort"
 	"strings"
 	"testing"
+
+	"wefthq.dev/weft/core/executor"
 )
 
 // gitFixture initializes a git repo with one initial commit on a base
@@ -279,6 +281,111 @@ func TestExtractACFilePaths(t *testing.T) {
 			sort.Strings(want)
 			if !reflect.DeepEqual(got, want) {
 				t.Fatalf("extractACFilePaths(%q) = %v, want %v", tt.in, got, want)
+			}
+		})
+	}
+}
+
+// TestAcceptanceCheckGate_ApprovesBareNamesMatchingNestedFiles pins the
+// regression where acceptance criteria name nested verification files by bare
+// name only. A bare name is compared by base name against every diff path; it
+// is not treated as a repository-root path. Both the committed result-reference
+// interval and the uncommitted workspace diff paths are covered.
+func TestAcceptanceCheckGate_ApprovesBareNamesMatchingNestedFiles(t *testing.T) {
+	const criteria = "base_comparison.go uses the same budget selection as timeouts.go"
+	const nestedDir = "plugins/weft-local/internal/gates/verification"
+	assertNoCompletionEvidence := func(t *testing.T, evaluation Evaluation, err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+		for _, f := range evaluation.Findings {
+			if f.Category == "completion_evidence" {
+				t.Fatalf("unexpected completion_evidence finding: %+v", f)
+			}
+		}
+		if len(evaluation.Findings) != 0 {
+			t.Fatalf("expected no findings, got %+v", evaluation.Findings)
+		}
+		if evaluation.ComparedPaths != 2 {
+			t.Fatalf("ComparedPaths = %d, want 2", evaluation.ComparedPaths)
+		}
+	}
+
+	t.Run("uncommitted_workspace_diff", func(t *testing.T) {
+		root := gitFixture(t)
+		writeFile(t, filepath.Join(root, nestedDir, "timeouts.go"), "package verification\n")
+		writeFile(t, filepath.Join(root, nestedDir, "base_comparison.go"), "package verification\n")
+
+		g := &AcceptanceCheckGate{}
+		evaluation, err := g.Evaluate(context.Background(), AcceptanceInput{
+			Root:               root,
+			AcceptanceCriteria: criteria,
+		})
+		assertNoCompletionEvidence(t, evaluation, err)
+	})
+
+	t.Run("committed_result_reference_interval", func(t *testing.T) {
+		root := gitFixture(t)
+		runGitCmd(t, root, "checkout", "-q", "-b", "feat/bare-names")
+		base := intervalHead(t, root)
+		writeFile(t, filepath.Join(root, nestedDir, "timeouts.go"), "package verification\n")
+		writeFile(t, filepath.Join(root, nestedDir, "base_comparison.go"), "package verification\n")
+		runGitCmd(t, root, "add", ".")
+		runGitCmd(t, root, "commit", "-q", "-m", "feat: update verification")
+		head := intervalHead(t, root)
+
+		g := &AcceptanceCheckGate{}
+		evaluation, err := g.Evaluate(context.Background(), AcceptanceInput{
+			Root:               root,
+			AcceptanceCriteria: criteria,
+			ResultRef:          &executor.WorkspaceResultRef{BaseCommit: base, HeadCommit: head},
+		})
+		assertNoCompletionEvidence(t, evaluation, err)
+	})
+}
+
+// TestAcceptanceCheckGate_BareNameStillCatchesMissingWork pins that the bare
+// name remains in the compared set: naming it while the diff touches no file
+// with that base name still rejects.
+func TestAcceptanceCheckGate_BareNameStillCatchesMissingWork(t *testing.T) {
+	root := gitFixture(t)
+	writeFile(t, filepath.Join(root, "unrelated.txt"), "hello\n")
+
+	g := &AcceptanceCheckGate{}
+	findings, err := g.Check(context.Background(), AcceptanceInput{
+		Root:               root,
+		AcceptanceCriteria: "Update timeouts.go to share the budget",
+	})
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if len(findings) != 1 || findings[0].Category != "completion_evidence" || findings[0].Severity != "CRITICAL" {
+		t.Fatalf("expected one CRITICAL completion_evidence finding, got %+v", findings)
+	}
+	if !strings.Contains(findings[0].Message, "timeouts.go") {
+		t.Fatalf("expected finding to name the missing bare file, got %q", findings[0].Message)
+	}
+}
+
+// TestAcceptanceCheckGate_RootFilesStillMatch pins that files genuinely at the
+// repository root keep matching by exact path under the bare-name rule.
+func TestAcceptanceCheckGate_RootFilesStillMatch(t *testing.T) {
+	for _, rootFile := range []string{"go.mod", "Makefile"} {
+		t.Run(rootFile, func(t *testing.T) {
+			root := gitFixture(t)
+			writeFile(t, filepath.Join(root, rootFile), "changed\n")
+
+			g := &AcceptanceCheckGate{}
+			findings, err := g.Check(context.Background(), AcceptanceInput{
+				Root:               root,
+				AcceptanceCriteria: "Update " + rootFile,
+			})
+			if err != nil {
+				t.Fatalf("unexpected error: %v", err)
+			}
+			if len(findings) != 0 {
+				t.Fatalf("expected no findings for root file %s, got %+v", rootFile, findings)
 			}
 		})
 	}
