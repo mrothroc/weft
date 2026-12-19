@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"wefthq.dev/weft/core/executor"
 	"wefthq.dev/weft/core/plugin/transport"
 )
 
@@ -542,4 +543,222 @@ func TestSignedFreshLaunch(t *testing.T) {
 	if _, err = authenticateAdhocReference(ref, trust); err == nil {
 		t.Fatal("tampered launch authenticated")
 	}
+}
+
+func TestAdhocReferenceRefusalCarriesStrictRuleAndPath(t *testing.T) {
+	const sentinel = "sentinel-gate-value-never-in-refusal"
+	p, trust, _, _ := referenceFixture(t)
+	gate, err := json.Marshal(executor.GateEvaluationRecord{TaskID: "task", SchemaVersion: 1, GateReason: "ok"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var gateObject map[string]json.RawMessage
+	if err = json.Unmarshal(gate, &gateObject); err != nil {
+		t.Fatal(err)
+	}
+	gateObject["future_gate_field"] = json.RawMessage(`"` + sentinel + `"`)
+	gate, err = json.Marshal(gateObject)
+	if err != nil {
+		t.Fatal(err)
+	}
+	command := map[string]json.RawMessage{"message": json.RawMessage(`"` + sentinel + `"`), "gate": gate}
+	commandRaw, err := json.Marshal(command)
+	if err != nil {
+		t.Fatal(err)
+	}
+	p.Operation.Command = commandRaw
+	raw, err := json.Marshal(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = DecodeAdhocEffectParams(raw)
+	var pe *transport.ProtocolError
+	if !errors.As(err, &pe) || pe.ErrorKind() != "adhoc_reference_invalid" {
+		t.Fatalf("strict command refusal: got %v want adhoc_reference_invalid", err)
+	}
+	if pe.Details["rule"] != "unknown_field" || pe.Details["path"] != "$.gate.future_gate_field" {
+		t.Fatalf("strict refusal details: got %+v want rule=unknown_field path=$.gate.future_gate_field", pe.Details)
+	}
+	serialized, marshalErr := json.Marshal(pe)
+	if marshalErr != nil {
+		t.Fatal(marshalErr)
+	}
+	for _, secret := range []string{sentinel, p.Reference.Claims.ReferenceID, p.Reference.Signature} {
+		if strings.Contains(string(serialized), secret) || strings.Contains(pe.Error(), secret) {
+			t.Fatalf("refusal leaked %q: %s", secret, serialized)
+		}
+	}
+	untrusted := AdhocReferenceFailure("adhoc_reference_invalid")
+	untrusted.Details["rule"] = pe.Details["rule"]
+	untrusted.Details["path"] = pe.Details["path"]
+	untrusted.Details["value"] = sentinel
+	untrusted.Details["token"] = sentinel
+	untrusted.Details["signature"] = p.Reference.Signature
+	redacted := RedactAdhocProviderError(untrusted)
+	var redactedPE *transport.ProtocolError
+	if !errors.As(redacted, &redactedPE) || redactedPE.ErrorKind() != "adhoc_reference_invalid" ||
+		redactedPE.Details["rule"] != "unknown_field" || redactedPE.Details["path"] != "$.gate.future_gate_field" {
+		t.Fatalf("redacted strict refusal: got %+v", redacted)
+	}
+	redactedJSON, err := json.Marshal(redactedPE)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, secret := range []string{sentinel, p.Reference.Claims.ReferenceID, p.Reference.Signature} {
+		if strings.Contains(string(redactedJSON), secret) || strings.Contains(redacted.Error(), secret) {
+			t.Fatalf("redacted refusal leaked %q: %s", secret, redactedJSON)
+		}
+	}
+
+	// An older wire schema without reviewed_head reports the exact legacy gate
+	// path; the command-relative detail is carried without the field value.
+	t.Run("legacy_reviewed_head_gate_field", func(t *testing.T) {
+		type legacyGateEvaluationRecord struct {
+			TaskID        string `json:"task_id"`
+			SchemaVersion int    `json:"schema_version"`
+		}
+		type legacyTaskAdhocCommand struct {
+			Gate *legacyGateEvaluationRecord `json:"gate,omitempty"`
+		}
+		legacyRaw := json.RawMessage(`{"gate":{"task_id":"task","schema_version":1,"reviewed_head":"` + sentinel + `"}}`)
+		rule, path, ok := strictDecodeDetail(legacyRaw, &legacyTaskAdhocCommand{})
+		if !ok || rule != "unknown_field" || path != "$.gate.reviewed_head" {
+			t.Fatalf("legacy strict detail: got rule=%q path=%q ok=%v", rule, path, ok)
+		}
+		refusal := adhocReferenceInvalid(adhocCommandStrictInvalid(rule, path))
+		if refusal.ErrorKind() != "adhoc_reference_invalid" || refusal.Details["rule"] != "unknown_field" || refusal.Details["path"] != "$.gate.reviewed_head" {
+			t.Fatalf("legacy strict refusal: got %+v want adhoc_reference_invalid rule=unknown_field path=$.gate.reviewed_head", refusal.Details)
+		}
+		rawRefusal, marshalErr := json.Marshal(refusal)
+		if marshalErr != nil {
+			t.Fatal(marshalErr)
+		}
+		if strings.Contains(string(rawRefusal), sentinel) || strings.Contains(refusal.Error(), sentinel) {
+			t.Fatalf("legacy refusal leaked field value: %s", rawRefusal)
+		}
+		for _, secret := range []string{p.Reference.Claims.ReferenceID, p.Reference.Signature} {
+			if strings.Contains(string(rawRefusal), secret) || strings.Contains(refusal.Error(), secret) {
+				t.Fatalf("legacy refusal leaked %q: %s", secret, rawRefusal)
+			}
+		}
+	})
+
+	// An unknown key in the envelope, outside the command, is a bare refusal:
+	// no strict rule, no path, and the key's name never enters the rendering.
+	t.Run("unknown_envelope_key", func(t *testing.T) {
+		envelope := struct {
+			Operation      AdhocEffectOperation `json:"operation"`
+			Reference      AdhocEffectReference `json:"reference"`
+			EnvelopeSecret json.RawMessage      `json:"envelope_private_key"`
+		}{p.Operation, p.Reference, json.RawMessage(`true`)}
+		envelopeRaw, marshalErr := json.Marshal(envelope)
+		if marshalErr != nil {
+			t.Fatal(marshalErr)
+		}
+		_, envelopeErr := DecodeAdhocEffectParams(envelopeRaw)
+		var envelopePE *transport.ProtocolError
+		if !errors.As(envelopeErr, &envelopePE) || envelopePE.ErrorKind() != "adhoc_reference_invalid" {
+			t.Fatalf("envelope refusal: got %v", envelopeErr)
+		}
+		if _, ok := envelopePE.Details["rule"]; ok {
+			t.Fatalf("envelope refusal carried strict rule: %+v", envelopePE.Details)
+		}
+		if _, ok := envelopePE.Details["path"]; ok {
+			t.Fatalf("envelope refusal carried strict path: %+v", envelopePE.Details)
+		}
+		rendered, marshalErr := json.Marshal(envelopePE)
+		if marshalErr != nil {
+			t.Fatal(marshalErr)
+		}
+		if strings.Contains(string(rendered), "envelope_private_key") {
+			t.Fatalf("envelope refusal leaked the unknown key: %s", rendered)
+		}
+	})
+
+	// Redaction validates untrusted metadata: only a known jsonstrict rule and a
+	// well-formed, bounded path survive; every other detail is dropped.
+	t.Run("redaction_validation", func(t *testing.T) {
+		for _, tc := range []struct {
+			name, rule, path   string
+			extra              bool
+			wantRule, wantPath string
+		}{
+			{name: "valid", rule: "unknown_field", path: "$.gate.reviewed_head", wantRule: "unknown_field", wantPath: "$.gate.reviewed_head"},
+			{name: "unknown_rule", rule: "value=" + sentinel, path: "$.gate.reviewed_head"},
+			{name: "overlong_path", rule: "unknown_field", path: "$." + strings.Repeat("a", 300)},
+			{name: "malformed_path", rule: "unknown_field", path: "gate.reviewed_head"},
+			{name: "extra_keys", rule: "unknown_field", path: "$.gate.reviewed_head", extra: true, wantRule: "unknown_field", wantPath: "$.gate.reviewed_head"},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				untrusted := AdhocReferenceFailure("adhoc_reference_invalid")
+				untrusted.Details["rule"] = tc.rule
+				untrusted.Details["path"] = tc.path
+				if tc.extra {
+					untrusted.Details["value"] = sentinel
+					untrusted.Details["token"] = sentinel
+					untrusted.Details["signature"] = p.Reference.Signature
+				}
+				redacted := RedactAdhocProviderError(untrusted)
+				var pe *transport.ProtocolError
+				if !errors.As(redacted, &pe) || pe.ErrorKind() != "adhoc_reference_invalid" {
+					t.Fatalf("redacted refusal: got %v", redacted)
+				}
+				gotRule, _ := pe.Details["rule"].(string)
+				gotPath, _ := pe.Details["path"].(string)
+				if gotRule != tc.wantRule || gotPath != tc.wantPath {
+					t.Fatalf("redacted details: got rule=%q path=%q want rule=%q path=%q", gotRule, gotPath, tc.wantRule, tc.wantPath)
+				}
+				rendered, marshalErr := json.Marshal(pe)
+				if marshalErr != nil {
+					t.Fatal(marshalErr)
+				}
+				for _, secret := range []string{sentinel, p.Reference.Claims.ReferenceID, p.Reference.Signature} {
+					if strings.Contains(string(rendered), secret) || strings.Contains(pe.Error(), secret) {
+						t.Fatalf("redacted refusal leaked %q: %s", secret, rendered)
+					}
+				}
+			})
+		}
+	})
+
+	// Signature failure keeps its kind and carries no strict detail.
+	p, _, _, _ = referenceFixture(t)
+	p.Reference.Signature = "invalid-signature"
+	_, err = DecodeAdhocEffectParams(mustJSON(t, p))
+	expectReferenceKind(t, err, "adhoc_reference_invalid")
+	var sigPE *transport.ProtocolError
+	if !errors.As(err, &sigPE) {
+		t.Fatal(err)
+	}
+	if _, ok := sigPE.Details["rule"]; ok {
+		t.Fatalf("signature refusal carried strict rule: %+v", sigPE.Details)
+	}
+	if _, ok := sigPE.Details["path"]; ok {
+		t.Fatalf("signature refusal carried strict path: %+v", sigPE.Details)
+	}
+
+	// Scope failure keeps its kind and carries no strict detail.
+	p, trust, _, _ = referenceFixture(t)
+	trust.Scope.SourceRoot = "/other"
+	_, err = AuthenticateAdhocEffectReference(p, trust)
+	expectReferenceKind(t, err, "adhoc_reference_scope_mismatch")
+	var scopePE *transport.ProtocolError
+	if !errors.As(err, &scopePE) {
+		t.Fatal(err)
+	}
+	if _, ok := scopePE.Details["rule"]; ok {
+		t.Fatalf("scope refusal carried strict rule: %+v", scopePE.Details)
+	}
+	if _, ok := scopePE.Details["path"]; ok {
+		t.Fatalf("scope refusal carried strict path: %+v", scopePE.Details)
+	}
+}
+
+func mustJSON(t *testing.T, value any) json.RawMessage {
+	t.Helper()
+	raw, err := json.Marshal(value)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return raw
 }

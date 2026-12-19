@@ -487,7 +487,19 @@ by `TestUnsupportedCustomRepresentations`, which also verifies zero invocations.
 ## Strict refusal propagation
 
 Protocol adapters retain `error_kind=strict_json_upgrade_required` and `rule`.
-The registered legacy `tools.handle` route uses `bridgeError`, as do strict
+Lifecycle decoding keeps that rule only, with no path. Ad hoc reference decoding
+also carries the strict rule and value-free JSON path in the
+`adhoc_reference_invalid` refusal details, but only for a failure decoding
+`operation.command`, and the path is relative to that command; a failure
+decoding the outer envelope (operation fields, reference, claims or signature)
+stays a bare refusal with no rule and no path. Because the command is decoded
+before the signature is checked, an unsigned caller's unknown command key is
+echoed back to that same caller. Provider redaction forwards `rule` and `path`
+only for `adhoc_reference_invalid`, only when the rule is one jsonstrict can
+emit and the path is a well-formed, length-bounded jsonstrict path, and drops
+every other detail, value, token and signature. Signature and scope failures
+keep their own kinds and carry no strict detail. The registered legacy
+`tools.handle` route uses `bridgeError`, as do strict
 errors wrapped by the gate evidence boundary. Credential diagnostics retain the
 rule while redacting key paths and values. The CLI credential provider adapter
 also preserves known rule constants through route and response errors and wrapped
@@ -516,7 +528,7 @@ only calling the conversion helper.
 | `pluginserver/bridge.go`, registered `tools.handle` | `bridgeError` maps strict kind and rule. |
 | `pluginserver/gate_evidence.go`, `malformedGateEvidence` | Wrapped strict errors use `bridgeError`; domain evidence errors keep their kind. |
 | `core/plugin/execution_credential.go`, `strictCredentialJSON` | Fixed redacted upgrade message plus kind and rule. |
-| `core/plugin/daemonproto/task_adhoc_decode.go`, `DecodeClosed` | Rule added to the upgrade refusal. |
+| `core/plugin/daemonproto/task_adhoc_decode.go`, `DecodeClosed` | Rule added to the upgrade refusal; ad hoc command refusals carry the rule and command-relative path, while envelope refusals stay bare. |
 | `internal/daemon/daemonproto/run_contract.go`, both enqueue projections | Rule added for request and contract projection refusals. |
 | `internal/cli/gate.go`, evidence decode | Rule retained in the command error envelope. |
 | weft-local `handlers_design_attest.go`, `decodeAttestationFindings` | Strict parse/decode errors retain kind and rule; finding semantics keep domain errors. |

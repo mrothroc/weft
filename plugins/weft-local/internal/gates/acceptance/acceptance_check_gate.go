@@ -139,8 +139,8 @@ func (g *AcceptanceCheckGate) Evaluate(ctx context.Context, input AcceptanceInpu
 			Severity: "CRITICAL",
 			Category: "completion_evidence",
 			Message: fmt.Sprintf(
-				"acceptance criteria reference file path(s) %s but the workspace diff does not touch any of them",
-				strings.Join(acPaths, ", "),
+				"acceptance criteria reference %s but the workspace diff touches no exact named path and no file with a matching bare base name",
+				strings.Join(formatNamedReferences(acPaths), ", "),
 			),
 			ActionClass:    workflow.ActionAutoFix,
 			Recommendation: new(""),
@@ -230,14 +230,21 @@ func extractACFilePaths(text string) []string {
 }
 
 func pathsIntersect(needles, haystack []string) bool {
-	hay := make(map[string]struct{}, len(haystack))
-	for _, h := range haystack {
-		hay[filepath.ToSlash(h)] = struct{}{}
-	}
-	for _, n := range needles {
-		if _, ok := hay[filepath.ToSlash(n)]; ok {
-			return true
+	return verification.PathsIntersect(needles, haystack)
+}
+
+// formatNamedReferences labels slash-free tokens as bare file names so a
+// finding does not present them as repository-root paths. Slash-containing
+// tokens are shown as written; bare names match by base name against diff
+// paths under verification.PathsIntersect.
+func formatNamedReferences(refs []string) []string {
+	out := make([]string, 0, len(refs))
+	for _, ref := range refs {
+		if strings.ContainsAny(ref, "/\\") {
+			out = append(out, ref)
+			continue
 		}
+		out = append(out, fmt.Sprintf("bare file name %q", ref))
 	}
-	return false
+	return out
 }

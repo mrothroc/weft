@@ -129,7 +129,7 @@ func TestExternalProvider(t *testing.T) {
 			t.Fatalf("external suite did not execute %s:\n%s", name, output)
 		}
 	}
-	for _, name := range []string{"contract-required", "issuer-authentication", "request-binding", "namespace-lifetime", "cross-lease", "expiry-boundary", "reserve-apply-release-cancel", "exact-replay", "conflicting-reuse", "concurrent-consume", "cancel-before-delayed-delivery", "lost-commit-reply", "lost-cancel-reply", "provider-restart", "receipt-retention", "without-host-storage", "scope", "canonical-digest-vectors", "stale-reference", "retry-skew-boundary", "cancel-consume-race", "host-restart-before-provider-commit", "stage-witness", "redaction", "progress-replay", "selected-terminal", "cannot-remint-operation", "cancel-after-commit"} {
+	for _, name := range []string{"contract-required", "issuer-authentication", "request-binding", "namespace-lifetime", "cross-lease", "expiry-boundary", "reserve-apply-release-cancel", "exact-replay", "conflicting-reuse", "concurrent-consume", "cancel-before-delayed-delivery", "lost-commit-reply", "lost-cancel-reply", "provider-restart", "receipt-retention", "without-host-storage", "scope", "canonical-digest-vectors", "stale-reference", "retry-skew-boundary", "cancel-consume-race", "host-restart-before-provider-commit", "stage-witness", "redaction", "command-strict-detail", "progress-replay", "selected-terminal", "cannot-remint-operation", "cancel-after-commit"} {
 		if !strings.Contains(string(output), "--- PASS: TestAdhocConformance/"+name) {
 			t.Fatalf("external ad hoc suite did not execute %s:\n%s", name, output)
 		}

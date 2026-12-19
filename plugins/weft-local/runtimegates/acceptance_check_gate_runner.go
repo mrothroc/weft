@@ -314,13 +314,13 @@ func (e acceptanceEvaluation) summary(passed bool) string {
 	}
 	if e.comparedPaths > 0 {
 		if !passed {
-			return fmt.Sprintf("Named paths compared: %d. The workspace diff touched none of them.", e.comparedPaths)
+			return fmt.Sprintf("Named paths/bare file names compared: %d. The workspace diff touched none of them by exact path or matching base name.", e.comparedPaths)
 		}
 		unit := "paths"
 		if e.comparedPaths == 1 {
 			unit = "path"
 		}
-		return fmt.Sprintf("Compared %d named %s with the workspace diff; at least one matched.", e.comparedPaths, unit)
+		return fmt.Sprintf("Compared %d named %s with the workspace diff; at least one matched by exact path or bare base name.", e.comparedPaths, unit)
 	}
 	if passed {
 		return "acceptance_check passed"

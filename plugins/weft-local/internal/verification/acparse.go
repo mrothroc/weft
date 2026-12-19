@@ -55,6 +55,37 @@ func ExtractACFilePaths(text string) []string {
 	return slices.Sorted(maps.Keys(seen))
 }
 
+// PathsIntersect reports whether any acceptance-criteria file reference
+// matches a workspace diff path. Slash-containing references match only the
+// exact slash-normalized path. A bare file name (no slash) stays in the
+// compared set and matches a diff path by base name: a file genuinely at the
+// repository root matches itself, and a nested file named in criteria prose by
+// bare name matches any diff path with that base name instead of being
+// misread as a repository-root path. When several diff paths share that base
+// name, any one of them satisfies the reference. The bare name is not dropped,
+// so naming a file the diff never touched still produces a finding.
+func PathsIntersect(refs, diffPaths []string) bool {
+	exact := make(map[string]struct{}, len(diffPaths))
+	baseNames := make(map[string]struct{}, len(diffPaths))
+	for _, h := range diffPaths {
+		p := path.Clean(strings.ReplaceAll(h, "\\", "/"))
+		exact[p] = struct{}{}
+		baseNames[path.Base(p)] = struct{}{}
+	}
+	for _, n := range refs {
+		p := path.Clean(strings.ReplaceAll(n, "\\", "/"))
+		if _, ok := exact[p]; ok {
+			return true
+		}
+		if !strings.Contains(p, "/") {
+			if _, ok := baseNames[p]; ok {
+				return true
+			}
+		}
+	}
+	return false
+}
+
 func looksLikeRootFile(name string) bool {
 	if strings.ContainsAny(name, "/\\*?@+{}<>") || strings.Contains(name, "..") || strings.HasPrefix(name, "-") {
 		return false

@@ -60,8 +60,8 @@ func TestAcceptanceCheckPathEvidence(t *testing.T) {
 		name, ac, reason      string
 		passed, notApplicable bool
 	}{
-		{"checked", "Update src/a.go and src/b.go.", "Compared 2 named paths with the workspace diff; at least one matched.", true, false},
-		{"missing", "Update src/missing.go.", "Named paths compared: 1. The workspace diff touched none of them.", false, false},
+		{"checked", "Update src/a.go and src/b.go.", "Compared 2 named paths with the workspace diff; at least one matched by exact path or bare base name.", true, false},
+		{"missing", "Update src/missing.go.", "Named paths/bare file names compared: 1. The workspace diff touched none of them by exact path or matching base name.", false, false},
 		{"no_paths", "Confirm the existing behavior.", "AC not evaluated. No eligible file paths were named and no behavioral check ran. Workspace changes were confirmed. " + gatecatalog.StandaloneVerdictLabel, false, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

@@ -86,7 +86,7 @@ func adhocRefusal(t *testing.T, f AdhocFixture, method string, p any, kind strin
 // Each case receives independent state. Required callbacks never silently skip.
 func RunAdhocEffects(t *testing.T, factory AdhocFactory) {
 	t.Helper()
-	cases := []string{"contract-required", "issuer-authentication", "request-binding", "namespace-lifetime", "cross-lease", "expiry-boundary", "reserve-apply-release-cancel", "exact-replay", "conflicting-reuse", "concurrent-consume", "cancel-before-delayed-delivery", "lost-commit-reply", "lost-cancel-reply", "provider-restart", "receipt-retention", "without-host-storage", "scope", "canonical-digest-vectors", "stale-reference", "retry-skew-boundary", "cancel-consume-race", "host-restart-before-provider-commit", "stage-witness", "redaction", "progress-replay", "selected-terminal", "cannot-remint-operation", "cancel-after-commit"}
+	cases := []string{"contract-required", "issuer-authentication", "request-binding", "namespace-lifetime", "cross-lease", "expiry-boundary", "reserve-apply-release-cancel", "exact-replay", "conflicting-reuse", "concurrent-consume", "cancel-before-delayed-delivery", "lost-commit-reply", "lost-cancel-reply", "provider-restart", "receipt-retention", "without-host-storage", "scope", "canonical-digest-vectors", "stale-reference", "retry-skew-boundary", "cancel-consume-race", "host-restart-before-provider-commit", "stage-witness", "redaction", "command-strict-detail", "progress-replay", "selected-terminal", "cannot-remint-operation", "cancel-after-commit"}
 	for _, name := range cases {
 		t.Run(name, func(t *testing.T) {
 			i := NewAdhocIssuer(t)
@@ -157,6 +157,50 @@ func RunAdhocEffects(t *testing.T, factory AdhocFactory) {
 				rendered, _ := json.Marshal(pe)
 				if strings.Contains(string(rendered), "private-malformed-secret") {
 					t.Fatal("malformed field leaked into diagnostics")
+				}
+			case "command-strict-detail":
+				const sentinel = "command-strict-detail-canary"
+				// An unknown key inside operation.command is refused with the
+				// command-relative strict rule and path, never the field value.
+				modified := reserve
+				modified.Operation.Command = json.RawMessage(`{"message":"` + sentinel + `","gate":{"unknown_command_key":"` + sentinel + `"}}`)
+				raw, _ := json.Marshal(modified)
+				_, err := f.Invoke(t.Context(), daemonproto.MethodTaskAdhocApply, raw)
+				var detail *transport.ProtocolError
+				if !errors.As(err, &detail) || detail.ErrorKind() != "adhoc_reference_invalid" {
+					t.Fatalf("command strict refusal: got %v", err)
+				}
+				if detail.Details["rule"] != "unknown_field" || detail.Details["path"] != "$.gate.unknown_command_key" {
+					t.Fatalf("command strict details: got %+v", detail.Details)
+				}
+				rendered, _ := json.Marshal(detail)
+				for _, secret := range []string{sentinel, reserve.Reference.Signature} {
+					if strings.Contains(string(rendered), secret) {
+						t.Fatalf("command strict refusal leaked %q: %s", secret, rendered)
+					}
+				}
+				// An unknown envelope key is a bare refusal: no strict rule or path,
+				// and its name never enters the rendering.
+				envelope := struct {
+					Operation      daemonproto.AdhocEffectOperation `json:"operation"`
+					Reference      daemonproto.AdhocEffectReference `json:"reference"`
+					EnvelopeSecret json.RawMessage                  `json:"envelope_private_key"`
+				}{reserve.Operation, reserve.Reference, json.RawMessage(`true`)}
+				raw, _ = json.Marshal(envelope)
+				_, err = f.Invoke(t.Context(), daemonproto.MethodTaskAdhocApply, raw)
+				var bare *transport.ProtocolError
+				if !errors.As(err, &bare) || bare.ErrorKind() != "adhoc_reference_invalid" {
+					t.Fatalf("envelope strict refusal: got %v", err)
+				}
+				if _, ok := bare.Details["rule"]; ok {
+					t.Fatalf("envelope refusal carried strict rule: %+v", bare.Details)
+				}
+				if _, ok := bare.Details["path"]; ok {
+					t.Fatalf("envelope refusal carried strict path: %+v", bare.Details)
+				}
+				rendered, _ = json.Marshal(bare)
+				if strings.Contains(string(rendered), "envelope_private_key") {
+					t.Fatalf("envelope refusal leaked the unknown key: %s", rendered)
 				}
 			case "cannot-remint-operation":
 				adhocCall(t, f, daemonproto.MethodTaskAdhocReserve, reserve)
