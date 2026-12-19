@@ -41,6 +41,7 @@ func (w *WorkflowRunner) recordEvaluation(ctx context.Context, record executor.G
 	}
 	if record.Outcome == executor.GateEvaluationOutcomeRejected {
 		w.lastRejectedGate = record
+		w.lastRejectedRoute = observedGateRoute(ctx, record.GateName)
 	}
 	if w.completion != nil {
 		w.completion.gateEvaluations++

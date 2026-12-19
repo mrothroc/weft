@@ -51,6 +51,7 @@ type WorkflowRunner struct {
 	revisionBudget             *executor.RevisionBudget
 	pendingRevision            *workStageAttemptState
 	lastRejectedGate           executor.GateEvaluationRecord
+	lastRejectedRoute          gateDisputeRoute
 	dispute                    workflowDispute
 	lastWorkOutput             *gate.StageOutput
 	finalizer                  *executor.RunFinalizer
@@ -206,6 +207,7 @@ func (w *WorkflowRunner) runWithFinalizer(ctx context.Context, lease *executor.T
 	run.gateContextObserved = nil
 	run.pendingRevision = nil
 	run.lastRejectedGate = executor.GateEvaluationRecord{}
+	run.lastRejectedRoute = gateDisputeRoute{}
 	run.dispute = workflowDispute{}
 	run.lastWorkOutput = nil
 	run.finalizer = finalizer
@@ -590,7 +592,8 @@ func (w *WorkflowRunner) runWorkflow(ctx context.Context, lease *executor.TaskLe
 				if captureErr != nil {
 					return captureErr
 				}
-				gateCtx := w.dispute.gateContext(ctx, current, next, gb.Gate)
+				routeCtx := observeGateRoute(ctx, gb.Gate)
+				gateCtx := w.dispute.gateContext(routeCtx, current, next, gb.Gate)
 				result, gErr := w.dispatchGate(gateCtx, lease, workspace, current, gb.Gate, gate.StageOutput{Data: input.forBinding(plan.bindings[0])}, nil, 0, plan)
 				var blocked *executor.GateInvocationBlockedError
 				if errors.As(gErr, &blocked) {
@@ -619,7 +622,7 @@ func (w *WorkflowRunner) runWorkflow(ctx context.Context, lease *executor.TaskLe
 					break // Preserve full-run first-matching auto-binding semantics.
 				}
 
-				if err := w.recordWorkflowGateEvaluation(ctx, lease, current, next, gb.Gate, 0, result, input.WorkspaceSnapshot); err != nil {
+				if err := w.recordWorkflowGateEvaluation(routeCtx, lease, current, next, gb.Gate, 0, result, input.WorkspaceSnapshot); err != nil {
 					return err
 				}
 				gateOutput := gate.StageOutput{Data: input.forBinding(plan.bindings[0])}
