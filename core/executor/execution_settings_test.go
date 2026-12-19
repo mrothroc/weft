@@ -7,6 +7,13 @@ import (
 	"wefthq.dev/weft/core/process"
 )
 
+func TestEffectiveDefinitionRejectsNilWorkflow(t *testing.T) {
+	var workflow *WorkflowSpec
+	if def, err := workflow.EffectiveDefinition(); err == nil || def != nil {
+		t.Fatalf("nil workflow returned definition %v and error %v", def, err)
+	}
+}
+
 func TestExecutionContractCopies(t *testing.T) {
 	const input = `{"execution_settings_version":1,"executor_options":{"model_reasoning_effort":"high"},"executor_defaults":{"native":{"adapter":"codex","model":"fixture","options":{"model_reasoning_effort":"medium"}}}}`
 	var contract TaskContract

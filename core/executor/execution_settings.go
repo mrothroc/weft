@@ -2,6 +2,7 @@ package executor
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"maps"
 	"slices"
@@ -40,6 +41,9 @@ func (w *WorkflowSpec) UnmarshalJSON(raw []byte) error {
 }
 
 func (w *WorkflowSpec) EffectiveDefinition() (*process.ProcessDefinition, error) {
+	if w == nil {
+		return nil, errors.New("missing workflow specification")
+	}
 	base, err := process.ParseProcessYAML([]byte(w.ProcessYAML))
 	if err != nil {
 		return nil, err

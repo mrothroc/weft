@@ -187,9 +187,13 @@ func plainLocalNode(n *yaml.Node) error {
 func parseLocalExecution(data []byte, base *ProcessDefinition) (StageOverrides, int, error) {
 	d := yaml.NewDecoder(bytes.NewReader(data))
 	var doc yaml.Node
-	if err := d.Decode(&doc); err != nil {
+	if err := d.Decode(&doc); err != nil && err != io.EOF {
 		return nil, 0, &YAMLSyntaxError{Err: err}
 	}
+	if len(doc.Content) != 1 || doc.Content[0] == nil || doc.Content[0].Kind != yaml.MappingNode {
+		return nil, 1, errors.New("expected nonempty stages mapping")
+	}
+	root := doc.Content[0]
 	if err := d.Decode(&yaml.Node{}); err != io.EOF {
 		if err != nil {
 			return nil, 0, &YAMLSyntaxError{Err: err}
@@ -199,9 +203,9 @@ func parseLocalExecution(data []byte, base *ProcessDefinition) (StageOverrides, 
 	if err := plainLocalNode(&doc); err != nil {
 		return nil, 0, err
 	}
-	top, err := executionFields(doc.Content[0], "stages")
+	top, err := executionFields(root, "stages")
 	if err != nil {
-		return nil, doc.Content[0].Line, err
+		return nil, root.Line, err
 	}
 	stages := top["stages"]
 	if stages == nil || stages.Kind != yaml.MappingNode || len(stages.Content) == 0 {

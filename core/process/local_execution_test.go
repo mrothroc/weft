@@ -71,6 +71,9 @@ func TestLoadProjectWorkflowFileRejectsLocalExecution(t *testing.T) {
 	root := t.TempDir()
 	putLocal(t, root, "process.yaml", localBase)
 	for _, tc := range [][2]string{
+		{"", "expected nonempty stages mapping"},
+		{"# no overrides\n", "expected nonempty stages mapping"},
+		{"---\n", "expected nonempty stages mapping"},
 		{"stages: {missing: {engine: x}}", "stages.missing names an unknown state"},
 		{"stages: {inspect: {gate_bindings: []}}", "stages.inspect.gate_bindings is not allowed"},
 		{"states: []", "states"},
