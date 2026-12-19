@@ -309,17 +309,17 @@ func TestGoTestArgs_IncludesVerboseFlag(t *testing.T) {
 		{
 			name: "wildcard",
 			pkgs: []string{"./..."},
-			want: []string{"test", "-v", "./..."},
+			want: []string{"test", "-timeout=14m0s", "-v", "./..."},
 		},
 		{
 			name: "explicit_packages",
 			pkgs: []string{"./internal/foo", "./internal/bar"},
-			want: []string{"test", "-v", "./internal/foo", "./internal/bar"},
+			want: []string{"test", "-timeout=14m0s", "-v", "./internal/foo", "./internal/bar"},
 		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			_, got := goTestCommand(nil, tt.pkgs)
+			_, got := goTestCommand(nil, tt.pkgs, 15*time.Minute)
 			if !reflect.DeepEqual(got, tt.want) {
 				t.Errorf("goTestCommand(nil, %v) args = %v, want %v", tt.pkgs, got, tt.want)
 			}

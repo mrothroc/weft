@@ -112,7 +112,8 @@ func (g *BuildTestGate) rerunBaseTests(ctx context.Context, input VerificationIn
 		packages[failure.pkg] = struct{}{}
 	}
 	selectors := slices.Sorted(maps.Keys(packages))
-	name, args := goTestCommand(policy.GoTest, selectors)
+	timeout := testBudget(policy, fullSuite, len(selectors))
+	name, args := goTestCommand(policy.GoTest, selectors, timeout)
 	argv = renderVerificationCommand(name, args)
 
 	// The temporary clone owns its Git metadata. Only the object store is shared,
@@ -168,13 +169,6 @@ func (g *BuildTestGate) rerunBaseTests(ctx context.Context, input VerificationIn
 	paths, err := policy.Environment.check(ctx, dir, env)
 	if err != nil {
 		return testReport{}, argv, err
-	}
-	timeout := scaleTimeout(len(selectors))
-	if fullSuite {
-		timeout = wildcardTimeout()
-	}
-	if policy.TestTimeout > 0 {
-		timeout = policy.TestTimeout
 	}
 	if err := reserve(ctx, "base tests", 2, 1); err != nil {
 		return testReport{}, argv, err

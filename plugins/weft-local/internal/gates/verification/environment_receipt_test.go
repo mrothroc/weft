@@ -207,8 +207,8 @@ func TestVerificationEnvironmentPolicyDigest(t *testing.T) {
 func TestPrefixManagedReceipt(t *testing.T) {
 	for _, tc := range []struct{ change, selection, calls string }{
 		{"note", "no_packages", ""},
-		{"pkg/change.go", "tested", "test -count=1 -v ./pkg\n"},
-		{"go.sum", "tested", "test -count=1 -v ./...\n"},
+		{"pkg/change.go", "tested", "test -count=1 -timeout=6.3s -v ./pkg\n"},
+		{"go.sum", "tested", "test -count=1 -timeout=6.3s -v ./...\n"},
 	} {
 		t.Run(tc.change, func(t *testing.T) {
 			input, bin := prefixFixture(t, tc.change)

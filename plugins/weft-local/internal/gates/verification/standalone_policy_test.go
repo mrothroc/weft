@@ -116,7 +116,7 @@ func TestStandaloneNoDeclarationParity(t *testing.T) {
 		t.Fatalf("expected default Go pass, got %+v, %v", result, err)
 	}
 	calls, err := os.ReadFile(filepath.Join(root, "go-calls"))
-	if err != nil || string(calls) != "build ./...\ntest -v ./...\n" {
+	if err != nil || string(calls) != "build ./...\ntest -timeout=19m0s -v ./...\n" {
 		t.Fatalf("default Go invocations: %q, %v", calls, err)
 	}
 }

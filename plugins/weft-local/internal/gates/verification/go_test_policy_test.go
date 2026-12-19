@@ -18,7 +18,7 @@ func TestVerificationGoTestPolicy(t *testing.T) {
 		{
 			name:      "valid_prefix",
 			policy:    `verification: {go_test: [./check, test, "two words", ""]}`,
-			wantCalls: "go <build><./...>\ncheck <test><two words><><-v><./changed>\n",
+			wantCalls: "go <build><./...>\ncheck <test><two words><><-timeout=4m30s><-v><./changed>\n",
 		},
 		{
 			name:      "empty_list",
@@ -63,7 +63,12 @@ func TestVerificationGoTestPolicy(t *testing.T) {
 		{
 			name:      "neither_key",
 			policy:    `verification: {}`,
-			wantCalls: "go <build><./...>\ngo <test><-v><./changed>\n",
+			wantCalls: "go <build><./...>\ngo <test><-timeout=4m30s><-v><./changed>\n",
+		},
+		{
+			name:      "caller_timeout_respected",
+			policy:    `verification: {go_test: [./check, test, -timeout=5m], test_timeout: 15m}`,
+			wantCalls: "go <build><./...>\ncheck <test><-timeout=5m><-v><./changed>\n",
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -179,7 +184,7 @@ func TestPrefixLegacyFallback(t *testing.T) {
  test) test -z "$FIXTURE_OUTSIDE" ;;
  esac`)
 	result, err := (&BuildTestGate{}).Evaluate(t.Context(), input)
-	if err != nil || !result.CheckSucceeded || len(result.Evidence) != 0 || result.EnvironmentSummary != "" || prefixCalls(t, bin) != "build ./...\ntest -v ./pkg\n" {
+	if err != nil || !result.CheckSucceeded || len(result.Evidence) != 0 || result.EnvironmentSummary != "" || prefixCalls(t, bin) != "build ./...\ntest -timeout=4m30s -v ./pkg\n" {
 		t.Fatalf("legacy verdict %+v %v %q", result, err, prefixCalls(t, bin))
 	}
 	if err := CheckLandReceipt(t.Context(), *input.ResultRef, input.ResultRef.HeadCommit, nil); err != nil {

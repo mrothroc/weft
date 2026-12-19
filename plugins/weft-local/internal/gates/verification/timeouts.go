@@ -38,6 +38,33 @@ func scaleTimeout(pkgCount int) time.Duration {
 // ./... gets the same budget the large-diff path already used.
 func wildcardTimeout() time.Duration { return maxTimeout }
 
+// testBudget returns the effective test deadline used for both the candidate
+// command and its base rerun: the explicit policy budget, otherwise the
+// wildcard budget for ./... or the adaptive budget for selected packages.
+func testBudget(policy Policy, fullSuite bool, pkgCount int) time.Duration {
+	if policy.TestTimeout > 0 {
+		return policy.TestTimeout
+	}
+	if fullSuite {
+		return wildcardTimeout()
+	}
+	return scaleTimeout(pkgCount)
+}
+
+// goTestPerBinaryTimeout keeps go test's per-binary limit strictly below the
+// gate's own deadline. The margin is min(1m, budget/10), so the gate always
+// remains authoritative while sub-minute budgets still leave a positive limit.
+func goTestPerBinaryTimeout(budget time.Duration) time.Duration {
+	if budget <= 0 {
+		return 0
+	}
+	margin := budget / 10
+	if margin > time.Minute {
+		margin = time.Minute
+	}
+	return budget - margin
+}
+
 // isFullSuiteSentinel reports whether changedGoPackages signalled that
 // the caller should run `go test ./...` rather than a per-package list.
 // The sentinel value is the single-element slice `[]string{"./..."}`,

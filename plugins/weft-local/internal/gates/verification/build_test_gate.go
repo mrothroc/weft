@@ -277,13 +277,7 @@ func selectTests(ctx context.Context, input VerificationInput, policy Policy) ([
 	if len(pkgs) == 0 {
 		return nil, 0
 	}
-	if policy.TestTimeout > 0 {
-		return pkgs, policy.TestTimeout
-	}
-	if isFullSuiteSentinel(pkgs) {
-		return pkgs, wildcardTimeout()
-	}
-	return pkgs, scaleTimeout(len(pkgs))
+	return pkgs, testBudget(policy, isFullSuiteSentinel(pkgs), len(pkgs))
 }
 
 // A qualified prefix shares one checked environment across both phases.
@@ -319,7 +313,7 @@ func (g *BuildTestGate) evaluateGo(ctx context.Context, input VerificationInput,
 	if len(policy.GoTest) > 0 && env == nil {
 		env = declaredCommandEnvironment(input.Root)
 	}
-	name, args := goTestCommand(policy.GoTest, pkgs)
+	name, args := goTestCommand(policy.GoTest, pkgs, timeout)
 	if err := reserve(ctx, "candidate tests", 3, 2); err != nil {
 		return Evaluation{}, nil, err
 	}
@@ -419,7 +413,7 @@ func (g *BuildTestGate) evaluateLanding(ctx context.Context, input VerificationI
 	if len(pkgs) == 0 {
 		return built, nil
 	}
-	name, args := goTestCommand(policy.GoTest, pkgs)
+	name, args := goTestCommand(policy.GoTest, pkgs, timeout)
 	return run(timeout, append([]string{name}, args...))
 }
 
