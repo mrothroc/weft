@@ -37,29 +37,6 @@ func failGate(violationType, msg string) GateFunc {
 	}
 }
 
-type stubGate struct {
-	name   string
-	result gate.GateResult
-}
-
-func (g *stubGate) Name() string        { return g.name }
-func (g *stubGate) Type() gate.GateType { return gate.Deterministic }
-func (g *stubGate) Check(_ context.Context, _ gate.StageOutput) (gate.GateResult, error) {
-	return g.result, nil
-}
-
-type stubFamily struct {
-	name  string
-	stage string
-	gates []gate.Gate
-}
-
-func (f *stubFamily) Name() string  { return f.name }
-func (f *stubFamily) Stage() string { return f.stage }
-func (f *stubFamily) Gates() []gate.Gate {
-	return f.gates
-}
-
 func TestRun_NoBindingPasses(t *testing.T) {
 	got, err := Run(context.Background(), def(), "in_progress", "deployed", gate.StageOutput{}, nil)
 	if err != nil {
@@ -231,70 +208,6 @@ func TestRun_StagePropagatedFromEvidence(t *testing.T) {
 	}
 	if got.Stage != "validation" {
 		t.Fatalf("bound Stage = %q; want validation", got.Stage)
-	}
-}
-
-func TestRun_EquivalenceWithGateRunner(t *testing.T) {
-	v1 := gate.Violation{Type: "one", Description: "first", Severity: "high"}
-	v2 := gate.Violation{Type: "two", Description: "second", Severity: "medium"}
-	v3 := gate.Violation{Type: "three", Description: "third", Severity: "low"}
-
-	names := []string{"gate-a", "gate-b", "gate-c"}
-	results := []gate.GateResult{
-		{
-			Reason:      "fixture verdict",
-			Passed:      false,
-			GateName:    "gate-a",
-			Violations:  []gate.Violation{v1},
-			Annotations: []any{"a1"},
-		},
-		{
-			Passed:      false,
-			GateName:    "gate-b",
-			Violations:  []gate.Violation{v2, v3},
-			Annotations: []any{"ignored"},
-		},
-		{
-			Passed:      true,
-			GateName:    "gate-c",
-			Annotations: []any{"stray"},
-		},
-	}
-
-	familyGates := make([]gate.Gate, 0, len(names))
-	transitionGates := make(map[string]GateFunc, len(names))
-	bindings := make([]process.GateBinding, 0, len(names))
-	for i, name := range names {
-		result := results[i]
-		familyGates = append(familyGates, &stubGate{name: name, result: result})
-		transitionGates[name] = func(_ context.Context, _ gate.StageOutput) (gate.GateResult, error) {
-			return result, nil
-		}
-		bindings = append(bindings, process.GateBinding{From: "start", To: "finish", Gate: name})
-	}
-
-	runnerResult, err := gate.NewGateRunner(nil).Run(context.Background(), &stubFamily{
-		name:  "family",
-		stage: "validation",
-		gates: familyGates,
-	}, gate.StageOutput{Stage: "validation"})
-	if err != nil {
-		t.Fatalf("gate runner err: %v", err)
-	}
-
-	transitionResult, err := Run(context.Background(), def(bindings...), "start", "finish", gate.StageOutput{Stage: "validation"}, transitionGates)
-	if err != nil {
-		t.Fatalf("transition err: %v", err)
-	}
-
-	if transitionResult.Reason != "fixture verdict" || transitionResult.Reason != runnerResult.Reason || !reflect.DeepEqual(transitionResult.Results, runnerResult.Results) {
-		t.Fatalf("transition verdict reasons: %+v versus %+v", transitionResult, runnerResult)
-	}
-	if !reflect.DeepEqual(transitionResult.Violations, runnerResult.Violations) {
-		t.Fatalf("Violations = %v; want %v", transitionResult.Violations, runnerResult.Violations)
-	}
-	if !reflect.DeepEqual(transitionResult.Annotations, runnerResult.Annotations) {
-		t.Fatalf("Annotations = %#v; want %#v", transitionResult.Annotations, runnerResult.Annotations)
 	}
 }
 

@@ -15,6 +15,10 @@ package-level orientation exists for [`executor`](executor/AGENTS.md) and
   back may keep `RFC3339Nano`; `timefmt.Parse` reads it deliberately. A grep names
   candidates, not defects: read the write path.
   [timestamp-encoding.md](../docs/architecture/timestamp-encoding.md)
+- **Gate bindings are evaluated directly.** `transition.Run` and the workflow
+  runner fold per-gate results through `gate.RunResult.Merge`; there is no
+  separate gate-family runner. Keep one aggregation path so transition and
+  workflow verdicts cannot drift.
 - **One classifier, one policy resolver.** `core/gate.ClassifyEvaluationError` and
   `ClassifyUnavailability` decide "judge did not answer"; `ResolveUnavailablePolicy`
   is the only place an `on_unavailable` token becomes an action. Never add a second

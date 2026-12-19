@@ -1,8 +1,7 @@
 // Package gate defines the core abstractions for quality-gate pipelines.
 //
 // A gate is a single verification check that inspects a stage output and
-// produces a result. Gates are organized into families, where each family
-// declares a set of related gates for a particular pipeline stage.
+// produces a result.
 //
 // These interfaces are domain-agnostic: they model the gate analysis pattern
 // without reference to any specific domain (software delivery, medical imaging, etc.).
@@ -143,7 +142,7 @@ func (r GateResult) IsEvaluatedPass() bool {
 	return r.Passed && !r.NotApplicable && !r.EvaluationSkipped
 }
 
-// Gate defines a single verification check within a gate family.
+// Gate defines a single verification check within a pipeline stage.
 type Gate interface {
 	// Name returns a human-readable identifier for this gate.
 	Name() string
@@ -155,20 +154,4 @@ type Gate interface {
 	// A non-nil error indicates the gate itself failed to execute
 	// (e.g., network failure), not that the artifact has violations.
 	Check(ctx context.Context, output StageOutput) (GateResult, error)
-}
-
-// GateFamily declares a cohesive set of gates for a pipeline stage.
-// Families group related verification checks that collectively assess
-// one aspect of quality for a given stage.
-type GateFamily interface {
-	// Name returns a human-readable identifier for this family.
-	Name() string
-
-	// Stage returns the pipeline stage this family applies to
-	// (e.g., "design", "build", "deploy"). Stage names are
-	// defined by the pipeline, not by this package.
-	Stage() string
-
-	// Gates returns the ordered set of gates in this family.
-	Gates() []Gate
 }

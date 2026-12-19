@@ -26,14 +26,6 @@ func TestNotApplicableGateAuditAndResume(t *testing.T) {
 			t.Fatalf("applicable rejection must block: %+v", run)
 		}
 	})
-	t.Run("metrics", func(t *testing.T) {
-		metrics := gate.NewMetricsCollector()
-		metrics.Record([]gate.GateResult{{GateName: skipped.GateName, Violations: []gate.Violation{{Type: "problem"}}}})
-		metrics.Record([]gate.GateResult{skipped})
-		if got := metrics.CoverageMatrix()[skipped.GateName]["problem"]; got != 1 {
-			t.Fatalf("not-applicable result counted as a verdict sample: %v", got)
-		}
-	})
 	t.Run("checkpoint", func(t *testing.T) {
 		cp := validCheckpoint(t)
 		cp.PassedGates = []gate.GateResult{skipped}
