@@ -1765,6 +1765,7 @@ CHECK_IMPL_GATES := \
 	test \
 	test-integration \
 	check-modules \
+	check-wire-compat \
 	check-shard-selftest \
 	go-work-modules-selftest
 
@@ -2592,6 +2593,18 @@ check-full-impl: check-build-toolchain $(CHECK_IMPL_GATES)
 check-selection-inventory:
 	@printf '%s\n' 'check:' $(call check_shell_arg,  omitted gates: $(check_omitted_gates)) $(call check_shell_arg,  package exclusion: $(check_omitted_packages)) $(call check_shell_arg,  test skip: $(check_omitted_tests))
 	@printf '%s\n' 'check-full:' '  omitted gates:' '  package exclusion:' '  test skip:'
+
+# The reader must stay outside go.work. Only hosted CI seeds a cold cache.
+.PHONY: check-wire-compat
+check-wire-compat:
+ifeq ($(WEFT_CHECK_PUBLISHED_MODULES),1)
+	GOWORK=off go -C tools/wirecompat mod download
+endif
+	@echo "Offline wire check (seed a cold cache with GOWORK=off go -C tools/wirecompat mod download)"
+	@# Select the cached toolchain before disabling checksum database lookups.
+	@export GOWORK=off GOPROXY=off GONOPROXY=none GOVCS='*:off'; \
+		root=$$(go -C tools/wirecompat env GOROOT) || exit 1; \
+		PATH="$$root/bin:$$PATH" GOSUMDB=off go -C tools/wirecompat test -mod=readonly -count=1 -v .
 
 # check-modules runs `go test ./...` in every NESTED module (the root module is
 # covered by `test`). Root `go test ./...` does not recurse into submodules (Go

@@ -37,6 +37,8 @@ jobs:
             go.sum
             core/go.*
             sdlc-contract/go.*
+            tools/wirecompat/go.mod
+            tools/wirecompat/go.sum
 
       - name: Run the isolated weft gate
         env:
