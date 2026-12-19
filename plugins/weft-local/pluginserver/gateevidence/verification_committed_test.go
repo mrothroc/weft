@@ -242,13 +242,13 @@ func assertVerificationTestInvocations(t *testing.T, run committedVerificationRu
 		t.Errorf("got %d go test invocations, want %d; commands:\n%s", len(tests), count, run.log)
 		return
 	}
-	if want := run.workspace + "\ttest -v ./changed"; tests[0] != want {
+	if want := run.workspace + "\ttest -timeout=4m30s -v ./changed"; tests[0] != want {
 		t.Errorf("candidate invocation = %q, want %q", tests[0], want)
 	}
 	if failed {
 		dir, args, _ := strings.Cut(tests[1], "\t")
-		if !filepath.IsAbs(dir) || dir == run.workspace || dir == run.source || args != "test -v example.invalid/run-evidence/changed" {
-			t.Errorf("base invocation = %q, want go test -v example.invalid/run-evidence/changed in a private base directory", tests[1])
+		if !filepath.IsAbs(dir) || dir == run.workspace || dir == run.source || args != "test -timeout=4m30s -v example.invalid/run-evidence/changed" {
+			t.Errorf("base invocation = %q, want go test -timeout=4m30s -v example.invalid/run-evidence/changed in a private base directory", tests[1])
 		}
 	}
 }
@@ -293,7 +293,7 @@ func TestVerificationStandaloneDirtyWork(t *testing.T) {
 			if result.Passed || !runEvidenceHasViolation(result, "standalone_check_verdict", "standalone check verdict, not evidence of work") {
 				t.Fatalf("dirty standalone verdict/label incorrect: %+v", result)
 			}
-			if !strings.Contains(commands(), "\ttest -v ./...\n") || !strings.Contains(fmt.Sprint(result.Violations), "standalone-dirty-marker") {
+			if !strings.Contains(commands(), "\ttest -timeout=19m0s -v ./...\n") || !strings.Contains(fmt.Sprint(result.Violations), "standalone-dirty-marker") {
 				t.Fatalf("standalone dirty failure did not execute full suite: commands=%s result=%+v", commands(), result)
 			}
 		})

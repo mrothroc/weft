@@ -70,7 +70,7 @@ func requireSharedBaseComparison(t *testing.T, got Evaluation, base string) {
 		t.Fatalf("Evaluate() = %+v, want one finding routed by severity", got)
 	}
 	requireComparisonFinding(t, got.Findings[0], "INFO", "environment", "",
-		base, "go test -v", baseComparisonModule+"/changed", "TestShared/child", "Verification degraded")
+		base, "go test -timeout", "-v", baseComparisonModule+"/changed", "TestShared/child", "Verification degraded")
 }
 
 func TestVerificationBaseComparisonSharedFailureDegrades(t *testing.T) {
@@ -98,7 +98,7 @@ func TestShared(t *testing.T) { t.Fatal("shared root package failure") }
 		t.Fatalf("Evaluate() = %+v, want one finding routed by severity", got)
 	}
 	requireComparisonFinding(t, got.Findings[0], "INFO", "environment", "",
-		base, "go test -v "+baseComparisonModule, baseComparisonModule+" TestShared", "Verification degraded")
+		base, "go test -timeout=4m30s -v "+baseComparisonModule, baseComparisonModule+" TestShared", "Verification degraded")
 }
 
 func TestVerificationBaseComparisonNewFailureStaysChangeFailure(t *testing.T) {
@@ -113,7 +113,7 @@ func TestNew(t *testing.T) { t.Fatal("candidate diagnostic") }
 		t.Fatalf("Evaluate() findings = %+v, want only the change failure", got.Findings)
 	}
 	requireComparisonFinding(t, got.Findings[0], "CRITICAL", "correctness", "AUTO_FIX",
-		"go test -v ./changed", "candidate diagnostic")
+		"go test -timeout=4m30s -v ./changed", "candidate diagnostic")
 }
 
 func TestVerificationBaseComparisonMixed(t *testing.T) {
@@ -220,7 +220,7 @@ func TestVerificationBaseComparisonTimeoutFailsClosed(t *testing.T) {
 	if err != nil || len(got.Findings) != 2 {
 		t.Fatalf("Evaluate() = %+v, %v, want change failure and comparison timeout", got, err)
 	}
-	if !got.Blocked || got.CheckSucceeded || !strings.Contains(got.BlockReason(), "Base test command timed out after 5m0s") || !strings.Contains(got.BlockReason(), "go test -v") {
+	if !got.Blocked || got.CheckSucceeded || !strings.Contains(got.BlockReason(), "Base test command timed out after 5m0s") || !strings.Contains(got.BlockReason(), "go test -timeout=4m30s -v") {
 		t.Fatalf("lost base timeout: %+v", got)
 	}
 	if budget != scaleTimeout(1) {
@@ -337,7 +337,7 @@ func TestPrefixBaseRecheck(t *testing.T) {
 			if spec.Timeout != 7*time.Second || !spec.ReplaceEnv || !slices.Contains(spec.Env, "PWD="+spec.Dir) || !slices.Contains(spec.Env, "GOCACHE=cache-sentinel") || spec.Binary != filepath.Join(bin, "go") {
 				t.Fatal("base comparison lost the checked environment, launcher or timeout")
 			}
-			if calls == 2 && (spec.Dir == input.Root || !slices.Equal(spec.Args, []string{"test", "-count=1", "-v", "fixture/pkg"})) {
+			if calls == 2 && (spec.Dir == input.Root || !slices.Equal(spec.Args, []string{"test", "-count=1", "-timeout=6.3s", "-v", "fixture/pkg"})) {
 				t.Fatalf("wrong base rerun %q", spec.Args)
 			}
 			if drift {

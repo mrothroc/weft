@@ -86,7 +86,7 @@ func TestVerificationEvidenceRequiresCompletedTests(t *testing.T) {
 					t.Fatalf("Evaluate() findings = %+v, want none", got.Findings)
 				}
 			} else if len(got.Findings) != 1 || got.Findings[0].Severity != "INFO" || got.Findings[0].Category != "environment" ||
-				!strings.Contains(got.Findings[0].Message, "go test -v ./changed") || !strings.Contains(got.Findings[0].Message, tc.wantFinding) {
+				!strings.Contains(got.Findings[0].Message, "go test -timeout=4m30s -v ./changed") || !strings.Contains(got.Findings[0].Message, tc.wantFinding) {
 				t.Fatalf("Evaluate() findings = %+v, want one INFO environment finding containing %q", got.Findings, tc.wantFinding)
 			}
 			if got.CheckSucceeded != tc.wantSuccess {
@@ -166,7 +166,7 @@ func TestPrefixLanding(t *testing.T) {
 	}
 	prefixLauncher(t, bin, "go1.2.3", `test "$GOCACHE" = inside`)
 	result, err := gate.Evaluate(t.Context(), input)
-	if err != nil || !result.CheckSucceeded || len(result.Evidence) > 0 || prefixCalls(t, bin) != "version\nversion\nbuild ./...\ntest -count=1 -v ./pkg\n" {
+	if err != nil || !result.CheckSucceeded || len(result.Evidence) > 0 || prefixCalls(t, bin) != "version\nversion\nbuild ./...\ntest -count=1 -timeout=6.3s -v ./pkg\n" {
 		t.Fatalf("landing %+v %v %q", result, err, prefixCalls(t, bin))
 	}
 }
@@ -188,7 +188,7 @@ func TestPrefixWrapperTimeout(t *testing.T) {
 	config = strings.Replace(config, "7s", "250ms", 1)
 	writeFile(t, filepath.Join(input.Root, workflowPolicyPath), commandPolicyWorkflow+config)
 	writeFile(t, filepath.Join(input.Root, "check"), `#!/bin/sh
-test "$*" = "custom -v ./pkg" && test "$GOCACHE" = cache-sentinel || exit 3
+test "$*" = "custom -timeout=225ms -v ./pkg" && test "$GOCACHE" = cache-sentinel || exit 3
 echo "$GOCACHE" >&2
 exec /bin/sleep 10
 `)
