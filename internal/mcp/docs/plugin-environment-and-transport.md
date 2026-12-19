@@ -134,6 +134,24 @@ pass the same explicit `--db <store-path>` as the main checkout. A different sto
 with no assignments refuses scoped reads with `WORKSPACE_SCOPE_REQUIRED`; it does
 not return an empty success. The plugin alone decides membership and read scope.
 
+### Login name
+
+Set the optional top-level boolean `consumes_login_name: true` in plugin.yaml
+or `"consumes_login_name": true` in plugin.json to receive the host's login
+names. The host passes each nonempty `USER` and `LOGNAME` independently to
+the entire stdio process. It leaves missing or empty names unset and never
+derives one from the other. With the declaration omitted or false, enforce
+mode strips both names. Observe mode retains ordinary ambient inheritance
+and logs which keys enforcement would drop.
+
+These labels convey no authentication authority. The declaration is independent
+of `consumes_credentials` and has no effect on HTTP transport. Crash recovery
+replays saved login settings for declaring plugins. Undeclared plugins in
+observe mode inherit the current ambient names on each start. Explicit
+plugin reload reads the new
+declaration and resolves login names again. The bundled weft-local plugin
+opts in for verification commands.
+
 ### Credential Keys (Declared-Only)
 
 Credential environment variables (`WEFT_API_TOKEN`, `WEFT_AUTH_TOKEN`,
@@ -180,7 +198,7 @@ obligations and secrecy rules are in
 
 ### Ambient Environment Allowlist
 
-Beyond the host-injected keys (neutral + declared credentials), a plugin
+Beyond the host-injected keys (neutral, declared login names and declared credentials), a plugin
 subprocess also inherits ambient environment variables from the host process.
 For defense-in-depth the host can construct the child environment from an
 **explicit allowlist** of generic infrastructure keys instead of inheriting the

@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"log/slog"
 	"os"
+	"slices"
 )
 
 // ReloadResult describes the outcome of a per-plugin reload. ReactivatedComps
@@ -31,7 +32,7 @@ type ReloadResult struct {
 //
 // Reload preserves:
 //   - the previous Source (project/user/installed)
-//   - any Env / BlockedEnv from the previous DiscoveredPlugin
+//   - Env / BlockedEnv except host-managed login names, resolved anew on Load
 //   - the set of components that were active prior to reload
 //
 // Reload does NOT re-run cross-plugin dependency validation. The plugin was
@@ -64,6 +65,16 @@ func (pm *PluginManager) ReloadPlugin(name string) (*ReloadResult, error) {
 	previousSource := mp.Discovered.Source
 	previousEnv := copyEnvMap(mp.Discovered.Env)
 	previousBlockedEnv := append([]string(nil), mp.Discovered.BlockedEnv...)
+	// Discard only policy-managed login settings. Undeclared observe-mode
+	// plugins retain their ordinary caller overlays across reload.
+	if rt, ok := mp.Transport.(*RecoverableTransport); ok && (rt.envMode == EnvModeEnforce || mp.Discovered.Manifest.ConsumesLoginName) {
+		for key := range previousEnv {
+			if isLoginNameKey(key) {
+				delete(previousEnv, key)
+			}
+		}
+		previousBlockedEnv = slices.DeleteFunc(previousBlockedEnv, isLoginNameKey)
+	}
 	prevComps := make([]string, 0, len(mp.ActiveComps))
 	for c, active := range mp.ActiveComps {
 		if active {

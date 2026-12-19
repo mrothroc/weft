@@ -43,8 +43,9 @@ Full docs:
   zero-component plugin.
 - **One `gates.evaluate` client** (`gates_evaluate.go`), shared by `weft gate run`
   and the worker adapter. Do not add a second.
-- **A plugin env var missing from `plugin_env_allowlist.go` is silently absent in
-  every plugin** (CLI, MCP, worker).
+- **Ambient inheritance and host injection are separate.** Keep USER and LOGNAME
+  out of the allowlist. Only `consumes_login_name` enables their injection.
+  Undeclared plugins inherit ambient login names in observe mode only.
 - **Tests that materialize bundles isolate the cache** with
   `t.Setenv("WEFT_BUNDLED_PLUGIN_CACHE", t.TempDir())`; verify on a clean clone.
 - **Handshake EOF normalization is narrow on purpose**; do not broaden

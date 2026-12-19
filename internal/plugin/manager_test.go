@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 
+	coreplugin "wefthq.dev/weft/core/plugin"
 	"wefthq.dev/weft/internal/config"
 )
 
@@ -590,4 +591,111 @@ func TestPluginSourceRank_BundledLowestRealSource(t *testing.T) {
 	if got := PluginSourceRank(SourceBundled); got != 1 {
 		t.Fatalf("PluginSourceRank(SourceBundled) = %d, want 1", got)
 	}
+}
+
+func startLoginProbe(t *testing.T, dp DiscoveredPlugin) *PluginManager {
+	t.Helper()
+	pm := NewPluginManager()
+	t.Cleanup(func() { _ = pm.Close() })
+	if err := pm.Load([]DiscoveredPlugin{dp}); err != nil {
+		t.Fatal(err)
+	}
+	if err := pm.Activate("login-probe", []string{"gates"}); err != nil {
+		t.Fatal(err)
+	}
+	return pm
+}
+
+func TestLoadSubset_LoginName(t *testing.T) {
+	for _, mode := range []string{"enforce", "observe"} {
+		for _, tc := range []struct {
+			name        string
+			consume     bool
+			user, login string
+		}{
+			{"scheduler", true, "first", "second"},
+			{"attached", true, "first", "second"},
+			{"blocked", true, "absent", "second"},
+			{"undeclared", false, "absent", "absent"},
+		} {
+			t.Run(mode+"/"+tc.name, func(t *testing.T) {
+				t.Setenv(envModeVar, mode)
+				t.Setenv("USER", "first")
+				t.Setenv("LOGNAME", "second")
+				root := t.TempDir()
+				dp := DiscoveredPlugin{Dir: loginProbe(t), Source: SourceProject, Manifest: loginManifest(t, ""), Env: map[string]string{"WEFT_PROJECT_ROOT": root}}
+				dp.Manifest.ConsumesLoginName = tc.consume
+				var err error
+				plugins := []DiscoveredPlugin{dp}
+				if tc.name == "attached" {
+					plugins, err = AttachPluginEnvironment(plugins, "", root, coreplugin.ConfigSnapshot{})
+				} else {
+					if tc.name == "scheduler" {
+						dp.Env["WEFT_PLUGIN_CONFIG"] = "{}"
+					}
+					plugins, err = AttachWorkspaceEnvironment(plugins, root)
+				}
+				if err != nil {
+					t.Fatal(err)
+				}
+				dp = plugins[0]
+				switch tc.name {
+				case "blocked":
+					dp.BlockedEnv = []string{"USER"}
+				case "undeclared", "attached":
+					if mode == "observe" && !tc.consume {
+						tc.user, tc.login = "override", "second"
+						dp.Env["USER"] = "override"
+						break
+					}
+					dp.Env["USER"] = "override"
+					dp.Env["Logname"] = "override"
+					dp.Env["User"] = "override"
+				}
+				startLoginProbe(t, dp)
+				observeLogin(t, dp.Dir, tc.user, tc.login)
+			})
+		}
+	}
+}
+
+func TestLoadSubset_WorkerEnforceLoginNameOnlyWhenDeclared(t *testing.T) {
+	t.Setenv(envModeVar, "enforce")
+	t.Setenv("USER", "first")
+	t.Setenv("LOGNAME", "second")
+	for _, declared := range []bool{false, true} {
+		root := t.TempDir()
+		dp := DiscoveredPlugin{Dir: loginProbe(t), Source: SourceProject, Manifest: loginManifest(t, ""), Env: map[string]string{"WEFT_PROJECT_ROOT": root}}
+		dp.Manifest.ConsumesLoginName = declared
+		plugins, err := AttachWorkspaceEnvironment([]DiscoveredPlugin{dp}, root)
+		if err != nil {
+			t.Fatal(err)
+		}
+		AttachLeaseRootEnvironment(plugins)
+		AttachAdhocReferenceEnvironment(plugins)
+		startLoginProbe(t, plugins[0])
+		if declared {
+			observeLogin(t, dp.Dir, "first", "second")
+		} else {
+			observeLogin(t, dp.Dir, "absent", "absent")
+		}
+	}
+}
+
+func TestLoadSubset_ObserveUndeclaredAmbientLoginName(t *testing.T) {
+	t.Setenv(envModeVar, "observe")
+	t.Setenv("USER", "first")
+	t.Setenv("LOGNAME", "second")
+	dp := DiscoveredPlugin{Dir: loginProbe(t), Source: SourceProject, Manifest: loginManifest(t, "")}
+	plugins, err := AttachPluginEnvironment([]DiscoveredPlugin{dp}, "", t.TempDir(), coreplugin.ConfigSnapshot{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	pm := startLoginProbe(t, plugins[0])
+	observeLogin(t, dp.Dir, "first", "second")
+	t.Setenv("USER", "changed")
+	if _, err := pm.ReloadPlugin("login-probe"); err != nil {
+		t.Fatal(err)
+	}
+	observeLogin(t, dp.Dir, "changed", "second")
 }

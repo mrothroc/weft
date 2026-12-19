@@ -48,6 +48,7 @@ components:                        # Required unless bundle-only.
 | `transport` | string | Yes | `"stdio"` or `"http"` |
 | `binary` | string | stdio only | Binary name or path (see [Binary Resolution](#binary-resolution)) |
 | `endpoint` | string | http only | Service URL (supports env var substitution) |
+| `consumes_login_name` | boolean | No | Defaults to false. Opts a stdio plugin into nonempty host `USER` and `LOGNAME` values, independently of credentials. Without opt-in, enforce strips both and observe preserves ambient inheritance. |
 | `dependencies` | array | No | Required plugins (see [Version Constraints](#version-constraints)) |
 | `components` | object | Yes, unless `bundle` is present | Component declarations |
 
@@ -269,6 +270,7 @@ components:
     "transport": {"type": "string", "enum": ["stdio", "http"]},
     "binary": {"type": "string"},
     "endpoint": {"type": "string"},
+    "consumes_login_name": {"type": "boolean", "default": false},
     "dependencies": {
       "type": "array",
       "items": {

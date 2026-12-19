@@ -1,6 +1,7 @@
 package plugin
 
 import (
+	"encoding/json"
 	"strings"
 	"testing"
 )
@@ -542,5 +543,54 @@ func TestParsePackageManifest_Bundle_RejectsDuplicateSlashCommandTokens(t *testi
 	}
 	if !strings.Contains(err.Error(), "command tokens must be unique") {
 		t.Errorf("error = %q, missing duplicate-command-token mention", err.Error())
+	}
+}
+
+func checkLoginField(t *testing.T, m any, want bool) {
+	t.Helper()
+	data, err := json.Marshal(m)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var obj map[string]json.RawMessage
+	if err := json.Unmarshal(data, &obj); err != nil {
+		t.Fatal(err)
+	}
+	got := string(obj["consumes_login_name"])
+	if (want && got != "true") || (!want && got != "") {
+		t.Errorf("%T consumes_login_name=%q, want enabled=%v (omit false)", m, got, want)
+	}
+}
+
+func TestParsePackageManifest_ConsumesLoginName(t *testing.T) {
+	const base = `{"name":"probe","version":"1.0.0","entry_point":"run","components":{"gates":{"enabled":true}}`
+	for _, value := range []string{"", "true", "false", "null", `"maybe"`, "{}", "1", "[]"} {
+		t.Run("value="+value, func(t *testing.T) {
+			field := ""
+			if value != "" {
+				field = `,"consumes_login_name":` + value
+			}
+			pm, err := ParsePackageManifest([]byte(base + field + "}"))
+			switch value {
+			case "", "true", "false", "null":
+				if err != nil {
+					t.Fatal(err)
+				}
+				checkLoginField(t, pm, value == "true")
+				data, err := json.Marshal(pm)
+				if err != nil {
+					t.Fatal(err)
+				}
+				again, err := ParsePackageManifest(data)
+				if err != nil {
+					t.Fatal(err)
+				}
+				checkLoginField(t, again.ToManifest(), value == "true")
+			default:
+				if err == nil || !strings.Contains(err.Error(), "parsing plugin.json") {
+					t.Errorf("expected parse error, got %v", err)
+				}
+			}
+		})
 	}
 }

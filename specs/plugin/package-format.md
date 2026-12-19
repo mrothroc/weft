@@ -91,6 +91,7 @@ The manifest declares plugin identity, transport, components, tools, and distrib
 | `platforms` | object | Platform-specific binary paths. See [Platform Selection](#platform-selection). |
 | `dependencies` | array | Required plugins with version constraints. |
 | `tools` | array | Tool declarations exposed by the plugin. |
+| `consumes_login_name` | boolean | Defaults to false. When true, the host supplies each nonempty `USER` and `LOGNAME` to the stdio process. Otherwise enforce strips both and observe preserves ambient inheritance. |
 | `credentials` | array | Credential requirements (env vars the plugin reads). |
 | `auth` | object | Authentication configuration for HTTP transport. |
 | `hooks` | object | Lifecycle hook declarations. See [Hooks](#hooks). |
@@ -621,6 +622,7 @@ The `plugin.yaml` format documented in `specs/plugin/manifest-schema.md` remains
 | `binary` | `entry_point` | Renamed. Same resolution semantics. |
 | `endpoint` | `entry_point` | Merged into `entry_point` (transport determines interpretation). |
 | `auth` | `auth` | Identical structure. |
+| `consumes_login_name` | `consumes_login_name` | Identical optional boolean. |
 | `credentials` | `credentials` | Identical structure. |
 | `dependencies` | `dependencies` | Identical structure. |
 | `tools` | `tools` | Identical structure. |

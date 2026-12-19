@@ -185,3 +185,93 @@ func TestBuildPluginEnvironment_NeutralKeys(t *testing.T) {
 		t.Fatalf("got %d keys, want %d", len(got.Env), len(NeutralEnvKeys))
 	}
 }
+
+func checkLoginEnvironment(t *testing.T, m *Manifest, user, login string) {
+	t.Helper()
+	got := BuildPluginEnvironment("", "", "", nil, CredentialEnvKeys(), m)
+	for key, want := range map[string]string{"USER": user, "LOGNAME": login} {
+		value, present := got.Env[key]
+		blocked := containsString(got.BlockedEnv, key)
+		if value != want || present != (want != "") || blocked == present {
+			t.Errorf("%s=%q present=%v blocked=%v, want %q and block iff omitted", key, value, present, blocked, want)
+		}
+	}
+}
+
+func TestBuildPluginEnvironment_EnforceLoginName(t *testing.T) {
+	t.Setenv(envModeVar, "enforce")
+	want := []string{
+		"HOME", "LANG", "LC_ALL", "LC_CTYPE", "PATH", "SYSTEMROOT",
+		"TEMP", "TMP", "TMPDIR", "TZ", "USERPROFILE",
+		"WEFT_BUNDLED_PLUGIN_CACHE", "WEFT_GATE_SCRIPT_ROOT", "WEFT_HEARTBEAT_INTERVAL",
+		"WEFT_HEARTBEAT_MAX_MISSES", "WEFT_LOG_FILE", "WEFT_LOG_LEVEL",
+		"WEFT_NO_KEYCHAIN", "WEFT_REVIEW_MAX_BYTES", "WEFT_RUNTIME_DIR",
+	}
+	if !reflect.DeepEqual(PluginEnvAllowlist, want) {
+		t.Errorf("ambient allowlist changed: %v", PluginEnvAllowlist)
+	}
+	for _, key := range []string{"USER", "LOGNAME"} {
+		if PluginEnvAllowlistSet[key] || containsString(NeutralEnvKeys, key) {
+			t.Errorf("%s admitted by default", key)
+		}
+	}
+	t.Setenv("USER", "first")
+	t.Setenv("LOGNAME", "second")
+	checkLoginEnvironment(t, &Manifest{ConsumesLoginName: true}, "first", "second")
+	checkLoginEnvironment(t, &Manifest{}, "", "")
+	checkLoginEnvironment(t, nil, "", "")
+	checkLoginEnvironment(t, &Manifest{ConsumesCredentials: true}, "", "")
+	t.Setenv("LOGNAME", "")
+	checkLoginEnvironment(t, &Manifest{ConsumesLoginName: true}, "first", "")
+}
+
+func TestBuildPluginEnvironment_OnlyLOGNAME(t *testing.T) {
+	t.Setenv("USER", "")
+	t.Setenv("LOGNAME", "second")
+	checkLoginEnvironment(t, &Manifest{ConsumesLoginName: true}, "", "second")
+	if err := os.Unsetenv("USER"); err != nil {
+		t.Fatal(err)
+	}
+	checkLoginEnvironment(t, &Manifest{ConsumesLoginName: true}, "", "second")
+}
+
+func TestBuildPluginEnvironment_NoLoginName(t *testing.T) {
+	t.Setenv("USER", "")
+	t.Setenv("LOGNAME", "")
+	checkLoginEnvironment(t, &Manifest{ConsumesLoginName: true}, "", "")
+	for _, k := range []string{"USER", "LOGNAME"} {
+		if err := os.Unsetenv(k); err != nil {
+			t.Fatal(err)
+		}
+	}
+	checkLoginEnvironment(t, &Manifest{ConsumesLoginName: true}, "", "")
+}
+
+func TestNormalizeLoginEnvironment_ReservedKeys(t *testing.T) {
+	t.Setenv(envModeVar, "enforce")
+	t.Setenv("USER", "first")
+	t.Setenv("LOGNAME", "second")
+	for _, declared := range []bool{false, true} {
+		env := map[string]string{"User": "caller", "Logname": "caller", "USER": "caller"}
+		blocks := []string{"User", "USER", "USER", "OTHER"}
+		dp := DiscoveredPlugin{Manifest: &Manifest{ConsumesLoginName: declared}, Env: env, BlockedEnv: blocks}
+		normalizeLoginEnvironment(&dp)
+		if env["USER"] != "caller" || blocks[0] != "User" {
+			t.Fatal("mutated caller environment")
+		}
+		for _, alias := range []string{"User", "Logname"} {
+			if _, ok := dp.Env[alias]; ok != (canonicalEnvKey(alias) == alias) {
+				t.Errorf("wrong handling of %s on this platform", alias)
+			}
+		}
+		count := 0
+		for _, key := range dp.BlockedEnv {
+			if canonicalEnvKey(key) == "USER" {
+				count++
+			}
+		}
+		if _, ok := dp.Env["USER"]; ok || count != 1 || !containsString(dp.BlockedEnv, "OTHER") {
+			t.Errorf("explicit block lost or duplicated: %+v", dp.BlockedEnv)
+		}
+	}
+}
