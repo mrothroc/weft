@@ -10,7 +10,6 @@ import (
 	"strings"
 	"time"
 	"wefthq.dev/weft/core/plugin/daemonproto"
-	"wefthq.dev/weft/core/process"
 
 	"wefthq.dev/weft/core/knowledge"
 	"wefthq.dev/weft/internal/executor"
@@ -276,10 +275,11 @@ func (s *Service) ResolveWorkflowSpec(workflowName string) (*WorkflowEnqueueSpec
 	// start state is supplied by the caller from the plugin's
 	// workflow_start_state answer (ADR 0015).
 	spec := &WorkflowEnqueueSpec{
-		ProcessName: workflowName,
-		ProcessYAML: string(resolved.RawYAML),
-		StartState:  def.Initial,
-		TargetState: terminals[0],
+		ProcessName:    workflowName,
+		ProcessYAML:    string(resolved.RawYAML),
+		StageOverrides: resolved.StageOverrides.Clone(),
+		StartState:     def.Initial,
+		TargetState:    terminals[0],
 	}
 
 	return spec, def.Name, nil
@@ -360,7 +360,7 @@ func (s *Service) applyPluginStartState(ctx context.Context, spec *WorkflowEnque
 	}
 
 	if answer.EntryChecked {
-		def, err := process.ParseProcessYAML([]byte(spec.ProcessYAML))
+		def, err := spec.EffectiveDefinition()
 		if err != nil {
 			return err
 		}

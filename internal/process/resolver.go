@@ -18,9 +18,10 @@ const FallbackProcessName = "default"
 // ResolvedProcess bundles a ProcessDefinition with its pre-built StateMachine
 // and the raw YAML bytes used to construct it.
 type ResolvedProcess struct {
-	Definition   *ProcessDefinition
-	StateMachine *StateMachine
-	RawYAML      []byte // original YAML bytes (for forwarding to workers)
+	StageOverrides coreprocess.StageOverrides
+	Definition     *ProcessDefinition
+	StateMachine   *StateMachine
+	RawYAML        []byte // original YAML bytes (for forwarding to workers)
 }
 
 // ProcessResolver reads the active project workflow at call time. When neither
@@ -182,7 +183,7 @@ func (r *ProcessResolver) resolveProjectWorkflow(file *coreprocess.ProjectWorkfl
 	if err := validateProcessBindings(def.Name, def, r.config.gateRegistry, r.config.preconditionRegistry); err != nil {
 		return nil, err
 	}
-	return &ResolvedProcess{Definition: def, StateMachine: NewStateMachine(def), RawYAML: file.Data}, nil
+	return &ResolvedProcess{Definition: def, StateMachine: NewStateMachine(def), RawYAML: file.Data, StageOverrides: file.StageOverrides}, nil
 }
 
 // AvailableProcesses returns only the active file name when present, otherwise

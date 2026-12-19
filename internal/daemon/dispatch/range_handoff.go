@@ -8,7 +8,6 @@ import (
 	"slices"
 
 	"wefthq.dev/weft/core/executor"
-	"wefthq.dev/weft/core/process"
 	"wefthq.dev/weft/core/worker"
 	"wefthq.dev/weft/internal/daemon/runstate"
 )
@@ -17,7 +16,7 @@ func (p *PreparedDispatch) rangeSource(ctx context.Context) (*runstate.RangeHand
 	if p.rangePlan == nil {
 		return nil, nil
 	}
-	def, err := process.ParseProcessYAML([]byte(p.workflow.ProcessYAML))
+	def, err := p.workflow.EffectiveDefinition()
 	if err != nil {
 		return nil, err
 	}
@@ -34,7 +33,7 @@ func (p *PreparedDispatch) selectRangeSource(ctx context.Context) error {
 		return err
 	}
 	p.rangePredecessor = source
-	def, err := process.ParseProcessYAML([]byte(p.workflow.ProcessYAML))
+	def, err := p.workflow.EffectiveDefinition()
 	if err != nil {
 		return err
 	}
@@ -59,6 +58,9 @@ func (p *PreparedDispatch) selectRangeSource(ctx context.Context) error {
 		return &executor.SessionContinuityError{Reason: "SESSION_AFFINITY_MISSING"}
 	}
 	if source != nil {
+		if err := checkSourceOverrides(ctx, p.service.journalAt(p.storeRoot), source.RunID, p.workflow); err != nil {
+			return err
+		}
 		return executor.ValidateManagedStartResult(ctx, p.input.Root, &source.Result)
 	}
 	return nil

@@ -15,9 +15,9 @@ import (
 // Inline YAML takes precedence; otherwise it defers to the process loader.
 func resolveProcessDefinition(ctx context.Context, projectRoot string, wf *executor.WorkflowSpec) (*process.ProcessDefinition, error) {
 	if wf.ProcessYAML != "" {
-		return process.ParseProcessYAML([]byte(wf.ProcessYAML))
+		return wf.EffectiveDefinition()
 	}
-	return process.LoadWithProvider(ctx, projectRoot, wf.ProcessName, nil)
+	return process.LoadWithOptions(ctx, projectRoot, wf.ProcessName, nil, process.LoadOptions{IgnoreLocalExecution: true})
 }
 
 func stateEscalationHandler(def *process.ProcessDefinition, state string) string {

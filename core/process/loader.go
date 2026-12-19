@@ -102,6 +102,9 @@ func ParseAndValidate(data []byte, source string) (*ProcessDefinition, error) {
 // LoadOptions carries optional behavior knobs for LoadWithOptions. The zero
 // value is the legacy LoadWithProvider behavior.
 type LoadOptions struct {
+	// IgnoreLocalExecution prevents a name-only lease from inheriting the
+	// worker checkout's preferences after dispatch.
+	IgnoreLocalExecution bool
 	// Disabled is retained for callers that construct a filtered ProcessProvider
 	// before calling LoadWithOptions. Disabled owners should contribute no
 	// workflows to that provider; the loader only reads the provider it is
@@ -124,18 +127,28 @@ func LoadWithProvider(ctx context.Context, projectRoot, configProcessName string
 
 // ProjectWorkflowFile is the validated active file from the project workflow tiers.
 // Data preserves the file bytes, including comments and formatting.
+// Definition includes local choices, which StageOverrides records separately.
 type ProjectWorkflowFile struct {
-	Path       string
-	Tier       int
-	Data       []byte
-	Definition *ProcessDefinition
+	StageOverrides StageOverrides
+	Path           string
+	Tier           int
+	Data           []byte
+	Definition     *ProcessDefinition
 }
 
 // LoadProjectWorkflowFile reads .weft/process.yaml (tier 1), then
-// .weft/workflows/default.yaml (tier 2). It returns nil, nil when neither exists.
+// .weft/workflows/default.yaml (tier 2). Local execution settings require a base file.
 // An unreadable or invalid higher-priority file fails closed; tier 1 additionally
 // rejects non-empty gate bodies because implementations belong to plugins.
 func LoadProjectWorkflowFile(projectRoot string) (*ProjectWorkflowFile, error) {
+	file, err := projectWorkflowSource(projectRoot)
+	if err != nil {
+		return nil, err
+	}
+	return localExecution(projectRoot, file)
+}
+
+func projectWorkflowSource(projectRoot string) (*ProjectWorkflowFile, error) {
 	paths := []string{
 		filepath.Join(projectRoot, ".weft", "process.yaml"),
 		filepath.Join(projectRoot, ".weft", "workflows", "default.yaml"),
@@ -169,7 +182,11 @@ func LoadProjectWorkflowFile(projectRoot string) (*ProjectWorkflowFile, error) {
 // embedded fallback is the core-owned "default" workflow; non-default workflows
 // resolve through the explicit provider.
 func LoadWithOptions(ctx context.Context, projectRoot, configProcessName string, provider ProcessProvider, opts LoadOptions) (*ProcessDefinition, error) {
-	file, err := LoadProjectWorkflowFile(projectRoot)
+	load := LoadProjectWorkflowFile
+	if opts.IgnoreLocalExecution {
+		load = projectWorkflowSource
+	}
+	file, err := load(projectRoot)
 	if err != nil {
 		return nil, err
 	}

@@ -51,7 +51,7 @@ transitions:
     to: [closed]
 gate_bindings: []
 `
-	for _, method := range []string{"checkCandidate", "plan", "declared plan", "embedded fallback names workflow and remedy", "gateless project workflow names workflow and remedy", "tier-2 gateless project workflow names workflow and remedy"} {
+	for _, method := range []string{"checkCandidate", "plan", "local execution", "declared plan", "embedded fallback names workflow and remedy", "gateless project workflow names workflow and remedy", "tier-2 gateless project workflow names workflow and remedy"} {
 		t.Run(method, func(t *testing.T) {
 			dir, err := filepath.EvalSymlinks(t.TempDir())
 			if err != nil {
@@ -73,6 +73,18 @@ gate_bindings: []
 				t.Fatal(err)
 			}
 			git(project, "add", "tracked")
+			if method == "local execution" {
+				if err := os.Mkdir(filepath.Join(project, ".weft"), 0700); err != nil {
+					t.Fatal(err)
+				}
+				base := strings.Replace(workflow, "- name: open", "- name: open\n    executor_action: work", 1)
+				for file, body := range map[string]string{".gitignore": ".weft/execution.local.yaml\n", ".weft/process.yaml": base} {
+					if err := os.WriteFile(filepath.Join(project, file), []byte(body), 0600); err != nil {
+						t.Fatal(err)
+					}
+					git(project, "add", file)
+				}
+			}
 			if method == "declared plan" {
 				if err := os.Mkdir(filepath.Join(project, ".weft"), 0700); err != nil {
 					t.Fatal(err)
@@ -173,6 +185,15 @@ gate_bindings: []
 				}
 				if planErr != nil {
 					t.Fatal(planErr)
+				}
+				if method == "local execution" {
+					if err := os.WriteFile(filepath.Join(candidate, process.LocalExecutionPath), []byte("stages: {open: {engine: reviewer}}"), 0600); err != nil {
+						t.Fatal(err)
+					}
+					next, _, err := verifier.plan(t.Context(), request)
+					if err != nil || next.Digest != plan.Digest {
+						t.Fatalf("local execution changed plan: %+v %v", next, err)
+					}
 				}
 				if method == "declared plan" {
 					runner := runtimegates.NewVerificationGateRunner(candidate)

@@ -11,7 +11,7 @@ import (
 )
 
 // ProjectWorkflowFileError reports an active project workflow file
-// (.weft/process.yaml or .weft/workflows/default.yaml) that exists but cannot
+// or local execution settings file that exists but cannot
 // be read, parsed or validated. Callers use it to tell a broken file apart
 // from an absent one; its Error text is the loader's established message.
 type ProjectWorkflowFileError struct {

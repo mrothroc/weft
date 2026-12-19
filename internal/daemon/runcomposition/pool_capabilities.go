@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"wefthq.dev/weft/core/executor"
+	public "wefthq.dev/weft/core/plugin/daemonproto"
 	"wefthq.dev/weft/core/process"
 	"wefthq.dev/weft/core/worker"
 	"wefthq.dev/weft/internal/daemon/daemonproto"
@@ -41,13 +42,20 @@ func (c Capabilities) PoolCapabilityFactory(call PoolCall) worker.RunCapabilityF
 		if call == nil {
 			return result, errors.New("pool execution provider unavailable")
 		}
-		raw, err := call(ctx, daemonproto.MethodRunContract, json.RawMessage(`{}`))
+		probe := public.StageOverrideProbe(lease.Workflow)
+		if probe == nil {
+			probe = json.RawMessage(`{}`)
+		}
+		raw, err := call(ctx, daemonproto.MethodRunContract, probe)
 		if err != nil {
 			return result, err
 		}
 		contract, err := daemonproto.DecodeRunContractResult(raw)
 		if err != nil {
 			return result, err
+		}
+		if lease.Workflow.HasStageOverrides() && contract.StageOverridesVersion != 1 {
+			return result, &executor.ExecutionPlacementError{Reason: executor.ExecutionContractUnsupported, Placement: "pool", Capability: "stage_overrides_v1"}
 		}
 		if contract.ExecutionSettingsVersion != executor.ExecutionSettingsVersion {
 			return result, &executor.ExecutionPlacementError{Reason: executor.ExecutionContractUnsupported, Placement: "pool", Capability: "execution_settings_v1"}

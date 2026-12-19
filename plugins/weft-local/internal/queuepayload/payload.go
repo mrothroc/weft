@@ -27,6 +27,13 @@ func DecodeQueueLease(rec *sqlite.QueueLeaseRecord) (*executor.TaskLease, error)
 	}
 	var payload Spec
 	if err := json.Unmarshal(rec.RawPayload, &payload); err != nil {
+		var envelope struct {
+			Workflow json.RawMessage       `json:"workflow"`
+			Contract executor.TaskContract `json:"contract"`
+		}
+		if json.Unmarshal(rec.RawPayload, &envelope) == nil && (envelope.Workflow != nil || envelope.Contract.ExecutionSettingsVersion == executor.StageOverridesVersion) {
+			return nil, err
+		}
 		return &executor.TaskLease{
 			Run:             rec.Run,
 			LeaseToken:      rec.LeaseToken,

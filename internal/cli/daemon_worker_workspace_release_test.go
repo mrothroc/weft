@@ -128,9 +128,12 @@ func TestProcessDrainStdioHelper(t *testing.T){
  var b *daemonWorkerBackend
  register:=func(backend *daemonWorkerBackend,profile string){
   labels:=map[string]string{coreworker.ProjectRootLabel:f.root,public.ProcessDrainWorkspaceLabel:profile}
-  // Publish the final kind before acquiring the saved Ack grant. The
-  // predecessor is released before restart; the saved grant stays live.
-  if mode=="ack"{labels[public.ExternalEffectWorkspaceKindLabel]=public.ExternalEffectWorkspaceProject}
+  // Match the restarting CLI's immutable registration before acquiring
+  // the saved Ack grant. That grant stays live across the provider restart.
+  if mode=="ack"{
+   labels[public.ExternalEffectWorkspaceKindLabel]=public.ExternalEffectWorkspaceProject
+   labels[public.StageOverrideLabel]="v1"
+  }
   redispatchRaceMustCall(t,backend.handleRegister,host.WorkerRegisterParams{Identity:coreworker.WorkerIdentity{WorkerID:"restarted-worker",MaxParallel:1,Engines:[]string{"codex"},Labels:labels}})
  }
  if mode=="crash-list"{

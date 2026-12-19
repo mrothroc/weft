@@ -244,3 +244,19 @@ func mustFallback(t *testing.T, ctx context.Context, root string, provider proce
 	}
 	return got
 }
+
+func TestLandFallbackPreservesSourceWithLocalExecution(t *testing.T) {
+	root := t.TempDir()
+	if err := os.Mkdir(filepath.Join(root, ".weft"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	data := strings.ReplaceAll(strings.TrimSpace(string(embedded.DefaultProcessYAML)), "\n", "\r\n")
+	for name, value := range map[string]string{"process.yaml": data, "execution.local.yaml": "stages: {in_progress: {engine: local-only}}"} {
+		if err := os.WriteFile(filepath.Join(root, ".weft", name), []byte(value), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if got := mustFallback(t, t.Context(), root, nil, ""); got != data {
+		t.Fatal("local engine changed landing verification input")
+	}
+}

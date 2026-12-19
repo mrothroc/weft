@@ -9,8 +9,6 @@ import (
 	"path/filepath"
 	"strings"
 	"unicode/utf8"
-
-	"wefthq.dev/weft/core/process"
 )
 
 const ParkEvidenceKey = "park_v1"
@@ -83,7 +81,7 @@ func (f *RunFinalizer) capturePark(ctx context.Context, frozen Finalization, evi
 	}
 	// Execution admission already checked the frozen definition and version.
 	mode := ExecutionLegacy
-	if l.Contract.ExecutionSettingsVersion == ExecutionSettingsVersion {
+	if l.Contract.StagedVersion() {
 		mode = ExecutionStaged
 	} else if l.Contract.HasExecutionSettings() {
 		return
@@ -163,7 +161,7 @@ func (p ParkedStart) Validate(l TaskLease) error {
 	if d.ID != p.DecisionID || d.DecisionType != p.DecisionType || strings.TrimSpace(d.Question) == "" || strings.TrimSpace(d.Answer) == "" {
 		return ErrContinuityBindingMismatch
 	}
-	def, err := process.ParseProcessYAML([]byte(l.Workflow.ProcessYAML))
+	def, err := l.Workflow.EffectiveDefinition()
 	if err != nil {
 		return err
 	}

@@ -376,7 +376,7 @@ func (s *Service) prepareDispatch(ctx context.Context, input DispatchInput, cfg 
 			if s.deps.WorkflowStartStateResolver == nil {
 				return nil, errors.New("task-backed workflow start-state resolver unavailable")
 			}
-			wf := WorkflowEnqueueSpec(*p.workflow)
+			wf := *p.workflow
 			if position != nil {
 				if err := p.applyRangePosition(ctx, &wf, *position); err != nil {
 					return nil, err
@@ -384,7 +384,7 @@ func (s *Service) prepareDispatch(ctx context.Context, input DispatchInput, cfg 
 			} else if err := s.applyPluginStartState(ctx, &wf, p.workflow.ProcessName, input.TaskID, task.Status, recordedCursor(ctx), p.parked == nil); err != nil {
 				return nil, err
 			}
-			p.workflow = (*executor.WorkflowSpec)(&wf)
+			p.workflow = &wf
 		}
 	} else {
 		quest = &iexecutor.Quest{Task: iexecutor.TaskIdentity{Title: TruncateTitle(input.Prompt, 120), Description: input.Prompt}}
@@ -409,7 +409,7 @@ func (s *Service) prepareDispatch(ctx context.Context, input DispatchInput, cfg 
 	if p.workflow != nil {
 		staged := executionContract
 		staged.Model = p.input.Model
-		if err := checkStageModels(p.workflow.ProcessYAML, p.workflow.StartState, p.workflow.TargetState, p.input.Executor, staged); err != nil {
+		if err := checkStageModels(p.workflow, p.input.Executor, staged); err != nil {
 			return nil, err
 		}
 	}
@@ -552,8 +552,8 @@ func (p *PreparedDispatch) resolveAdhocWorkflow() error {
 }
 
 func (p *PreparedDispatch) attachWorkflow(spec *WorkflowEnqueueSpec, processName string) error {
-	p.workflow = (*executor.WorkflowSpec)(spec)
-	def, err := process.ParseProcessYAML([]byte(spec.ProcessYAML))
+	p.workflow = spec
+	def, err := spec.EffectiveDefinition()
 	if err != nil {
 		return err
 	}
@@ -801,8 +801,8 @@ func (p *PreparedDispatch) Submit(ctx context.Context) (out DispatchOutcome, err
 	if executionErr != nil {
 		return out, executionErr
 	}
-	if (execution.ExecutionSettingsVersion == executor.ExecutionSettingsVersion || p.rangePlan != nil) && p.workflow != nil {
-		def, e := process.ParseProcessYAML([]byte(p.workflow.ProcessYAML))
+	if (execution.StagedVersion() || p.rangePlan != nil) && p.workflow != nil {
+		def, e := p.workflow.EffectiveDefinition()
 		if e != nil {
 			return out, e
 		}
@@ -955,13 +955,13 @@ func (p *PreparedDispatch) provisioner(layout runtimepath.Layout) (executor.Prov
 func (p *PreparedDispatch) executionContract() (executor.TaskContract, error) {
 	var def *process.ProcessDefinition
 	if p.workflow != nil && p.workflow.ProcessYAML != "" {
-		parsed, err := process.ParseProcessYAML([]byte(p.workflow.ProcessYAML))
+		parsed, err := p.workflow.EffectiveDefinition()
 		if err != nil {
 			return executor.TaskContract{}, err
 		}
 		def = parsed
 	}
-	contract := executionSettingsContract(def, p.input.Executor, p.input.ExecutorOptions, p.config.ExecutorDefaults)
+	contract := executionSettingsContract(p.workflow, def, p.input.Executor, p.input.ExecutorOptions, p.config.ExecutorDefaults)
 	needsSettings := contract.ExecutionSettingsVersion != 0
 	_, err := executor.ExecutionModeForPlacement("adhoc", def, contract)
 	if err != nil {
