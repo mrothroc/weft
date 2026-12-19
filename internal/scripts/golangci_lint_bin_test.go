@@ -10,6 +10,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -64,10 +65,18 @@ type lintBinRun struct {
 // entry holds a different golangci-lint.
 func runLintBin(t *testing.T, cache, pathDir string, args ...string) lintBinRun {
 	t.Helper()
+	return runLintBinWithEnv(t, cache, pathDir, nil, args...)
+}
+
+// runLintBinWithEnv is runLintBin with extra environment entries appended, so
+// a test can point BASH_ENV at a hook that observes the script's commands.
+func runLintBinWithEnv(t *testing.T, cache, pathDir string, env []string, args ...string) lintBinRun {
+	t.Helper()
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, "bash", append([]string{"golangci-lint-bin"}, args...)...)
 	cmd.Env = append(os.Environ(), "XDG_CACHE_HOME="+cache, "PATH="+pathDir+string(os.PathListSeparator)+os.Getenv("PATH"))
+	cmd.Env = append(cmd.Env, env...)
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &stdout, &stderr
 	err := cmd.Run()
@@ -474,5 +483,141 @@ func TestLintBinInstallReplacesAnIdenticalBuildWithAnOldReceipt(t *testing.T) {
 	}
 	if got := runLintBin(t, cache, t.TempDir(), "resolve", pin); got.code != 0 || strings.TrimSpace(got.stdout) != resolved {
 		t.Fatalf("resolve after replacing the old build = %+v; want the same build path %s", got, resolved)
+	}
+}
+
+// debugHook is sourced through BASH_ENV before the helper script runs. It
+// installs a DEBUG trap before every simple command of the script, including
+// inside functions and command substitutions, and counts the steps in a file:
+// a trap that fires in a command-substitution subshell cannot keep the count
+// in a shell variable. From step K onward it re-points `bin` at the next build
+// in the colon-separated rotation. The counter uses builtins only and every
+// trap command ends harmlessly, so the script's `set -eu` is never disturbed
+// and the trap writes nothing to stdout or stderr.
+const debugHook = `set -o functrace
+__step_file=$__STEPFILE
+__bin=$__BINPATH
+__k=$__K
+__rotate=$__ROTATE
+IFS=: read -r -a __targets <<< "$__TARGETS"
+printf '0' > "$__step_file" || true
+__dbg() {
+	read -r __s < "$__step_file" || true
+	__s=$(( ${__s:-0} + 1 ))
+	printf '%s' "$__s" > "$__step_file" || true
+	if [ "$__rotate" = 1 ] && [ "$__s" -ge "$__k" ]; then
+		__idx=$(( __s % ${#__targets[@]} ))
+		ln -sfn "${__targets[$__idx]}" "$__bin" >/dev/null 2>&1 || true
+	fi
+}
+trap '__dbg' DEBUG
+`
+
+// rotatingBuilds creates one complete verified build per tag under the keyed
+// install root, named bin.<sha256 of its binary>, and returns the root and
+// those directory names in rotation order.
+func rotatingBuilds(t *testing.T, cache, pin, sum string, tags []string) (root string, builds []string) {
+	t.Helper()
+	dir := runLintBin(t, cache, t.TempDir(), "dir", pin)
+	if dir.code != 0 {
+		t.Fatalf("dir: %+v", dir)
+	}
+	root = filepath.Dir(strings.TrimSpace(dir.stdout))
+	for _, tag := range tags {
+		body := writeFakeLinter(t, filepath.Join(t.TempDir(), "golangci-lint"), tag)
+		digest := sha256.Sum256(body)
+		build := "bin." + hex.EncodeToString(digest[:])
+		bin := filepath.Join(root, build, "golangci-lint")
+		writeFakeLinter(t, bin, tag)
+		writeReceipt(t, bin, sum, hex.EncodeToString(digest[:]))
+		builds = append(builds, build)
+	}
+	return root, builds
+}
+
+func readStepCount(t *testing.T, path string) int {
+	t.Helper()
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatalf("cannot read the DEBUG step counter: %v", err)
+	}
+	n, err := strconv.Atoi(strings.TrimSpace(string(data)))
+	if err != nil {
+		t.Fatalf("DEBUG step counter %q is not a number: %v", data, err)
+	}
+	return n
+}
+
+// A reader that starts when `bin` does not exist must settle on one concrete
+// build directory. If it instead returns the unresolved `.../bin` path, a
+// concurrent install that creates the symlink makes the later `-x` and receipt
+// checks follow `bin`, so re-pointing it between those checks pairs one build's
+// receipt with another's binary and resolve exits 1. The DEBUG hook creates
+// that interleaving deterministically: re-pointing `bin` at step K and every
+// later step covers each step of the script as the moment the symlink appears.
+func TestLintBinResolveAbsentBinDoesNotRereadPath(t *testing.T) {
+	pin, sum := lintPinFixture(t)
+	cache := t.TempDir()
+	root, builds := rotatingBuilds(t, cache, pin, sum, []string{"alpha", "bravo", "charlie"})
+	binDir := filepath.Join(root, "bin")
+	if _, err := os.Lstat(binDir); !os.IsNotExist(err) {
+		t.Fatalf("bin must be absent before the hook runs: %v", err)
+	}
+	hook := filepath.Join(t.TempDir(), "debug-hook.sh")
+	if err := os.WriteFile(hook, []byte(debugHook), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	steps := filepath.Join(t.TempDir(), "steps")
+	env := func(targets string, k int, rotate bool) []string {
+		r := "0"
+		if rotate {
+			r = "1"
+		}
+		return []string{
+			"BASH_ENV=" + hook,
+			"__STEPFILE=" + steps,
+			"__BINPATH=" + binDir,
+			"__TARGETS=" + targets,
+			"__K=" + strconv.Itoa(k),
+			"__ROTATE=" + r,
+		}
+	}
+
+	// Count the script's steps in a run that never creates bin; the hook must
+	// be proven to have fired, or every later assertion would be vacuous.
+	if got := runLintBinWithEnv(t, cache, t.TempDir(), env(strings.Join(builds, ":"), 0, false), "resolve", pin); got.code != 3 {
+		t.Fatalf("counting run with bin absent = %+v; want exit 3", got)
+	}
+	count := readStepCount(t, steps)
+	if count <= 0 {
+		t.Fatalf("the BASH_ENV DEBUG hook never fired (step count %d)", count)
+	}
+
+	for _, rotation := range [][]string{builds, builds[:2]} {
+		allowed := make(map[string]bool, len(rotation))
+		for _, build := range rotation {
+			allowed[filepath.Join(root, build, "golangci-lint")] = true
+		}
+		for k := 1; k <= count; k++ {
+			if err := os.Remove(binDir); err != nil && !os.IsNotExist(err) {
+				t.Fatal(err)
+			}
+			got := runLintBinWithEnv(t, cache, t.TempDir(), env(strings.Join(rotation, ":"), k, true), "resolve", pin)
+			switch got.code {
+			case 3:
+				if got.stdout != "" {
+					t.Fatalf("K=%d, %d-build rotation: exit 3 printed %q", k, len(rotation), got.stdout)
+				}
+			case 0:
+				if got.stderr != "" {
+					t.Fatalf("K=%d, %d-build rotation: exit 0 wrote to stderr: %q", k, len(rotation), got.stderr)
+				}
+				if path := strings.TrimSpace(got.stdout); !allowed[path] {
+					t.Fatalf("K=%d, %d-build rotation: resolve printed %q; want a golangci-lint inside one of %v, or no install (exit 3)", k, len(rotation), path, rotation)
+				}
+			default:
+				t.Fatalf("K=%d, %d-build rotation: resolve = %+v; want exit 0 (a bin.<sha256> build) or 3 (absent), never a receipt/binary mismatch", k, len(rotation), got)
+			}
+		}
 	}
 }
