@@ -173,21 +173,35 @@ fi
 # `install` puts each build in its own directory, bin.<binary sha256>, holding
 # the binary and its receipt, created under a private name and renamed into
 # place whole. `bin` is a symlink to the current build, replaced by one atomic
-# rename. A reader resolves `bin` once and verifies the binary and receipt of
-# that one build, so a concurrent install can never pair one build's binary
-# with another's receipt. Builds that `bin` no longer points to are left in
-# place, because a concurrent reader may have just resolved one. A plain `bin`
-# directory (as test fixtures create) is read the same way.
+# rename. A reader that starts on a `bin` symlink resolves it with one
+# readlink and verifies the binary and receipt of that one build, so a
+# concurrent install can never pair one build's binary with another's receipt.
+# A reader that finds no `bin` reports no install instead of returning the
+# `bin` name for a later deref: it never re-reads the `bin` name after it has
+# settled on a build. A plain `bin` directory (as test fixtures create) is
+# accepted only after a failed readlink shows it is not a symlink, so a symlink
+# that appears between checks is never treated as a plain directory. Builds
+# that `bin` no longer points to are left in place, because a concurrent reader
+# may have just resolved one.
+# link_target prints the build directory the `bin` symlink names; 1 when
+# `bin` is not a symlink.
+link_target() {
+	target="$(readlink "$bin_dir" 2>/dev/null)" || return 1
+	case "$target" in
+	/*) printf '%s\n' "$target" ;;
+	*) printf '%s/%s\n' "$install_root" "$target" ;;
+	esac
+}
+
 current_build() {
-	if [ -L "$bin_dir" ]; then
-		target="$(readlink "$bin_dir")" || return 1
-		case "$target" in
-		/*) printf '%s\n' "$target" ;;
-		*) printf '%s/%s\n' "$install_root" "$target" ;;
-		esac
-	else
+	link_target && return 0
+	if [ -d "$bin_dir" ] && [ ! -L "$bin_dir" ]; then
 		printf '%s\n' "$bin_dir"
+		return 0
 	fi
+	# A symlink that appeared after the failed readlink is resolved once more;
+	# without one there is no install for this pin.
+	link_target
 }
 
 # verify <build dir>: 0 when the build's binary matches its receipt and the
