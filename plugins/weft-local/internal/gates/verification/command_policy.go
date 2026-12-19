@@ -256,12 +256,15 @@ func rootModuleExists(root string) (bool, error) {
 	return true, nil
 }
 
-var declaredImports = []string{"PATH", "HOME", "TMPDIR", "GOTMPDIR", "GOCACHE", "GOPATH", "GOMODCACHE", "XDG_CACHE_HOME", "GOMAXPROCS"}
+var declaredImports = []string{"PATH", "HOME", "TMPDIR", "GOTMPDIR", "GOCACHE", "GOPATH", "GOMODCACHE", "XDG_CACHE_HOME", "GOMAXPROCS", "USER", "LOGNAME"}
 
 func declaredCommandEnvironment(root string) []string {
 	env := []string{"LANG=C", "LC_ALL=C", "TZ=UTC", "NO_COLOR=1", "GIT_TERMINAL_PROMPT=0", "PWD=" + root}
 	for _, key := range declaredImports {
 		if value, ok := os.LookupEnv(key); ok {
+			if value == "" && (key == "USER" || key == "LOGNAME") {
+				continue
+			}
 			env = append(env, key+"="+value)
 		}
 	}

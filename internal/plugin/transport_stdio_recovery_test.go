@@ -282,3 +282,82 @@ func TestRecoverable_UnsetEnv_PropagatesToRestarts(t *testing.T) {
 		t.Errorf("blockedEnv has duplicates: %v", rt.blockedEnv)
 	}
 }
+
+// Capture just the two test inputs before acknowledging each handshake.
+// An empty assignment prints an empty line, distinct from an absent key.
+func loginProbe(t *testing.T) string {
+	t.Helper()
+	dir := writePluginYAML(t, "login-probe", "1.0.0", "run")
+	const script = `#!/bin/sh
+read line
+printf '%s\n' "${USER-absent}" "${LOGNAME-absent}" > "$0.login"
+printf '%s\n' '{"type":"init_response","name":"login-probe","version":"1.0.0","protocol_version":"1.0","components":["gates"]}'
+cat >/dev/null
+`
+	if err := os.WriteFile(filepath.Join(dir, "run"), []byte(script), 0700); err != nil {
+		t.Fatal(err)
+	}
+	return dir
+}
+
+func observeLogin(t *testing.T, dir, user, login string) {
+	t.Helper()
+	path := filepath.Join(dir, "run.login")
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(path); err != nil {
+		t.Fatal(err)
+	}
+	if string(data) != user+"\n"+login+"\n" {
+		t.Errorf("child login %q, want %s and %s", data, user, login)
+	}
+}
+
+func TestRecoverable_LoginNameReplay(t *testing.T) {
+	for _, mode := range []string{"enforce", "observe"} {
+		for _, tc := range []struct {
+			name                      string
+			consume                   bool
+			user, wantUser, wantLogin string
+		}{
+			{"both", true, "first", "first", "second"},
+			{"only-login", true, "", "absent", "second"},
+			{"off", false, "first", "absent", "absent"},
+		} {
+			t.Run(mode+"/"+tc.name, func(t *testing.T) {
+				t.Setenv(envModeVar, mode)
+				t.Setenv("USER", tc.user)
+				t.Setenv("LOGNAME", "second")
+				dir := loginProbe(t)
+				rt := NewRecoverableTransport(filepath.Join(dir, "run"), DefaultRecoveryConfig())
+				t.Cleanup(func() { _ = rt.Close() })
+				BuildPluginEnvironment("", "", "", nil, nil, &Manifest{ConsumesLoginName: tc.consume}).ApplyToTransport(rt)
+				if err := rt.restartIdle(); err != nil {
+					t.Fatal(err)
+				}
+				first := rt.CurrentTransport()
+				ambient := mode == "observe" && !tc.consume
+				if ambient {
+					observeLogin(t, dir, "first", "second")
+				} else {
+					observeLogin(t, dir, tc.wantUser, tc.wantLogin)
+				}
+				t.Setenv("USER", "changed")
+				t.Setenv("LOGNAME", "changed")
+				if err := rt.restartIdle(); err != nil {
+					t.Fatal(err)
+				}
+				if rt.CurrentTransport() == first {
+					t.Fatal("no replacement child")
+				}
+				if ambient {
+					observeLogin(t, dir, "changed", "changed")
+				} else {
+					observeLogin(t, dir, tc.wantUser, tc.wantLogin)
+				}
+			})
+		}
+	}
+}

@@ -184,10 +184,14 @@ the build keeps its inherited environment.
 
 * `required` checks for nonblank values in the actual command environment.
   It accepts names only, from `PATH`, `HOME`, `TMPDIR`, `GOTMPDIR`, `GOCACHE`,
-  `GOPATH`, `GOMODCACHE`, `XDG_CACHE_HOME` and `GOMAXPROCS`. It sets no
-  values and expands no imports. Enforced stdio inheritance passes only
-  `PATH`, `HOME` and `TMPDIR` from that list. Landing uses its own scratch
-  environment. A missing or blank name yields `missing_env`.
+  `GOPATH`, `GOMODCACHE`, `XDG_CACHE_HOME`, `GOMAXPROCS`, `USER` and `LOGNAME`.
+  It sets no values and expands no imports. Enforced stdio inheritance passes
+  only `PATH`, `HOME` and `TMPDIR` from that list. The bundled weft-local
+  manifest separately declares `consumes_login_name: true`. The host and
+  gate forward each nonempty login name independently. Candidate and base
+  test prefixes use the same imports. Landing uses its own scratch environment
+  without either login name. A missing or blank required name yields
+  `missing_env`, so requiring either login name would block landing.
 * `tools` compares exact string tokens, including patch components.
   Only `go version` (one line with `go version goN.N.N system/arch`) and
   `make --version` (first line with a vendor, make and `N.N` or `N.N.N`)
@@ -206,10 +210,11 @@ the build keeps its inherited environment.
   permits a pass. The gate never pulls, starts or inspects an image.
 
 An unmet prerequisite blocks with a HIGH finding naming the item and
-routes to `HUMAN_DECISION`. A passing summary records present names,
+routes to `HUMAN_DECISION`. A passing summary records checked required names,
 matched version tokens and any image expectation within 512 bytes.
 A bound managed pass also carries a v2 receipt with the public policy
-digest. Keep credentials out of literal command arguments and public
+digest. Its `present` list includes only sorted, successfully checked required
+names. Optional imports and login values stay out of the identity. Keep credentials out of literal command arguments and public
 declarations. For these plans weft-local omits variable values, probe
 output and command output from findings and evidence. Commands remain
 responsible for their own side effects.

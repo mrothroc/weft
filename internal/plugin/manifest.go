@@ -50,6 +50,9 @@ type Manifest struct {
 	// Providers honoring that selection must opt in.
 	ConsumesLocalStore bool `yaml:"consumes_local_store,omitempty" json:"consumes_local_store,omitempty"`
 
+	// ConsumesLoginName opts a stdio plugin into nonempty host USER and LOGNAME values.
+	ConsumesLoginName bool `yaml:"consumes_login_name,omitempty" json:"consumes_login_name,omitempty"`
+
 	// ConfigKeys declares operator-settable config keys this plugin contributes.
 	// A declared key is accepted by `weft config set`, merged per-key across the
 	// project/user tiers exactly like a host key, and its resolved value is

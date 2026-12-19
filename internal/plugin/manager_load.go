@@ -61,6 +61,9 @@ func (pm *PluginManager) LoadSubset(runnable, inventory []DiscoveredPlugin) erro
 			}
 		}
 
+		if dp.Manifest.Transport == "stdio" {
+			normalizeLoginEnvironment(&dp)
+		}
 		mp := &ManagedPlugin{
 			Discovered:  dp,
 			State:       StateLoaded,

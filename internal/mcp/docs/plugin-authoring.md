@@ -88,6 +88,12 @@ bundle:
       target_clients: [claude-code]
 ```
 
+A stdio plugin that needs the local login name can set the top-level
+boolean `consumes_login_name: true`. It defaults to false. The host passes
+each nonempty `USER` and `LOGNAME` independently to the whole process.
+Without the declaration, enforce mode strips both names and observe mode
+keeps ordinary ambient inheritance.
+
 ## Bundle sections
 
 <!-- weft:generated id=bundle-sections-doc -->

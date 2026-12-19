@@ -5,6 +5,7 @@ author: wefthq
 license: Apache-2.0
 transport: stdio
 consumes_local_store: true
+consumes_login_name: true
 binary: bin/weft-local
 
 # Operator-settable keys this plugin contributes. Core reads these as DATA and

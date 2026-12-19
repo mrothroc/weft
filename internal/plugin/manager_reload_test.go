@@ -245,3 +245,39 @@ func TestReloadPlugin_ManifestRemovedErrors(t *testing.T) {
 		t.Fatal("expected error when manifest is missing")
 	}
 }
+
+func TestReloadPlugin_LoginName(t *testing.T) {
+	t.Setenv(envModeVar, "enforce")
+	t.Setenv("USER", "first")
+	t.Setenv("LOGNAME", "second")
+	dir := loginProbe(t)
+	path := filepath.Join(dir, "plugin.yaml")
+	original, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dp, err := rediscoverFromDir(dir, SourceProject)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pm := startLoginProbe(t, *dp)
+	observeLogin(t, dir, "absent", "absent")
+	for _, on := range []bool{true, false} {
+		data := original
+		if on {
+			data = append(data, []byte("consumes_login_name: true\n")...)
+		}
+		// #nosec G703 -- test helper: path is rooted at a t.TempDir().
+		if err := os.WriteFile(path, data, 0600); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := pm.ReloadPlugin("login-probe"); err != nil {
+			t.Fatal(err)
+		}
+		if on {
+			observeLogin(t, dir, "first", "second")
+		} else {
+			observeLogin(t, dir, "absent", "absent")
+		}
+	}
+}

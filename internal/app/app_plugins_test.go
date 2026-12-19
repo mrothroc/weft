@@ -7,6 +7,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -35,6 +36,7 @@ func (m *appPluginMockTransport) Listen(_ context.Context) <-chan plugin.Message
 func (m *appPluginMockTransport) Close() error { return nil }
 
 func TestAttachPluginEnv_IncludesConfigSnapshot(t *testing.T) {
+	t.Setenv("WEFT_PLUGIN_ENV_MODE", "enforce")
 	t.Setenv("HOME", t.TempDir())
 	t.Setenv("WEFT_API_URL", "https://api.example.com")
 	t.Setenv("WEFT_API_TOKEN", "test-token")
@@ -82,8 +84,10 @@ func TestAttachPluginEnv_IncludesConfigSnapshot(t *testing.T) {
 	if env["WEFT_API_TOKEN"] != "test-token" {
 		t.Errorf("WEFT_API_TOKEN = %q, want test-token", env["WEFT_API_TOKEN"])
 	}
-	if len(got[0].BlockedEnv) != 0 {
-		t.Errorf("plugin declaring consumes_credentials must not block credential keys; got BlockedEnv=%v", got[0].BlockedEnv)
+	for _, key := range plugin.CredentialEnvKeys() {
+		if slices.Contains(got[0].BlockedEnv, key) {
+			t.Errorf("plugin declaring consumes_credentials must not block credential keys; got BlockedEnv=%v", got[0].BlockedEnv)
+		}
 	}
 
 	var snapshot coreplugin.ConfigSnapshot
@@ -177,6 +181,7 @@ func TestAttachPluginEnv_WithoutConsumesCredentials_BlocksCredentialEnv(t *testi
 // plugin declares consumes_credentials, the other does not. They must not
 // affect each other's env or BlockedEnv.
 func TestAttachPluginEnv_MixedDeclarations(t *testing.T) {
+	t.Setenv("WEFT_PLUGIN_ENV_MODE", "enforce")
 	t.Setenv("HOME", t.TempDir())
 	t.Setenv("WEFT_API_TOKEN", "operator-token")
 
@@ -206,11 +211,18 @@ func TestAttachPluginEnv_MixedDeclarations(t *testing.T) {
 	if len(got[0].BlockedEnv) == 0 {
 		t.Error("weft-local must have credential keys in BlockedEnv")
 	}
+	for _, key := range []string{"USER", "LOGNAME"} {
+		if !slices.Contains(got[0].BlockedEnv, key) {
+			t.Errorf("BlockedEnv missing %s; got %v", key, got[0].BlockedEnv)
+		}
+	}
 	if got[1].Env["WEFT_API_TOKEN"] != "operator-token" {
 		t.Errorf("example-cloud WEFT_API_TOKEN = %q, want operator-token", got[1].Env["WEFT_API_TOKEN"])
 	}
-	if len(got[1].BlockedEnv) != 0 {
-		t.Errorf("example-cloud must not block credential keys; got %v", got[1].BlockedEnv)
+	for _, key := range plugin.CredentialEnvKeys() {
+		if slices.Contains(got[1].BlockedEnv, key) {
+			t.Errorf("example-cloud must not block credential keys; got %v", got[1].BlockedEnv)
+		}
 	}
 }
 

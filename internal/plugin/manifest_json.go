@@ -52,6 +52,9 @@ type PackageManifest struct {
 	// third-party providers must opt in before local absence can refuse reads.
 	ConsumesLocalStore bool `json:"consumes_local_store,omitempty"`
 
+	// ConsumesLoginName opts a stdio plugin into nonempty host USER and LOGNAME values.
+	ConsumesLoginName bool `json:"consumes_login_name,omitempty"`
+
 	// ConfigKeys declares operator-settable, tier-merged, plugin-forwarded
 	// config keys (mirrors the YAML manifest's config_keys block).
 	ConfigKeys []ConfigKeyDecl `json:"config_keys,omitempty"`
@@ -209,6 +212,7 @@ func (pm *PackageManifest) ToManifest() *Manifest {
 		Hooks:               pm.Hooks,
 		ConsumesCredentials: pm.ConsumesCredentials,
 		ConsumesLocalStore:  pm.ConsumesLocalStore,
+		ConsumesLoginName:   pm.ConsumesLoginName,
 		ConfigKeys:          pm.ConfigKeys,
 	}
 	// Map entry_point to the appropriate Manifest field based on transport.
