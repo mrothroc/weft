@@ -14,12 +14,23 @@ func TestPrivatePair(t *testing.T) {
 		inputs := runtimepath.Inputs{Home: t.TempDir()}
 		if override {
 			inputs.RuntimeDir = filepath.Join(t.TempDir(), "pool")
+		} else {
+			home := filepath.Join(t.TempDir(), "home")
+			if err := os.Symlink(inputs.Home, home); err != nil {
+				t.Fatal(err)
+			}
+			inputs.Home = home
 		}
 		layout, err := inputs.Layout()
 		if err != nil {
 			t.Fatal(err)
 		}
 		if err := os.MkdirAll(layout.Root, 0700); err != nil {
+			t.Fatal(err)
+		}
+		// The provider returns physical paths even with a symlinked HOME.
+		layout.Root, err = filepath.EvalSymlinks(layout.Root)
+		if err != nil {
 			t.Fatal(err)
 		}
 		source, workspace := t.TempDir(), t.TempDir()

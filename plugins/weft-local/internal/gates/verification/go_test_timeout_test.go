@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -209,6 +210,9 @@ func TestSlow(t *testing.T) {
 }
 func TestShared(t *testing.T) { t.Fatal("shared failure") }
 `)
+	// Declared commands omit GOWORK. Keep both go test and the base go list
+	// inside this fixture when TMPDIR lives under another Go workspace.
+	writeFile(t, filepath.Join(root, "go.work"), "go 1.24.0\n\nuse .\n")
 	base := selectionCommit(t, root)
 	writeFile(t, filepath.Join(root, "changed", "code.go"), "package changed\nconst Candidate = true\n")
 	bin := t.TempDir()
@@ -225,6 +229,13 @@ exec go "$first" -timeout=1s "$@"
 	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
 	home := t.TempDir()
 	t.Setenv("HOME", home)
+	// Keep cold compilation out of the scaled deadline. Only the gate runs
+	// TestSlow and writes the candidate and base completion markers.
+	warm := exec.CommandContext(t.Context(), "go", "test", "-c", "-o", os.DevNull, "./changed")
+	warm.Dir = root
+	if out, err := warm.CombinedOutput(); err != nil {
+		t.Fatalf("compile slow fixture: %v\n%s", err, out)
+	}
 	writeFile(t, filepath.Join(root, workflowPolicyPath), commandPolicyWorkflow+"verification: {go_test: [scaled-go, test], test_timeout: 10s}\n")
 
 	got, err := (&BuildTestGate{}).Evaluate(t.Context(), VerificationInput{Root: root, BaseCommit: base})
@@ -233,7 +244,7 @@ exec go "$first" -timeout=1s "$@"
 	}
 	ran, err := os.ReadFile(filepath.Join(home, "slow-ran"))
 	if err != nil || len(ran) != 2 {
-		t.Fatalf("slow test completion marker = %q, %v; want the test to complete on candidate and base", ran, err)
+		t.Fatalf("slow test completion marker = %q, %v; want the test to complete on candidate and base. Evaluate() = %+v", ran, err, got)
 	}
 	if got.Blocked || got.CheckSucceeded || len(got.Findings) != 1 || got.DegradedSummary == "" {
 		t.Fatalf("Evaluate() = %+v, want a degraded shared-failure result with a complete report", got)
