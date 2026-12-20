@@ -40,21 +40,37 @@ func changedGoPackages(ctx context.Context, dir, baseCommit string) ([]string, e
 	packages := make(map[string]struct{})
 	// Cache directory admission when several changed files share a package.
 	dirOK := make(map[string]bool)
+	// Read the workspace member set only when a go.mod or go.sum is in the
+	// diff, and at most once per call.
+	var (
+		members     map[string]struct{}
+		membersRead bool
+	)
+	memberSet := func() map[string]struct{} {
+		if !membersRead {
+			members = workspaceMembers(ctx, dir, baseCommit)
+			membersRead = true
+		}
+		return members
+	}
 	for _, file := range paths {
 		if file == "" {
 			continue
 		}
 
-		// A dep bump that only touches go.mod / go.sum used to fall
-		// through silently because the function only considered files
-		// ending in `.go`. The result was that the gate skipped tests
-		// on exactly the change class where a full-suite run matters
-		// most. When go.mod or go.sum is in the diff, signal the
-		// caller to run the full suite via the canonical `./...`
-		// sentinel.
+		// A changed go.mod or go.sum normally selects the full suite
+		// because the dependency graph can reach every package. A
+		// workspace member pinned by version is the exception: the
+		// workspace builds the member from its directory, so a require
+		// version bump and the matching go.sum hashes change no compiled
+		// code. Skip such a file and continue with the other paths; any
+		// other change still selects `./...`.
 		base := filepath.Base(file)
 		if base == "go.mod" || base == "go.sum" {
-			return []string{"./..."}, nil
+			if !workspaceMemberPinOnly(ctx, dir, baseCommit, file, memberSet()) {
+				return []string{"./..."}, nil
+			}
+			continue
 		}
 
 		if !strings.HasSuffix(file, ".go") {
