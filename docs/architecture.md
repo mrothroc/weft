@@ -9,18 +9,68 @@
 - **Mistake-proofing** -- prevent foreseeable mistakes at the owning effect boundary;
   distinguish prevention, detection and advice: [poka-yoke guidance](architecture/mistake-proofing.md).
 
+## Stages, artifacts and gates
+
+- **Workflow definition** — a graph of **stages** and transitions, with gate
+  bindings and preconditions, parsed from lifecycle YAML. A stage carries its
+  execution settings, prompt and, when it publishes output, its artifact
+  declaration.
+- **Stage** — a graph node, written under the YAML `states` key, that may run an
+  engine with its own execution settings and session affinity. "Stage" always
+  names a workflow graph node; "run state" names one instance's durable state.
+- **Artifact** — a named file a stage declares in `outputs`, paired with an
+  `artifact_hook` for publication ([ADR 0023](adr/0023-engine-artifact-write-authority.md)).
+  The engine writes the declared workspace file; the runner collects and
+  publishes it, and core treats its bytes and plugin lifecycle policy as opaque.
+- **Gate** — a check bound to a transition that judges a stage output through
+  `core/gate.StageOutput{Stage, Data, Artifacts}` and returns a per-gate result
+  and violations.
+- **Run** — one instance of a workflow for a task or a taskless prompt.
+- **Run state** — the durable facts of a run, split by owning bounded context
+  because core owns no domain. Task status belongs to the active storage plugin
+  and changes only through typed commands and one compare-and-swap path
+  ([Task mutation](architecture/task-mutation.md)). The run state record in
+  `daemon.db` holds session affinity, stage visits, range hand-off and frozen
+  stage settings ([Stage execution settings](architecture/stage-execution-settings.md)).
+  The lease is a token plus generation ([Worker lease lifecycle](architecture/worker-lease-lifecycle.md)).
+  Published artifacts belong to the artifact-hook contract ([Stage artifact
+  hooks](architecture/stage-artifact-hooks.md)); gate evaluations, revision
+  budget and the single terminal report belong to the runner contract
+  ([Runner terminal, retention and revision contract](architecture/runner-contract.md)).
+
+The YAML key `states` names stages, not task statuses; a stage can project onto
+an entity status through plugin-owned projection.
+
+**What gates read.** No gate bound in the bundled plugin or core today reads
+declared stage artifacts or `StageOutput.Artifacts` directly. Declared files
+reach later gates through the artifact hook, which publishes them into
+plugin-owned store records. Store-record gates — the plugin's transition and
+lifecycle handlers and store-backed review paths — read records through evidence
+their callers build before `transition.Run` or provider evaluation. `--evidence`
+JSON is read by catalog/runtime gates on the `gates` surface and by review
+providers on the `review` surface when run with `weft gate run`; in a worker run
+those gates instead receive the serialized `WorkflowGateInput` (workspace,
+task context, engine output) and inspect the workspace. `weft gate run --help`
+prints each gate's evidence contract from the plugin catalog; do not copy a
+per-gate table here.
+
+**Composition in core.** Every gate bound to a transition must allow, evaluated
+in YAML order; `RunResult.Merge` keeps a later pass from reversing an earlier
+rejection. Unavailability is resolved per binding by `on_unavailable` (default
+escalate; `allow_unresolved` tolerates an absent declaration without skipping
+the membership check). The worker's full-run automatic path and
+`transition.Run` agree on this rule after the prerequisite fix (PR #136,
+commit `bd1506587`), pinned by `TestFullRunAutomaticGateSequence` in
+`core/worker/workflow_automatic_test.go`. Plugins may own richer composition
+inside one gate, such as review aggregation; that is plugin policy, not core
+composition. Authoring, binding validation and runtime unavailability are
+described in [Gate authoring surfaces](architecture/gate-authoring-surfaces.md).
+
 ## Platform Identity
 
-Weft is a **general-purpose AI agent orchestration platform**. The SDLC workflow (releases, designs, code review) is the default plugin — one domain among many. The platform provides domain-agnostic primitives that compose for any workflow:
+Weft is a **general-purpose AI agent orchestration platform**. The SDLC workflow (releases, designs, code review) is the default plugin — one domain among many. The platform composes stages that run executors, the artifacts each stage declares, gates bound to transitions, and a plugin system that bundles workflows, gates, docs and executors as stdio binaries:
 
-| Primitive | What it does | Example uses |
-|-----------|-------------|--------------|
-| **Workflow engine** | YAML state machines with transitions, gates, hints | SDLC task lifecycle, ML experiment pipeline, data ingestion workflow |
-| **Gate system** | Quality checks before state transitions (deterministic + AI) | Design review, model accuracy check, schema validation |
-| **Executor framework** | Pluggable adapters that run work (claude, codex, stdio, custom) | AI code generation, GPU job submission, test runner, data transform |
-| **Plugin system** | Bundles of workflows + gates + docs + executors as stdio binaries | weft-local (default, bundled), an installed storage/review plugin, weft-ml (hypothetical) |
-
-The same `states → transitions → gates → executors` pattern works for any domain:
+The same stage, artifact, gate and executor pattern works for any domain:
 
 - **ML experiments**: `designed → validated → submitted → running → completed`. Gates check forward pass, param budget, BPB range. Executor submits to RunPod.
 - **Data pipelines**: `queued → validating → transforming → loaded → verified`. Gates check schema, row counts, referential integrity. Executor runs dbt/Spark.
