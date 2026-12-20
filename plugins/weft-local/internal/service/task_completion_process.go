@@ -232,22 +232,7 @@ func (p *serviceCompletionProcess) CompletionTarget(_ context.Context, task *sha
 	if p.definition == nil {
 		return "", p.refusal(task, "process_resolution_unavailable", nil, nil)
 	}
-	sm := process.NewStateMachine(p.definition)
-	var candidates []string
-	for _, terminal := range p.definition.TerminalStates() {
-		state := p.definition.States[terminal]
-		if state.TerminalKind != process.TerminalKindSuccess || state.StatusProjection != "" {
-			continue
-		}
-		legal := sm.IsLegalTransition(string(task.Status), terminal)
-		if p.sdlc && terminal == string(shared.StatusCompleted) && (task.Status == shared.StatusClaimed || task.Status == shared.StatusInProgress) {
-			legal = true
-		}
-		if legal {
-			candidates = append(candidates, terminal)
-		}
-	}
-	sort.Strings(candidates)
+	candidates := completionSuccessCandidates(p.definition, p.sdlc, string(task.Status))
 	if p.target != nil {
 		for _, candidate := range candidates {
 			if candidate == *p.target {
@@ -299,4 +284,24 @@ func (a completionAuthorizer) AuthorizeCompletionRetry(ctx context.Context, acto
 		return fmt.Errorf("completion retry snapshot changed: %w", shared.ErrConflict)
 	}
 	return nil
+}
+
+func completionSuccessCandidates(def *process.ProcessDefinition, sdlc bool, source string) []string {
+	sm := process.NewStateMachine(def)
+	var candidates []string
+	for _, terminal := range def.TerminalStates() {
+		state := def.States[terminal]
+		if state.TerminalKind != process.TerminalKindSuccess || state.StatusProjection != "" {
+			continue
+		}
+		legal := sm.IsLegalTransition(source, terminal)
+		if sdlc && terminal == string(shared.StatusCompleted) && (source == string(shared.StatusClaimed) || source == string(shared.StatusInProgress)) {
+			legal = true
+		}
+		if legal {
+			candidates = append(candidates, terminal)
+		}
+	}
+	sort.Strings(candidates)
+	return candidates
 }

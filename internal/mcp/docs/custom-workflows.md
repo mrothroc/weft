@@ -57,6 +57,22 @@ interruption exits 130, and code 4 is unassigned. See
 provider-delivery precedence and retained-result contract. The result branch
 must be integrated separately; dispatch performs no push or merge.
 
+### Stored-task compatibility
+
+`weft workflow show` and dispatch check the selected workflow with the storage
+provider when it advertises `storage:task-workflow-validation-v1`. With
+weft-local, a work state such as `running` can leave a stored task in
+`in_progress`. Completion needs a reachable, nonterminal `in_progress` state
+and a legal success target. A `status_projection` on a route alone cannot
+supply the missing state.
+
+If you see `workflow_status_unmappable`, rename the work state to
+`in_progress` and update its references, or keep the work name and add a
+reachable `in_progress` state with a legal transition to success. Run
+`weft workflow show` again. Dispatch refuses incompatible stored tasks
+before launching an engine, even with `--force`. Taskless ad hoc execution
+does not require a storage mapping.
+
 ## Runnable process example
 
 ```yaml
@@ -71,7 +87,7 @@ states:
     claim_target: running
   - name: running
     executor_action: run_experiment
-  - name: verified
+  - name: in_progress
   - name: completed
     terminal: true
     terminal_kind: success
@@ -85,14 +101,14 @@ transitions:
   - from: queued
     to: [running]
   - from: running
-    to: [verified, failed]
-  - from: verified
+    to: [in_progress, failed]
+  - from: in_progress
     to: [completed, failed]
 
 universal_transitions: [failed]
 
 gate_bindings:
-  - transition: {from: running, to: verified}
+  - transition: {from: running, to: in_progress}
     gate: verification
     auto: true
 
@@ -103,7 +119,7 @@ gates:
 
 hints:
   transition.running: "Task {task_id} entered the running state."
-  transition.verified: "Repository verification passed."
+  transition.in_progress: "Repository verification passed."
   transition.completed: "Experiment completed."
 
 params:

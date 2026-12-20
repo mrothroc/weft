@@ -41,6 +41,22 @@ the verdict. This is a hard evaluation error outside `on_unavailable` policy.
 See the [plugin gate evaluation contract](../../specs/plugin/http-transport.md#same-gate-evaluation-stdio-vs-http)
 and the [routed review request envelope](gate-route-envelope.md).
 
+## Stored-task compatibility
+
+`weft workflow show` and dispatch check the selected workflow with the storage
+provider when it advertises `storage:task-workflow-validation-v1`. With
+weft-local, a work state such as `running` can leave a stored task in
+`in_progress`. Completion needs a reachable, nonterminal `in_progress` state
+and a legal success target. A `status_projection` on a route alone cannot
+supply the missing state.
+
+If you see `workflow_status_unmappable`, rename the work state to
+`in_progress` and update its references, or keep the work name and add a
+reachable `in_progress` state with a legal transition to success. Run
+`weft workflow show` again. Dispatch refuses incompatible stored tasks
+before launching an engine, even with `--force`. Taskless ad hoc execution
+does not require a storage mapping.
+
 ## Authoring time: static inventory validation
 
 `weft workflow show` validates a workflow file in two passes after parsing:

@@ -167,6 +167,7 @@ func ResolveDaemonBindings(projectRoot string, registry *executor.ExecutorRegist
 		// resolve their start state through applyPluginStartState, which asks
 		// this resolver and fails closed on a decline, a missing method or a
 		// reported process that disagrees with the one being enqueued.
+		deps.ValidateTaskWorkflow = componentRouter.ValidateTaskWorkflow
 		deps.WorkflowStartStateResolver = pluginruntime.NewProtocolWorkflowStartStateResolver(componentRouter)
 	}
 	if mode.LocalLifecycle && projectRoot != "" {

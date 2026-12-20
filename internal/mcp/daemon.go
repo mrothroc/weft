@@ -54,6 +54,7 @@ func (t *DaemonTool) applyDeps(deps DaemonToolDeps) {
 	t.validateBindings = deps.ValidateBindings
 	t.dispatch.placements = deps.Placements
 	t.dispatch.sourceRevision = deps.SourceRevision
+	t.dispatch.validateTaskWorkflow = deps.ValidateTaskWorkflow
 	t.dispatch.gateContextValidator = deps.GateContextValidator
 	t.dispatch.adhoc = deps.Adhoc
 	t.dispatch.admissionScope = deps.AdmissionScope

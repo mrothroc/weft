@@ -17,9 +17,13 @@ import (
 	"wefthq.dev/weft/internal/worker/consumerliveness"
 )
 
+// TaskWorkflowValidator checks a resolved name and its original YAML with storage.
+type TaskWorkflowValidator func(context.Context, string, string) error
+
 // Deps contains composition-provided collaborators. Service does not discover
 // providers or reinterpret their task policy.
 type Deps struct {
+	ValidateTaskWorkflow TaskWorkflowValidator
 	// DecisionContext and DecisionSettlement are explicit inactive owner ports.
 	DecisionContext      daemonproto.OutsideDecisionBackend
 	DecisionSettlement   func(context.Context) (daemonproto.DispatchSettlementBackend, error)

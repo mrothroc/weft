@@ -184,6 +184,11 @@ func (s *Service) prepareEnqueue(ctx context.Context, input EnqueueInput, dispat
 	// the preparation, after session and hydration checks and before upload.
 	if workflow != "" && frozenWorkflow == nil {
 		frozenWorkflow, frozenProcess, workflowErr = s.ResolveWorkflowSpec(workflow)
+		if workflowErr == nil {
+			if err := s.validateTaskWorkflow(ctx, frozenWorkflow, frozenProcess); err != nil {
+				return nil, err
+			}
+		}
 	}
 	var def *coreprocess.ProcessDefinition
 	if frozenWorkflow != nil {

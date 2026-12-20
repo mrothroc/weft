@@ -57,6 +57,7 @@ func (t *DaemonTool) newDispatchService(wrap func(executor.EventSink) executor.E
 		Placements:           t.dispatch.placements,
 		SourceRevision:       t.dispatch.sourceRevision,
 		PreparationTimeout:   options.PreparationTimeout,
+		ValidateTaskWorkflow: t.dispatch.validateTaskWorkflow,
 		GateContextValidator: t.dispatch.gateContextValidator,
 		Adhoc:                adhoc,
 		AdmissionScope:       t.dispatch.admissionScope, ValidateBindings: t.validateBindings,

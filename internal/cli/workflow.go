@@ -2,6 +2,7 @@ package cli
 
 import (
 	"bytes"
+	"context"
 	"errors"
 	"fmt"
 	"maps"
@@ -78,7 +79,7 @@ func runWorkflowShow(cmd *cobra.Command, args []string) error {
 		return err
 	}
 	if file != nil {
-		if err := validateWorkflowDefinitionInventory(cmd, root, file.Definition, file.Path); err != nil {
+		if err := validateWorkflowDefinitionInventory(cmd, root, file.Definition, file.Path, file.Data); err != nil {
 			return err
 		}
 		if err := reportLocalExecution(cmd, root, file); err != nil {
@@ -99,7 +100,7 @@ func runWorkflowShow(cmd *cobra.Command, args []string) error {
 	if err != nil {
 		return err
 	}
-	if err := validateWorkflowDefinitionInventory(cmd, root, def, source); err != nil {
+	if err := validateWorkflowDefinitionInventory(cmd, root, def, source, defaultWorkflow); err != nil {
 		return err
 	}
 	return writeWorkflowShow(cmd, defaultWorkflow, def.Gates, project)
@@ -211,7 +212,7 @@ func runWorkflowReset(cmd *cobra.Command, args []string) error {
 
 // validateWorkflowDefinitionInventory performs authoring validation using only static
 // declarations. It deliberately does not boot or probe a plugin process.
-func validateWorkflowDefinitionInventory(cmd *cobra.Command, root string, def *process.ProcessDefinition, source string) error {
+func validateWorkflowDefinitionInventory(cmd *cobra.Command, root string, def *process.ProcessDefinition, source string, data []byte) error {
 	disabled, err := plugin.ResolveDisabledSet(root, nil)
 	if err != nil {
 		return fmt.Errorf("resolve gate inventory configuration: %w", err)
@@ -226,6 +227,17 @@ func validateWorkflowDefinitionInventory(cmd *cobra.Command, root string, def *p
 	}
 	if err != nil {
 		return fmt.Errorf("load process %q: %w", source, err)
+	}
+	ctx := cmd.Context()
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	checked, err := plugin.InspectTaskWorkflow(ctx, root, discovered, disabled, def.Name, string(data))
+	if err != nil {
+		return fmt.Errorf("load process %q: %w", source, err)
+	}
+	if !checked {
+		fmt.Fprintln(cmd.ErrOrStderr(), "Stored-task compatibility unverified: no storage validator declared.")
 	}
 	return nil
 }

@@ -28,6 +28,7 @@ type runtimePoolDeps struct {
 // Sparse values preserve NewDaemonTool defaults; pointer fields distinguish
 // "not provided" from an intentional zero value.
 type DaemonToolDeps struct {
+	ValidateTaskWorkflow dispatch.TaskWorkflowValidator
 	Placements           dispatch.NamedPlacements
 	SourceRevision       func(context.Context, string) (string, error)
 	GateContextValidator worker.GateContextValidator
@@ -114,6 +115,7 @@ type DispatchConfigSource = dispatch.ConfigSource
 type dispatchState struct {
 	placements                 dispatch.NamedPlacements
 	sourceRevision             func(context.Context, string) (string, error)
+	validateTaskWorkflow       dispatch.TaskWorkflowValidator
 	gateContextValidator       worker.GateContextValidator
 	adhoc                      *dispatch.AdhocDeps
 	admissionScope             string

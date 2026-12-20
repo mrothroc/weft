@@ -197,6 +197,7 @@ func RegisterStorageHandlers(r *Registry, p *weftlocal.Plugin) ([]string, error)
 	}
 	registerLegacyStoreMigration(r, p)
 	registerLandAdmission(r, p)
+	r.Register("storage", public.MethodValidateTaskWorkflow, bridgeHandlerErrors(validateTaskWorkflow))
 	landSettlement{plugin: p}.register(r)
 	return []string{"storage"}, nil
 }

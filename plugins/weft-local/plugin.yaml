@@ -188,6 +188,10 @@ components:
   storage:
     enabled: true
     capabilities:
+      - name: storage:task-workflow-validation-v1
+        category: storage
+        trust: local
+        label: Check workflow compatibility before stored task dispatch
       - name: storage:human-decisions-v1
         category: storage
         trust: local
