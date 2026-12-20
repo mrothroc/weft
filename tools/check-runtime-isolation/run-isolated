@@ -20,7 +20,9 @@ This runner:
   * creates that leaf 0700 and pins GOPATH, GOMODCACHE, GOCACHE,
     XDG_CACHE_HOME and GIT_CONFIG_GLOBAL to the invoking user's real locations,
     so only HOME moves (the Go and Git caches stay shared and warm);
-  * unsets WEFT_RUNTIME_DIR (a non-empty override is refused by the checker);
+  * unsets WEFT_RUNTIME_DIR and WEFT_ADHOC_AUTHORITY_ROOT (a non-empty runtime
+    override is refused by the checker; both direct a command away from the
+    monitored default);
   * execs `python3 tools/check-runtime-isolation/check.py <command>` from the
     repository root, so its exit status is the checker's.
 
@@ -99,6 +101,7 @@ def pinned_environment(home, real):
     env["XDG_CACHE_HOME"] = xdg
     env["GIT_CONFIG_GLOBAL"] = gitconfig
     env.pop("WEFT_RUNTIME_DIR", None)
+    env.pop("WEFT_ADHOC_AUTHORITY_ROOT", None)
     return env, {
         "GOPATH": gopath,
         "GOMODCACHE": gomodcache,

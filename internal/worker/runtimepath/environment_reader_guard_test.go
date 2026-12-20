@@ -16,7 +16,6 @@ var existingRuntimeReaders = map[string]int{
 	"internal/plugin/runtime_cache.go#validateBundledRuntimeDestination#Getenv": 1,
 	"internal/plugin/runtime_cache.go#validateBundledRuntimeCache#Getenv":       1,
 	"internal/plugin/runtime_cache.go#prepareBundledRuntimeCache#Getenv":        1,
-	"internal/testutil/runtimeenv/runtimeenv.go#Run#Getenv":                     1,
 	"tools/check-guarded-pi/helper.go#insideRun#Getenv":                         1,
 }
 

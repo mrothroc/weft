@@ -1057,6 +1057,34 @@ class HarnessTests(unittest.TestCase):
         self.assertIn("probe JSON diagnostics", stream.getvalue())
 
 
+class LauncherEnvironmentTests(unittest.TestCase):
+    """The run-isolated launcher clears ambient overrides from the child env.
+
+    WEFT_RUNTIME_DIR is already covered end-to-end by the Go control in
+    runner_test.go; this adds WEFT_ADHOC_AUTHORITY_ROOT and proves the launcher
+    builds a child environment without either override.
+    """
+
+    def test_pinned_environment_clears_runtime_and_authority_overrides(self):
+        import importlib.machinery
+        from unittest.mock import patch
+        loader = importlib.machinery.SourceFileLoader("run_isolated", str(HERE / "run-isolated"))
+        spec = importlib.util.spec_from_loader("run_isolated", loader)
+        module = importlib.util.module_from_spec(spec)
+        loader.exec_module(module)
+        with tempfile.TemporaryDirectory(prefix="runtime-isolation-launcher-") as scratch:
+            home = Path(scratch) / "per-run-home"
+            real = Path(scratch) / "real-home"
+            overrides = {
+                "WEFT_RUNTIME_DIR": str(Path(scratch) / "operator-runtime"),
+                "WEFT_ADHOC_AUTHORITY_ROOT": str(Path(scratch) / "operator-authority"),
+            }
+            with patch.dict(os.environ, overrides):
+                env, _ = module.pinned_environment(home, real)
+        self.assertNotIn("WEFT_RUNTIME_DIR", env)
+        self.assertNotIn("WEFT_ADHOC_AUTHORITY_ROOT", env)
+
+
 if __name__ == "__main__":
     from harness_tests import (
         CleanupDeadlineTests, DeadlineRegression, FixtureBuildCacheTests, FixtureHandleTests, LauncherTests, PhaseTests, ReadinessTests,

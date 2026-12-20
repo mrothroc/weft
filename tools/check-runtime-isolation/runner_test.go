@@ -166,6 +166,31 @@ func TestRunIsolatedPositiveControl(t *testing.T) {
 	})
 }
 
+// TestRunIsolatedClearsAmbientOverrides proves the launcher removes both the
+// disposable runtime override and the persistent authority-root override from
+// the child environment, even when the caller exported them. TestRunIsolatedPositiveControl
+// is the existing end-to-end control that WEFT_RUNTIME_DIR reaches the child
+// unset; this test adds WEFT_ADHOC_AUTHORITY_ROOT and exports both at launch.
+func TestRunIsolatedClearsAmbientOverrides(t *testing.T) {
+	parent := noindexParent(t)
+	home := filepath.Join(parent, "overrides")
+	t.Setenv("WEFT_RUNTIME_DIR", filepath.Join(t.TempDir(), "operator-runtime"))
+	t.Setenv("WEFT_ADHOC_AUTHORITY_ROOT", filepath.Join(t.TempDir(), "operator-authority"))
+	script := "import os; " +
+		"print('CHILD_RUNTIME_SET=' + str('WEFT_RUNTIME_DIR' in os.environ)); " +
+		"print('CHILD_AUTHORITY_SET=' + str('WEFT_ADHOC_AUTHORITY_ROOT' in os.environ))"
+	out, code := runIsolated(t, home, "python3", "-c", script)
+	if code != 0 {
+		t.Fatalf("run rc=%d, want 0\n%s", code, out)
+	}
+	if !strings.Contains(out, "CHILD_RUNTIME_SET=False") {
+		t.Fatalf("WEFT_RUNTIME_DIR reached the child:\n%s", out)
+	}
+	if !strings.Contains(out, "CHILD_AUTHORITY_SET=False") {
+		t.Fatalf("WEFT_ADHOC_AUTHORITY_ROOT reached the child:\n%s", out)
+	}
+}
+
 // childLine returns the value printed for one CHILD_* marker, or "" when the
 // child never printed it.
 func childLine(out, marker string) string {
