@@ -44,6 +44,7 @@ type hardeningResultState struct {
 	result                                        *executor.WorkspaceResultRef
 	epoch                                         uint64
 	outcome                                       *hardeningOutcomeCase
+	renewalAccepted, renewalLastNanos             atomic.Int64
 }
 
 func (s *hardeningResultState) hooks(ref executor.LeaseRef) workspacerecordfake.Hooks {
@@ -294,6 +295,7 @@ func hardeningResultRun(t *testing.T, root, arm string) {
 	handles := make([]*LeaseHandle, 8)
 	leases := make([]*executor.TaskLease, 8)
 	states := make([]*hardeningResultState, 8)
+	bodyContexts := make([]context.Context, 8)
 	runners := make([]func() error, 8)
 	releases := make([]chan struct{}, 8)
 	outcomes := make([]chan error, 8)
@@ -360,6 +362,8 @@ func hardeningResultRun(t *testing.T, root, arm string) {
 		client.renewalHook = func(_ LeaseRenewal, err error) {
 			if err == nil {
 				renewals.Add(1)
+				s.renewalAccepted.Add(1)
+				s.renewalLastNanos.Store(time.Now().UnixNano())
 			} else if strings.Contains(err.Error(), "INTERNAL") {
 				t.Error("native result renewal escaped as INTERNAL", err)
 			}
@@ -460,11 +464,16 @@ func hardeningResultRun(t *testing.T, root, arm string) {
 			t.Fatal(err)
 		}
 		ctx := executor.WithRunEventSession(h.Context(), deps.session)
+		bodyContexts[i] = ctx
 		body := hardeningResultBody(loops[i], p, deps)
 		runners[i] = func() error { return hardeningRunResultBody(ctx, body, captured) }
 	}
 	for i := range 8 {
-		go func() { err := runners[i](); returned <- hardeningResultExit{i, err}; outcomes[i] <- err }()
+		go func() {
+			err := runners[i]()
+			returned <- hardeningResultExit{Worker: i, Err: err, BodyErr: bodyContexts[i].Err(), BodyCause: context.Cause(bodyContexts[i]), RenewalDiagnostic: hardeningRenewalDiagnostic(handles[i], states[i])}
+			outcomes[i] <- err
+		}()
 	}
 	// Engine receipts open this barrier. Body exits are observed concurrently,
 	// so a refused bootstrap cannot be hidden behind the hang watchdog.
@@ -554,6 +563,14 @@ func hardeningResultRun(t *testing.T, root, arm string) {
 type hardeningResultExit struct {
 	Worker int
 	Err    error
+	// BodyErr and BodyCause capture context.Err and context.Cause of the body
+	// context at return, so a loss can say whether its cancellation was
+	// published. Nil means the context carried neither.
+	BodyErr   error
+	BodyCause error
+	// RenewalDiagnostic is the locally observed renewal state for this worker,
+	// rendered at exit; empty when the carrier cannot observe it.
+	RenewalDiagnostic string
 }
 
 func hardeningResultCadence(t *testing.T, h *LeaseHandle, arm string, index int, target time.Time) func() {
@@ -593,10 +610,20 @@ func hardeningResultCohort(ctx context.Context, expected map[string]string, ente
 	seen := make(map[string]bool)
 	exited := func(result hardeningResultExit) error {
 		if result.Err != nil {
+			diagnostics := make([]string, 0, 3)
 			if details := hardeningResultGitDiagnostics(result.Err); details != "" {
-				return fmt.Errorf("result worker %d returned before cohort barrier: %w; %s", result.Worker, result.Err, details)
+				diagnostics = append(diagnostics, details)
 			}
-			return fmt.Errorf("result worker %d returned before cohort barrier: %w", result.Worker, result.Err)
+			if details := hardeningLeaseLossDiagnostic(result.Err, result.BodyErr, result.BodyCause); details != "" {
+				diagnostics = append(diagnostics, details)
+			}
+			if result.RenewalDiagnostic != "" {
+				diagnostics = append(diagnostics, result.RenewalDiagnostic)
+			}
+			if len(diagnostics) == 0 {
+				return fmt.Errorf("result worker %d returned before cohort barrier: %w", result.Worker, result.Err)
+			}
+			return fmt.Errorf("result worker %d returned before cohort barrier: %w; %s", result.Worker, result.Err, strings.Join(diagnostics, "; "))
 		}
 		return fmt.Errorf("result worker %d returned before cohort barrier without a live engine", result.Worker)
 	}
@@ -634,13 +661,52 @@ func TestWorkerHardeningResultCohort(t *testing.T) {
 		t.Fatal(err)
 	}
 	cause := errors.New("entry requires claim acknowledgment")
-	returned <- hardeningResultExit{3, cause}
+	returned <- hardeningResultExit{Worker: 3, Err: cause}
 	if err := hardeningResultCohort(t.Context(), expected, entered, returned); !errors.Is(err, cause) {
 		t.Fatalf("cohort discarded early worker exit: %v", err)
 	}
 	entered <- "unknown"
 	if err := hardeningResultCohort(t.Context(), expected, entered, returned); err == nil {
 		t.Fatal("cohort accepted an unknown task")
+	}
+}
+
+// hardeningLeaseLossCause is a distinctive wrapped cause so the formatting test
+// can prove both its text and its dynamic type survive the diagnostic.
+type hardeningLeaseLossCause struct{ field string }
+
+func (c *hardeningLeaseLossCause) Error() string { return "distinctive renewal cause: " + c.field }
+
+// The cohort must name the cause a LeaseLostError's own text omits. Before the
+// lease-loss diagnostic existed the returned message carried only
+// "lease lost: renewal_unavailable (...)" and the wrapped cause was lost.
+func TestWorkerHardeningResultLeaseLossDiagnostic(t *testing.T) {
+	cause := &hardeningLeaseLossCause{field: "renewal-transport-refusal"}
+	lost := &executor.LeaseLostError{
+		Loss: executor.LeaseLoss{
+			ExecutionID: "execution-correlation",
+			TaskID:      "task-correlation",
+			Reason:      executor.LeaseLossRenewalUnavailable,
+			ObservedAt:  time.Now().UTC(),
+		},
+		Err: cause,
+	}
+	returned := make(chan hardeningResultExit, 1)
+	returned <- hardeningResultExit{Worker: 5, Err: fmt.Errorf("workflow fixture claim acknowledgment: %w", lost)}
+	got := hardeningResultCohort(t.Context(), map[string]string{"pending": "fixture"}, make(chan string), returned)
+	if !errors.Is(got, lost) {
+		t.Fatalf("cohort discarded the typed lease loss: %v", got)
+	}
+	text := got.Error()
+	for _, want := range []string{
+		"result worker 5 returned before cohort barrier",
+		"lease_loss reason=" + string(executor.LeaseLossRenewalUnavailable),
+		"cause=" + cause.Error(),
+		"cause_type=" + fmt.Sprintf("%T", cause),
+	} {
+		if !strings.Contains(text, want) {
+			t.Fatalf("lease-loss diagnostic dropped %q: %s", want, text)
+		}
 	}
 }
 
@@ -920,6 +986,68 @@ func hardeningCauseChain(err error) string {
 	}
 	walk(err, 0)
 	return strings.Join(lines, "\n")
+}
+
+// hardeningLeaseLossDiagnostic renders the facts a LeaseLostError's own text
+// omits: the loss reason and observation time, the wrapped cause with its
+// dynamic type, and whether the body context was cancelled with an error or a
+// cause. It returns "" when the chain carries no typed lease loss.
+func hardeningLeaseLossDiagnostic(err, bodyErr, bodyCause error) string {
+	var lost *executor.LeaseLostError
+	if !errors.As(err, &lost) || lost == nil {
+		return ""
+	}
+	cause, causeType := "no cause recorded", "<nil>"
+	if lost.Err != nil {
+		cause, causeType = lost.Err.Error(), fmt.Sprintf("%T", lost.Err)
+	}
+	observed := "unset"
+	if !lost.Loss.ObservedAt.IsZero() {
+		observed = lost.Loss.ObservedAt.UTC().Format(time.RFC3339Nano)
+	}
+	contextErr, contextCause := "unset", "unset"
+	if bodyErr != nil {
+		contextErr = bodyErr.Error()
+	}
+	if bodyCause != nil {
+		contextCause = bodyCause.Error()
+	}
+	return fmt.Sprintf("lease_loss reason=%s observed_at=%s cause=%s cause_type=%s context_error=%s context_cause=%s", lost.Loss.Reason, observed, cause, causeType, contextErr, contextCause)
+}
+
+// hardeningRenewalDiagnostic reports the renewal activity the fixture observed
+// locally for one worker: how many renewals its controller accepted (the
+// observer's epoch, falling back to the client's acknowledged RPCs) and how
+// long ago the last client acknowledgment landed. It is empty when the worker
+// recorded none, so an exit without observable renewal activity stays unchanged.
+func hardeningRenewalDiagnostic(h *LeaseHandle, s *hardeningResultState) string {
+	if s == nil {
+		return ""
+	}
+	accepted := uint64(0)
+	if acked := s.renewalAccepted.Load(); acked > 0 {
+		accepted = uint64(acked)
+	}
+	last := s.renewalLastNanos.Load()
+	if h != nil {
+		h.mu.Lock()
+		controller := h.renewal
+		h.mu.Unlock()
+		if controller != nil && controller.observer != nil {
+			controller.observer.mu.Lock()
+			if recorded := controller.observer.epochs[h.binding.Lease]; recorded != 0 {
+				accepted = recorded
+			}
+			controller.observer.mu.Unlock()
+		}
+	}
+	if accepted == 0 {
+		return ""
+	}
+	if last == 0 {
+		return fmt.Sprintf("renewals accepted=%d last_accepted=unset", accepted)
+	}
+	return fmt.Sprintf("renewals accepted=%d since_last_accepted=%s", accepted, time.Since(time.Unix(0, last)).Round(time.Millisecond))
 }
 
 func hardeningRunOutcomeCase(t *testing.T, root, arm string, c *hardeningOutcomeCase, clients []*hardeningClient, loops []*WorkerLoop, handles []*LeaseHandle, leases []*executor.TaskLease, states []*hardeningResultState, releases []chan struct{}, outcomes []chan error, snapshot func() []uint64, waitPeers func([]uint64)) {
