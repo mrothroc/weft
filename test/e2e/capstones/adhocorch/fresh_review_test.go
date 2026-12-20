@@ -70,7 +70,14 @@ func installFreshReviewer(t *testing.T, f aoFixture, scenario string) {
 	script = strings.Replace(script, `flat=$(tr -d '\n' < "$m.prompt")`, `flat=$(sed -n '/Stored artifact review input/,$p' "$m.prompt" | head -n 2 | tail -n 1)`, 1)
 	script = strings.ReplaceAll(script, "ENGINE", "reviewer") + `
 echo "$$" > "$m.pid"
-if [ -f "$d/rewrite" ] && [ "$n" = 1 ]; then
+# A dispatch-time readiness probe (auth status) carries no prompt. Count only
+# review executions so the probe cannot consume the first review's rewrite
+# trigger; the ordinal $n would otherwise count the probe as review one.
+reviews=0
+for f in "$d"/reviewer-*.prompt; do
+  if [ -s "$f" ]; then reviews=$((reviews + 1)); fi
+done
+if [ -f "$d/rewrite" ] && [ "$reviews" = 1 ]; then
   printf '{"version":1,"stored_ref":"%s","revision":"%s","structural_review_id":"%s","verdict":"NEEDS_REVISION","findings":[{"message":"one","severity":"LOW"},{"message":"two","severity":"INFO"},{"message":"three","severity":"major"}]}\n' "$stored" "$revision" "$receipt" > .weft/artifacts/design-verdict.json
 fi
 echo '{"type":"result","subtype":"success","result":"review finished"}'
@@ -113,8 +120,9 @@ func TestIndependentReviewerOnDifferentEngineStartsFreshSession(t *testing.T) {
 				}
 			}
 			state := f.runState(t, aoTerminal(t, result.out).get("run"))
-			w := f.witnesses(t)
-			for _, a := range w {
+			all := f.witnesses(t)
+			w := aoExecutions(all)
+			for _, a := range all {
 				t.Logf("engine=%s argv=%q", a.Engine, a.Argv)
 			}
 			v := state.Visits
@@ -123,6 +131,17 @@ func TestIndependentReviewerOnDifferentEngineStartsFreshSession(t *testing.T) {
 			}
 			if aoStateIndex(t, result.out, "design_ready") < 0 || len(v) == 0 || v[0].Stage != "needs_design" || v[0].Status != "complete" || len(w) == 0 || w[0].Engine != "pi" || v[0].SelectedEngine != "pig" {
 				t.Fatalf("author did not reach review: %s", result)
+			}
+			// Dispatch probes each effective stage engine once before admission.
+			// The registered review engine must be probed exactly once, before its
+			// first execution; an unregistered engine is not probed at all.
+			probes := aoReadinessProbes(all)
+			if scenario == "unknown" {
+				if len(probes) != 0 {
+					t.Fatalf("unregistered review engine was probed: %v", probes)
+				}
+			} else if len(probes) != 1 || probes[0].Engine != "reviewer" || probes[0].Index != "001" {
+				t.Fatalf("want exactly one dispatch-time reviewer probe, got %v", probes)
 			}
 			grants := f.grants(t)
 			if len(grants) != 1 || !grants[0].TerminalOperationID.Valid {
