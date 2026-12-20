@@ -5,6 +5,7 @@ package adhocorch
 import (
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"testing"
@@ -70,6 +71,14 @@ func (w aoWitness) hasArg(name string) bool {
 // resumed reports whether this invocation was asked to resume a prior session.
 func (w aoWitness) resumed() bool { return w.hasArg("resume") && w.argValue("resume", 1) != "" }
 
+// readinessProbe reports whether this invocation is an adapter readiness probe
+// rather than an engine execution. The claude adapter probes with exactly
+// `auth status` and the codex adapter with `login status`. Codex fixtures guard
+// that argv before the body runs, so only an unguarded engine records it.
+func (w aoWitness) readinessProbe() bool {
+	return slices.Equal(w.Argv, []string{"auth", "status"}) || slices.Equal(w.Argv, []string{"login", "status"})
+}
+
 func (w aoWitness) String() string {
 	return w.Engine + "-" + w.Index + " argv=" + strings.Join(w.Argv, " ") + " cwd=" + w.Cwd + " session=" + w.Session
 }
@@ -132,6 +141,29 @@ func (f aoFixture) witnesses(t *testing.T) []aoWitness {
 		}
 		return out[i].Index < out[j].Index
 	})
+	return out
+}
+
+// aoExecutions returns the recorded engine executions with dispatch-time
+// readiness probes removed. A probe reaches no model, so it is not a launch.
+func aoExecutions(in []aoWitness) []aoWitness {
+	out := make([]aoWitness, 0, len(in))
+	for _, w := range in {
+		if !w.readinessProbe() {
+			out = append(out, w)
+		}
+	}
+	return out
+}
+
+// aoReadinessProbes returns the dispatch-time readiness-probe invocations.
+func aoReadinessProbes(in []aoWitness) []aoWitness {
+	out := make([]aoWitness, 0, len(in))
+	for _, w := range in {
+		if w.readinessProbe() {
+			out = append(out, w)
+		}
+	}
 	return out
 }
 

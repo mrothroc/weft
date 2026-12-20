@@ -482,7 +482,7 @@ func (s *Service) prepareDispatch(ctx context.Context, input DispatchInput, cfg 
 		if p.commitIdentity == (config.CommitIdentity{}) {
 			p.commitIdentity = resolvedConfig.CommitIdentity
 		}
-		if err := s.probeEngineReadiness(ctx, p.input.Executor); err != nil {
+		if err := p.probeAdhocReadiness(ctx, executionContract); err != nil {
 			return nil, err
 		}
 	} else {
@@ -842,7 +842,7 @@ func (p *PreparedDispatch) Submit(ctx context.Context) (out DispatchOutcome, err
 		}
 		config.Artifacts = hooks
 	}
-	lease := executor.TaskLease{CapturePark: a.Continuation && p.input.TaskID != "" && p.rangePlan == nil, Run: grant.Run, LeaseToken: grant.Run.Lease.Token, LeaseGeneration: grant.Run.Lease.Generation, ExecutionID: grant.OwnerID, TaskID: p.input.TaskID, TaskSpec: p.spec, RequiredEngine: p.input.Executor, LeaseTimeout: ttl, Workflow: p.workflow, Contract: executor.TaskContract{ExecutionSettingsVersion: execution.ExecutionSettingsVersion, ExecutorOptions: execution.ExecutorOptions, ExecutorDefaults: execution.ExecutorDefaults, ExecutionTimeout: timeout, RunExecutionTimeout: p.input.RunTimeout, RevisionBudget: 10, GateNames: append([]string(nil), a.GateNames...), WorkspaceMode: "worktree", Model: p.input.Model}}
+	lease := executor.TaskLease{CapturePark: a.Continuation && p.input.TaskID != "" && p.rangePlan == nil, Run: grant.Run, LeaseToken: grant.Run.Lease.Token, LeaseGeneration: grant.Run.Lease.Generation, ExecutionID: grant.OwnerID, TaskID: p.input.TaskID, TaskSpec: p.spec, RequiredEngine: p.input.Executor, LeaseTimeout: ttl, Workflow: p.workflow, Contract: executor.TaskContract{ExecutionSettingsVersion: execution.ExecutionSettingsVersion, ExecutorOptions: execution.ExecutorOptions, ExecutorDefaults: execution.ExecutorDefaults, ExecutionTimeout: timeout, RunExecutionTimeout: p.input.RunTimeout, RevisionBudget: adhocRevisionBudget, GateNames: append([]string(nil), a.GateNames...), WorkspaceMode: "worktree", Model: p.input.Model}}
 	if p.parked != nil {
 		lease.ParkedStart = &p.parked.start
 		lease.ResumeDecisions = []executor.ResumeDecision{p.parked.decision}
