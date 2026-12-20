@@ -45,8 +45,8 @@ func testEnrollmentSharedSources(t *testing.T) {
 		"internal/testutil/enrollmenttest/trace_overlay_unix.go":       "836f96da5b598c796b2e208b34279b02ef6da29a9d0f4f8eac30ffb9c854473a",
 		"internal/testutil/enrollmenttest/wal_overlay_unix.go":         "f200b7d8577d3d799e12a377917c17e34d2fc27fc309e7a6b9cd4cf73c3e3480",
 		"internal/testutil/enrollmenttest/fd_overlay_unix.go":          "d0d1fc93d3e987714a0013a6c8840326392cd49f747daf483568cb8f212949e4",
-		"internal/testutil/enrollmenttest/natural_unix.go":             "afaf655ff0b6643c9f874c62296a0401f7bf0b2ee15989e379663ee40bf73e3c",
-		"internal/testutil/enrollmenttest/owner_overlay_unix.go":       "1ed460ab2ccf724d6a9866ea765298a6562f2ef1205a986150c78b6190d67a2c",
+		"internal/testutil/enrollmenttest/natural_unix.go":             "a99537b94b718a76d440fa38bf72a1304e6b773be207dcd21fe1b9eaafadcf0f",
+		"internal/testutil/enrollmenttest/owner_overlay_unix.go":       "183f96c18c437c19807f12c98380a8687278f0cda370150ea298cecb08348c53",
 		"internal/testutil/enrollmenttest/ordinary_build_unix.go":      "1da4a89168d9e45f257e4613adfc8dcbdde82c58caca21e7e315e8ed4900eff8",
 		"internal/testutil/enrollmenttest/ordinary_faults_unix.go":     "76b78f9fc615e0e010536efc428342dc40798efab6205b78109a5247daa2e44e",
 		"internal/testutil/enrollmenttest/ordinary_recipe_unix.go":     "b17065c8bd7c83cb96376cb764662a08b816e74b522e450d87a186dd2a768060",
@@ -55,8 +55,8 @@ func testEnrollmentSharedSources(t *testing.T) {
 		"internal/testutil/enrollmenttest/scenario_unix.go":            "f6f05a1e8474e197f87deaf27aee35047ba4535beb5854537fd9391be3d6b07a",
 		"internal/testutil/enrollmenttest/wal_scenario_unix.go":        "e5b70a5b1c05cacd530f8763d9a18a7096d42e0cb21f9d31d3fb3b0a4714b510",
 		"internal/testutil/enrollmenttest/wal_build_unix.go":           "e52cc9f5ed7e62dd8529de71537970c2c8fb7cdae6f935a04fddf6dba7515ac0",
-		"internal/testutil/enrollmenttest/wal_handoff_unix.go":         "a6ef8db75ed86e483be9b8e5103ad5c324314d7c4b3ca7d4522ba460d1980ff1",
-		"internal/testutil/enrollmenttest/wal_recovery_unix.go":        "3e007b7e006bc8b45fd4f2010ce2f30f43b8b573d3805a2eba91d9386304739b",
+		"internal/testutil/enrollmenttest/wal_handoff_unix.go":         "2462eae5dfd5e97a8eb01264ca8d76d5b620d7b8a5548aeecd3f833e1265f726",
+		"internal/testutil/enrollmenttest/wal_recovery_unix.go":        "acfdee0daf7a093ad3d43d47f3ebf572acd68db7bcf1c601992fe3adbd971670",
 		"internal/testutil/enrollmenttest/mutation_unix.go":            "3a930abba7135bf8b2b6e00100b75f4cc906a0e7a51983814790089005bdc2b8",
 	}
 	t.Run("completeness", func(t *testing.T) {

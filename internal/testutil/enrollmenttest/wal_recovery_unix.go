@@ -32,11 +32,11 @@ func enrollmentRaceSignal(stage byte, wait bool) {
 
 	ownerPath := "internal/daemon/adhoclease/enroll.go"
 	ownerRaw := read(ownerPath)
-	pendingNeedle := []byte("return errors.Join(original, err)")
+	pendingNeedle := []byte("return false, errors.Join(original, err)")
 	if bytes.Count(ownerRaw, pendingNeedle) != 1 {
 		t.Fatal("missing pending-refusal boundary")
 	}
-	ownerRaw = bytes.Replace(ownerRaw, pendingNeedle, []byte("enrollmentRaceSignal('P',false)\nreturn errors.Join(original, err)"), 1)
+	ownerRaw = bytes.Replace(ownerRaw, pendingNeedle, []byte("enrollmentRaceSignal('P',false)\nreturn false, errors.Join(original, err)"), 1)
 	ownerRaw = instrument(ownerRaw, continuityAcquisitionAnchor, `enrollmentRaceSignal('D',true)`)
 	bootstrapPath := "internal/daemon/dispatch/admissionstore/adhoc_enroll.go"
 	bootstrapRaw := instrument(read(bootstrapPath), "// The reader has classified again after any pending owner's native lock.", `enrollmentRaceSignal('C',false)`)

@@ -215,7 +215,7 @@ func naturalOverlay(t *testing.T, changes map[string][]byte, recipe *ordinaryCom
 		"internal/daemon/adhoclease/source_preparation.go":           {"WithEnrollmentPreparation", "sourceFilesystemEffect", "withEnrollmentFilesystem", "sourceWitnessRecovery", "readEnrollmentResume"},
 		"internal/daemon/adhoclease/origin_enrollment.go":            {"prepareIssuerEnrollment", "commitIssuerEnrollment"},
 		"internal/daemon/adhoclease/store.go":                        {"withWriterConnection", "write"},
-		"internal/daemon/adhoclease/enroll.go":                       {"WithEnrollmentReader", "enrollmentEligibleQuery", "EnrollIssuer", "enrollIssuerPrepared", "enrollIssuerScoped"},
+		"internal/daemon/adhoclease/enroll.go":                       {"WithEnrollmentReaderStatus", "ReadExistingEnrollment", "enrollmentEligibleQuery", "EnrollIssuer", "enrollIssuerPrepared", "enrollIssuerScoped"},
 		"internal/daemon/adhoclease/enrollment_owner.go":             {"acquireEnrollmentOwner", "close", "WithEnrollmentOwnership", "CheckEnrollmentOwnership", "SyncEnrollmentOwnership"},
 		"internal/daemon/adhoclease/enrollmentlock/lock_unix.go":     {"openRoot", "close", "check", "Provision", "CheckExisting", "openExisting", "CheckOwner", "Close", "BindJournal", "Sync", "acquire", "wait", "retire"},
 		"internal/daemon/adhoclease/continuity_unix.go":              {"lockContinuityMode"},

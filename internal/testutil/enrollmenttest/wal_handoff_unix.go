@@ -109,7 +109,7 @@ func walPublicationSources(t *testing.T, changes map[string][]byte, read func(st
 	inject(path, needle, `publicationState:=pendingEnrollmentState(ctx,q,cfg.Path,identity)
  if publicationState=="ENROLLING" && os.Getenv("GO_WEFT_BOOT_MODE")=="continuity_publication" && os.Getenv("GO_WEFT_BOOT_ROLE")=="loser" && !enrollmentPublicationRead {enrollmentPublicationRead=true;sqliteuri.EnrollmentBarrierWrite('E');sqliteuri.EnrollmentBarrierGC()}
  return false,enrollmentRecoveryState(publicationState)`)
-	needle = "func WithEnrollmentReader(ctx context.Context, cfg Config, fn func(bool) error) (err error) {"
+	needle = "func WithEnrollmentReaderStatus(ctx context.Context, cfg Config, fn func(bool) error) (initialBusy bool, err error) {"
 	inject(path, needle, needle+` defer func(){
  if os.Getenv("GO_WEFT_BOOT_MODE")=="continuity_publication" && os.Getenv("GO_WEFT_BOOT_ROLE")=="loser" && err!=nil {var state interface{EnrollmentState()string};if errors.As(err,&state)&&state.EnrollmentState()=="ENROLLING" {sqliteuri.EnrollmentBarrierWrite('R')}}
  }()`)

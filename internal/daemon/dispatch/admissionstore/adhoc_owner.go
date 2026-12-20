@@ -44,7 +44,7 @@ func (s *Store) bootstrapAdhocAuthority(ctx context.Context, layout runtimepath.
 		return s.bootstrapAdhocAuthorityHeld(ctx, layout, inputs, administrative, rotate)
 	}
 	provision, qualified := absent, false
-	var probeErr error
+	var probeErr, eligibilityBusy error
 	var releaseRetained func() error
 	if !absent {
 		if !administrative {
@@ -68,7 +68,8 @@ func (s *Store) bootstrapAdhocAuthority(ctx context.Context, layout runtimepath.
 			// Keep the zero-wait reader attached across the completed-state
 			// handoff. Otherwise the creator's last WAL close can take an
 			// exclusive lock between classification and the next probe.
-			err = adhoclease.WithEnrollmentReader(ctx, cfg, func(eligible bool) error {
+			var initialBusy bool
+			initialBusy, err = adhoclease.WithEnrollmentReaderStatus(ctx, cfg, func(eligible bool) error {
 				provision = eligible
 				if eligible {
 					return nil
@@ -77,7 +78,9 @@ func (s *Store) bootstrapAdhocAuthority(ctx context.Context, layout runtimepath.
 				store, out, e = s.bootstrapAdhocAuthorityHeld(ctx, layout, inputs, administrative, rotate)
 				return e
 			})
-			if err != nil || !provision {
+			if initialBusy && err != nil && ctx.Err() == nil {
+				eligibilityBusy = err
+			} else if err != nil || !provision {
 				return store, out, err
 			}
 		} else {
@@ -114,6 +117,9 @@ func (s *Store) bootstrapAdhocAuthority(ctx context.Context, layout runtimepath.
 			return s.bootstrapAdhocAuthorityHeld(ctx, layout, inputs, administrative, rotate)
 		}
 	} else if err = enrollmentlock.CheckExisting(s.path); err != nil {
+		if eligibilityBusy != nil {
+			return nil, out, eligibilityBusy
+		}
 		if probeErr != nil {
 			return nil, out, probeErr
 		}
@@ -130,7 +136,40 @@ func (s *Store) bootstrapAdhocAuthority(ctx context.Context, layout runtimepath.
 		}
 		incomplete := freshAbsent
 		if !freshAbsent {
+			if eligibilityBusy != nil {
+				if e = s.checkAdhocIdentity(identity); e != nil {
+					return e
+				}
+			}
 			fresh, classificationErr := s.adhocConfigMode(scoped, layout, inputs, true, true)
+			// A successful locator permits only observation after a busy eligibility read.
+			// Return before either the qualified initializer or the creating held bootstrap.
+			if eligibilityBusy != nil {
+				if errors.Is(classificationErr, errAdhocBootstrapEmpty) && adhocBootstrapCandidate(classificationErr) {
+					return eligibilityBusy
+				}
+				if classificationErr != nil {
+					return classificationErr
+				}
+				if fresh.IssuerDirectory != cfg.IssuerDirectory {
+					return daemonproto.AdhocReferenceFailure("adhoc_reference_journal_rollback")
+				}
+				if e = adhoclease.ValidateIssuerPlacement(fresh); e != nil {
+					return e
+				}
+				e = adhoclease.WithEnrollmentReader(scoped, fresh, func(eligible bool) error {
+					if eligible {
+						return eligibilityBusy
+					}
+					var readErr error
+					out, readErr = adhoclease.ReadExistingEnrollment(scoped, fresh)
+					return readErr
+				})
+				if e != nil {
+					return e
+				}
+				return s.checkAdhocIdentity(identity)
+			}
 			if classificationErr != nil {
 				if errors.Is(classificationErr, errAdhocBootstrapEmpty) {
 					incomplete = true
