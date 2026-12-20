@@ -1,12 +1,7 @@
 package gate
 
-import (
-	"context"
-	"fmt"
-)
-
-// RunResult captures the aggregated outcome of executing all gates in a
-// family against a single stage output.
+// RunResult captures the aggregated outcome of executing gates against a
+// single stage output.
 type RunResult struct {
 	// Accepted is true when every gate passed or was not applicable.
 	Accepted bool
@@ -35,7 +30,7 @@ type RunResult struct {
 	// receiving side from their own typed payloads.
 	Annotations []any `json:"-"`
 
-	// GateFamilyName identifies which gate family was evaluated.
+	// GateFamilyName identifies the gate set named by the caller.
 	GateFamilyName string
 
 	// Stage identifies the pipeline stage that produced the output.
@@ -55,8 +50,8 @@ type RunResult struct {
 //   - mismatched lengths with no violations: annotations are dropped
 //     (there is nothing to align them to).
 //
-// Both GateRunner.Run and core/transition.Run aggregate exclusively
-// through Merge so their semantics cannot drift.
+// Core transition and workflow evaluation aggregate exclusively through
+// Merge so their semantics cannot drift.
 func (r *RunResult) Merge(gr GateResult) {
 	if len(r.Results) == 0 || (r.Accepted && !gr.PermitsAdvance()) {
 		r.Reason = gr.Reason
@@ -108,58 +103,4 @@ func (r RunResult) NotApplicableGateNames() []string {
 		}
 	}
 	return names
-}
-
-// GateRunner orchestrates the execution of a gate family against stage
-// output, collects results, computes an accept/reject decision, and
-// optionally feeds results to a MetricsCollector.
-type GateRunner struct {
-	metrics *MetricsCollector
-}
-
-// NewGateRunner creates a runner. The metrics collector is optional;
-// pass nil to skip metrics recording.
-func NewGateRunner(metrics *MetricsCollector) *GateRunner {
-	return &GateRunner{metrics: metrics}
-}
-
-// Run executes every gate in the family against the given stage output.
-// It respects context cancellation between gate executions.
-//
-// A non-nil error is returned only when gate execution itself fails
-// (e.g., a gate returns an error or the context is cancelled). Violations
-// found by gates are not errors -- they are captured in RunResult.
-// Per-gate annotations are aggregated using the length-parity semantics
-// documented on RunResult.Merge.
-func (r *GateRunner) Run(ctx context.Context, family GateFamily, output StageOutput) (*RunResult, error) {
-	gates := family.Gates()
-
-	result := &RunResult{
-		Accepted:       true,
-		Results:        make([]GateResult, 0, len(gates)),
-		Violations:     nil,
-		GateFamilyName: family.Name(),
-		Stage:          family.Stage(),
-	}
-
-	for _, g := range gates {
-		// Check for context cancellation before executing each gate.
-		if err := ctx.Err(); err != nil {
-			return nil, fmt.Errorf("gate runner: context cancelled before gate %q: %w", g.Name(), err)
-		}
-
-		gr, err := g.Check(ctx, output)
-		if err != nil {
-			return nil, fmt.Errorf("gate runner: gate %q failed: %w", g.Name(), err)
-		}
-
-		result.Merge(gr)
-	}
-
-	// Feed results to metrics collector if one was provided.
-	if r.metrics != nil {
-		r.metrics.Record(result.Results)
-	}
-
-	return result, nil
 }

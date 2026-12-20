@@ -15,9 +15,7 @@
 //     callers can cache definitions and avoid re-parsing per call.
 //   - Callers pass the gates as a map of name → GateFunc. The transition
 //     package does not reach into a gate registry. This keeps the package
-//     domain-free and avoids coupling to any specific registry shape (weft
-//     has both internal/process.GateRegistry and core/gate.GateFamily;
-//     callers pick the one that fits their use case).
+//     domain-free and avoids coupling to any specific registry shape.
 //   - The API is entity-agnostic. Transitions are expressed as state names
 //     (strings); the package does not know about tasks, releases, designs,
 //     or any other entity-specific concept.
@@ -66,8 +64,8 @@ var ErrGateNotFound = errors.New("transition: gate name in binding not provided 
 // Per-gate errors (returned by a GateFunc) abort the run and are returned
 // to the caller. A gate's "your evidence has violations" outcome is
 // expressed via the per-gate gate.GateResult, not via error. The runner
-// aggregates those into the returned gate.RunResult using gate.RunResult.Merge
-// so transition aggregation stays equivalent to gate.GateRunner aggregation.
+// aggregates those into the returned gate.RunResult using gate.RunResult.Merge,
+// the shared aggregation path used across core.
 //
 // The returned gate.RunResult maps per-gate Passed to aggregate Accepted,
 // populates Results in binding order, stamps an empty GateName from the

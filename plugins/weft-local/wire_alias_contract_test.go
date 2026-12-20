@@ -12,8 +12,7 @@
 // (B2); ProtocolError Details JSON round-trip coverage in
 // core/plugin/transport/envelope_test.go (TestEnvelopeRoundTrip_ProtocolError)
 // and bridge survival in pluginserver/bridge_error_test.go (B1); aggregation
-// invariants in core/gate/runner_test.go (TestRunResult_Merge) and
-// core/transition/runner_test.go (TestRun_EquivalenceWithGateRunner) (B3).
+// invariants in core/gate/runner_test.go (TestRunResult_Merge) (B3).
 package weftlocal_test
 
 import (

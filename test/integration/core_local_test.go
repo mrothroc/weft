@@ -3,11 +3,9 @@ package integration
 import (
 	"context"
 	"encoding/json"
-	"fmt"
 	"path/filepath"
 	"testing"
 
-	"wefthq.dev/weft/core/gate"
 	"wefthq.dev/weft/internal/config"
 	weftlocal "wefthq.dev/weft/plugins/weft-local"
 )
@@ -49,7 +47,6 @@ func sendRequest(t *testing.T, p *weftlocal.Plugin, tool, action string, extra m
 
 func TestCoreWithWeftLocal(t *testing.T) {
 	p := testPlugin(t)
-	ctx := context.Background()
 
 	var projectID, releaseID, taskID string
 
@@ -182,119 +179,4 @@ func TestCoreWithWeftLocal(t *testing.T) {
 		}
 	})
 
-	t.Run("GateExecution", func(t *testing.T) {
-		runner := gate.NewGateRunner(nil)
-
-		// Create a plan structure gate family matching the weft-local structural
-		// gate pattern: checks that a design doc has the three required sections
-		// (problem_analysis, proposed_solution, implementation_plan).
-		planFamily := &singleGateFamily{
-			name:  "plan-structure",
-			stage: "verification",
-			gates: []gate.Gate{&planStructureGate{}},
-		}
-
-		// Valid design document with all required sections.
-		validDoc := map[string]any{
-			"problem_analysis": map[string]any{
-				"context":      "We need a feature for X",
-				"requirements": map[string]any{"must": "do Y"},
-				"constraints":  []string{"time", "budget"},
-			},
-			"proposed_solution": map[string]any{
-				"approach":     "Implement using pattern Z with detailed architecture",
-				"architecture": map[string]any{"layers": []string{"api", "service", "storage"}},
-				"alternatives": []string{"considered A", "considered B"},
-			},
-			"implementation_plan": map[string]any{
-				"phases": []map[string]any{
-					{"name": "phase 1", "tasks": []string{"setup", "scaffold"}},
-					{"name": "phase 2", "tasks": []string{"implement", "test"}},
-				},
-			},
-		}
-
-		output := gate.StageOutput{Stage: "verification", Data: validDoc}
-		result, err := runner.Run(ctx, planFamily, output)
-		if err != nil {
-			t.Fatalf("gate Run: %v", err)
-		}
-		if !result.Accepted {
-			t.Errorf("expected valid design to pass gate; violations: %v", result.Violations)
-		}
-		if result.GateFamilyName != "plan-structure" {
-			t.Errorf("expected family name %q, got %q", "plan-structure", result.GateFamilyName)
-		}
-
-		// Invalid design document: missing required sections.
-		invalidDoc := map[string]any{
-			"problem_analysis": "exists",
-			// missing proposed_solution and implementation_plan
-		}
-		invalidOutput := gate.StageOutput{Stage: "verification", Data: invalidDoc}
-		invalidResult, err := runner.Run(ctx, planFamily, invalidOutput)
-		if err != nil {
-			t.Fatalf("gate Run (invalid): %v", err)
-		}
-		if invalidResult.Accepted {
-			t.Error("expected invalid design to be rejected")
-		}
-		if len(invalidResult.Violations) < 2 {
-			t.Errorf("expected at least 2 violations for missing sections, got %d", len(invalidResult.Violations))
-		}
-	})
-
-}
-
-// singleGateFamily is a helper that wraps a subset of gates into a GateFamily.
-type singleGateFamily struct {
-	name  string
-	stage string
-	gates []gate.Gate
-}
-
-func (f *singleGateFamily) Name() string       { return f.name }
-func (f *singleGateFamily) Stage() string      { return f.stage }
-func (f *singleGateFamily) Gates() []gate.Gate { return f.gates }
-
-// planStructureGate mirrors the weft-local PlanStructureGate: it checks that
-// a design document (map[string]any) contains the three required sections.
-type planStructureGate struct{}
-
-var requiredSections = []string{"problem_analysis", "proposed_solution", "implementation_plan"}
-
-func (g *planStructureGate) Name() string        { return "PlanStructureGate" }
-func (g *planStructureGate) Type() gate.GateType { return gate.Deterministic }
-
-func (g *planStructureGate) Check(_ context.Context, output gate.StageOutput) (gate.GateResult, error) {
-	doc, ok := output.Data.(map[string]any)
-	if !ok {
-		return gate.GateResult{}, fmt.Errorf("PlanStructureGate: expected map[string]any, got %T", output.Data)
-	}
-
-	var violations []gate.Violation
-	for _, section := range requiredSections {
-		val, exists := doc[section]
-		if !exists {
-			violations = append(violations, gate.Violation{
-				Type:        "completeness",
-				Description: fmt.Sprintf("missing required section %q", section),
-				Severity:    "critical",
-			})
-			continue
-		}
-		if val == nil || val == "" {
-			violations = append(violations, gate.Violation{
-				Type:        "completeness",
-				Description: fmt.Sprintf("section %q is present but empty", section),
-				Severity:    "high",
-			})
-		}
-	}
-
-	return gate.GateResult{
-		Passed:     len(violations) == 0,
-		GateName:   g.Name(),
-		Violations: violations,
-	}, nil
 }
