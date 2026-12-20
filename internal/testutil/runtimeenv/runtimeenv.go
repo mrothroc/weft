@@ -11,6 +11,7 @@ import (
 	"os/exec"
 	"path/filepath"
 
+	"wefthq.dev/weft/internal/testutil/ownedtemp"
 	"wefthq.dev/weft/internal/worker/runtimepath"
 )
 
@@ -46,12 +47,12 @@ func Run(run func() int) (code int) {
 	if err != nil {
 		return failure(err)
 	}
-	owned, err := os.MkdirTemp("", "weft-test-home-*")
+	owned, releaseHome, err := ownedtemp.Create("weft-test-home-")
 	if err != nil {
 		return failure(err)
 	}
 	defer func() {
-		if err := os.RemoveAll(owned); err != nil {
+		if err := releaseHome(); err != nil {
 			code = failure(err)
 		}
 	}()
@@ -75,12 +76,12 @@ func Run(run func() int) (code int) {
 		runtimepath.AuthorityEnv: "",
 	}
 	if selected[runtimepath.Env] == "" {
-		pool, err := os.MkdirTemp("", "weft-test-runtime-*")
+		pool, releasePool, err := ownedtemp.Create("weft-test-runtime-")
 		if err != nil {
 			return failure(err)
 		}
 		defer func() {
-			if err := os.RemoveAll(pool); err != nil {
+			if err := releasePool(); err != nil {
 				code = failure(err)
 			}
 		}()

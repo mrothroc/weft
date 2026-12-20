@@ -16,6 +16,7 @@ import (
 	"wefthq.dev/weft/core/execproc"
 	"wefthq.dev/weft/internal/plugin"
 	"wefthq.dev/weft/internal/testutil/e2ehost"
+	"wefthq.dev/weft/internal/testutil/ownedtemp"
 )
 
 // Only compiler artifacts are package-scoped. Invocation inputs and fixture
@@ -32,6 +33,7 @@ type artifactCache struct {
 	builds            map[string]int
 	sharedCache       string
 	dirOnce           sync.Once
+	dirRelease        func() error
 	dirError          error
 	sourceOnce        sync.Once
 	sourceError       error
@@ -47,8 +49,8 @@ func runWithArtifacts(root string, run func() int) int {
 		return 1
 	}
 	defer func() {
-		if artifacts.dir != "" {
-			_ = os.RemoveAll(artifacts.dir)
+		if artifacts.dirRelease != nil {
+			_ = artifacts.dirRelease()
 		}
 	}()
 	defer writeProofMetrics(root)
@@ -160,7 +162,7 @@ func effectiveArtifactKey(target string, flags []string, overlay map[string][]by
 
 func artifactDirectory() (string, error) {
 	artifacts.dirOnce.Do(func() {
-		artifacts.dir, artifacts.dirError = os.MkdirTemp("", "cli-artifacts-*")
+		artifacts.dir, artifacts.dirRelease, artifacts.dirError = ownedtemp.Create("cli-artifacts-")
 	})
 	return artifacts.dir, artifacts.dirError
 }
