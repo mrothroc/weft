@@ -26,10 +26,13 @@ initial: first
 states:
  - {name: first, executor_action: implement}
  - {name: second, executor_action: implement}
+ - {name: in_progress}
  - {name: done, terminal: true, terminal_kind: success}
 transitions:
  - {from: first, to: [second]}
  - {from: second, to: [done]}
+ - {from: done, to: [in_progress]}
+ - {from: in_progress, to: [done]}
 gate_bindings:
  - {transition: {from: first, to: second}, gate: fixture_check, auto: true, on_unavailable: fail}
  - {transition: {from: second, to: done}, gate: fixture_check, auto: true, on_unavailable: fail}

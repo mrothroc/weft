@@ -29,10 +29,13 @@ initial: alpha
 states:
  - {name: alpha, executor_action: transform}
  - {name: beta, executor_action: transform}
+ - {name: in_progress}
  - {name: omega, terminal: true, terminal_kind: success}
 transitions:
  - {from: alpha, to: [beta]}
  - {from: beta, to: [omega]}
+ - {from: omega, to: [in_progress]}
+ - {from: in_progress, to: [omega]}
 `
 
 func TestTasksDispatchRangeUsesLocalPlugin(t *testing.T) {
@@ -149,11 +152,14 @@ states:
  - {name: alpha, executor_action: compose, execution: {model: model-a, options: {effort: high}, session_affinity: alpha}}
  - {name: checkpoint}
  - {name: beta, executor_action: apply, execution: {model: model-b, options: {effort: medium}, session_affinity: alpha}}
+ - {name: in_progress}
  - {name: omega, terminal: true, terminal_kind: success}
 transitions:
  - {from: alpha, to: [checkpoint]}
  - {from: checkpoint, to: [beta]}
  - {from: beta, to: [omega]}
+ - {from: omega, to: [in_progress]}
+ - {from: in_progress, to: [omega]}
 gate_bindings:
  - {transition: {from: alpha, to: checkpoint}, gate: verification, auto: true}
  - {transition: {from: beta, to: omega}, gate: verification, auto: true}

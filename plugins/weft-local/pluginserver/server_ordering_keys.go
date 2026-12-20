@@ -97,7 +97,7 @@ var requestOrders = func() map[handlerKey]orderExtractor {
 	add("code", globalOrder, "review", "status", "attest", "attest_task")
 	add("doc-regions", globalOrder, "list", "verify", "sync")
 	add("tools", decisionToolOrder, "handle")
-	add("storage", keylessOrder, daemonproto.MethodLandAdmit)
+	add("storage", keylessOrder, daemonproto.MethodLandAdmit, daemonproto.MethodValidateTaskWorkflow)
 	// Post-landing task completion serializes per canonical project.
 	add("storage", byNested("scope", "landing", "project"), daemonproto.MethodLandSettle)
 	add("storage", storageOrder, "get", "update", "delete", "claim", "update_lifecycle", "begin", "end", "create")
