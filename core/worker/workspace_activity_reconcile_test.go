@@ -354,6 +354,166 @@ func TestLiveWorkspaceActivityReplayOrdering(t *testing.T) {
 	}
 }
 
+// deferredChildCancelContext models the ordering window between a caller
+// context's Done closing and its registered child being cancelled. WithCancel
+// arranges the child cancellation through AfterFunc; this context holds that
+// callback, so the child stays live after the caller is done. That is exactly
+// the state the reader reaches when it wakes on the caller's Done before
+// cancellation has propagated to the request's derived context.
+type deferredChildCancelContext struct {
+	done chan struct{}
+	mu   sync.Mutex
+	err  error
+	run  func()
+}
+
+func newDeferredChildCancelContext() *deferredChildCancelContext {
+	return &deferredChildCancelContext{done: make(chan struct{})}
+}
+func (c *deferredChildCancelContext) Deadline() (time.Time, bool) { return time.Time{}, false }
+func (c *deferredChildCancelContext) Done() <-chan struct{}       { return c.done }
+func (c *deferredChildCancelContext) Err() error {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.err
+}
+func (c *deferredChildCancelContext) Value(any) any { return nil }
+func (c *deferredChildCancelContext) AfterFunc(f func()) func() bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.err != nil {
+		go f()
+		return func() bool { return false }
+	}
+	c.run = f
+	return func() bool {
+		c.mu.Lock()
+		defer c.mu.Unlock()
+		if c.run == nil {
+			return false
+		}
+		c.run = nil
+		return true
+	}
+}
+
+// cancel marks the context done without releasing the held child cancellation.
+func (c *deferredChildCancelContext) cancel() {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.err == nil {
+		c.err = context.Canceled
+		close(c.done)
+	}
+}
+
+// TestLiveWorkspaceActivityOwnerCancelBeforeChild proves deterministically that
+// an owner whose own wait ended because its caller context is done abandons the
+// working writer with the observation hold, even though cancellation has not yet
+// reached the request's derived context. It reproduces the real cancel scenario
+// without repetition: the caller context's Done closes while its child's
+// cancellation callback is held, and the real recorder is parked in the
+// workspacerecordfake hooks.
+func TestLiveWorkspaceActivityOwnerCancelBeforeChild(t *testing.T) {
+	f := newTrustWorkspace(t, true)
+	h, controller, clock := resultAuthority(t, f)
+	parked := make(chan struct{})
+	releaseWrite := make(chan struct{})
+	releaseReturn := make(chan struct{})
+	unparkWrite := sync.OnceFunc(func() { close(releaseWrite) })
+	unparkReturn := sync.OnceFunc(func() { close(releaseReturn) })
+	observed := make(chan activityRecordResult, 8)
+	var dispositions atomic.Int32
+	provider := workspacerecordfake.New(&resultDispositionCounter{f.provider, &dispositions}, func(executor.LeaseRef) workspacerecordfake.Hooks {
+		return workspacerecordfake.Hooks{
+			Before: func(call workspacerecordfake.Call) context.Context {
+				switch call.Ordinal {
+				case 2:
+					expired, cancel := context.WithDeadline(call.Context, time.Unix(1, 0))
+					cancel()
+					return expired
+				case 3:
+					close(parked)
+					<-releaseWrite
+					// Model admitted physical I/O that completes despite cancellation.
+					return context.WithoutCancel(call.Context)
+				}
+				return nil
+			},
+			After: func(call workspacerecordfake.Call, err error) {
+				observed <- activityRecordResult{call, err}
+				if call.Ordinal == 3 {
+					// Hold the writer beyond publication so the observation hold is
+					// observable before the subscription retires it.
+					<-releaseReturn
+				}
+			},
+		}
+	})
+	scoped, p := scopeRunWorkspace(provider, h)
+	defer func() {
+		unparkWrite()
+		unparkReturn()
+		_ = p.closeObservation()
+	}()
+	ref := h.Binding().Lease
+	ws, err := scoped.Provision(h.Context(), executor.ProvisionOptsFromLease(*f.lease))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if first := takeActivityRecord(t, observed); first.call.Ordinal != 1 || first.err != nil {
+		t.Fatalf("initial recording failed: ordinal=%d err=%v", first.call.Ordinal, first.err)
+	}
+	clock.advance(time.Second)
+	if err := controller.renew(false, false); err != nil {
+		t.Fatal(err)
+	}
+	failed := takeActivityRecord(t, observed)
+	if !errors.Is(failed.err, context.DeadlineExceeded) || !executor.WorktreeRecordActivityStale(ws.RootDir) {
+		t.Fatalf("failed attempt did not latch: %v", failed.err)
+	}
+	caller := newDeferredChildCancelContext()
+	requestCtx, requestCancel := context.WithCancel(caller)
+	defer requestCancel()
+	subscription, request, cancelReplay, err := p.captureWorkspaceActivity(requestCtx, ws, ref)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cancelReplay == nil {
+		t.Fatal("fresh live replay did not capture an owner")
+	}
+	defer cancelReplay()
+	waitIsolationSignal(t, parked, "live replay did not start")
+	// The caller is done, but its child's cancellation callback is still held.
+	caller.cancel()
+	if err := p.joinWorkspaceActivity(caller, subscription, request, true); err == nil {
+		t.Fatal("owner cancellation was not refused")
+	}
+	unparkWrite()
+	if replay := takeActivityRecord(t, observed); replay.call.Ordinal != 3 || replay.err != nil {
+		t.Fatalf("late write did not complete: ordinal=%d err=%v", replay.call.Ordinal, replay.err)
+	}
+	if !executor.WorktreeRecordActivityStale(ws.RootDir) {
+		t.Fatal("owner-cancelled replay did not retain its unjoined writer hold")
+	}
+	assertRetained := func() {
+		t.Helper()
+		if err := p.RecordWorkspaceDisposition(h.Context(), ws, executor.WorktreeRecoveryUnsettled); err == nil {
+			t.Fatal("owner-cancelled replay allowed disposition")
+		}
+		if err := p.Cleanup(h.Context(), ws); err == nil {
+			t.Fatal("owner-cancelled replay allowed cleanup")
+		}
+		if dispositions.Load() != 0 {
+			t.Fatalf("owner-cancelled replay recorded %d dispositions", dispositions.Load())
+		}
+	}
+	assertRetained()
+	unparkReturn()
+	waitIsolationSignal(t, subscription.done, "late recorder did not join")
+	assertRetained()
+}
+
 func TestLiveWorkspaceActivitySkipsHealthyReaders(t *testing.T) {
 	f := newTrustWorkspace(t, true)
 	ws, err := f.provider.Provision(t.Context(), executor.ProvisionOptsFromLease(*f.lease))

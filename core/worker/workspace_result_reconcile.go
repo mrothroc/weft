@@ -215,7 +215,12 @@ func (p *leaseWorkspaceProvisioner) joinWorkspaceActivity(ctx context.Context, s
 	abandon := false
 	if !request.finished {
 		err = errors.Join(ctx.Err(), context.Cause(request.ctx))
-		if owner && request.ctx.Err() != nil {
+		// An owner whose own wait ended because its caller context is done must
+		// treat the request as cancelled even when cancellation has not yet
+		// propagated to the derived request context. Otherwise the reader returns
+		// with a working writer unjoined, and a physical write that completes
+		// anyway can clear the stale marker without an observation hold.
+		if owner && (request.ctx.Err() != nil || ctx.Err() != nil) {
 			request.finish(err)
 			if s.working {
 				abandon = true

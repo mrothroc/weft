@@ -45,14 +45,15 @@ func TestWorkflowReviewMissingResultIdentity(t *testing.T) {
 	t.Run("managed", func(t *testing.T) {
 		f := newTrustWorkspace(t, true)
 		b := &trustBackend{}
+		fault := newManagedIdentityFault(f.provider)
 		var ws *executor.Workspace
-		e := &trustEngine{run: func(w *executor.Workspace) { ws = w; w.ManagedIdentity = nil }}
+		e := &trustEngine{run: func(w *executor.Workspace) { ws = w; fault.HideIdentity(w) }}
 		t.Cleanup(func() {
 			if ws != nil {
 				_ = f.provider.Cleanup(context.Background(), ws)
 			}
 		})
-		err := trustRun(t, f, b, e, f.provider, approvingGates())
+		err := trustRun(t, f, b, e, fault, approvingGates())
 		var recovery *executor.WorkspaceResultRecoveryError
 		if !errors.As(err, &recovery) {
 			t.Errorf("managed result without identity was not refused with WorkspaceResultRecoveryError: %v", err)

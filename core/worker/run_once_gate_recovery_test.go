@@ -67,9 +67,15 @@ func testRunOnceManagedGateCapture(t *testing.T, fault string) {
 	backend := &poolEffectBackend{}
 	store := newCPMockCheckpointStore()
 	var cleanups atomic.Int32
-	var provider executor.Provisioner = mergeManagedProvider{f.provider, &cleanups}
+	base := mergeManagedProvider{f.provider, &cleanups}
+	var provider executor.Provisioner = base
+	var faultGuard *managedIdentityFault
 	var workspace *executor.Workspace
 	var identity *executor.ManagedWorkspaceIdentity
+	if fault == "allocation_identity" {
+		faultGuard = newManagedIdentityFault(base)
+		provider = faultGuard
+	}
 	if fault == "missing_managed_wrapper" {
 		var err error
 		workspace, err = f.provider.Provision(t.Context(), executor.ProvisionOptsFromLease(*f.lease))
@@ -83,13 +89,17 @@ func testRunOnceManagedGateCapture(t *testing.T, fault string) {
 		workspace, identity = ws, ws.ManagedIdentity
 		checkpoint.WorkspacePath = ws.RootDir
 		store.checkpoints[f.lease.TaskID] = &checkpoint
-		if fault == "allocation_identity" {
-			ws.ManagedIdentity = nil
+		if faultGuard != nil {
+			faultGuard.HideIdentity(ws)
 		}
 	}}
 	t.Cleanup(func() {
 		if workspace != nil {
-			workspace.ManagedIdentity = identity
+			if faultGuard != nil {
+				faultGuard.RestoreIdentity(workspace, identity)
+			} else {
+				workspace.ManagedIdentity = identity
+			}
 			if _, err := os.Stat(workspace.RootDir); err == nil {
 				if err := f.provider.Cleanup(context.Background(), workspace); err != nil {
 					t.Errorf("fixture cleanup: %v", err)
