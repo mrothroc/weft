@@ -154,7 +154,13 @@ func enrollmentEligibleQuery(ctx context.Context, cfg Config, q originReader) (b
 		return false, enrollmentMetadataFailure(err)
 	}
 	if cfg.checkEnrollmentRoot {
-		if err = checkAuthorityRoot(ctx, q, filepath.Dir(cfg.IssuerDirectory), false); err != nil {
+		// Match the physical parent recorded by openStore even when a
+		// caller supplied a symlinked ancestor. Never resolve journal text.
+		parent, err := canonicalPlacementPath(filepath.Dir(cfg.IssuerDirectory))
+		if err != nil {
+			return false, placementConflict()
+		}
+		if err = checkAuthorityRoot(ctx, q, parent, false); err != nil {
 			return false, err
 		}
 	}
