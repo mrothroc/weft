@@ -64,6 +64,10 @@ func runWorkspaceRecoveryDiscard(cmd *cobra.Command, args []string, inputs runti
 	if errors.As(err, &incomplete) {
 		return workspaceDiscardNext(incomplete, req, inputs.Paths.RuntimeDir)
 	}
+	var refusal *adhoclease.WorkspaceDiscardRefusal
+	if errors.As(err, &refusal) {
+		return workspaceDiscardRefusalMessage(refusal, inputs.Paths.RuntimeDir)
+	}
 	if err != nil {
 		return fmt.Errorf("workspace discard refused: %w", err)
 	}
@@ -87,8 +91,63 @@ func workspaceDiscardNext(incomplete *adhoclease.WorkspaceDiscardIncomplete, req
 		command = "WEFT_RUNTIME_DIR=" + quote(runtimeDir) + " " + command
 	}
 	var evidence *adhoclease.WorkspaceEvidenceIncomplete
-	if errors.As(incomplete, &evidence) {
+	switch {
+	case errors.As(incomplete, &evidence):
 		return fmt.Errorf("%s. %w. Run %s", incomplete, evidence, command)
+	case incomplete.Err != nil:
+		return fmt.Errorf("%s: %w. Run %s", incomplete, incomplete.Err, command)
+	default:
+		return fmt.Errorf("%s. Run %s", incomplete, command)
 	}
-	return fmt.Errorf("%s. Run %s", incomplete, command)
+}
+
+// workspaceDiscardRefusalMessage renders a typed refusal for recovery-discard.
+func workspaceDiscardRefusalMessage(refusal *adhoclease.WorkspaceDiscardRefusal, runtimeDir string) error {
+	return workspaceRefusalMessage("discard", refusal, runtimeDir)
+}
+
+// workspaceRefusalMessage renders a typed refusal and its supported next command
+// for any workspace-recovery verb, while remaining unwrappable to the typed
+// refusal. Dynamic flag values are shell-quoted the same way workspaceDiscardNext
+// quotes them; a missing next command says so plainly.
+func workspaceRefusalMessage(verb string, refusal *adhoclease.WorkspaceDiscardRefusal, runtimeDir string) error {
+	message := "workspace " + verb + " refused: " + refusal.Code + ": " + refusal.Reason
+	if len(refusal.Next) == 0 {
+		message += ". No supported command removes this workspace yet"
+		return &workspaceDiscardRefusalError{refusal: refusal, message: message}
+	}
+	command := workspaceDiscardNextCommand(refusal.Next)
+	if runtimeDir != "" {
+		command = "WEFT_RUNTIME_DIR=" + shellQuoteWorkspaceArg(runtimeDir) + " " + command
+	}
+	message += ". Run " + command
+	return &workspaceDiscardRefusalError{refusal: refusal, message: message}
+}
+
+// workspaceDiscardRefusalError keeps the rendered message while remaining
+// errors.As-able to the typed *WorkspaceDiscardRefusal (and, through it,
+// ErrConflict).
+type workspaceDiscardRefusalError struct {
+	refusal *adhoclease.WorkspaceDiscardRefusal
+	message string
+}
+
+func (e *workspaceDiscardRefusalError) Error() string { return e.message }
+func (e *workspaceDiscardRefusalError) Unwrap() error { return e.refusal }
+
+// workspaceDiscardNextCommand joins a next-command argv, single-quoting the
+// values that may carry arbitrary text (after --root and --reason).
+func workspaceDiscardNextCommand(argv []string) string {
+	parts := make([]string, len(argv))
+	for i, arg := range argv {
+		parts[i] = arg
+		if i > 0 && (argv[i-1] == "--root" || argv[i-1] == "--reason") {
+			parts[i] = shellQuoteWorkspaceArg(arg)
+		}
+	}
+	return strings.Join(parts, " ")
+}
+
+func shellQuoteWorkspaceArg(value string) string {
+	return "'" + strings.ReplaceAll(value, "'", "'\"'\"'") + "'"
 }

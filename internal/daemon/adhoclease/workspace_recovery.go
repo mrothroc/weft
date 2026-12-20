@@ -162,7 +162,7 @@ func (s *Store) inspectWorkspaceRecovery(ctx context.Context, r executor.Worktre
 		}
 		return workspaceAttachmentsClosed(ctx, s.db, g)
 	})
-	return g, disposition, err
+	return g, disposition, s.classifyRemovalUnresolved(ctx, g, r, "", err)
 }
 
 // Discarding files cannot clear an outstanding plugin reservation. These are

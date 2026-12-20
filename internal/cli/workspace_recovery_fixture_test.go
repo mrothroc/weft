@@ -14,8 +14,10 @@ import (
 	"wefthq.dev/weft/internal/worker/runtimepath"
 
 	"github.com/spf13/cobra"
+	"wefthq.dev/weft/core/execproc"
 	"wefthq.dev/weft/core/executor"
 	"wefthq.dev/weft/core/plugin/daemonproto"
+	"wefthq.dev/weft/core/timefmt"
 	"wefthq.dev/weft/internal/daemon/adhoclease"
 	"wefthq.dev/weft/internal/daemon/dispatch/admissionstore"
 )
@@ -103,6 +105,43 @@ func (f *recoveryCommandFixture) workspace(t *testing.T, name, fault string) (ex
 	}
 	if fault == "settled-binding" {
 		f.archiveSettledBinding(t, g)
+	} else if fault == "terminal-complete" || fault == "terminal-complete-cleanup" {
+		if fault == "terminal-complete-cleanup" {
+			if err := p.(executor.WorkspaceDispositionRecorder).RecordWorkspaceDisposition(t.Context(), ws, executor.WorktreeCleanupReady); err != nil {
+				t.Fatal(err)
+			}
+		}
+		op, err := adhoclease.NewOperation("complete", executor.RunResult{Success: true})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := f.host.ApplyLocal(executor.WithLeaseBinding(t.Context(), g.Binding()), g, op); err != nil {
+			t.Fatal(err)
+		}
+		if err := f.host.Fence(t.Context(), g); err != nil {
+			t.Fatal(err)
+		}
+	} else if fault == "terminal-fail" || fault == "drain-recovered-terminal" {
+		op, err := adhoclease.NewOperation("fail", map[string]string{"reason": "fixture failure"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := f.host.ApplyLocal(executor.WithLeaseBinding(t.Context(), g.Binding()), g, op); err != nil {
+			t.Fatal(err)
+		}
+		disposition := executor.WorktreeRecoveryUnsettled
+		if fault == "drain-recovered-terminal" {
+			disposition = executor.WorktreeInspectionOnly
+		}
+		if err := p.(executor.WorkspaceDispositionRecorder).RecordWorkspaceDisposition(t.Context(), ws, disposition); err != nil {
+			t.Fatal(err)
+		}
+		if fault == "drain-recovered-terminal" {
+			f.insertRecoveredDrain(t, g)
+		}
+		if err := f.host.Fence(t.Context(), g); err != nil {
+			t.Fatal(err)
+		}
 	} else if strings.HasPrefix(fault, "inspection") || taskRef != "" {
 		event := executor.EscalationEvent{
 			TaskID:   taskRef,
@@ -167,6 +206,46 @@ func (f *recoveryCommandFixture) workspace(t *testing.T, name, fault string) (ex
 	}
 	t.Fatal("fixture workspace not discovered")
 	return executor.WorktreeRecord{}, ""
+}
+
+func (f *recoveryCommandFixture) insertRecoveredDrain(t *testing.T, g adhoclease.Grant) {
+	t.Helper()
+	ctx := t.Context()
+	db := f.settledBindingDB(t)
+	const executionID = "fixture-recovered-execution"
+	now := timefmt.Format(time.Now().UTC())
+	receipt, err := json.Marshal(execproc.ProcessEvidence{Nonce: executionID, Joined: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	observation, err := adhoclease.NewOperation("recovery_observation", adhoclease.RecoveryObservation{
+		Proof: "fixture", Sequence: 1, AuditID: "fixture-audit", ObservedAt: now, Recovered: []string{executionID},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	tx, err := db.BeginTx(ctx, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = tx.Rollback() }()
+	if _, err := tx.ExecContext(ctx, `INSERT INTO adhoc_execution_drains
+		(execution_id,lease_token,runner_pid,runner_start_identity,phase,drain_receipt,updated_at)
+		VALUES(?,?,?,?,'unknown',?,?)`, executionID, g.Run.Lease.Token, 1, "fixture", receipt, now); err != nil {
+		t.Fatal(err)
+	}
+	raw, err := json.Marshal(f.host.Receipt(g, observation))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := tx.ExecContext(ctx, `INSERT INTO adhoc_operations
+		(operation_id,lease_token,run_id,attempt,generation,kind,request_digest,payload,state,receipt,created_at,confirmed_at)
+		VALUES(?,?,?,?,?,?,?,?,'confirmed',?,?,?)`, observation.ID, g.Run.Lease.Token, g.Run.RunID, g.Run.Attempt, g.Run.Lease.Generation, observation.Kind, observation.Digest, []byte(observation.Payload), raw, now, now); err != nil {
+		t.Fatal(err)
+	}
+	if err := tx.Commit(); err != nil {
+		t.Fatal(err)
+	}
 }
 
 func (f *recoveryCommandFixture) providerEscalation(t *testing.T, g adhoclease.Grant, event executor.EscalationEvent, refused bool) {
