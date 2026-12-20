@@ -205,6 +205,25 @@ func (a *EffectAttachment) DiscardInspectionWorkspace(ctx context.Context, req W
 	return s.finishInspectionDiscard(ctx, base, g, op, intent, false)
 }
 
+// InspectWorkspaceDiscard evaluates the same recovery-discard preflight that
+// DiscardInspectionWorkspace runs before it records an intent. It writes
+// nothing: no intent, no evidence, no filesystem effect and no row change. The
+// returned error is a *WorkspaceDiscardRefusal when a classified rule refuses.
+func (a *EffectAttachment) InspectWorkspaceDiscard(ctx context.Context, record executor.WorktreeRecord) error {
+	s := a.store
+	g, err := historicalGrant(ctx, s.db, record.LeaseToken)
+	if err != nil {
+		return err
+	}
+	if !inspectionDiscardGrantMatches(g, record) {
+		return ErrConflict
+	}
+	return s.withGate(ctx, g.Run.RunID, false, func() error {
+		_, _, err := s.inspectDiscardTarget(ctx, g, Operation{}, record, &discardInspectionIntent{})
+		return err
+	})
+}
+
 func inspectionDiscardGrantMatches(g Grant, r executor.WorktreeRecord) bool {
 	return r.State == "ready" && g.Run.RunID == r.RunID && g.Run.Lease.Generation == r.LeaseGeneration &&
 		g.TaskRef == r.TaskID && g.SourceRoot == r.SourceRoot
@@ -232,10 +251,10 @@ func findInspectionDiscardRecord(ctx context.Context, base string, req Workspace
 
 func (s *Store) inspectDiscardTarget(ctx context.Context, g Grant, op Operation, record executor.WorktreeRecord, intent *discardInspectionIntent) (*executor.WorkspaceResultRef, bool, error) {
 	if record.RecoveryDisposition != executor.WorktreeInspectionOnly && record.RecoveryDisposition != executor.WorktreeRecoveryUnsettled {
-		return nil, false, ErrConflict
+		return nil, false, s.discardDispositionRefusal(ctx, g, record)
 	}
 	if err := s.inspectionDiscardReady(ctx, g, op); err != nil {
-		return nil, false, err
+		return nil, false, s.classifyRemovalUnresolved(ctx, g, record, op.ID, err)
 	}
 	if _, err := privateDirectory(filepath.Dir(record.RootDir)); err != nil {
 		return nil, false, err
@@ -249,7 +268,12 @@ func (s *Store) inspectDiscardTarget(ctx context.Context, g Grant, op Operation,
 	}
 	settled := intent.BindingAuditID != ""
 	if !dirty && !settled && record.RecoveryDisposition != executor.WorktreeInspectionOnly {
-		return nil, false, ErrConflict
+		if terminal.Kind == "complete" {
+			return nil, false, s.discardRefusal(WorkspaceDiscardCompletedRun, g, record)
+		}
+		// No artifact-recovery claim reached here (those refuse earlier in
+		// inspectionDiscardTerminal), so recovery-reclaim would itself refuse.
+		return nil, false, s.discardRefusal(WorkspaceDiscardUnsettledIneligible, g, record)
 	}
 	intent.TerminalID, intent.TerminalKind = terminal.ID, terminal.Kind
 	intent.Drain, err = s.inspectionDiscardDrain(ctx, g, record, settled)

@@ -48,6 +48,15 @@ func (s *Store) inspectionDiscardDrain(ctx context.Context, g Grant, r executor.
 	if err == nil && summary == (discardDrainEvidence{}) && (r.ExternalEffect == nil || r.ExternalEffect.Status != "unstarted") {
 		err = ErrConflict
 	}
+	if err != nil && !settled {
+		// A binding-recovered drain is read as recovered only when settled is
+		// true, but settled requires the absence of a terminal report. When a
+		// terminal report exists, the same rows refuse here; name that
+		// combination instead of the bare conflict.
+		if recovered, recErr := readWorkspaceDrain(ctx, s.db, g, true); recErr == nil && recovered.Recovered > 0 {
+			return summary, s.discardRefusal(WorkspaceDiscardDrainUnproven, g, r)
+		}
+	}
 	return summary, err
 }
 
@@ -131,11 +140,11 @@ func (s *Store) inspectionDiscardTerminal(ctx context.Context, g Grant, r execut
 			return op, nil, false, ErrConflict
 		}
 		if _, claimed := event.Metadata["artifact_recovery"]; claimed {
-			return op, nil, false, ErrConflict
+			return op, nil, false, s.discardRefusal(WorkspaceDiscardUseReclaim, g, r)
 		}
 	case "fail":
 		if strings.Contains(command.Message, "\nWEFT_ARTIFACT_RECOVERY_V1:") {
-			return op, nil, false, ErrConflict
+			return op, nil, false, s.discardRefusal(WorkspaceDiscardUseReclaim, g, r)
 		}
 		dirtyResult = g.TaskRef == "" && g.Run.Placement == "adhoc" && command.Message == executor.WorkspaceResultUncommittedReason
 	}

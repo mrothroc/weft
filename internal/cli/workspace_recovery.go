@@ -63,6 +63,7 @@ type workspaceRecoveryEntry struct {
 	AgeSeconds      float64 `json:"age_seconds"`
 	Reclaimable     bool    `json:"reclaimable"`
 	Discardable     bool    `json:"discardable,omitempty"`
+	DiscardRefusal  string  `json:"discard_refusal,omitempty"`
 	Reason          string  `json:"reason,omitempty"`
 	Branch          string  `json:"branch,omitempty"`
 	LeaseGeneration string  `json:"lease_generation,omitempty"`
@@ -307,22 +308,34 @@ func runWorkspaceRecoveryList(cmd *cobra.Command, _ []string, inputs runtimepath
 							row.Discardable = err == nil
 							row.Reason = "dirty result: use weft workspace recovery-discard"
 							if err != nil {
-								row.Reason = err.Error()
+								if !setWorkspaceDiscardRefusal(&row, err) {
+									row.Reason = err.Error()
+								}
 							}
 							break
 						}
 						if r.RecoveryDisposition == executor.WorktreeInspectionOnly {
+							// Keeps today's guidance only while discard would accept it; a
+							// typed refusal replaces the stale recovery-discard advice.
+							setWorkspaceDiscardRefusal(&row, authority.InspectWorkspaceDiscard(ctx, *r))
 							break
 						}
 						d, checkErr := authority.InspectWorkspaceRecovery(ctx, *r)
 						if d != nil {
 							row.Stage = d.Stage
 						}
+						discardErr := authority.InspectWorkspaceDiscard(ctx, *r)
 						if checkErr == nil {
 							row.Reclaimable = true
 							row.Reason = ""
+							// A reclaimable row keeps its empty reason exactly as before; the
+							// code alone still tells the operator that discard would refuse it.
+							if code, ok := workspaceDiscardRefusalCode(discardErr); ok {
+								row.DiscardRefusal = code
+							}
 						} else {
 							row.Reason = checkErr.Error()
+							setWorkspaceDiscardRefusal(&row, discardErr)
 						}
 					}
 				}
@@ -397,6 +410,10 @@ func runWorkspaceRecoveryReclaim(cmd *cobra.Command, args []string, inputs runti
 		}
 		defer func() { _ = authority.Close() }()
 		if err := authority.ReclaimWorkspace(ctx, layout.Workspaces(), *entry.Record, digest); err != nil {
+			var refusal *adhoclease.WorkspaceDiscardRefusal
+			if errors.As(err, &refusal) {
+				return workspaceRefusalMessage("recovery", refusal, inputs.Paths.RuntimeDir)
+			}
 			return fmt.Errorf("workspace recovery refused: %w", err)
 		}
 		return json.NewEncoder(cmd.OutOrStdout()).Encode(map[string]any{"workspace_id": args[0], "reclaimed": true, "branch": entry.Record.Branch, "branch_retained": true})
@@ -458,6 +475,24 @@ func recordWorkspaceRecoveryHold(holds []workspaceRecoveryHold, r *executor.Work
 		}
 	}
 	return reason
+}
+
+func workspaceDiscardRefusalCode(err error) (string, bool) {
+	var refusal *adhoclease.WorkspaceDiscardRefusal
+	if !errors.As(err, &refusal) {
+		return "", false
+	}
+	return refusal.Code, true
+}
+
+func setWorkspaceDiscardRefusal(row *workspaceRecoveryEntry, err error) bool {
+	var refusal *adhoclease.WorkspaceDiscardRefusal
+	if !errors.As(err, &refusal) {
+		return false
+	}
+	row.DiscardRefusal = refusal.Code
+	row.Reason = refusal.Reason
+	return true
 }
 
 func workspaceInspectionReason(entry executor.ManagedWorktreeEntry) error {
