@@ -87,7 +87,7 @@ func workspaceDiscardRefusalReason(code string) string {
 func workspaceDiscardNextCommand(code, source string, r executor.WorktreeRecord) []string {
 	switch code {
 	case WorkspaceDiscardUseReclaim:
-		return []string{"weft", "workspace", "recovery-reclaim", r.WorkspaceID, "--root", source, "--expected-record", executor.ManagedWorktreeRecordDigest(r)}
+		return []string{"weft", "workspace", "recovery-reclaim", r.WorkspaceID, "--root", source, "--expected-record", executor.ManagedWorktreeRecordDigest(r), "--discard"}
 	case WorkspaceDiscardCompletedRun, WorkspaceDiscardDrainUnproven, WorkspaceDiscardUnsettledIneligible, WorkspaceRemovalUnresolved:
 		return []string{"weft", "workspace", "recovery-list", "--root", source}
 	default:

@@ -27,7 +27,7 @@ func discardRefusalNextCommand(t *testing.T, f *recoveryCommandFixture, record e
 	}
 	switch code {
 	case adhoclease.WorkspaceDiscardUseReclaim:
-		return prefix + "weft workspace recovery-reclaim " + record.WorkspaceID + " --root " + quote(f.source) + " --expected-record " + digest
+		return prefix + "weft workspace recovery-reclaim " + record.WorkspaceID + " --root " + quote(f.source) + " --expected-record " + digest + " --discard"
 	case adhoclease.WorkspaceDiscardCompletedRun, adhoclease.WorkspaceDiscardDrainUnproven, adhoclease.WorkspaceDiscardUnsettledIneligible, adhoclease.WorkspaceRemovalUnresolved:
 		return prefix + "weft workspace recovery-list --root " + quote(f.source)
 	default:
