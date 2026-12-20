@@ -4,6 +4,8 @@ import (
 	"bytes"
 	"os"
 	"path/filepath"
+	"slices"
+	"sort"
 	"strings"
 	"testing"
 
@@ -188,10 +190,10 @@ func TestPrunePublicationCacheMissingRootIsNoOp(t *testing.T) {
 }
 
 func TestPrunePublicationCacheRefusesUnusableRoot(t *testing.T) {
-	t.Run("cache path has no parent", func(t *testing.T) {
-		code, _, errOut := runTool(t, "-cache-path=weft-publication")
-		if code != 2 || !strings.Contains(errOut, "no publication root") {
-			t.Fatalf("exit=%d stderr=%s, want exit 2 naming the missing parent", code, errOut)
+	t.Run("relative cache path", func(t *testing.T) {
+		code, _, errOut := runTool(t, "-cache-path="+filepath.Join("modcache", publicationDirName, currentDigest))
+		if code != 2 || !strings.Contains(errOut, "not absolute") {
+			t.Fatalf("exit=%d stderr=%s, want exit 2 refusing a relative path", code, errOut)
 		}
 	})
 	t.Run("publication root parent is missing", func(t *testing.T) {
@@ -227,6 +229,200 @@ func TestPrunePublicationCacheRefusesUnusableRoot(t *testing.T) {
 			t.Fatalf("exit=%d stderr=%s, want exit 2 refusing a non-directory", code, errOut)
 		}
 	})
+}
+
+func TestPrunePublicationCacheRefusesWrongRoot(t *testing.T) {
+	t.Run("plain module cache path", func(t *testing.T) {
+		root := t.TempDir()
+		pkg := filepath.Join(root, "pkg")
+		mustMkdir(t, filepath.Join(pkg, "mod"))
+		mustMkdir(t, filepath.Join(pkg, "other"))
+		before := snapshotTree(t, pkg)
+
+		code, _, errOut := runTool(t, "-cache-path="+filepath.Join(pkg, "mod"))
+		if code != 2 || !strings.Contains(errOut, "not directly under") {
+			t.Fatalf("exit=%d stderr=%s, want exit 2 refusing a plain module-cache path", code, errOut)
+		}
+		// The sibling directories next to mod must be untouched.
+		requireTreeUnchanged(t, pkg, before)
+	})
+
+	t.Run("parent is publication root but base is not a digest", func(t *testing.T) {
+		base := filepath.Join(t.TempDir(), "modcache")
+		pub := filepath.Join(base, publicationDirName)
+		mustMkdir(t, filepath.Join(pub, "not-a-digest"))
+		before := snapshotTree(t, base)
+
+		code, _, errOut := runTool(t, "-cache-path="+filepath.Join(pub, "not-a-digest"))
+		if code != 2 || !strings.Contains(errOut, "40-character lowercase hex") {
+			t.Fatalf("exit=%d stderr=%s, want exit 2 refusing a non-digest base", code, errOut)
+		}
+		requireTreeUnchanged(t, base, before)
+	})
+
+	t.Run("relative and unclean paths", func(t *testing.T) {
+		tmp := t.TempDir()
+		pub := filepath.Join(tmp, "modcache", publicationDirName)
+		mustMkdir(t, filepath.Join(pub, currentDigest))
+		before := snapshotTree(t, tmp)
+
+		relative := filepath.Join("modcache", publicationDirName, currentDigest)
+		code, _, errOut := runTool(t, "-cache-path="+relative)
+		if code != 2 || !strings.Contains(errOut, "not absolute") {
+			t.Fatalf("relative: exit=%d stderr=%s, want exit 2 refusing it", code, errOut)
+		}
+		requireTreeUnchanged(t, tmp, before)
+
+		unclean := tmp + "/modcache/../modcache/" + publicationDirName + "/" + currentDigest
+		code, _, errOut = runTool(t, "-cache-path="+unclean)
+		if code != 2 || !strings.Contains(errOut, "not clean") {
+			t.Fatalf("unclean: exit=%d stderr=%s, want exit 2 refusing it", code, errOut)
+		}
+		requireTreeUnchanged(t, tmp, before)
+	})
+}
+
+func TestPrunePublicationCacheRefusesPlainModuleCacheFromScript(t *testing.T) {
+	root := t.TempDir()
+	pkg := filepath.Join(root, "pkg")
+	mod := filepath.Join(pkg, "mod")
+	mustMkdir(t, mod)
+	mustMkdir(t, filepath.Join(pkg, "other"))
+	before := snapshotTree(t, pkg)
+
+	fakeRepo := t.TempDir()
+	writeStubPublicationCache(t, fakeRepo, "#!/bin/sh\nset -eu\nprintf '%s\\n' '"+mod+"'\n")
+	t.Chdir(fakeRepo)
+
+	code, _, errOut := runTool(t)
+	if code != 2 || !strings.Contains(errOut, "not directly under") {
+		t.Fatalf("exit=%d stderr=%s, want exit 2 refusing the script's plain module-cache path", code, errOut)
+	}
+	requireTreeUnchanged(t, pkg, before)
+}
+
+func TestCurrentCachePathStripsPublishedModulesEnv(t *testing.T) {
+	fakeRepo := t.TempDir()
+	valid := filepath.Join(fakeRepo, "modcache", publicationDirName, currentDigest)
+	writeStubPublicationCache(t, fakeRepo, "#!/bin/sh\nset -eu\n"+
+		"if [ -n \"${"+publishedModulesEnv+":-}\" ]; then\n"+
+		"  echo \"child saw "+publishedModulesEnv+"\" >&2\n"+
+		"  exit 9\n"+
+		"fi\n"+
+		"printf '%s\\n' '"+valid+"'\n")
+	t.Setenv(publishedModulesEnv, "1")
+
+	got, err := currentCachePathIn(fakeRepo)
+	if err != nil {
+		t.Fatalf("resolver failed with %s in the parent, so the child saw it: %v", publishedModulesEnv, err)
+	}
+	if got != valid {
+		t.Fatalf("resolver returned %q, want %q", got, valid)
+	}
+}
+
+func TestPrunePublicationCacheSkipsNonDigestChild(t *testing.T) {
+	base := filepath.Join(t.TempDir(), "modcache")
+	pub := filepath.Join(base, publicationDirName)
+	mustMkdir(t, pub)
+	mustMkdir(t, filepath.Join(pub, currentDigest))
+	mustMkdir(t, filepath.Join(pub, "not-a-digest"))
+	before := snapshotTree(t, base)
+
+	code, _, errOut := runTool(t, "-cache-path="+filepath.Join(pub, currentDigest))
+	if code != 1 {
+		t.Fatalf("exit=%d, want 1 (non-digest child is a finding); stderr=%s", code, errOut)
+	}
+	if !strings.Contains(errOut, "skipped non-digest") {
+		t.Fatalf("stderr lacks the non-digest skip report:\n%s", errOut)
+	}
+	if _, err := os.Stat(filepath.Join(pub, "not-a-digest")); err != nil {
+		t.Fatalf("non-digest child was removed: %v", err)
+	}
+	requireTreeUnchanged(t, base, before)
+}
+
+// writeStubPublicationCache writes a fake repository root whose
+// internal/scripts/publication-cache is the supplied executable script.
+func writeStubPublicationCache(t *testing.T, root, body string) {
+	t.Helper()
+	if err := os.WriteFile(filepath.Join(root, "go.mod"), []byte("module fake\n\ngo 1.27.0\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	dir := filepath.Join(root, "internal", "scripts")
+	mustMkdir(t, dir)
+	if err := os.WriteFile(filepath.Join(dir, "publication-cache"), []byte(body), 0o755); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func mustMkdir(t *testing.T, dir string) {
+	t.Helper()
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// snapshotTree records every path under dir with its kind and permission bits,
+// using root-scoped APIs only: it never follows a symlink and never touches a
+// path outside dir.
+func snapshotTree(t *testing.T, dir string) []string {
+	t.Helper()
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = root.Close() }()
+	var out []string
+	var walk func(name, rel string)
+	walk = func(name, rel string) {
+		info, err := root.Lstat(name)
+		if err != nil {
+			t.Fatalf("lstat %s: %v", name, err)
+		}
+		kind := "file"
+		switch {
+		case info.Mode()&os.ModeSymlink != 0:
+			kind = "link"
+		case info.IsDir():
+			kind = "dir"
+		}
+		out = append(out, rel+"|"+kind+"|"+info.Mode().Perm().String())
+		if !info.IsDir() {
+			return
+		}
+		dirFile, err := root.Open(name)
+		if err != nil {
+			t.Fatalf("open %s: %v", name, err)
+		}
+		entries, err := dirFile.ReadDir(-1)
+		_ = dirFile.Close()
+		if err != nil {
+			t.Fatalf("read %s: %v", name, err)
+		}
+		for _, entry := range entries {
+			child := entry.Name()
+			childRel := child
+			if rel != "." {
+				childRel = rel + "/" + child
+			}
+			walk(filepath.Join(name, child), childRel)
+		}
+	}
+	walk(".", ".")
+	sort.Strings(out)
+	return out
+}
+
+func requireTreeUnchanged(t *testing.T, dir string, before []string) {
+	t.Helper()
+	if len(before) == 0 {
+		t.Fatalf("snapshot of %s is empty; the unchanged assertion would be vacuous", dir)
+	}
+	after := snapshotTree(t, dir)
+	if !slices.Equal(before, after) {
+		t.Fatalf("tree under %s changed:\nbefore: %v\nafter:  %v", dir, before, after)
+	}
 }
 
 // makeWritable restores owner write permission recursively, never following a

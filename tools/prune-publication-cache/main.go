@@ -41,6 +41,16 @@ import (
 	"strings"
 )
 
+const (
+	// publicationDirName is the single definition of the publication root's
+	// directory name; the validator and the default resolver both use it.
+	publicationDirName = ".weft-publication"
+	// publishedModulesEnv makes internal/scripts/publication-cache print the
+	// plain module cache instead of a prospective digest directory. The default
+	// resolver strips it from the child so it always learns the prospective path.
+	publishedModulesEnv = "WEFT_CHECK_PUBLISHED_MODULES"
+)
+
 func main() {
 	os.Exit(run(os.Args[1:], os.Stdout, os.Stderr))
 }
@@ -80,16 +90,77 @@ func currentCachePath() (string, error) {
 	if err != nil {
 		return "", err
 	}
+	return currentCachePathIn(root)
+}
+
+// currentCachePathIn resolves the script under root and validates its output,
+// so a future mode that prints another shape refuses instead of deleting. The
+// child never sees publishedModulesEnv: that variable switches the script to the
+// plain module cache, whose parent is not the publication root.
+func currentCachePathIn(root string) (string, error) {
 	script := filepath.Join(root, "internal", "scripts", "publication-cache")
-	out, err := exec.Command(script).Output()
+	cmd := exec.Command(script) // #nosec G702 -- fixed repository script path, no shell.
+	cmd.Env = withoutEnv(os.Environ(), publishedModulesEnv)
+	out, err := cmd.Output()
 	if err != nil {
 		return "", fmt.Errorf("running %s: %w", script, err)
 	}
 	path := strings.TrimSpace(string(out))
-	if path == "" {
-		return "", fmt.Errorf("%s printed an empty path", script)
+	if err := validateCachePath(path); err != nil {
+		return "", fmt.Errorf("%s printed %q: %w", script, path, err)
 	}
 	return path, nil
+}
+
+// withoutEnv returns env without every entry for key.
+func withoutEnv(env []string, key string) []string {
+	prefix := key + "="
+	out := make([]string, 0, len(env))
+	for _, entry := range env {
+		if strings.HasPrefix(entry, prefix) {
+			continue
+		}
+		out = append(out, entry)
+	}
+	return out
+}
+
+// validateCachePath checks the shape of a prospective cache path without
+// touching the filesystem: absolute and clean, directly under a
+// .weft-publication root, and named as a 40-character lowercase hex git object
+// id.
+func validateCachePath(path string) error {
+	if path == "" {
+		return errors.New("cache path is empty")
+	}
+	if !filepath.IsAbs(path) {
+		return fmt.Errorf("cache path %q is not absolute", path)
+	}
+	if filepath.Clean(path) != path {
+		return fmt.Errorf("cache path %q is not clean", path)
+	}
+	if filepath.Base(filepath.Dir(path)) != publicationDirName {
+		return fmt.Errorf("cache path %q is not directly under a %s directory", path, publicationDirName)
+	}
+	if !isDigestName(filepath.Base(path)) {
+		return fmt.Errorf("cache path %q does not end in a 40-character lowercase hex id", path)
+	}
+	return nil
+}
+
+// isDigestName reports whether name is a 40-character lowercase hexadecimal git
+// object id, the form internal/scripts/publication-cache produces.
+func isDigestName(name string) bool {
+	if len(name) != 40 {
+		return false
+	}
+	for i := 0; i < len(name); i++ {
+		c := name[i]
+		if (c < '0' || c > '9') && (c < 'a' || c > 'f') {
+			return false
+		}
+	}
+	return true
 }
 
 // findRepoRoot walks up from the current directory to the module root.
@@ -114,10 +185,12 @@ func findRepoRoot() (string, error) {
 // the current digest. Everything is done through an os.Root confined to the
 // publication root, so no child removal can escape it.
 func prune(cachePath string, dry bool, stdout, stderr io.Writer) int {
-	pub := filepath.Dir(cachePath)
-	if pub == "" || pub == "." || pub == string(filepath.Separator) || pub == cachePath {
-		return failf(stderr, 2, "cache path %q has no publication root parent", cachePath)
+	// Validate the path's shape before any filesystem access so a wrong root can
+	// never be pruned.
+	if err := validateCachePath(cachePath); err != nil {
+		return failf(stderr, 2, "%v", err)
 	}
+	pub := filepath.Dir(cachePath)
 	base := filepath.Dir(pub)
 	// A missing module-cache base means the path was misresolved; that is a
 	// refusal, not an empty cache. A missing publication root whose base exists
@@ -178,6 +251,13 @@ func prune(cachePath string, dry bool, stdout, stderr io.Writer) int {
 		}
 		if !childInfo.IsDir() {
 			_, _ = fmt.Fprintf(stderr, "prune-publication-cache: skipped non-directory %s\n", filepath.Join(pub, name))
+			status = 1
+			continue
+		}
+		// Only digest directories are prospective caches. Any other child is
+		// reported and left in place, never removed.
+		if !isDigestName(name) {
+			_, _ = fmt.Fprintf(stderr, "prune-publication-cache: skipped non-digest %s\n", filepath.Join(pub, name))
 			status = 1
 			continue
 		}
