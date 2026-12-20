@@ -337,6 +337,11 @@ func renderDispatchOutcome(out io.Writer, result dispatch.DispatchOutcome, err e
 	if provenance := result.EngineProvenance; provenance != nil {
 		writeErr = errors.Join(writeErr, dispatchWriteText(out, fmt.Sprintf("engine_provenance run=%q executor=%q adapter=%q provider=%q model=%q\n", provenance.RunID, provenance.Executor, provenance.Adapter, provenance.Provider, provenance.Model)))
 	}
+	if result.Observation != nil {
+		for _, stage := range result.Observation.StageProvenance {
+			writeErr = errors.Join(writeErr, dispatchWriteText(out, fmt.Sprintf("stage_provenance stage=%q engine=%q model=%q source=%q\n", stage.Stage, stage.Engine, stage.Model, stage.Source)))
+		}
+	}
 	for _, diagnostic := range result.GateDiagnostics() {
 		line := fmt.Sprintf("gate_diagnostic=%q provider=%q edge=%q evaluation_attempt=%d gate_outcome=%s passed=%t evaluated_pass=%t policy_action=%s message=%q\n",
 			diagnostic.GateName, diagnostic.Provider, diagnostic.FromState+"->"+diagnostic.ToState, diagnostic.Attempt, diagnostic.Outcome,

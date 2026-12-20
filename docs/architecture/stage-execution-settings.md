@@ -197,6 +197,31 @@ stage and gate path. The run observation includes one best-effort
 field, count, and limit. Oversized control or unrecognized records fail with
 `NATIVE_OUTPUT_TOO_LARGE`. Malformed records fail with `NATIVE_OUTPUT_INVALID`.
 
+## Effective per-stage provenance in ad hoc results
+
+The ad hoc result's existing `engine_provenance` object and text line keep their
+run-default meaning: the dispatch executor, its adapter and the model resolved
+from `--model` (or that executor's configured default when `--model` is
+omitted). They describe the run's baseline selection, not a stage that
+overrode it.
+
+Each executed stage visit additionally reports its effective selection as
+`stage_provenance`: in the JSON result one entry per executed stage with
+`stage`, `engine`, `model` and `source`, and in the text result one additional
+line per executed stage:
+
+```text
+stage_provenance stage="<state>" engine="<executor>" model="<model>" source="<source>"
+```
+
+`source` is `stage` when the state's workflow `execution` block supplied the
+setting, `.weft/execution.local.yaml` when the checkout-local override did,
+`--model` when the stage inherits the dispatch model, and `executor-default`
+when it inherits the executor's configured model. A stage with no stage-level
+setting therefore reports the same model as `engine_provenance` with source
+`--model` (or `executor-default`). The per-stage entries are observations of
+what ran; they do not change `engine_provenance` or the run-state record.
+
 ## Where continuity lives: the run state record
 
 Before the run event log exists, each run keeps one versioned record in the source

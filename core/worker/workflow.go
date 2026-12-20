@@ -72,6 +72,22 @@ type WorkflowRunner struct {
 	retryWaitFunc              func(context.Context, time.Duration) error // injectable for testing
 	promptObservation          *promptObservation
 	promptCtxExtractor         PromptContextExtractor // optional, set via SetPromptContextExtractor; nil uses the neutral default
+	stageProvenance            *stageProvenanceLog
+}
+
+// stageProvenanceLog collects the effective selection of each stage visit in
+// execution order. A WorkflowRunner copies its header per run, so the pointer
+// is shared with the caller that builds the run observation.
+type stageProvenanceLog struct {
+	entries []executor.StageEngineProvenance
+}
+
+func (l *stageProvenanceLog) record(entry executor.StageEngineProvenance) {
+	l.entries = append(l.entries, entry)
+}
+
+func (l *stageProvenanceLog) snapshot() []executor.StageEngineProvenance {
+	return append([]executor.StageEngineProvenance(nil), l.entries...)
 }
 
 // NewWorkflowRunner creates a WorkflowRunner with the given dependencies.
@@ -197,6 +213,9 @@ func (w *WorkflowRunner) newFinalizer(ctx context.Context, lease *executor.TaskL
 	return executor.NewRunFinalizer(ctx, executor.RunFinalizerConfig{Lease: *lease, Source: w.reporter, Admission: admission, Provisioner: w.provisioner, Checkpoints: w.checkpointStore})
 }
 func (w *WorkflowRunner) runWithFinalizer(ctx context.Context, lease *executor.TaskLease, finalizer *executor.RunFinalizer) (runErr error) {
+	if w.stageProvenance == nil {
+		w.stageProvenance = &stageProvenanceLog{}
+	}
 	run := *w
 	if run.placementProfile == (executor.PlacementExecutionProfile{}) {
 		run.placementProfile, _ = executor.BuiltinPlacementExecutionProfile(lease.Run.Placement)

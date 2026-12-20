@@ -72,6 +72,11 @@ prerequisite policy after workflow resolution. For a taskless ad hoc prompt it
 skips automatic selection. Flat prompt execution reports the actual gate roster.
 The retained local result branch, repository, base and head are printed; no push
 or integration is performed. Interrupted recovery material may be retained.
+The ad hoc result's engine_provenance is the run default: the dispatch executor
+and --model (or the executor's configured default when --model is omitted).
+Each executed stage also reports its effective stage, engine, model and source
+(stage, .weft/execution.local.yaml, --model or executor-default) as
+stage_provenance entries in JSON and one stage_provenance line in text.
 
 Use --stage-range ENTRY..END for an ad hoc task workflow range. End-state
 work is excluded; successful bounded execution reports outcome=range_completed.

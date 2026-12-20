@@ -98,6 +98,9 @@ type RunObservation struct {
 	UncommittedSnapshot *executor.SnapshotObservation `json:"-"`
 	Events              []executor.EventReceipt
 	Failures            []error
+	// StageProvenance names each executed stage visit's effective engine,
+	// model and selection source. Empty for flat runs and legacy workflows.
+	StageProvenance []executor.StageEngineProvenance
 
 	LeaseBranchDisposition *executor.LeaseBranchDisposition `json:"-"`
 

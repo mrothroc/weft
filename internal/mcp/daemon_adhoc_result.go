@@ -13,20 +13,21 @@ import (
 // carries correlation and retained result evidence, never authority tokens.
 // Error strings are diagnostic; receipts remain the terminal-report facts.
 type AdhocDispatchResult struct {
-	Placement         string                        `json:"placement"`
-	AdmissionKey      string                        `json:"admission_key"`
-	RunID             string                        `json:"run_id"`
-	DispatchedAt      time.Time                     `json:"dispatched_at"`
-	Status            string                        `json:"status"`
-	ExitCode          int                           `json:"exit_code"`
-	Observation       *AdhocRunObservation          `json:"observation,omitempty"`
-	EngineProvenance  *executor.EngineProvenance    `json:"engine_provenance,omitempty"`
-	Result            *dispatch.ResultReference     `json:"result_reference,omitempty"`
-	SnapshotStatus    executor.SnapshotStatus       `json:"snapshot_status,omitempty"`
-	SnapshotDeadline  bool                          `json:"snapshot_deadline_exceeded,omitempty"`
-	Error             string                        `json:"error,omitempty"`
-	Recovery          *dispatch.AdhocRecovery       `json:"recovery,omitempty"`
-	BindingSettlement *adhoclease.BindingSettlement `json:"binding_settlement,omitempty"`
+	Placement         string                           `json:"placement"`
+	AdmissionKey      string                           `json:"admission_key"`
+	RunID             string                           `json:"run_id"`
+	DispatchedAt      time.Time                        `json:"dispatched_at"`
+	Status            string                           `json:"status"`
+	ExitCode          int                              `json:"exit_code"`
+	Observation       *AdhocRunObservation             `json:"observation,omitempty"`
+	EngineProvenance  *executor.EngineProvenance       `json:"engine_provenance,omitempty"`
+	StageProvenance   []executor.StageEngineProvenance `json:"stage_provenance,omitempty"`
+	Result            *dispatch.ResultReference        `json:"result_reference,omitempty"`
+	SnapshotStatus    executor.SnapshotStatus          `json:"snapshot_status,omitempty"`
+	SnapshotDeadline  bool                             `json:"snapshot_deadline_exceeded,omitempty"`
+	Error             string                           `json:"error,omitempty"`
+	Recovery          *dispatch.AdhocRecovery          `json:"recovery,omitempty"`
+	BindingSettlement *adhoclease.BindingSettlement    `json:"binding_settlement,omitempty"`
 	*dispatch.AdhocDiagnostic
 }
 
@@ -58,6 +59,7 @@ func adhocDispatchResult(out dispatch.DispatchOutcome, err error) AdhocDispatchR
 	}
 	if out.Observation != nil {
 		result.Observation = adhocRunObservation(*out.Observation)
+		result.StageProvenance = out.Observation.StageProvenance
 	}
 	return result
 }
