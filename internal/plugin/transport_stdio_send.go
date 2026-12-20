@@ -26,6 +26,11 @@ func prepareStdioRequest(ctx context.Context, req *Request, credential ...*coret
 	if deadline, ok := ctx.Deadline(); ok {
 		wireRequest.Deadline = timefmt.Format(deadline)
 	}
+	if wire, ok := WireDeadline(ctx); ok {
+		if d, has := ctx.Deadline(); !has || wire.Before(d) {
+			wireRequest.Deadline = timefmt.Format(wire)
+		}
+	}
 	var frame bytes.Buffer
 	var secret *coretransport.GateExecutionCredential
 	if len(credential) != 0 {

@@ -478,8 +478,16 @@ func ensureStorageProvider(componentRouter *plugin.ComponentRouter) error {
 
 // storageReadinessProbeTimeout bounds the boot-time storage readiness probe so
 // a wedged local backend cannot hang startup. A healthy local SQLite
-// open/migrate finishes in milliseconds; this is generous headroom.
+// open/migrate finishes in milliseconds; this is generous headroom. The plugin's
+// own wire deadline is probe start + this timeout.
 const storageReadinessProbeTimeout = 15 * time.Second
+
+// storageReadinessProbeGrace is the fixed margin the host waits past the
+// plugin's wire deadline for an answer already on its way. The host context
+// outlives the wire deadline by exactly this grace so a typed provider error
+// that arrives at the wire deadline is returned instead of the host's own
+// context deadline.
+const storageReadinessProbeGrace = 500 * time.Millisecond
 
 // probeStorageReadiness issues one cheap, entity-neutral readiness call against
 // the active storage provider so a backing store that cannot be opened (e.g. an
@@ -500,7 +508,16 @@ const storageReadinessProbeTimeout = 15 * time.Second
 // protocol error. That means "readiness not declared", not "store broken", so
 // the probe degrades gracefully (boot proceeds) rather than fail-closing a
 // healthy backend that simply has not opted into the readiness contract.
+//
+// The plugin's wire deadline is frozen at probe start + storageReadinessProbeTimeout
+// and carried on the wire. The host context outlives it by storageReadinessProbeGrace
+// so a typed provider error that lands at the wire deadline is returned; only an
+// answer that never arrives is reported as an unanswered ping.
 func probeStorageReadiness(componentRouter *plugin.ComponentRouter) error {
+	return probeStorageReadinessWithin(componentRouter, storageReadinessProbeTimeout, storageReadinessProbeGrace)
+}
+
+func probeStorageReadinessWithin(componentRouter *plugin.ComponentRouter, timeout, grace time.Duration) error {
 	if componentRouter == nil {
 		return nil
 	}
@@ -515,10 +532,13 @@ func probeStorageReadiness(componentRouter *plugin.ComponentRouter) error {
 		return nil
 	}
 	// Bound the probe so a wedged stdio backend cannot hang boot indefinitely.
-	// A local SQLite open/migrate completes in well under this budget; exceeding
-	// it indicates a stuck backend, which is itself a boot failure.
-	ctx, cancel := context.WithTimeout(context.Background(), storageReadinessProbeTimeout)
+	// The plugin keeps its own wire deadline (probe start + timeout); the host
+	// waits a fixed grace beyond it for an answer already on its way.
+	start := time.Now()
+	wire := start.Add(timeout)
+	hostCtx, cancel := context.WithDeadline(context.Background(), wire.Add(grace))
 	defer cancel()
+	ctx := plugin.WithWireDeadline(hostCtx, wire)
 	client := storageclient.New(componentRouter)
 	if _, err := client.Send(ctx, plugin.StorageMethodPing, plugin.StorageReadinessRequest{}); err != nil {
 		if storageReadinessUnsupported(err) {
@@ -530,6 +550,15 @@ func probeStorageReadiness(componentRouter *plugin.ComponentRouter) error {
 			// surface any backing-store error.
 			return nil
 		}
+		// A timeout with the host context already expired means no answer arrived
+		// within the grace: report what the plugin was waiting on and whether its
+		// process was still alive. Any answer that did arrive inside the grace is
+		// wrapped below exactly as before.
+		if errors.Is(err, context.DeadlineExceeded) && hostCtx.Err() != nil {
+			name, status := componentRouter.StorageProviderProcess()
+			return fmt.Errorf("no storage backend available: storage readiness ping to plugin %q was unanswered after %s (%s): %w",
+				name, time.Since(start).Round(time.Millisecond), storageReadinessProcessFact(status), context.DeadlineExceeded)
+		}
 		// Surface the canonical no-storage guard phrasing (so boot fails closed
 		// consistently with the missing-provider case) while preserving the
 		// provider's underlying, actionable detail (e.g. the incompatible-DB
@@ -537,6 +566,20 @@ func probeStorageReadiness(componentRouter *plugin.ComponentRouter) error {
 		return fmt.Errorf("no storage backend available: %w", err)
 	}
 	return nil
+}
+
+// storageReadinessProcessFact renders the process snapshot attached to an
+// unanswered-ping error. A transport that cannot report a process contributes
+// no pid.
+func storageReadinessProcessFact(status plugin.ProcessStatus) string {
+	if !status.Known {
+		return "process state unknown"
+	}
+	state := "exited"
+	if status.Alive {
+		state = "alive"
+	}
+	return fmt.Sprintf("pid %d, process %s", status.PID, state)
 }
 
 // storageReadinessUnsupported reports whether err means the active storage

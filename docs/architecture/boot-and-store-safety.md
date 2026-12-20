@@ -324,6 +324,18 @@ The readiness call is bounded to 15 seconds and gated to stdio storage providers
 A non-stdio provider is not probed because remote reachability is transient and a
 connection blip at boot must not fail-close the runtime.
 
+The provider receives that bound as the request's wire deadline. The host waits a
+short grace (`storageReadinessProbeGrace`) past it before giving up. A provider
+whose store open runs out of time answers with its own cause at the deadline;
+without the grace the host's context expired at the same instant and the cause
+was lost to a bare `context deadline exceeded`. When no answer arrives within the
+grace, the error says the ping was unanswered and for how long, and gives the
+provider's process id and whether that process was still alive:
+
+```text
+no storage backend available: storage readiness ping to plugin "<name>" was unanswered after <elapsed> (pid <pid>, process alive): context deadline exceeded
+```
+
 Readiness support is optional. `storageReadinessUnsupported` treats canonical
 `NOT_FOUND` and the non-canonical `UNSUPPORTED_METHOD` as "readiness not declared,"
 not "store broken"; the probe degrades gracefully and boot proceeds. Any real
