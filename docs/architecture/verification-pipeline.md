@@ -97,6 +97,27 @@ nor denominator when unevaluated.
 
 ## Gate Families
 
+### Managed verification caches
+
+For managed workspaces, the weft-local stdio gates `verification` and
+`docs_current` place Go builds in `<runtime>/host-go-cache/build` and
+modules in `<runtime>/host-go-cache/mod`. Both are writable by verification.
+Neither is shared with the engine by default. Use separate runtime roots
+for unrelated trust domains. Gate commands execute repository code as the
+host user, so cache placement alone cannot isolate malicious commands.
+
+The gates override GOCACHE and GOMODCACHE even in observe mode, including
+for command wrappers, base comparisons and documentation generators. Cache
+paths come from the host runtime layout. Declaring either name as required
+checks its supplied value. Landing continues to use isolated scratch.
+
+For offline use, prewarm the private pair with the project's trusted
+toolchain and dependencies. Before each applicable evaluation, weft-local
+refuses unsafe directories or a combined logical file size of 8 GiB or
+more. Running commands can exceed this threshold. No automatic deletion
+runs. After confirming all users have drained, an operator can clean
+just this pair, prewarm it again and retry.
+
 ### Repository verification
 
 The `verification` gate owned by `weft-local` reads the admitted workspace's
@@ -180,7 +201,7 @@ The verification gate checks requirements on the executing worker after
 workspace admission and before command one or the build. Earlier engine
 work can already have run. With a qualified prefix, both the build and
 selected tests receive the same filtered environment. Without requirements
-the build keeps its inherited environment.
+the build keeps its inherited environment with the managed cache overrides above.
 
 * `required` checks for nonblank values in the actual command environment.
   It accepts names only, from `PATH`, `HOME`, `TMPDIR`, `GOTMPDIR`, `GOCACHE`,

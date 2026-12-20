@@ -2,7 +2,11 @@
 // sync with repository-declared generators.
 package docregions
 
-import "time"
+import (
+	"time"
+
+	"wefthq.dev/weft/plugins/weft-local/internal/gatecache"
+)
 
 const (
 	ExitCurrent     = 0
@@ -15,6 +19,7 @@ const (
 
 // Options controls repository discovery and verification depth.
 type Options struct {
+	PrepareCache     func() (gatecache.Paths, error)
 	IncludeUntracked bool
 	Paranoid         bool
 	// BuildGoGenerators compiles simple local go run packages before any

@@ -3,9 +3,11 @@ package gateevidence_test
 import (
 	"context"
 	"encoding/json"
+	"os"
 	"testing"
 
 	"wefthq.dev/weft/core/gate"
+	"wefthq.dev/weft/internal/worker/runtimepath"
 	weftlocal "wefthq.dev/weft/plugins/weft-local"
 	"wefthq.dev/weft/plugins/weft-local/pluginserver"
 )
@@ -13,7 +15,11 @@ import (
 // gatePlugin opens the store-less plugin the gate bridge serves for root.
 func gatePlugin(t *testing.T, root string) *weftlocal.Plugin {
 	t.Helper()
-	plugin, err := weftlocal.New("", weftlocal.WithProjectRoot(root))
+	pool := t.TempDir()
+	if err := os.Chmod(pool, 0700); err != nil {
+		t.Fatal(err)
+	}
+	plugin, err := weftlocal.New("", weftlocal.WithProjectRoot(root), weftlocal.WithRuntimeInputs(runtimepath.Inputs{RuntimeDir: pool, Home: t.TempDir()}))
 	if err != nil {
 		t.Fatal(err)
 	}

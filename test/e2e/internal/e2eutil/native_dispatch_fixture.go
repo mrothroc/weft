@@ -22,6 +22,7 @@ import (
 	"wefthq.dev/weft/internal/mcp"
 	"wefthq.dev/weft/internal/plugin"
 	"wefthq.dev/weft/internal/process"
+	"wefthq.dev/weft/internal/worker/runtimepath"
 	weftlocal "wefthq.dev/weft/plugins/weft-local"
 	"wefthq.dev/weft/plugins/weft-local/pluginserver"
 	"wefthq.dev/weft/plugins/weft-local/runtimeexecutor"
@@ -63,7 +64,10 @@ func NewNativeProvider(t *testing.T, root, enginePath string, envAllowlist []str
 	if err != nil {
 		t.Fatal(err)
 	}
-	p, err := weftlocal.New(filepath.Join(root, ".weft", "sdlc.db"), weftlocal.WithProjectRoot(root))
+	// Mirror the production composition root (cmd/weft-local), which always
+	// supplies captured runtime inputs: managed gates derive private paths such as
+	// the host Go cache from them, and a zero Inputs cannot resolve a layout.
+	p, err := weftlocal.New(filepath.Join(root, ".weft", "sdlc.db"), weftlocal.WithProjectRoot(root), weftlocal.WithRuntimeInputs(runtimepath.Capture()))
 	if err != nil {
 		t.Fatal(err)
 	}

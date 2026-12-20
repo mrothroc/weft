@@ -11,6 +11,8 @@ import (
 
 	"wefthq.dev/weft/core/worker"
 	"wefthq.dev/weft/internal/plugin"
+	"wefthq.dev/weft/internal/worker/runtimepath"
+	weftlocal "wefthq.dev/weft/plugins/weft-local"
 	"wefthq.dev/weft/plugins/weft-local/pluginserver/internal/servertest"
 )
 
@@ -65,6 +67,13 @@ func TestVerificationManagedCommandSourceUsesCandidate(t *testing.T) {
 	ref := &input.WorkspaceSnapshot.ResultRef
 	ref.RepositoryCommonDir = git(root, "rev-parse", "--path-format=absolute", "--git-common-dir")
 	ref.BaseCommit = base
+	// Production always hands the plugin a captured runtime layout; without it
+	// the managed verification cache provider cannot resolve a private root.
+	pool := t.TempDir()
+	if err := os.Chmod(pool, 0700); err != nil {
+		t.Fatal(err)
+	}
+	runtimeInputs := runtimepath.Inputs{RuntimeDir: pool, Home: t.TempDir()}
 	evaluate := func(head string) (bool, bool) {
 		t.Helper()
 		ref.HeadCommit = head
@@ -76,7 +85,7 @@ func TestVerificationManagedCommandSourceUsesCandidate(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		response := servertest.StdioRoundtrip(t, servertest.NewServer(t, root), "gates", "evaluate", request)
+		response := servertest.StdioRoundtrip(t, servertest.NewServer(t, root, weftlocal.WithRuntimeInputs(runtimeInputs)), "gates", "evaluate", request)
 		servertest.AssertNoProtocolError(t, response)
 		decoded, err := plugin.DecodeGateResult("verification", "gates", response.Result)
 		if err != nil {

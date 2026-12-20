@@ -14,7 +14,7 @@ import (
 )
 
 func TestBuildGateRegistryMatchesCanonicalCatalog(t *testing.T) {
-	registry := buildGateRegistry(testGateRootContext(t, t.TempDir()))
+	registry := buildGateRegistry(testGateRootContext(t, t.TempDir()), nil)
 	got := make([]string, 0, len(registry))
 	for name := range registry {
 		got = append(got, name)
@@ -54,7 +54,7 @@ func TestManifestGateInventoryMatchesRuntime(t *testing.T) {
 	if err = yaml.Unmarshal(data, &manifest); err != nil {
 		t.Fatal(err)
 	}
-	registry := buildGateRegistry(testGateRootContext(t, t.TempDir()))
+	registry := buildGateRegistry(testGateRootContext(t, t.TempDir()), nil)
 	if len(manifest.Bundle.Gates) != len(registry) {
 		t.Fatalf("manifest=%d runtime=%d", len(manifest.Bundle.Gates), len(registry))
 	}

@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"wefthq.dev/weft/core/execproc"
+	"wefthq.dev/weft/plugins/weft-local/internal/gatecache"
 )
 
 // Bound a hung compiler even when the caller has no deadline. Compilation cost
@@ -19,6 +20,7 @@ const generatorBuildTimeout = 5 * time.Minute
 // generatorBuilds is private to one Verify/Sync. This lets isolated generation
 // build from its own sources and reuse executables across independent runs.
 type generatorBuilds struct {
+	cache     gatecache.Paths
 	root, dir string
 	enabled   bool
 	packages  map[string]generatorBuild
@@ -92,7 +94,7 @@ func (b *generatorBuilds) build(ctx context.Context, pkg string) (string, error)
 	result := execproc.Run(ctx, execproc.Spec{
 		Binary: "go", Args: []string{"build", "-o", binary, pkg}, Dir: b.root,
 		Timeout: generatorBuildTimeout, WaitDelay: execproc.CLIWaitDelay,
-		Env: stableEnvironment(b.root), ReplaceEnv: true, MaxCaptureBytes: generatorCaptureLimit,
+		Env: b.cache.Apply(stableEnvironment(b.root), b.root), ReplaceEnv: true, MaxCaptureBytes: generatorCaptureLimit,
 	})
 	if result.Class == execproc.Timeout {
 		return "", fmt.Errorf("exceeded the %s build timeout", generatorBuildTimeout)

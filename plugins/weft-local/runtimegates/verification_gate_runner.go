@@ -11,6 +11,7 @@ import (
 	"wefthq.dev/weft/internal/process"
 	"wefthq.dev/weft/internal/procidentity"
 	verifygate "wefthq.dev/weft/plugins/weft-local/gates/verification"
+	"wefthq.dev/weft/plugins/weft-local/internal/gatecache"
 	"wefthq.dev/weft/plugins/weft-local/internal/gatecatalog"
 	"wefthq.dev/weft/plugins/weft-local/internal/gates/runevidence"
 	internalreview "wefthq.dev/weft/plugins/weft-local/internal/review"
@@ -21,6 +22,13 @@ import (
 // VerificationGateRunner runs the build-test verification gate locally.
 type VerificationGateRunner struct {
 	projectRoot string
+	cache       gatecache.Provider
+}
+
+// WithManagedCache binds the registry provider before serving any requests.
+func (r *VerificationGateRunner) WithManagedCache(cache gatecache.Provider) *VerificationGateRunner {
+	r.cache = cache
+	return r
 }
 
 // NewVerificationGateRunner creates a runner for the given project root.
@@ -208,6 +216,7 @@ func (r *VerificationGateRunner) check(ctx context.Context, data any) (verifygat
 	if decision.Managed {
 		input.ResultRef = &decision.Input.WorkspaceSnapshot.ResultRef
 		input.BaseCommit = input.ResultRef.BaseCommit
+		input.PrepareCache = r.cache
 	}
 	evaluation, err := (&verifygate.BuildTestGate{}).Evaluate(ctx, input)
 	var binding *verifygate.PolicyBindingError

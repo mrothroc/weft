@@ -51,6 +51,9 @@ func (l Layout) AdhocStateRoot(key string) string {
 	return filepath.Join(l.AdhocStateRoots(), key)
 }
 
+// HostGoCache is outside all managed engine write grants.
+func (l Layout) HostGoCache() string { return filepath.Join(l.Root, "host-go-cache") }
+
 func (l Layout) CodexGoBuildCache() string { return filepath.Join(l.Root, "codex-go-build") }
 func (l Layout) CodexEngineTemp() string   { return filepath.Join(l.Root, "codex-engine-tmp") }
 

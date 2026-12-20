@@ -383,7 +383,7 @@ commands and Git hooks use the same paths.
   across read paths and accepts an action-to-output mapping from the writable
   cache. A writer can influence another run's build artifacts or test results.
   Use separate runtime roots for different trust boundaries. Host verification
-  uses its own cache environment.
+  uses its own cache environment. See [managed verification caches](verification-pipeline.md#managed-verification-caches).
 - `GOLANGCI_LINT_CACHE` uses `golangci-lint` inside the invocation's private
   `TMPDIR`, under `<runtime>/codex-engine-tmp/`. Weft discards this allocation
   after confirmed drain and retains it when drain is unproven. Every attempt

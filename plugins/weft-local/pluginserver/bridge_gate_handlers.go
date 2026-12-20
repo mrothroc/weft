@@ -12,6 +12,7 @@ import (
 	wire "wefthq.dev/weft/core/plugin/daemonproto"
 	"wefthq.dev/weft/core/plugin/transport"
 	weftlocal "wefthq.dev/weft/plugins/weft-local"
+	"wefthq.dev/weft/plugins/weft-local/internal/gatecache"
 	"wefthq.dev/weft/plugins/weft-local/internal/gatecatalog"
 )
 
@@ -119,7 +120,7 @@ func registeredGateNames(registry map[string]gate.Gate) []string {
 // GateRegistry returns the gates p serves over gates.evaluate and
 // workflows.transition, rooted at p's project and lease-root allowlist.
 func GateRegistry(p *weftlocal.Plugin) map[string]gate.Gate {
-	return buildGateRegistry(p.DaemonCapabilities())
+	return buildGateRegistry(p.DaemonCapabilities(), gatecache.New(p.RuntimeInputs(), p.DaemonCapabilities().ProjectRoot()))
 }
 
 func RegisterGateHandlers(r *Registry, p *weftlocal.Plugin) []string {

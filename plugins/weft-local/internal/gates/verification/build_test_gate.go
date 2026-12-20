@@ -14,6 +14,7 @@ import (
 
 	"wefthq.dev/weft/core/execproc"
 	"wefthq.dev/weft/core/executor"
+	"wefthq.dev/weft/plugins/weft-local/internal/gatecache"
 	gate "wefthq.dev/weft/plugins/weft-local/internal/review"
 	execcore "wefthq.dev/weft/plugins/weft-local/internal/verification"
 	"wefthq.dev/weft/plugins/weft-local/internal/verificationbudget"
@@ -23,6 +24,10 @@ import (
 type VerificationInput struct {
 	// Root is the project root directory where go build/test will run.
 	Root string
+
+	// PrepareCache is supplied by the managed gate registry, never by evidence.
+	PrepareCache gatecache.Provider `json:"-"`
+	cache        gatecache.Paths
 
 	// BaseCommit is the acquisition-pinned comparison commit. Missing bases run all tests.
 	BaseCommit string
@@ -134,6 +139,24 @@ func (g *BuildTestGate) Evaluate(ctx context.Context, input VerificationInput) (
 	return result, err
 }
 
+func (input *VerificationInput) prepareCache(ctx context.Context) error {
+	if input.PrepareCache == nil {
+		return nil
+	}
+	if input.ResultRef == nil {
+		return errors.New("managed cache requires a workspace result")
+	}
+	paths, err := input.PrepareCache(ctx, input.Root, input.ResultRef.RepositoryCommonDir)
+	if err != nil {
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		return &EnvironmentError{"verification_cache", err.Error()}
+	}
+	input.cache = paths
+	return nil
+}
+
 func (g *BuildTestGate) evaluatePlan(ctx, load context.Context, input VerificationInput, policy Policy) (Evaluation, error) {
 	if len(policy.Commands) != 0 || policy.qualifiedPrefix() {
 		result, err := g.evaluateDeclared(ctx, load, input, policy)
@@ -149,7 +172,10 @@ func (g *BuildTestGate) evaluatePlan(ctx, load context.Context, input Verificati
 	if !exists {
 		return Evaluation{NotApplicable: true}, ctx.Err()
 	}
-	result, _, err := g.evaluateGo(ctx, input, policy, nil, nil)
+	if err := input.prepareCache(ctx); err != nil {
+		return environmentFailure(err)
+	}
+	result, _, err := g.evaluateGo(ctx, input, policy, input.cache.Apply(nil, input.Root), nil)
 	return result, err
 }
 
@@ -178,8 +204,11 @@ func (g *BuildTestGate) evaluateDeclared(ctx, load context.Context, input Verifi
 		}
 	}
 	var commands []ReceiptCommand
-	env := declaredCommandEnvironment(input.Root)
-	paths, err := policy.Environment.check(ctx, input.Root, env)
+	if err := input.prepareCache(ctx); err != nil {
+		return Evaluation{}, err
+	}
+	env := input.cache.Apply(declaredCommandEnvironment(input.Root), input.Root)
+	paths, err := policy.Environment.check(ctx, input.Root, env, input.cache)
 	if err != nil {
 		return Evaluation{}, err
 	}
@@ -281,7 +310,7 @@ func selectTests(ctx context.Context, input VerificationInput, policy Policy) ([
 }
 
 // A qualified prefix shares one checked environment across both phases.
-// A legacy build inherits its original ambient environment.
+// A legacy build inherits the plugin environment with managed cache overrides.
 func (g *BuildTestGate) evaluateGo(ctx context.Context, input VerificationInput, policy Policy, env []string, paths resolvedTools) (Evaluation, *ReceiptBuild, error) {
 	if err := reserve(ctx, "build", 5, 2); err != nil {
 		return Evaluation{}, nil, err
@@ -310,8 +339,8 @@ func (g *BuildTestGate) evaluateGo(ctx context.Context, input VerificationInput,
 	if len(pkgs) == 0 {
 		return Evaluation{CheckSucceeded: true}, record, nil
 	}
-	if len(policy.GoTest) > 0 && env == nil {
-		env = declaredCommandEnvironment(input.Root)
+	if len(policy.GoTest) > 0 && !policy.qualifiedPrefix() {
+		env = input.cache.Apply(declaredCommandEnvironment(input.Root), input.Root)
 	}
 	name, args := goTestCommand(policy.GoTest, pkgs, timeout)
 	if err := reserve(ctx, "candidate tests", 3, 2); err != nil {
@@ -377,7 +406,7 @@ func (g *BuildTestGate) evaluateLanding(ctx context.Context, input VerificationI
 			return Evaluation{NotApplicable: true}, ctx.Err()
 		}
 	}
-	paths, err := policy.Environment.check(ctx, input.Root, input.LandingEnv)
+	paths, err := policy.Environment.check(ctx, input.Root, input.LandingEnv, gatecache.Paths{})
 	if err != nil {
 		return Evaluation{}, err
 	}

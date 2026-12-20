@@ -140,6 +140,13 @@ func resolveVerificationEntries(snapshot repositorySnapshot, findings []Finding)
 func verifyEntries(ctx context.Context, root string, entries []verificationEntryResolved, opts Options) []Finding {
 	builds := newGeneratorBuilds(root, opts.BuildGoGenerators)
 	defer builds.close()
+	if len(entries) > 0 && opts.PrepareCache != nil {
+		paths, err := opts.PrepareCache()
+		if err != nil {
+			return []Finding{operationalFinding("generator_start_failed", RegistryPath, "", "Cannot prepare generator caches.", err.Error())}
+		}
+		builds.cache = paths
+	}
 	var findings []Finding
 	prepared := make([]verificationEntryResolved, 0, len(entries))
 	for _, entry := range entries {
@@ -158,7 +165,7 @@ func verifyEntries(ctx context.Context, root string, entries []verificationEntry
 				"Retry verification with an active context.")
 			return nil, &finding
 		}
-		return runGenerator(ctx, root, entry.generator, entry.document)
+		return runGeneratorWithCache(ctx, root, entry.generator, entry.document, builds.cache)
 	}
 	for _, entry := range prepared {
 		output, finding := run(entry)
