@@ -322,19 +322,13 @@ func (s *Service) prepareDispatch(ctx context.Context, input DispatchInput, cfg 
 		if task == nil {
 			return nil, errors.New("task not found")
 		}
-		if input.Workflow != "" {
-			if err := p.resolveAdhocWorkflow(); err != nil {
-				return nil, err
-			}
-		} else {
-			name, spec, processName, err := s.resolveRequiredTaskWorkflow(ctx, input.TaskID, "")
-			if err != nil {
-				return nil, err
-			}
-			p.input.Workflow = name
-			if err := p.attachWorkflow(spec, processName); err != nil {
-				return nil, err
-			}
+		name, spec, processName, err := s.resolveRequiredTaskWorkflow(ctx, input.TaskID, input.Workflow)
+		if err != nil {
+			return nil, err
+		}
+		p.input.Workflow = name
+		if err := p.attachWorkflow(spec, processName); err != nil {
+			return nil, err
 		}
 		policy, err := s.deps.PrerequisitePolicy(ctx, *task, input.Force)
 		if err != nil {

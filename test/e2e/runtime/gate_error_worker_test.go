@@ -20,6 +20,7 @@ func TestGateErrorWorkerAudit(t *testing.T) {
 initial: working
 states:
  - {name: working, executor_action: execute}
+ - {name: in_progress}
  - {name: bridge}
  - {name: inspect}
  - {name: done, terminal: true, terminal_kind: success}
@@ -27,6 +28,8 @@ transitions:
  - {from: working, to: [bridge]}
  - {from: bridge, to: [inspect]}
  - {from: inspect, to: [done]}
+ - {from: done, to: [in_progress]}
+ - {from: in_progress, to: [done]}
 gate_bindings:
  - transition: {from: inspect, to: done}
    gate: docs_current

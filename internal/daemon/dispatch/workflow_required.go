@@ -66,13 +66,9 @@ type WorkflowSelectionRefusal interface {
 
 // AsWorkflowSelectionRefusal finds a workflow-selection refusal in err's chain.
 func AsWorkflowSelectionRefusal(err error) (WorkflowSelectionRefusal, bool) {
-	var invalid *ProjectWorkflowInvalidError
-	if errors.As(err, &invalid) {
-		return invalid, true
-	}
-	var required *WorkflowRequiredError
-	if errors.As(err, &required) {
-		return required, true
+	var refusal WorkflowSelectionRefusal
+	if errors.As(err, &refusal) {
+		return refusal, true
 	}
 	return nil, false
 }
@@ -124,5 +120,15 @@ func (s *Service) resolveRequiredTaskWorkflow(ctx context.Context, taskID, name 
 		}
 		return "", nil, "", workflowSelectionError(err.Error(), err)
 	}
+	if err := s.validateTaskWorkflow(ctx, spec, processName); err != nil {
+		return "", nil, "", err
+	}
 	return name, spec, processName, nil
+}
+
+func (s *Service) validateTaskWorkflow(ctx context.Context, spec *WorkflowEnqueueSpec, name string) error {
+	if s.deps.ValidateTaskWorkflow == nil {
+		return nil
+	}
+	return s.deps.ValidateTaskWorkflow(ctx, name, spec.ProcessYAML)
 }

@@ -171,7 +171,7 @@ func (f afCapstoneFixture) noEscalations(t *testing.T) {
 }
 
 func afCapstoneAvailability(name string) string {
-	return "\n# Preserve these bytes across dispatch.\nprocess: {name: availability}\ninitial: working\nstates:\n - {name: working, executor_action: execute}\n - {name: checked, terminal: true, terminal_kind: success}\ntransitions:\n - {from: working, to: [checked]}\ngate_bindings:\n - transition: {from: working, to: checked}\n   gate: " + name + "\ngates:\n  " + name + ": {}\n"
+	return "\n# Preserve these bytes across dispatch.\nprocess: {name: availability}\ninitial: working\nstates:\n - {name: working, executor_action: execute}\n - {name: in_progress}\n - {name: checked, terminal: true, terminal_kind: success}\ntransitions:\n - {from: working, to: [checked]}\n - {from: checked, to: [in_progress]}\n - {from: in_progress, to: [checked]}\ngate_bindings:\n - transition: {from: working, to: checked}\n   gate: " + name + "\ngates:\n  " + name + ": {}\n"
 }
 
 func (f afCapstoneFixture) unavailableEscalation(t *testing.T, record executor.GateEvaluationRecord) {

@@ -110,9 +110,12 @@ process: {name: aj-escalation}
 initial: working
 states:
  - {name: working, executor_action: execute}
+ - {name: in_progress}
  - {name: checked, terminal: true, terminal_kind: success}
 transitions:
  - {from: working, to: [checked]}
+ - {from: checked, to: [in_progress]}
+ - {from: in_progress, to: [checked]}
 gate_bindings:
  - transition: {from: working, to: checked}
    gate: aj_unserved_gate

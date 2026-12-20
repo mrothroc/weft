@@ -274,6 +274,9 @@ func (s *Service) buildRedispatchWorkflowSpec(ctx context.Context, task *Dispatc
 	if err != nil {
 		return nil, fmt.Errorf("failed to resolve workflow %q: %v", processName, err)
 	}
+	if err := s.validateTaskWorkflow(ctx, wfSpec, enqueuedProcess); err != nil {
+		return nil, err
+	}
 	var recordedState *string
 	if v, ok := esc.Metadata["workflow_state"]; ok {
 		recordedState = &v

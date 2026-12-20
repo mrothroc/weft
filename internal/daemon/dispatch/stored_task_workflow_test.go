@@ -247,3 +247,26 @@ func TestPromptDispatchStillAllowsNoWorkflow(t *testing.T) {
 		})
 	}
 }
+
+func TestStoredTaskWorkflowValidationBeforeEffects(t *testing.T) {
+	for _, placement := range []string{"pool", "adhoc"} {
+		for _, name := range []string{"", "opaque-baseline"} {
+			for _, force := range []bool{false, true} {
+				t.Run(fmt.Sprintf("%s/%s/force=%t", placement, name, force), func(t *testing.T) {
+					deps, queue, engine := storedWorkflowFixture(t)
+					decline := errors.New("incompatible workflow")
+					deps.ValidateTaskWorkflow = func(_ context.Context, process, raw string) error {
+						if process != "opaque-baseline" || raw != storedTaskWorkflow {
+							t.Fatal("wrong validation snapshot")
+						}
+						return decline
+					}
+					out, err := dispatch.NewService(deps).Dispatch(t.Context(), dispatch.DispatchInput{Placement: placement, EnqueueInput: dispatch.EnqueueInput{TaskID: "item", Executor: "fixture", Workflow: name, Force: force}})
+					if !errors.Is(err, decline) || out.RunID != "" || len(queue.effects) != 0 || engine.calls != 0 {
+						t.Fatalf("run=%q effects=%v calls=%d err=%v", out.RunID, queue.effects, engine.calls, err)
+					}
+				})
+			}
+		}
+	}
+}
