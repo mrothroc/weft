@@ -30,7 +30,7 @@ type EvaluateTransitionParams struct {
 // EvaluateTransitionResult is the scheduler_evaluate_transition response. A
 // business denial is Allow=false (never a protocol error). Violation entries
 // are the canonical neutral type core/result.Violation
-// ({"type","description","severity"}) — producer and consumer decode the same
+// (type, description, severity and optional remedy) — producer and consumer decode the same
 // declaration, so they cannot drift.
 type EvaluateTransitionResult struct {
 	Allow                bool                   `json:"allow"`

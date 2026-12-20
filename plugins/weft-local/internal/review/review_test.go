@@ -402,7 +402,7 @@ func TestToCoreResult_ViolationsDerivedFromFindings(t *testing.T) {
 	// type, this test surfaces it.
 	got := fieldNames(reflect.TypeOf(coreresult.Violation{}))
 	sort.Strings(got)
-	expected := []string{"Description", "Severity", "Type"}
+	expected := []string{"Description", "Remedy", "Severity", "Type"}
 	if !reflect.DeepEqual(got, expected) {
 		t.Errorf("coreresult.Violation field set drift: got %v, want %v", got, expected)
 	}

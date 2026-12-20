@@ -327,3 +327,11 @@ func TestRegisterDaemonRetryHandlers_RegistersBothMethods(t *testing.T) {
 		t.Errorf("retry_prompt not registered: %v", err)
 	}
 }
+
+func TestMarshalViolationsWithRemedy(t *testing.T) {
+	v := coreresult.Violation{Type: "gap", Description: "missing", Severity: "HIGH", Remedy: &coreresult.Remedy{Command: "sample inspect", RequiredAuthority: "agent"}}
+	raw, err := marshalViolations([]coreresult.Violation{v})
+	if err != nil || string(raw) != `[{"type":"gap","description":"missing","severity":"HIGH","remedy":{"command":"sample inspect","required_authority":"agent"}}]` {
+		t.Fatalf("wire %s %v", raw, err)
+	}
+}

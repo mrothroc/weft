@@ -49,3 +49,19 @@ func TestDecodeGateResultDisputeAcknowledgementGolden(t *testing.T) {
 		})
 	}
 }
+
+func TestDecodeGateResultWithRemedy(t *testing.T) {
+	raw := []byte(`{"passed":false,"gate_name":"shape","violations":[{"type":"gap","description":"missing","severity":"HIGH","remedy":{"command":"sample inspect","required_authority":"agent"}}],"violation_annotations":[{"index":0}]}`)
+	for _, component := range []string{"gates", "review"} {
+		r, err := DecodeGateResult("shape", component, raw)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(r.Violations) != 1 || len(r.ViolationAnnotations) != 1 {
+			t.Fatalf("unaligned %+v", r)
+		}
+		if a := r.Violations[0].Remedy; a == nil || a.Command != "sample inspect" || a.RequiredAuthority != "agent" {
+			t.Fatalf("advice %+v", a)
+		}
+	}
+}

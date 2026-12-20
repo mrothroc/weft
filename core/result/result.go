@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"strings"
+	"unicode"
 )
 
 // Result is the domain-neutral outcome of a single gate evaluation.
@@ -131,4 +132,26 @@ type Violation struct {
 	// pipelines all use the same scale), so it lives on the
 	// neutral type rather than in Details.
 	Severity string `json:"severity"`
+
+	// Remedy is optional advice. It grants no permission to act.
+	Remedy *Remedy `json:"remedy,omitempty"`
+}
+
+type Authority string
+
+const (
+	AuthorityAgent    Authority = "agent"
+	AuthorityOperator Authority = "operator"
+)
+
+// Remedy describes a command for a reader with the required authority.
+type Remedy struct {
+	Command           string    `json:"command"`
+	RequiredAuthority Authority `json:"required_authority"`
+}
+
+func (r *Remedy) Valid() bool {
+	return r != nil && (r.RequiredAuthority == AuthorityAgent || r.RequiredAuthority == AuthorityOperator) &&
+		strings.TrimSpace(r.Command) != "" && strings.IndexFunc(r.Command, unicode.IsControl) < 0 &&
+		!strings.ContainsAny(r.Command, "\u2028\u2029")
 }
