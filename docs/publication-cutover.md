@@ -32,6 +32,15 @@ If a nested tree changes before the cut, stage the desired inputs and run
 `make refresh-publication-sums`, then stage `go.sum`. The new checksums select
 a fresh prospective cache.
 
+Each prospective digest keeps its own private module cache, and a version bump
+selects a new one, so older caches accumulate. `make prune-publication-cache`
+removes every cache directly under the publication root except this checkout's
+current digest, keeping the one the checkout needs. It is an explicit command,
+never part of `make refresh-publication-sums` or any gate: other checkouts on
+the same host pin other digests, and pruning them automatically would force a
+re-download every time the checkout switches. `PRUNE_DRY_RUN=1 make
+prune-publication-cache` prints what it would remove without removing anything.
+
 After publication the nested tags are immutable. If a changed nested tree
 still requires an already-published version, `--refresh-sums` refuses (it
 reads local tags plus `git ls-remote --tags origin`, and fails closed when the
