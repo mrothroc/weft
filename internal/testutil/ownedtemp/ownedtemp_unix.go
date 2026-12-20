@@ -140,9 +140,13 @@ func sweep(root *os.Root, prefix string) {
 }
 
 func release(root *os.Root, dirName, ownerName string, file *os.File) error {
+	// A directory that could not be removed keeps its owner file, so a later
+	// sweep still recognises it once this process's lock is gone.
 	err := removeTree(root, dirName)
-	if ownerErr := root.Remove(ownerName); err == nil && ownerErr != nil && !os.IsNotExist(ownerErr) {
-		err = ownerErr
+	if err == nil {
+		if ownerErr := root.Remove(ownerName); ownerErr != nil && !os.IsNotExist(ownerErr) {
+			err = ownerErr
+		}
 	}
 	_ = file.Close()
 	drop(file)
