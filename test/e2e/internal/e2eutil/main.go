@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"wefthq.dev/weft/internal/testutil/e2ehost"
+	"wefthq.dev/weft/internal/testutil/ownedtemp"
 	"wefthq.dev/weft/internal/testutil/runtimeenv"
 )
 
@@ -87,9 +88,24 @@ func runWorkerTests(m *testing.M) int {
 		panic(err)
 	}
 
-	var err error
-	BundledCacheDir, err = os.MkdirTemp("", "weft-e2e-bundled-cache-*")
+	cacheParent, releaseCache, err := ownedtemp.Create("weft-e2e-bundled-cache-")
 	if err != nil {
+		panic("failed to create bundled cache parent: " + err.Error())
+	}
+	// Release the owned parent on every exit path. The configured cache path
+	// lives inside it so its versioned sibling (`<path>-v2`), which the host
+	// materializes, is removed with the parent. A killed process leaves the
+	// parent to ownedtemp's next sweep. See internal/plugin/bundled_cache.go:
+	// an explicit WEFT_BUNDLED_PLUGIN_CACHE selects its v2 sibling.
+	defer func() {
+		if err := releaseCache(); err != nil {
+			fmt.Fprintln(os.Stderr, "failed to remove bundled cache parent: "+err.Error())
+		}
+	}()
+	// BundledCacheDir keeps its meaning: the path passed as
+	// WEFT_BUNDLED_PLUGIN_CACHE to fixture subprocesses.
+	BundledCacheDir = filepath.Join(cacheParent, "cache")
+	if err := os.Mkdir(BundledCacheDir, 0700); err != nil {
 		panic("failed to create bundled cache dir: " + err.Error())
 	}
 
@@ -110,7 +126,7 @@ func runWorkerTests(m *testing.M) int {
 		if tmpDir != "" {
 			_ = os.RemoveAll(tmpDir)
 		}
-		_ = os.RemoveAll(BundledCacheDir)
+		// The owned cache parent is released by the defer above.
 		panic("failed to acquire E2E host: " + err.Error())
 	}
 
@@ -124,7 +140,7 @@ func runWorkerTests(m *testing.M) int {
 	if tmpDir != "" {
 		_ = os.RemoveAll(tmpDir)
 	}
-	_ = os.RemoveAll(BundledCacheDir)
+	// The owned cache parent is released by the defer above.
 	return code
 }
 

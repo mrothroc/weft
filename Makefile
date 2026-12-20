@@ -556,12 +556,20 @@ verify-module-selfcontained:
 
 # The standalone guard uses the checked first-cut artifacts. Workspace
 # builds resolve both modules through go.work.
-.PHONY: prepare-publication-modules refresh-publication-sums
+.PHONY: prepare-publication-modules refresh-publication-sums prune-publication-cache
 prepare-publication-modules:
 	internal/scripts/prepare-publication-modules
 
 refresh-publication-sums:
 	internal/scripts/prepare-publication-modules --refresh-sums
+
+# prune-publication-cache is an EXPLICIT maintainer command; it is never run by
+# prepare-publication-modules or any gate. Other checkouts on the same host pin
+# other prospective digests, so pruning them automatically would force a
+# re-download on every checkout switch. PRUNE_DRY_RUN=1 previews without
+# removing anything. See tools/prune-publication-cache.
+prune-publication-cache:
+	go run ./tools/prune-publication-cache
 
 # verify-module-selfcontained-selftest proves the guard DISCRIMINATES, not just
 # that one offender is rejected. It builds THREE synthetic scratch workspaces,
