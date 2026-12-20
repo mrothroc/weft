@@ -21,11 +21,15 @@ import (
 // namespace survives fixture scrubs of WEFT_* application configuration.
 const MarkerEnv = "GO_WEFT_TEST_ISOLATED"
 
-// Run owns a fresh HOME and bundled cache, and supplies a private runtime pool
-// unless the caller selected one. Go caches are resolved before HOME changes.
-// Environment and callback status are restored; only owned paths are removed.
-// Descendants inherit MarkerEnv and run unchanged, including deliberate invalid
-// HOME fixtures. Only the outermost Run owns setup, validation and cleanup.
+// Run owns a fresh HOME, bundled cache and runtime pool, always replacing any
+// inherited WEFT_RUNTIME_DIR. An inherited operator selection is never created,
+// written or removed here, and the caller's value is restored on return.
+// Fixtures that need a specific root call SetRuntimeRoot or NewRuntimeRoot
+// inside the test. Go caches are resolved before HOME changes. Environment and
+// callback status are restored; only owned paths are removed. Descendants
+// inherit MarkerEnv and run unchanged, including deliberate invalid HOME
+// fixtures, and a marker descendant with an explicitly chosen runtime keeps
+// that choice. Only the outermost Run owns setup, validation and cleanup.
 // Worker keychain isolation (RunWorker) wraps the callback on every path,
 // including a marker descendant, so a re-executed fixture never reaches the OS
 // keychain.
@@ -65,30 +69,30 @@ func Run(run func() int) (code int) {
 	if err := os.MkdirAll(cache, 0700); err != nil {
 		return failure(err)
 	}
+	// The runtime pool is always private: an inherited WEFT_RUNTIME_DIR is an
+	// operator setting, and honoring it would run fixtures inside the operator's
+	// real runtime root. Replace it and leave the inherited path untouched.
+	pool, releasePool, err := ownedtemp.Create("weft-test-runtime-")
+	if err != nil {
+		return failure(err)
+	}
+	defer func() {
+		if err := releasePool(); err != nil {
+			code = failure(err)
+		}
+	}()
+	privateRuntime, err := filepath.EvalSymlinks(pool)
+	if err != nil {
+		return failure(err)
+	}
 	selected := map[string]string{
 		MarkerEnv: "1",
 		"HOME":    privateHome, "USERPROFILE": privateHome,
 		"WEFT_HOME": filepath.Join(privateHome, ".weft"), "WEFT_BUNDLED_PLUGIN_CACHE": cache,
 		"GOCACHE": caches["GOCACHE"], "GOMODCACHE": caches["GOMODCACHE"],
-		runtimepath.Env: os.Getenv(runtimepath.Env),
-		// An operator override is persistent host state. Tests use their own
-		// HOME default unless a fixture explicitly selects a temporary root.
+		runtimepath.Env: privateRuntime,
+		// An operator override is persistent host state, never a test fixture.
 		runtimepath.AuthorityEnv: "",
-	}
-	if selected[runtimepath.Env] == "" {
-		pool, releasePool, err := ownedtemp.Create("weft-test-runtime-")
-		if err != nil {
-			return failure(err)
-		}
-		defer func() {
-			if err := releasePool(); err != nil {
-				code = failure(err)
-			}
-		}()
-		selected[runtimepath.Env], err = filepath.EvalSymlinks(pool)
-		if err != nil {
-			return failure(err)
-		}
 	}
 	// Register restoration before mutation so partial setup failures restore too.
 	for key, value := range selected {

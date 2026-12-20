@@ -1,7 +1,7 @@
 # Weft home metadata isolation guard
 
 Run gates only under a fresh per-run HOME. The launcher creates the new leaf
-and clears the runtime override:
+and clears the runtime and authority overrides:
 
 ```sh
 run_home="$(mktemp -d)/homes.noindex/check"
