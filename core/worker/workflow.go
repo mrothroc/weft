@@ -76,8 +76,9 @@ type WorkflowRunner struct {
 }
 
 // stageProvenanceLog collects the effective selection of each stage visit in
-// execution order. A WorkflowRunner copies its header per run, so the pointer
-// is shared with the caller that builds the run observation.
+// execution order. Each run allocates its own log on the per-run copy of the
+// runner; runWithFinalizer hands that pointer back to the caller that builds
+// the run observation, so concurrent leases never share one.
 type stageProvenanceLog struct {
 	entries []executor.StageEngineProvenance
 }
@@ -203,7 +204,8 @@ func (w *WorkflowRunner) getOmegaThreshold() float64 {
 // escalate) returns a non-nil HandledRunError. An embedder that maps Run's error
 // to a process exit code must treat HandledRunError as handled, not crashed.
 func (w *WorkflowRunner) RunWorkflow(ctx context.Context, lease *executor.TaskLease) error {
-	return w.runWithFinalizer(ctx, lease, w.newFinalizer(ctx, lease))
+	_, err := w.runWithFinalizer(ctx, lease, w.newFinalizer(ctx, lease))
+	return err
 }
 func (w *WorkflowRunner) newFinalizer(ctx context.Context, lease *executor.TaskLease) *executor.RunFinalizer {
 	var admission executor.TerminalAdmission
@@ -212,11 +214,10 @@ func (w *WorkflowRunner) newFinalizer(ctx context.Context, lease *executor.TaskL
 	}
 	return executor.NewRunFinalizer(ctx, executor.RunFinalizerConfig{Lease: *lease, Source: w.reporter, Admission: admission, Provisioner: w.provisioner, Checkpoints: w.checkpointStore})
 }
-func (w *WorkflowRunner) runWithFinalizer(ctx context.Context, lease *executor.TaskLease, finalizer *executor.RunFinalizer) (runErr error) {
-	if w.stageProvenance == nil {
-		w.stageProvenance = &stageProvenanceLog{}
-	}
+func (w *WorkflowRunner) runWithFinalizer(ctx context.Context, lease *executor.TaskLease, finalizer *executor.RunFinalizer) (provenance *stageProvenanceLog, runErr error) {
 	run := *w
+	run.stageProvenance = &stageProvenanceLog{}
+	provenance = run.stageProvenance
 	if run.placementProfile == (executor.PlacementExecutionProfile{}) {
 		run.placementProfile, _ = executor.BuiltinPlacementExecutionProfile(lease.Run.Placement)
 	}
@@ -238,9 +239,9 @@ func (w *WorkflowRunner) runWithFinalizer(ctx context.Context, lease *executor.T
 	if err := finalizer.SetStatePreparation(func(ctx context.Context, request executor.Finalization) error {
 		return run.prepareTerminalRunState(ctx, lease, request)
 	}); err != nil {
-		return &executor.RunStateRecoveryError{Err: err}
+		return provenance, &executor.RunStateRecoveryError{Err: err}
 	}
-	return run.runWorkflow(ctx, lease)
+	return provenance, run.runWorkflow(ctx, lease)
 }
 func (w *WorkflowRunner) runWorkflow(ctx context.Context, lease *executor.TaskLease) (runErr error) {
 	providerReported := executor.UsesProviderReportedCompletion(ctx)

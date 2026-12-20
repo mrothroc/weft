@@ -20,8 +20,8 @@ func buildRunObservation(lease *executor.TaskLease, d *runExecutionDeps, err err
 		observation.GateRosterSource = "unobserved"
 	}
 	observation.RunStartedAt, observation.Events = d.session.Observation()
-	if d.workflow != nil && d.workflow.stageProvenance != nil {
-		observation.StageProvenance = d.workflow.stageProvenance.snapshot()
+	if d.stageProvenance != nil {
+		observation.StageProvenance = d.stageProvenance.snapshot()
 	}
 	if d.finalizer != nil {
 		observation.UncommittedSnapshot = d.finalizer.SnapshotObservation()

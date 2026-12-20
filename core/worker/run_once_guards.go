@@ -22,7 +22,11 @@ type runExecutionDeps struct {
 	session            *executor.RunEventSession
 	workspace          *leaseWorkspaceProvisioner
 	workflow           *WorkflowRunner
-	locker             TaskLocker
+	// stageProvenance is this run's log, handed back by runWithFinalizer.
+	// It is held here rather than on the shared runner so the observation
+	// never reads another run's state.
+	stageProvenance *stageProvenanceLog
+	locker          TaskLocker
 }
 
 func (d *runExecutionDeps) closeWorkspace() {
