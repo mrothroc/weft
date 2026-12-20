@@ -17,7 +17,7 @@ require (
 	golang.org/x/sys v0.37.0
 	gopkg.in/yaml.v3 v3.0.1
 	modernc.org/sqlite v1.45.0
-	wefthq.dev/weft/core v0.3.27
+	wefthq.dev/weft/core v0.3.28
 	wefthq.dev/weft/sdlc-contract v0.3.11
 )
 
