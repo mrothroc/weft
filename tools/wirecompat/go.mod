@@ -6,7 +6,7 @@ toolchain go1.27.3
 
 require (
 	golang.org/x/mod v0.29.0
-	wefthq.dev/weft/core v0.3.25
+	wefthq.dev/weft/core v0.3.26
 )
 
 require (
