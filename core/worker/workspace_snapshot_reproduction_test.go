@@ -57,6 +57,7 @@ gate_bindings:
 	spy := &snapshotRecoveryGateSpy{}
 	store := newCPMockCheckpointStore()
 	boundWorkspace := &leaseWorkspaceProvisioner{}
+	fault := newManagedIdentityFault(f.provider)
 	var workspace *executor.Workspace
 	var identity *executor.ManagedWorkspaceIdentity
 	var checkpoint executor.GateCheckpoint
@@ -71,11 +72,12 @@ gate_bindings:
 		// Seed existing recovery evidence; the runner must neither overwrite nor delete it.
 		store.checkpoints[f.lease.TaskID] = &checkpoint
 		boundWorkspace.workspace = ws
-		ws.ManagedIdentity = nil // Fault after admission; the producer still knows this run is managed.
+		// Fault after admission; the producer still knows this run is managed.
+		fault.HideIdentity(ws)
 	}}
 	t.Cleanup(func() {
 		if workspace != nil {
-			workspace.ManagedIdentity = identity
+			fault.RestoreIdentity(workspace, identity)
 			if _, err := os.Stat(workspace.RootDir); err == nil {
 				if err := f.provider.Cleanup(context.Background(), workspace); err != nil {
 					t.Errorf("cleanup disposable fixture: %v", err)
@@ -84,7 +86,7 @@ gate_bindings:
 		}
 	})
 	factory := func(string) (executor.RuntimeEngine, error) { return engine, nil }
-	workflow := NewWorkflowRunner(backend, factory, f.provider, spy)
+	workflow := NewWorkflowRunner(backend, factory, fault, spy)
 	var runErr error
 	if mode == "workflow" {
 		workflow.SetCheckpointStore(store)
@@ -93,7 +95,7 @@ gate_bindings:
 		f.lease.Workflow = nil
 		f.lease.Contract.GateNames = []string{"observation"}
 		loop := &WorkerLoop{gateRunner: spy, workflowRunner: workflow, leaseWorkspace: boundWorkspace}
-		runner := executor.NewRunnerRuntime(*f.lease, f.provider, engine, loop.runtimeGateRunner(f.lease), backend)
+		runner := executor.NewRunnerRuntime(*f.lease, fault, engine, loop.runtimeGateRunner(f.lease), backend)
 		runner.SetCheckpointStore(store)
 		runErr = runner.Run(withTrustFixtureGrant(t.Context(), f.lease))
 	}
