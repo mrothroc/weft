@@ -298,7 +298,7 @@ func TestWorkflowTransitionRegistryOmittedEvidence(t *testing.T) {
 				if err != nil {
 					t.Fatal(err)
 				}
-				registry := buildGateRegistry(testGateRootContext(t, root))
+				registry := buildGateRegistry(testGateRootContext(t, root), nil)
 				// Use the same registry and transition runner as workflows.transition.
 				// Stub only repository commands to observe the adapter's typed input.
 				runner := &evidenceRunner{result: &gate.GateResult{Passed: true, GateName: name}}

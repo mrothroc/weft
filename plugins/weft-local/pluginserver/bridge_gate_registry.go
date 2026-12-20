@@ -9,6 +9,7 @@ import (
 
 	"wefthq.dev/weft/core/gate"
 	"wefthq.dev/weft/plugins/weft-local/internal/docregions"
+	"wefthq.dev/weft/plugins/weft-local/internal/gatecache"
 	"wefthq.dev/weft/plugins/weft-local/internal/gatecatalog"
 	"wefthq.dev/weft/plugins/weft-local/internal/gates/runevidence"
 	"wefthq.dev/weft/plugins/weft-local/runtimegates"
@@ -22,7 +23,12 @@ type gateRootContext interface {
 // buildGateRegistry returns a private registry with plugin-owned root handling.
 // Runtime gates keep their project fallback; docs_current also admits supplied
 // workspace roots through the plugin's allowlist.
-func buildGateRegistry(roots gateRootContext) map[string]gate.Gate {
+func buildGateRegistry(roots gateRootContext, cache gatecache.Provider) map[string]gate.Gate {
+	if cache == nil {
+		cache = func(context.Context, string, string) (gatecache.Paths, error) {
+			return gatecache.Paths{}, errors.New("missing managed Go cache provider")
+		}
+	}
 	projectRoot := roots.ProjectRoot()
 	merged := make(map[string]gate.Gate, len(localGateRegistry)+3)
 	for name, g := range localGateRegistry {
@@ -30,11 +36,11 @@ func buildGateRegistry(roots gateRootContext) map[string]gate.Gate {
 	}
 	verifier := coreplugin.LeaseRootBootstrapFromEnvironment(os.Getenv)
 	merged[gatecatalog.ScriptRunner] = &scriptRunnerGate{roots: roots, verifier: verifier}
-	merged[gatecatalog.DocsCurrent] = &docsCurrentGate{roots: roots, verifier: verifier}
+	merged[gatecatalog.DocsCurrent] = &docsCurrentGate{cache: cache, roots: roots, verifier: verifier}
 	merged[gatecatalog.Verification] = &runtimeGateAdapter{
 		name:        gatecatalog.Verification,
 		projectRoot: projectRoot,
-		runner:      runtimegates.NewVerificationGateRunner(projectRoot),
+		runner:      runtimegates.NewVerificationGateRunner(projectRoot).WithManagedCache(cache),
 		roots:       roots,
 		verifier:    verifier,
 	}
@@ -66,6 +72,7 @@ func admitGateRoot(ctx context.Context, roots gateRootContext, verifier coreplug
 }
 
 type docsCurrentGate struct {
+	cache    gatecache.Provider
 	roots    gateRootContext
 	verifier coreplugin.LeaseRootBootstrap
 }
@@ -101,7 +108,13 @@ func (g *docsCurrentGate) Check(ctx context.Context, output gate.StageOutput) (g
 			return gate.GateResult{}, malformedGateEvidence(err)
 		}
 	}
-	report := docregions.Verify(ctx, root, docregions.Options{})
+	opts := docregions.Options{}
+	if decision.Managed {
+		opts.PrepareCache = func() (gatecache.Paths, error) {
+			return g.cache(ctx, root, input.WorkspaceSnapshot.ResultRef.RepositoryCommonDir)
+		}
+	}
+	report := docregions.Verify(ctx, root, opts)
 	if permit != nil {
 		if err := permit.Recheck(ctx); err != nil {
 			return gate.GateResult{}, malformedGateEvidence(err)

@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"wefthq.dev/weft/core/execproc"
+	"wefthq.dev/weft/plugins/weft-local/internal/gatecache"
 )
 
 type toolProbe struct {
@@ -37,7 +38,7 @@ func (tools resolvedTools) binary(name string) string {
 	return name
 }
 
-func (e *Environment) check(ctx context.Context, root string, env []string) (resolvedTools, error) {
+func (e *Environment) check(ctx context.Context, root string, env []string, cache gatecache.Paths) (resolvedTools, error) {
 	if e == nil {
 		return nil, nil
 	}
@@ -65,7 +66,7 @@ func (e *Environment) check(ctx context.Context, root string, env []string) (res
 		if err != nil {
 			return nil, err
 		}
-		version, err := probeVersion(budget, name, path, values["PATH"])
+		version, err := probeVersion(budget, name, path, values["PATH"], cache)
 		if ctx.Err() != nil {
 			return nil, ctx.Err()
 		}
@@ -126,10 +127,11 @@ func resolveTool(root, search, name string) (string, error) {
 	return "", &EnvironmentError{"missing_tool", name}
 }
 
-func probeVersion(ctx context.Context, name, path, search string) (string, error) {
+func probeVersion(ctx context.Context, name, path, search string, cache gatecache.Paths) (string, error) {
 	probe := toolProbes[name]
 	env := []string{"PATH=" + search, "LANG=C", "LC_ALL=C"}
 	if name == "go" {
+		env = cache.Apply(env, "/")
 		env = append(env, "GOENV=off", "GOWORK=off", "GOTOOLCHAIN=path", "GOPROXY=off", "GOSUMDB=off")
 	}
 	raw := runChecked(ctx, execproc.Spec{Binary: path, Args: []string{probe.arg}, Dir: "/", Env: env, ReplaceEnv: true, Timeout: 2 * time.Second, WaitDelay: execproc.CLIWaitDelay, MaxCaptureBytes: 4096})

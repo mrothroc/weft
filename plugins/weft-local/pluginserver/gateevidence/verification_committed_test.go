@@ -308,7 +308,11 @@ func TestPrefixManagedPlacements(t *testing.T) {
 		t.Run(placement, func(t *testing.T) {
 			for _, version := range []string{"go1.2.4", "go1.2.3"} {
 				marker := filepath.Join(t.TempDir(), "build")
-				body := "#!/bin/sh\nif [ \"$1\" = version ]; then echo go version " + version + " system/arch; else echo \"$*\" >> '" + marker + "'; fi\n"
+				body := fmt.Sprintf(`#!/bin/sh
+case "$GOCACHE" in /*/host-go-cache/build) ;; *) exit 1 ;; esac
+test "$GOMODCACHE" = "${GOCACHE%%/build}/mod" || exit 2
+if [ "$1" = version ]; then echo go version %s system/arch; else echo "$*" >> '%s'; fi
+`, version, marker)
 				if err := os.WriteFile(filepath.Join(bin, "go"), []byte(body), 0700); err != nil {
 					t.Fatal(err)
 				}

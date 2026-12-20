@@ -9,6 +9,7 @@ import (
 	"unicode/utf8"
 
 	"wefthq.dev/weft/core/execproc"
+	"wefthq.dev/weft/plugins/weft-local/internal/gatecache"
 )
 
 const generatorCaptureLimit = 1 << 20
@@ -56,13 +57,17 @@ func runGenerators(ctx context.Context, root string, snapshot repositorySnapshot
 }
 
 func runGenerator(ctx context.Context, root string, gen generator, doc *document) ([]byte, *Finding) {
+	return runGeneratorWithCache(ctx, root, gen, doc, gatecache.Paths{})
+}
+
+func runGeneratorWithCache(ctx context.Context, root string, gen generator, doc *document, cache gatecache.Paths) ([]byte, *Finding) {
 	result := execproc.Run(ctx, execproc.Spec{
 		Binary:          gen.Command[0],
 		Args:            gen.Command[1:],
 		Dir:             root,
 		Timeout:         gen.Timeout,
 		WaitDelay:       execproc.CLIWaitDelay,
-		Env:             stableEnvironment(root),
+		Env:             cache.Apply(stableEnvironment(root), root),
 		ReplaceEnv:      true,
 		MaxCaptureBytes: generatorCaptureLimit,
 	})

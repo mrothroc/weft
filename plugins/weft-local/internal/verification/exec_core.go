@@ -57,13 +57,9 @@ func (r ExecResult) ExitCode() int {
 }
 
 // RunCommand executes name+args in dir under a fresh timeout-bounded context
-// derived from ctx, capturing stdout and stderr separately. It is the single
-// parameterized command-exec core shared by verification.Runner's behavioral
-// checks (flat per-runner timeout, Evidence result shaping) and
-// internal/gates/verification.BuildTestGate (adaptive per-call timeout,
-// classified findings). The timeout policy and all result interpretation are
-// the caller's responsibility — RunCommand only runs the command and reports
-// the raw outcome via ExecResult.
+// derived from ctx, capturing stdout and stderr separately.
+// Runner uses this for behavioral checks. The managed build-test gate uses
+// execproc directly and converts its results to ExecResult.
 //
 // The command inherits the caller's environment (os.Environ() by default),
 // so a caller's GOCACHE / PATH is honored without RunCommand setting cmd.Env.

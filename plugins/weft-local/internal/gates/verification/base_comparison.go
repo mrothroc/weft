@@ -167,7 +167,8 @@ func (g *BuildTestGate) rerunBaseTests(ctx context.Context, input VerificationIn
 	if len(policy.GoTest) > 0 {
 		env = declaredCommandEnvironment(dir)
 	}
-	paths, err := policy.Environment.check(ctx, dir, env)
+	env = input.cache.Apply(env, dir)
+	paths, err := policy.Environment.check(ctx, dir, env, input.cache)
 	if err != nil {
 		return testReport{}, argv, err
 	}
