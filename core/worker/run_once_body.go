@@ -46,7 +46,8 @@ func (r *RunOnceExecutor) runBody(ctx context.Context, lease *executor.TaskLease
 }
 func (r *RunOnceExecutor) runWorkflow(ctx context.Context, lease *executor.TaskLease, d *runExecutionDeps) error {
 	finalizer := d.finalizer
-	err := d.workflow.runWithFinalizer(ctx, lease, finalizer)
+	provenance, err := d.workflow.runWithFinalizer(ctx, lease, finalizer)
+	d.stageProvenance = provenance
 	if err == nil {
 		return nil
 	}

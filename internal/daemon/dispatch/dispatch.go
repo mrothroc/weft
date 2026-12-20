@@ -93,8 +93,10 @@ type DispatchOutcome struct {
 	Terminal        *PlacementTerminal     `json:"terminal,omitempty"`
 	Queue           *EnqueueOutcome        `json:"queue,omitempty"`
 	Observation     *worker.RunObservation `json:"observation,omitempty"`
-	// EngineProvenance names the selected engine and the effective model that
-	// ran. It is recorded for an ad hoc outcome and rendered by every surface.
+	// EngineProvenance names the run-default selected engine and effective
+	// model (dispatch executor and --model). It is recorded for an ad hoc
+	// outcome and rendered by every surface. Per-stage effective selections
+	// travel in Observation.StageProvenance.
 	EngineProvenance  *executor.EngineProvenance    `json:"engine_provenance,omitempty"`
 	Result            *ResultReference              `json:"result_reference,omitempty"`
 	ArtifactRecovery  *executor.ArtifactRecovery    `json:"artifact_recovery,omitempty"`

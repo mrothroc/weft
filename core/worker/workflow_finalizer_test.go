@@ -101,7 +101,7 @@ func TestWorkflowRunnerFinalizerOutcomeMatrix(t *testing.T) {
 				if arm == "denied" {
 					finalizer = executor.NewRunFinalizer(context.Background(), executor.RunFinalizerConfig{Lease: *f.lease, Source: f.backend, Admission: workflowFinalizerDeniedAdmission{cause}, Provisioner: f.provider(true), Checkpoints: f.store})
 				}
-				err := runner.runWithFinalizer(context.Background(), f.lease, finalizer)
+				_, err := runner.runWithFinalizer(context.Background(), f.lease, finalizer)
 				if arm == "denied" {
 					f.trace.wantReports(t)
 					if err == nil || !errors.Is(err, cause) || finalizer.Receipt().Confirmed {
@@ -166,7 +166,7 @@ func TestWorkflowFinalizerSharedReceipt(t *testing.T) {
 	if finalizer.TerminalOutcomeLatch() != handle.TerminalOutcomeLatch() {
 		t.Fatal("workflow acquired a second latch")
 	}
-	err := runner.runWithFinalizer(handle.Context(), lease, finalizer)
+	_, err := runner.runWithFinalizer(handle.Context(), lease, finalizer)
 	if !errors.Is(err, cause) {
 		t.Fatal(err)
 	}
@@ -211,7 +211,7 @@ func TestWorkflowFinalizerEscalationDehydration(t *testing.T) {
 				payload.EngineMetadata["engine"] = "changed"
 			}}
 			finalizer := executor.NewRunFinalizer(handle.Context(), executor.RunFinalizerConfig{Lease: *lease, Source: runner.reporter, Admission: admission, Provisioner: runner.provisioner, Checkpoints: runner.checkpointStore})
-			err := runner.runWithFinalizer(handle.Context(), lease, finalizer)
+			_, err := runner.runWithFinalizer(handle.Context(), lease, finalizer)
 			assertHandled(t, err)
 			f.trace.wantReports(t, "escalate")
 			if len(f.backend.events) != 1 || !dehydrator.called || !reflect.DeepEqual(f.backend.events[0].Dehydration, &expected) {

@@ -179,6 +179,13 @@ func (w *WorkflowRunner) resolveStage(ctx context.Context, lease *executor.TaskL
 		return nil, ctx, nil, 0, err
 	}
 	visit := uint64(len(state.StageVisits) + 1)
+	if w.stageProvenance == nil {
+		w.stageProvenance = &stageProvenanceLog{}
+	}
+	w.stageProvenance.record(executor.StageEngineProvenance{
+		Stage: name, Engine: stage.Engine, Model: stage.Model,
+		Source: executor.StageProvenanceSource(base, name, settings),
+	})
 	stop := executor.StopRunOutput(ctx, executor.StartOutputFlushLoop(ctx, lease.LeaseToken, engine, w.reporter, executor.OutputFlushInterval))
 	w.finalizer.SetOutputStop(stop)
 	if fresh != nil {

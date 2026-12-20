@@ -238,18 +238,36 @@ present, `result_reference` with `repository_locator`, `ref_name`,
 
 ### Engine and gate provenance
 
-Both dispatch formats name the selected engine and the effective model. Text
-prints one line and JSON carries the same object at the top level:
+Both dispatch formats name the run-default engine and model. Text prints one
+line and JSON carries the same object at the top level under
+`engine_provenance`:
 
 ```text
 engine_provenance run="<id>" executor="pig" adapter="pi" provider="openrouter" model="<m>"
 ```
 
-`executor` is the registered executor name, `adapter` is the adapter it loaded,
-and `model` is the effective model: the explicit `--model` when set, otherwise
-the executor's configured default. `provider` here is the MODEL provider that
-served the model (for example `openrouter`, or `openai` for codex); an adapter
-with no single provider notion reports the empty string. It is not a plugin id.
+`engine_provenance` keeps that run-default meaning: `executor` is the dispatch
+executor, `adapter` is the adapter it loaded, and `model` is the model resolved
+for the run: the explicit `--model` when set, otherwise the executor's configured
+default. `provider` here is the MODEL provider that served the model (for example
+`openrouter`, or `openai` for codex); an adapter with no single provider notion
+reports the empty string. It is not a plugin id.
+
+A stage can override the engine or model through its workflow `execution`
+block or a checkout-local `.weft/execution.local.yaml` override. The ad hoc
+result records each executed stage visit's effective selection separately, in
+the top-level JSON array `stage_provenance` (objects with `stage`, `engine`,
+`model` and `source`) and as one text line per executed stage:
+
+```text
+stage_provenance stage="<state>" engine="pig" model="<m>" source="stage"
+```
+
+`source` names where the model came from: `stage` for a workflow state's
+`execution` block, `.weft/execution.local.yaml` for a local override, `--model`
+for the dispatch model inherited by a stage with no stage model, or
+`executor-default` when the executor's configured model is used. The
+`engine_provenance` object is not rewritten per stage.
 
 Each gate-evaluation line instead names the PLUGIN that served the gate:
 `gate="code_review" provider="weft-local"`. The provider is the routed

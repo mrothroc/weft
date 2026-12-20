@@ -151,6 +151,7 @@ func renderDispatchJSON(out io.Writer, result dispatch.DispatchOutcome, err erro
 
 		LeaseBranchDisposition *executor.LeaseBranchDisposition `json:"lease_branch_disposition,omitempty"`
 		EngineProvenance       *executor.EngineProvenance       `json:"engine_provenance,omitempty"`
+		StageProvenance        []executor.StageEngineProvenance `json:"stage_provenance,omitempty"`
 		*dispatch.AdhocDiagnostic
 	}{
 		EnqueueResult: view.EnqueueResult, Outcome: status, ExitCode: code, Placement: "adhoc", RunID: result.RunID,
@@ -169,6 +170,7 @@ func renderDispatchJSON(out io.Writer, result dispatch.DispatchOutcome, err erro
 	}
 	if result.Observation != nil {
 		observation.GateEvaluations = gateEvaluationProjection(result.Observation.Events)
+		observation.StageProvenance = result.Observation.StageProvenance
 	}
 	raw, writeErr := json.Marshal(observation)
 	if writeErr == nil {
