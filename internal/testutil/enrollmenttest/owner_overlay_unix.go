@@ -42,9 +42,9 @@ func enrollmentOwnerWindowSignal(stage byte, wait bool) {
 	changes[path] = raw
 	path = "internal/daemon/adhoclease/enroll.go"
 	raw = read(path)
-	needle = "return errors.Join(original, err)"
+	needle = "return false, errors.Join(original, err)"
 	raw = replace(raw, needle, `if os.Getenv("GO_WEFT_BOOT_MODE")=="owner_pending" && os.Getenv("GO_WEFT_BOOT_ROLE")=="loser" {enrollmentOwnerWindowSignal('R',false)}
- return errors.Join(original, err)`)
+ return false, errors.Join(original, err)`)
 	changes[path] = raw
 
 	// The implementation's native contention boundary supplies the fixed-side

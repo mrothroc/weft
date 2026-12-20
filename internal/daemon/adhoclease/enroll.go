@@ -53,8 +53,25 @@ type enrollmentBeginner interface {
 // An actual-use retained connection (RetainEnrollmentReader) is borrowed for the
 // whole bootstrap span; administrative callers keep the zero-wait fallback.
 func WithEnrollmentReader(ctx context.Context, cfg Config, fn func(bool) error) (err error) {
+	_, err = WithEnrollmentReaderStatus(ctx, cfg, fn)
+	return err
+}
+
+func directEnrollmentBusy(err error) bool {
+	switch err.(type) {
+	case interface{ Unwrap() error }, interface{ Unwrap() []error }:
+		return false
+	}
+	coded, ok := err.(interface{ Code() int })
+	return ok && (coded.Code() == 5 || coded.Code() == 261)
+}
+
+// WithEnrollmentReaderStatus reports only direct contention on the first
+// unowned eligibility read with a clean close. A pending recheck or callback
+// cannot confer that status on its caller.
+func WithEnrollmentReaderStatus(ctx context.Context, cfg Config, fn func(bool) error) (initialBusy bool, err error) {
 	if !filepath.IsAbs(cfg.Path) {
-		return enrollmentRecovery()
+		return false, enrollmentRecovery()
 	}
 	retained := retainedEnrollmentReader(ctx, cfg.Path)
 	var db *sql.DB
@@ -64,11 +81,15 @@ func WithEnrollmentReader(ctx context.Context, cfg Config, fn func(bool) error) 
 	} else {
 		db, err = sql.Open("sqlite", sqliteuri.File(cfg.Path, "mode=ro&_pragma=query_only(1)&_pragma=busy_timeout(0)"))
 		if err != nil {
-			return err
+			return false, err
 		}
 		db.SetMaxOpenConns(1)
 		db.SetMaxIdleConns(1)
-		defer func() { err = errors.Join(err, db.Close()) }()
+		defer func() {
+			closeErr := db.Close()
+			initialBusy = initialBusy && closeErr == nil
+			err = errors.Join(err, closeErr)
+		}()
 		reader = db
 	}
 	closeOwned := func() error {
@@ -84,6 +105,9 @@ func WithEnrollmentReader(ctx context.Context, cfg Config, fn func(bool) error) 
 		return e
 	}
 	eligible, err := enrollmentEligible(ctx, cfg, reader)
+	if retained == nil && enrollmentOwner(ctx, cfg) == nil && directEnrollmentBusy(err) {
+		return true, err
+	}
 	err = classify(err)
 	var pending *issuerRecoveryStateError
 	if errors.As(err, &pending) && pending.state == "ENROLLING" && enrollmentOwner(ctx, cfg) == nil {
@@ -91,20 +115,20 @@ func WithEnrollmentReader(ctx context.Context, cfg Config, fn func(bool) error) 
 		owner, acquisitionErr := acquireEnrollmentOwner(ctx, cfg)
 		if acquisitionErr != nil {
 			err = acquisitionErr
-			return errors.Join(original, err)
+			return false, errors.Join(original, err)
 		}
 		eligible, err = enrollmentEligible(owner.context, cfg, reader)
 		err = errors.Join(classify(err), closeOwned())
 		owner.close()
 		if err == nil && eligible {
-			return enrollmentRecovery()
+			return false, enrollmentRecovery()
 		}
 	}
 	if err != nil {
-		return err
+		return false, err
 	}
 	// Release the observation lock before the caller performs its own work.
-	return fn(eligible)
+	return false, fn(eligible)
 }
 
 func enrollmentEligible(ctx context.Context, cfg Config, reader enrollmentBeginner) (eligible bool, err error) {
@@ -171,6 +195,26 @@ func enrollmentEligibleQuery(ctx context.Context, cfg Config, q originReader) (b
 		return false, err
 	}
 	return true, nil
+}
+
+// ReadExistingEnrollment verifies a completed enrollment under source ownership.
+// Neither a newly eligible journal nor missing continuity permits creation.
+func ReadExistingEnrollment(ctx context.Context, cfg Config) (out IssuerEnrollment, err error) {
+	if err = CheckEnrollmentOwnership(ctx, cfg.Path); err != nil {
+		return out, err
+	}
+	if err = ValidateIssuerPlacement(cfg); err != nil {
+		return out, err
+	}
+	_, err = withContinuityValidation(ctx, continuityRequest{mode: continuityEstablish, directory: cfg.IssuerDirectory, existing: true, sourcePath: cfg.Path, action: func(scoped context.Context, _ continuityHead) error {
+		var e error
+		out, e = enrollIssuerScoped(scoped, cfg, false, false)
+		return e
+	}})
+	if failure, ok := err.(*continuityValidationError); ok && failure.acquisition && errors.Is(err, os.ErrNotExist) {
+		return out, enrollmentRecovery()
+	}
+	return out, err
 }
 
 // EnrollIssuer selects writes only after locked, read-only classification. The

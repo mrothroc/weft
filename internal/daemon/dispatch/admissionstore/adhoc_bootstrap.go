@@ -14,8 +14,10 @@ import (
 
 var errAdhocBootstrapEmpty = errors.New("ad hoc bootstrap has no committed state")
 
-// Only the initial locator probe can select busy convergence. A busy identity
-// read, cleanup error, rotation or second composition does not acquire this port.
+// Only the initial locator probe can select guarded initialization on busy.
+// After a successful probe the first plain administrative eligibility read
+// may join an existing owner solely to verify completed enrollment. Identity
+// lookup, cleanup, rotation, callbacks and later reads cannot select this path.
 type adhocBootstrapProbeError struct{ cause error }
 
 func (e *adhocBootstrapProbeError) Error() string { return e.cause.Error() }
