@@ -411,11 +411,13 @@ func TestWireStructKeySetsArePinned(t *testing.T) {
 // TestTransitionViolationShape pins the canonical neutral violation entry
 // shape carried by EvaluateTransitionResult and the retry params.
 func TestTransitionViolationShape(t *testing.T) {
-	assertKeys(t, coreresult.Violation{
-		Type:        "t",
-		Description: "d",
-		Severity:    "s",
-	}, []string{"type", "description", "severity"})
+	v := coreresult.Violation{Type: "t", Description: "d", Severity: "s"}
+	if keys := jsonKeys(t, v); !reflect.DeepEqual(keys, []string{"description", "severity", "type"}) {
+		t.Fatalf("legacy violation keys %v", keys)
+	}
+	v.Remedy = &coreresult.Remedy{Command: "inspect", RequiredAuthority: "agent"}
+	assertKeys(t, v, []string{"type", "description", "severity", "remedy"})
+	assertKeys(t, *v.Remedy, []string{"command", "required_authority"})
 }
 
 func TestWorkerLeaseRoundTrip(t *testing.T) {
@@ -788,5 +790,41 @@ func TestWorkerGateReasonCanonicalWire(t *testing.T) {
 	got, err := DecodeWorkerGateEvaluationParams(raw)
 	if err != nil || got.Record.GateReason != "missing evidence" || got.Record.SchemaVersion != 1 {
 		t.Fatalf("worker round trip: %+v, %v", got, err)
+	}
+}
+
+func TestViolationRemedyWire(t *testing.T) {
+	const finding = `{"type":"gap","description":"Missing input","severity":"HIGH","remedy":{"command":"sample inspect 7","required_authority":"operator"}}`
+	const findings = `[` + finding + `,{"type":"other","description":"Other","severity":"LOW"}]`
+	const audit = `{"record":{"task_id":"subject","violations":` + findings + `}}`
+	w, err := DecodeWorkerGateEvaluationParams([]byte(audit))
+	if err != nil {
+		t.Fatal(err)
+	}
+	scheduler, err := json.Marshal(daemonproto.SchedulerGateEvaluationParams{Record: w.Record})
+	if err != nil {
+		t.Fatal(err)
+	}
+	s, err := daemonproto.DecodeSchedulerGateEvaluationParams(scheduler)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var transition EvaluateTransitionResult
+	var classify RetryClassifyParams
+	var prompt RetryPromptParams
+	for _, dest := range []any{&transition, &classify, &prompt} {
+		if err := DecodeParams([]byte(`{"violations":`+findings+`}`), dest, "retry"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, v := range [][]coreresult.Violation{w.Record.Violations, s.Record.Violations, transition.Violations, classify.Violations, prompt.Violations} {
+		raw, err := json.Marshal(v)
+		if err != nil || string(raw) != findings {
+			t.Fatalf("lost finding: %s, %v", raw, err)
+		}
+	}
+	var single ViolationClassifyParams
+	if err := DecodeParams([]byte(`{"violation":`+finding+`}`), &single, "classify"); err != nil || !reflect.DeepEqual(single.Violation, w.Record.Violations[0]) {
+		t.Fatalf("single: %+v %v", single, err)
 	}
 }

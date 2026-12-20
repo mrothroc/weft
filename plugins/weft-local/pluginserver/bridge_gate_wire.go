@@ -71,7 +71,7 @@ func unmarshalFlexibleInput[T any](data any) (T, error) {
 
 // marshalViolations serializes violations in the canonical neutral shape —
 // gate.Violation is an alias for core/result.Violation, whose JSON tags
-// ({"type","description","severity"}) ARE the wire contract. A nil slice is
+// (type, description, severity and optional remedy) ARE the wire contract. A nil slice is
 // normalized to [] so the "violations" field is always an array, never null.
 func marshalViolations(violations []gate.Violation) (json.RawMessage, error) {
 	if violations == nil {

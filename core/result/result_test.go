@@ -325,7 +325,7 @@ func TestResult_FieldSet_Neutrality(t *testing.T) {
 }
 
 func TestViolation_FieldSet_Neutrality(t *testing.T) {
-	expected := []string{"Description", "Severity", "Type"}
+	expected := []string{"Description", "Remedy", "Severity", "Type"}
 
 	got := fieldNames(reflect.TypeOf(result.Violation{}))
 	sort.Strings(got)
@@ -379,4 +379,31 @@ func fieldNames(t reflect.Type) []string {
 		names = append(names, t.Field(i).Name)
 	}
 	return names
+}
+
+func TestViolationRemedyRoundTrip(t *testing.T) {
+	const base = `{"type":"gap","description":"Missing input","severity":"HIGH"`
+	for _, authority := range []string{"", "agent", "operator"} {
+		wire := base
+		if authority != "" {
+			wire += `,"remedy":{"command":"sample inspect 7","required_authority":"` + authority + `"}`
+		}
+		wire += "}"
+		var v result.Violation
+		if err := json.Unmarshal([]byte(wire), &v); err != nil {
+			t.Fatal(err)
+		}
+		if (v.Remedy != nil) != (authority != "") || v.Remedy != nil && !v.Remedy.Valid() {
+			t.Fatalf("unexpected advice: %+v", v)
+		}
+		raw, err := json.Marshal(v)
+		if err != nil || string(raw) != wire {
+			t.Fatalf("got %s, %v, want %s", raw, err, wire)
+		}
+	}
+	for _, r := range []result.Remedy{{Command: "x"}, {Command: " ", RequiredAuthority: "agent"}, {Command: "a\nb", RequiredAuthority: "operator"}, {Command: "x", RequiredAuthority: "any"}} {
+		if r.Valid() {
+			t.Errorf("accepted %+v", r)
+		}
+	}
 }
