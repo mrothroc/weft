@@ -821,6 +821,28 @@ Per-stage engines, session continuity across stages, stage ranges
 (`--stage-range`) and how pool placement negotiates them with its provider:
 [stage-execution-settings.md](architecture/stage-execution-settings.md).
 
+On macOS, after ad hoc cleanup and outcome selection, the host takes one
+process snapshot if an engine started. It lists live processes with parent
+PID 1, the dispatcher's effective user and resource coalition, and a start
+time after the first engine launch. Each match appears before the outcome.
+
+```text
+WARNING pid=412 started_at=2026-12-20T20:00:00.123456Z executable="sleep" This process started during the run and may belong to it or another agent. Check with /bin/ps -p 412 -o pid,ppid,lstart,comm
+```
+
+JSON includes an optional `detached_process_warning` object with a `message`
+and, for matches, a `processes` array of `pid`, `started_at`, `executable` and
+`check_command` fields. A clean check omits the warning. A failed snapshot
+reports “Detached process check could not run.” Partial results say
+“Detached process check incomplete.”
+
+Run the printed command and compare the executable and start time (allow for
+local time and whole seconds in `ps`). A PID may have exited or been reused.
+Other agents in the same login session may share the coalition, so their
+processes may appear. Launchd-started processes in separate coalitions,
+including work requested through `open`, `launchctl` or XPC, are not listed.
+The check sends no signals and leaves the outcome, exit code and lease unchanged.
+
 Managed pool and ad hoc turns share `configured_git_refs_v1` observations: before
 and after every engine call, the runner reads configured external Git refs and
 refuses changes associated with the observed run footprint before dependent gates

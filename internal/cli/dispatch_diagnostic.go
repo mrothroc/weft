@@ -122,6 +122,7 @@ func renderDispatchJSON(out io.Writer, result dispatch.DispatchOutcome, err erro
 		return outcomePublicationError(publishErr, err)
 	}
 	observation := struct {
+		DetachedWarning *dispatch.DetachedWarning `json:"detached_process_warning,omitempty"`
 		dispatch.EnqueueResult
 		Outcome           string                        `json:"outcome"`
 		ExitCode          int                           `json:"exit_code"`
@@ -154,7 +155,8 @@ func renderDispatchJSON(out io.Writer, result dispatch.DispatchOutcome, err erro
 		StageProvenance        []executor.StageEngineProvenance `json:"stage_provenance,omitempty"`
 		*dispatch.AdhocDiagnostic
 	}{
-		EnqueueResult: view.EnqueueResult, Outcome: status, ExitCode: code, Placement: "adhoc", RunID: result.RunID,
+		DetachedWarning: result.DetachedWarning,
+		EnqueueResult:   view.EnqueueResult, Outcome: status, ExitCode: code, Placement: "adhoc", RunID: result.RunID,
 		AdmissionKey: result.AdmissionKey, DispatchedAt: result.DispatchedAt,
 		ProviderTerminal: view.Provider, ReportKind: view.Kind, CodeReviewStatus: view.CodeReviewStatus, Result: resultRef, Range: result.RangeCompletion,
 		Gates: dispatchGateRoster(result.Observation), GateRosterSource: dispatchGateRosterSource(result.Observation),

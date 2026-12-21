@@ -82,6 +82,7 @@ type RunOnceFunc func(context.Context, worker.RunInput) (worker.RunObservation, 
 // DispatchOutcome exposes correlation and frozen observation, never grant tokens.
 // Result names the retained local branch and head; dispatch never pushes it.
 type DispatchOutcome struct {
+	DetachedWarning *DetachedWarning `json:"detached_process_warning,omitempty"`
 	EnqueueResult
 	publisher       *outcomeWriter
 	RangeCompletion *RangeCompletion       `json:"range_completion,omitempty"`
@@ -618,6 +619,13 @@ func (p *PreparedDispatch) Submit(ctx context.Context) (out DispatchOutcome, err
 	if err != nil {
 		return out, fmt.Errorf("register run outcome: %w", err)
 	}
+	// Registered first so the advisory snapshot follows cleanup and outcome selection.
+	var checkDetached func() *DetachedWarning
+	defer func() {
+		if checkDetached != nil {
+			out.DetachedWarning = checkDetached()
+		}
+	}()
 	defer func() {
 		if e := writer.selectOutcome(cohortCtx, &out, err); e != nil {
 			err = errors.Join(err, fmt.Errorf("outcome_unavailable: %w", e))
@@ -858,6 +866,7 @@ func (p *PreparedDispatch) Submit(ctx context.Context) (out DispatchOutcome, err
 	ctx = executor.WithDiagnosticSanitizer(ctx, func(original string) string {
 		return redaction.SanitizeDiagnosticForPublication(original, []string{p.input.Root})
 	})
+	ctx, checkDetached = observeDetached(ctx)
 	observation, err := runOnce(ctx, worker.RunInput{Lease: lease, Authority: authority.Authority(grant), HostAdhoc: true, RenewalCadence: cadence, NextSequence: 1, ResultExpectation: "workspace_result"})
 	out.Observation = &observation
 	for _, receipt := range observation.Events {
