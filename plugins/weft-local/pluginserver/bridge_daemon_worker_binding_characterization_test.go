@@ -247,13 +247,13 @@ func TestQueueGrantExpiryComparison_WholeMillisecond(t *testing.T) {
 			t.Fatalf("released redispatch grant reported not expired: %s", grantCheckMessage("leased", driverRenderedExpiry, instant))
 		}
 	})
-	t.Run("live_grant_is_not_expired", func(t *testing.T) {
+	t.Run("expired_grant_fails_the_live_check", func(t *testing.T) {
 		failed, err := liveGrantCheckFailed("leased", driverRenderedExpiry, instant)
 		if err != nil {
 			t.Fatal(err)
 		}
 		if !failed {
-			t.Fatalf("live grant reported expired: %s", grantCheckMessage("leased", driverRenderedExpiry, instant))
+			t.Fatalf("expired grant passed the live check: %s", grantCheckMessage("leased", driverRenderedExpiry, instant))
 		}
 	})
 }
