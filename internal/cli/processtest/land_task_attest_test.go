@@ -3,6 +3,7 @@
 package processtest
 
 import (
+	"context"
 	"crypto/sha256"
 	"encoding/json"
 	"fmt"
@@ -12,8 +13,11 @@ import (
 	"testing"
 	"time"
 
+	wire "wefthq.dev/weft/core/plugin/daemonproto"
 	"wefthq.dev/weft/core/plugin/transport"
+	"wefthq.dev/weft/internal/app"
 	"wefthq.dev/weft/internal/landqueue"
+	"wefthq.dev/weft/internal/landqueue/ingress"
 	"wefthq.dev/weft/internal/worker/runtimepath"
 )
 
@@ -138,7 +142,13 @@ func (f *landFixture) attestResult(item *landqueue.Item) {
 		f.t.Fatalf("unexpected static coverage: %+v", pass)
 	}
 	args := []string{"code", "attest_task", "--task-id", task, "--static-review-id", pass.ID, "--input-id", pass.Input, "--run-id", item.Run.ID, "--disposition", "approved"}
-	if item.Key == "alpha" {
+	if f.reviewStop {
+		args = append(args, "--accept-review-stop")
+		agent := append(args, "--reviewer-kind", "agent", "--model", "fixture-model", "--reviewer-id", "fixture-agent", "--summary", "Agent review")
+		if r := f.cliFrom(f.root, agent...); r.ExitCode == 0 || !strings.Contains(r.Stderr, "human_acceptance_required") {
+			f.t.Fatal(r.Stdout, r.Stderr)
+		}
+	} else if item.Key == "alpha" {
 		self := append(args, "--reviewer-id", landFixtureActor, "--reviewer-kind", "agent", "--model", "fixture-model", "--summary", "Fixture self-review of alpha")
 		result := f.cliFrom(f.root, self...)
 		f.t.Logf("%s %q (exit %d)\nstdout: %s\nstderr: %s", landCLIHost(f.t), self, result.ExitCode, result.Stdout, result.Stderr)
@@ -151,12 +161,28 @@ func (f *landFixture) attestResult(item *landqueue.Item) {
 		f.t.Logf("contrast: self-attestation by the run's completing actor refused: %s", rule)
 	}
 	var issued struct {
+		ReviewedAt string `json:"reviewed_at"`
 		ID         string `json:"review_result_id"`
 		Task       string `json:"task_id"`
 		Verdict    string `json:"verdict"`
 		Idempotent bool   `json:"idempotent"`
 	}
-	f.transcript(&issued, append(args, f.judgment(item.Key, pass.Input)...)...)
+	submission := append(args, f.judgment(item.Key, pass.Input)...)
+	if f.reviewStop {
+		f.git("update-ref", item.Source.Ref, f.base, item.Source.HeadOID)
+		if r := f.cliFrom(f.root, submission...); r.ExitCode == 0 || !strings.Contains(r.Stderr, "result_changed") {
+			f.t.Fatal(r.Stdout, r.Stderr)
+		}
+		f.git("update-ref", item.Source.Ref, item.Source.HeadOID, f.base)
+	}
+	f.transcript(&issued, submission...)
+	if f.reviewStop {
+		replay := issued
+		f.transcript(&replay, submission...)
+		if !replay.Idempotent || issued.ID != replay.ID || issued.ReviewedAt == "" || replay.ReviewedAt != issued.ReviewedAt {
+			f.t.Fatalf("unstable acceptance: %+v %+v", issued, replay)
+		}
+	}
 	if item.Key == "alpha" && issued.Idempotent {
 		f.t.Fatal("expected a fresh approval after the refused self-attestation")
 	}
@@ -251,4 +277,109 @@ func TestLandTwoAttestedResults(t *testing.T) {
 		t.Fatal("target tip differs from second result")
 	}
 	f.assertClean()
+}
+
+func TestHumanAcceptedReviewStopLands(t *testing.T) {
+	f := newLandFixture(t, "review-stop")
+	item := &f.items[0]
+	args := []string{"land", "--root", f.root, "--from-ingress", f.inbox, "--repository", f.target, "--target-ref", landRef, "--git-provider", "weft-local", "--verification-provider", "weft-local"}
+	if r := f.cli(args...); r.ExitCode != 3 || !strings.Contains(r.Stdout, "missing-review-verdict") || f.targetOID() != f.initial {
+		t.Fatal(r)
+	}
+	f.attestResult(item)
+	r := f.cli(append(args, "--review-ref", item.ReviewRef)...)
+	if r.ExitCode != 0 || f.targetOID() == f.initial || !strings.Contains(r.Stdout, item.ReviewRef) || !strings.Contains(r.Stdout, "fixture-reader") || !strings.Contains(r.Stdout, "waived_gates") {
+		t.Fatal(r.Stdout, r.Stderr)
+	}
+}
+
+func TestReviewStopRefusesMovedHead(t *testing.T) {
+	f := newLandFixture(t, "review-stop")
+	item := &f.items[0]
+	f.attestResult(item)
+	f.git("update-ref", item.Source.Ref, f.base, item.Source.HeadOID)
+	r := f.cli("land", "--root", f.root, "--from-ingress", f.inbox, "--review-ref", item.ReviewRef, "--repository", f.target, "--target-ref", landRef, "--git-provider", "weft-local", "--verification-provider", "weft-local")
+	if r.ExitCode != 3 || !strings.Contains(r.Stdout, "missing-engine-evidence") || f.targetOID() != f.initial {
+		t.Fatal(r.Stdout, r.Stderr)
+	}
+}
+
+// Inspect the rebased files at the verifier port independently of the
+// subprocess-based verification exercised by TestHumanAcceptedReviewStopLands.
+type stopVerifier struct {
+	t      *testing.T
+	calls  int
+	reject bool
+}
+
+func (v *stopVerifier) Verify(_ context.Context, p wire.GitLandPrepareResponse) (landqueue.Verification, *landqueue.Failure) {
+	v.calls++
+	for path, want := range map[string]string{"target-only": "seed\n", "alpha": "alpha\n"} {
+		data, err := os.ReadFile(filepath.Join(p.VerificationRoot, path))
+		if err != nil || string(data) != want {
+			v.t.Fatalf("candidate %s: %q, %v", path, data, err)
+		}
+	}
+	if v.reject {
+		return landqueue.Verification{Drained: true}, &landqueue.Failure{Outcome: landqueue.Refused, Reason: landqueue.VerificationRed}
+	}
+	return landqueue.Verification{Passed: true, Drained: true, Digest: strings.Repeat("a", 64)}, nil
+}
+func (v *stopVerifier) Drained(context.Context, wire.GitLandPrepareResponse) bool { return true }
+
+func TestReviewStopIntegrationAndAudit(t *testing.T) {
+	f := newLandFixture(t, "review-stop")
+	item := f.items[0]
+	f.attestResult(&item)
+	item.Key = f.inbox
+	layout, err := (runtimepath.Inputs{Home: f.home, TempDir: f.dir}).Layout()
+	if err != nil {
+		t.Fatal(err)
+	}
+	store := ingress.Store{Layout: layout, Project: f.root, Repository: item.Source.Repository}
+	dir, err := os.OpenRoot(layout.Landing())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer dir.Close()
+	j := landqueue.NewJournal(store.JournalID(item.Key), landqueue.Manifest{Version: 1, Scope: wire.GitLandScope{Project: f.root, Repository: f.target, TargetRef: landRef}, GitProvider: "weft-local", VerificationProvider: "weft-local", Items: []landqueue.Item{item}})
+	j.ReviewIngress = item.Key
+	t.Setenv("HOME", f.home)
+	t.Setenv("WEFT_RUNTIME_DIR", layout.Root)
+	c, closeProviders, err := app.OpenLandRuntime(j, func(_ context.Context, i landqueue.Item) (ingress.Candidate, error) {
+		row, err := store.Load(i.Key)
+		return row.Candidate, err
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer closeProviders()
+	verifier := &stopVerifier{t: t, reject: true}
+	c.Verifier = verifier
+	if red := c.Run(t.Context(), dir, j); red.Reason != landqueue.VerificationRed || f.targetOID() != f.initial || j.Items[0].Write != nil {
+		t.Fatal(string(f.evidenceJSON(red)))
+	}
+	verifier.reject = false
+	for range 2 {
+		report := c.Run(t.Context(), dir, j)
+		if report.Exit != 0 || verifier.calls != 2 || report.Items[0].AppliedCommit != f.targetOID() || report.Items[0].Settlement == nil || report.Items[0].Settlement.Reference == "" {
+			t.Fatal(string(f.evidenceJSON(report)))
+		}
+		a := report.Items[0].Acceptance
+		if a == nil || a.ReviewRef != item.ReviewRef || a.Reviewer != "fixture-reader" || a.ReviewedAt == "" || a.Stop.Gate != "verification" || a.Waived == nil || len(a.Waived) != 0 {
+			t.Fatal(string(f.evidenceJSON(report)))
+		}
+		j, err = landqueue.Load(dir, j.ID, f.root)
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+func TestNonReviewEscalationNeverLands(t *testing.T) {
+	f := newLandFixture(t, "budget-stop")
+	r := f.cli("land", "--root", f.root, "--from-ingress", f.inbox, "--review-ref", "human-approval", "--repository", f.target, "--target-ref", landRef, "--git-provider", "weft-local", "--verification-provider", "weft-local")
+	if r.ExitCode != 3 || !strings.Contains(r.Stdout, "review stop does not match the retained delivery") || f.targetOID() != f.initial {
+		t.Fatal(r.Stdout, r.Stderr)
+	}
 }

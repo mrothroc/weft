@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"reflect"
 	"time"
 
 	wire "wefthq.dev/weft/core/plugin/daemonproto"
@@ -43,12 +44,13 @@ type Identity struct {
 }
 
 type Admission struct {
-	Source                wire.GitLandSource `json:"source"`
-	Reference             string             `json:"reference,omitempty"`
-	Subject               string             `json:"subject,omitempty"`
-	PolicyReference       string             `json:"policy_reference,omitempty"`
-	ReviewReference       string             `json:"review_reference,omitempty"`
-	VerificationTargetOID string             `json:"verification_target_oid,omitempty"`
+	Acceptance            *wire.LandAcceptance `json:"acceptance,omitempty"`
+	Source                wire.GitLandSource   `json:"source"`
+	Reference             string               `json:"reference,omitempty"`
+	Subject               string               `json:"subject,omitempty"`
+	PolicyReference       string               `json:"policy_reference,omitempty"`
+	ReviewReference       string               `json:"review_reference,omitempty"`
+	VerificationTargetOID string               `json:"verification_target_oid,omitempty"`
 	// OwnerInput is opaque, provider-owned metadata copied from the manifest
 	// item. The host neither decodes nor interprets it.
 	OwnerInput json.RawMessage `json:"owner_input,omitempty"`
@@ -122,12 +124,18 @@ func (c Coordinator) admit(ctx context.Context, j *Journal) (int, *Failure) {
 		if c.Ports.Admit == nil {
 			return i, refusal(ProviderUnavailable, item, "no admission policy is configured", "configure the admission owner and resume the queue")
 		}
+		if j.ReviewIngress != "" && c.Ports.AdmitAtTarget == nil {
+			return i, fail(Refused, ProviderUnavailable, "review stop cannot be revalidated", "restore the admission provider")
+		}
 		if e.Admission.Source == (wire.GitLandSource{}) {
 			admission, f := c.Ports.Admit(ctx, item)
 			if f != nil {
 				return i, f
 			}
 			e.Admission = admission
+		}
+		if (j.ReviewIngress != "") != (e.Admission.Acceptance != nil) {
+			return i, refusal(MissingReviewVerdict, item, "missing or unexpected review-stop acceptance", "check the journal and approval")
 		}
 		s := e.Admission.Source
 		k := delivery{s.Repository, s.BaseOID, s.HeadOID}
@@ -156,7 +164,7 @@ func (r *Report) block(i int, f, cleanup *Failure, j *Journal) {
 }
 
 func itemResult(item Item, e Entry) ItemResult {
-	r := ItemResult{Key: item.Key, State: "unattempted", Settlement: e.Settlement, Released: e.Released}
+	r := ItemResult{Acceptance: e.Admission.Acceptance, Key: item.Key, State: "unattempted", Settlement: e.Settlement, Released: e.Released}
 	if e.Confirmed {
 		r.State = "landed"
 	}
@@ -199,12 +207,12 @@ func (c Coordinator) runItem(ctx context.Context, dir *os.Root, j *Journal, item
 	}
 	// The target can change after preflight, including through a preceding item.
 	// A saved admission without a pin also needs a fresh check before a new write.
-	if c.Ports.AdmitAtTarget != nil && e.Admission.VerificationTargetOID != target.CommitOID {
+	if c.Ports.AdmitAtTarget != nil && (j.ReviewIngress != "" || e.Admission.VerificationTargetOID != target.CommitOID) {
 		admission, failure := c.Ports.AdmitAtTarget(ctx, item, target.CommitOID)
 		if failure != nil {
 			return failure, nil
 		}
-		if admission.Source != e.Admission.Source || admission.VerificationTargetOID != target.CommitOID {
+		if !sameReviewStop(j, e.Admission, admission) || admission.Source != e.Admission.Source || admission.VerificationTargetOID != target.CommitOID {
 			return refusal(MissingEngineEvidence, item, "verification recheck did not bind the same delivery to the observed target",
 				"resubmit the settled delivery and its verification receipt"), nil
 		}
@@ -248,6 +256,15 @@ func (c Coordinator) runItem(ctx context.Context, dir *os.Root, j *Journal, item
 	}
 	if e.Verifying || !verification.Passed || verification.Digest == "" {
 		return fail(Stopped, VerificationUnavailable, "verification did not return a drained green verdict", "inspect verifier evidence"), nil
+	}
+	if j.ReviewIngress != "" {
+		current, failure := c.Ports.AdmitAtTarget(ctx, item, target.CommitOID)
+		if failure != nil {
+			return failure, nil
+		}
+		if !reflect.DeepEqual(current, e.Admission) {
+			return refusal(MissingReviewVerdict, item, "review stop changed during verification", "inspect the pinned acceptance"), nil
+		}
 	}
 	if f = c.apply(ctx, dir, j, e, prep); f != nil {
 		return f, nil
@@ -417,4 +434,13 @@ func gitFailure(ctx context.Context, err error, fallback Reason) *Failure {
 		f.Reason = Interrupted
 	}
 	return f
+}
+
+// A changed target requires a new source policy check, never a new approval.
+func sameReviewStop(j *Journal, previous, current Admission) bool {
+	if j.ReviewIngress == "" {
+		return previous.Acceptance == nil && current.Acceptance == nil
+	}
+	previous.VerificationTargetOID = current.VerificationTargetOID
+	return current.Acceptance != nil && reflect.DeepEqual(previous, current)
 }

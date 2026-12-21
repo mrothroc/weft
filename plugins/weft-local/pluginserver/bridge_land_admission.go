@@ -8,6 +8,7 @@ import (
 
 	wire "wefthq.dev/weft/core/plugin/daemonproto"
 	"wefthq.dev/weft/core/plugin/transport"
+	"wefthq.dev/weft/core/timefmt"
 	weftlocal "wefthq.dev/weft/plugins/weft-local"
 	"wefthq.dev/weft/plugins/weft-local/internal/model"
 	"wefthq.dev/weft/plugins/weft-local/internal/releasecode"
@@ -55,7 +56,7 @@ func admitLandReview(ctx context.Context, p *weftlocal.Plugin, req wire.LandAdmi
 	taskRef := scope.TaskRef
 	result.OwnerSubject = taskRef
 	pin, err := service.DecodeLandReviewPin(req.OwnerInput)
-	if err != nil || pin != nil && (pin.TaskID != taskRef || pin.ReviewRef != req.ReviewRef) {
+	if err != nil || req.RunEvidence.Stop != nil && pin == nil || pin != nil && (pin.TaskID != taskRef || pin.ReviewRef != req.ReviewRef) {
 		result.Detail = "review evidence: owner input does not match the attached task and review"
 		result.NextStep = "supply task_id and the same review_ref as the queue item"
 		return result, nil
@@ -123,6 +124,9 @@ func admitLandReview(ctx context.Context, p *weftlocal.Plugin, req wire.LandAdmi
 	}
 	result.ReviewEvidenceRef = row.ID
 	if row.Verdict == model.ReviewVerdictApproved {
+		if stop := req.RunEvidence.Stop; stop != nil {
+			result.Acceptance = &wire.LandAcceptance{ReviewRef: row.ID, Operation: req.RunEvidence.ReceiptRef, Reviewer: evidence.Actor, Kind: "human", ReviewedAt: timefmt.Format(row.ReviewedAt), Stop: *stop, Waived: []string{}}
+		}
 		result.Disposition, result.Detail, result.NextStep = wire.LandAdmitted, "", ""
 	} else {
 		result.Disposition = wire.LandReviewNotApproved

@@ -6,6 +6,7 @@ import (
 
 	"wefthq.dev/weft/core/executor"
 	"wefthq.dev/weft/core/plugin/daemonproto"
+	"wefthq.dev/weft/core/timefmt"
 	"wefthq.dev/weft/plugins/weft-local/internal/model"
 	"wefthq.dev/weft/plugins/weft-local/internal/releasecode"
 	"wefthq.dev/weft/plugins/weft-local/internal/storage"
@@ -17,11 +18,17 @@ import (
 // taskReviewRun joins the latest status transition (which names the Git
 // result) to the signed effect (which names the actor and run attempt).
 // Never infer either fact from engine output or a cleared live claim.
-func (s *TaskService) taskReviewRun(ctx context.Context, root string, task *model.Task, runID string, e releasecode.TaskEvidence) (releasecode.TaskRun, error) {
+func (s *TaskService) taskReviewRun(ctx context.Context, root string, task *model.Task, runID string, e releasecode.TaskEvidence, stop bool) (releasecode.TaskRun, error) {
 	var empty releasecode.TaskRun
 	missing := codeAttestRefusal("completion_unavailable", "require the current unlocked successful task completion and its signed result receipt", model.ErrConflict)
 	tx := s.inTransaction
-	if task.CompletedAt == nil || task.LockedBy != "" || task.ClaimedBy != "" || task.ClaimedAt != nil {
+	if task.ClaimedBy != "" || task.ClaimedAt != nil || task.LockedBy != "" {
+		return empty, missing
+	}
+	if stop {
+		return s.reviewStopRun(ctx, root, task, runID, e)
+	}
+	if task.CompletedAt == nil {
 		return empty, missing
 	}
 	lock, err := sqlite.ReadCompletionLock(ctx, tx, task.ID)
@@ -80,4 +87,34 @@ func checkTaskReviewRefs(ctx context.Context, e releasecode.TaskEvidence, run re
 		return codeAttestRefusal("result_changed", err.Error(), model.ErrConflict)
 	}
 	return nil
+}
+
+func (s *TaskService) reviewStopRun(ctx context.Context, root string, task *model.Task, id string, e releasecode.TaskEvidence) (releasecode.TaskRun, error) {
+	var none releasecode.TaskRun
+	missing := codeAttestRefusal("review_stop_unavailable", "require a settled human-review pause at the reviewed head", model.ErrConflict)
+	if task.Status != model.TaskStatusEscalated || task.CompletedAt != nil || e.Base == e.Commit {
+		return none, missing
+	}
+	tx := s.inTransaction
+	r, err := sqlite.TaskReviewStop(ctx, tx, task, root, id)
+	if err != nil {
+		return none, codeAttestRefusal("review_stop_unavailable", err.Error(), model.ErrConflict)
+	}
+	store, err := sqlite.AdhocStoreID(ctx, tx)
+	if err != nil {
+		return none, err
+	}
+	scope := daemonproto.AdhocAttachmentScope{Audience: "weft-local", ProviderNamespace: "local:" + store, StoreID: store, ProviderPartition: "local", SourceRoot: root}
+	m := r.Event.Metadata
+	if r.Scope.Attachment() != scope || r.Run.Placement != "adhoc" || r.Run.Attempt == 0 || r.ActorID == "" || r.OperationID == "" || sqlite.CheckAdhocTaskScope(ctx, tx, r.Scope) != nil || m["lease_head"] != e.Commit {
+		return none, missing
+	}
+	if raw, ok := m[executor.ParkEvidenceKey]; ok {
+		p, err := executor.ParseParkEvidence(raw)
+		if err != nil || p.BaseCommit != e.Base || p.CommonSHA256 != releasecode.Hash([]byte(e.Request.Repository)) || p.RunID != id || p.Attempt != r.Run.Attempt ||
+			p.Generation != r.LeaseGeneration || p.ExecutionID != r.ExecutionID || p.Placement != r.Run.Placement {
+			return none, missing
+		}
+	}
+	return releasecode.TaskRun{PauseRevision: timefmt.Format(task.UpdatedAt), Reason: r.Event.Reason, Gate: m["gate_name"], RunID: id, Attempt: r.Run.Attempt, OperationID: r.OperationID, Scope: r.Scope, Actor: r.ActorID, Ref: m["lease_branch"]}, nil
 }

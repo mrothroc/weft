@@ -4,7 +4,10 @@ package processtest
 
 import (
 	"context"
+	"crypto/sha256"
 	"encoding/json"
+	"fmt"
+	"os"
 	"path/filepath"
 	"strings"
 	"time"
@@ -18,6 +21,7 @@ import (
 	"wefthq.dev/weft/internal/daemon/taskcoord"
 	"wefthq.dev/weft/internal/executor/executortest"
 	"wefthq.dev/weft/internal/landqueue"
+	"wefthq.dev/weft/internal/landqueue/ingress"
 	"wefthq.dev/weft/internal/plugin"
 	"wefthq.dev/weft/internal/storepaths"
 	"wefthq.dev/weft/internal/testutil/cliartifact"
@@ -69,6 +73,30 @@ func (f *landFixture) recordEvidence() {
 		item.Run = &landqueue.RunReference{ID: run.RunID, Attempt: landFixtureAttempt}
 		item.Source = daemonproto.GitLandSource{
 			Repository: run.Ref.RepositoryCommonDir, Ref: run.Ref.Branch, BaseOID: run.Ref.BaseCommit, HeadOID: run.Ref.HeadCommit,
+		}
+		if f.reviewStop {
+			store := ingress.Store{Layout: layout, Project: f.root, Repository: item.Source.Repository}
+			// Model the frozen dispatch projection. The budget-stop control
+			// deliberately lies here to exercise the authoritative receipt check.
+			c := ingress.Candidate{
+				Project: f.root, SourceRoot: f.root, Source: item.Source, RunID: run.RunID, Attempt: 1,
+				TaskID: taskID, Owner: provider.issuer.Audience, StoreID: provider.storeID, Actor: landFixtureActor,
+				Executor: "fixture", Kind: executor.TerminalReportEscalate, Reason: executor.EscalationReasonHumanReviewRequest,
+				Validation: "observed-committed-head", EventID: "fixture", Sequence: 1, Digest: strings.Repeat("a", 64),
+			}
+			row, err := store.Insert(ctx, c)
+			if err != nil {
+				f.t.Fatal(err)
+			}
+			f.inbox = row.Key
+			dir := filepath.Join(layout.Root, "run-outcomes", fmt.Sprintf("%x", sha256.Sum256([]byte(f.root))))
+			if err := os.MkdirAll(dir, 0700); err != nil {
+				f.t.Fatal(err)
+			}
+			data := f.evidenceJSON(map[string]any{"version": 1, "store_root": f.root, "source_root": f.root, "run_id": run.RunID, "attempt": 1, "state": "deciding", "candidate": c, "selection": map[string]any{"outcome": "escalated", "exit_code": 3, "provider_terminal": "confirmed", "report_kind": c.Kind}})
+			if err := os.WriteFile(filepath.Join(dir, fmt.Sprintf("%x.json", sha256.Sum256([]byte(run.RunID)))), data, 0600); err != nil {
+				f.t.Fatal(err)
+			}
 		}
 		if f.deliveries != nil {
 			// The two-result scenario gets both verdicts through the built CLI
@@ -201,7 +229,15 @@ func (f *landFixture) completeFixtureRun(journal *admissionstore.Store, host *ad
 		f.t.Fatal(err)
 	}
 	ref := f.runFixtureEngine(ctx, host, grant, ws, engine, item)
-	send("complete", daemonproto.TaskAdhocCommand{Result: &executor.RunResult{Success: true, WorkspaceResultRef: ref}}, "closing")
+	if f.reviewStop {
+		reason := executor.EscalationReasonHumanReviewRequest
+		if f.budgetStop {
+			reason = executor.EscalationReasonBudgetExhausted
+		}
+		send("escalate", daemonproto.TaskAdhocCommand{Event: &executor.EscalationEvent{TaskID: taskID, Reason: reason, Question: "Review?", Metadata: map[string]string{"lease_branch": ref.Branch, "lease_head": ref.HeadCommit, "gate_name": "verification"}}}, "closing")
+	} else {
+		send("complete", daemonproto.TaskAdhocCommand{Result: &executor.RunResult{Success: true, WorkspaceResultRef: ref}}, "closing")
+	}
 	if err := provisioner.Cleanup(ctx, ws); err != nil {
 		f.t.Fatal(err)
 	}
@@ -209,6 +245,9 @@ func (f *landFixture) completeFixtureRun(journal *admissionstore.Store, host *ad
 		f.t.Fatal(err)
 	}
 	send("release", daemonproto.TaskAdhocCommand{}, "closed")
+	if f.reviewStop {
+		return adhoclease.LandResultEvidence{Ref: *ref, RunID: grant.Run.RunID}
+	}
 	evidence, err := adhoclease.ReadLandResult(ctx, filepath.Join(f.root, storepaths.DirName, storepaths.DaemonDBFileName), f.root, grant.Run.RunID, landFixtureAttempt)
 	if err != nil || evidence.Ref != *ref || evidence.OwnerScope == nil || evidence.OwnerScope.TaskRef != taskID {
 		f.t.Fatalf("%s: finalizer receipt did not resolve: %v", item.Key, err)

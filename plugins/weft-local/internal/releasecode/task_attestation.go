@@ -3,6 +3,7 @@ package releasecode
 import (
 	"errors"
 
+	"wefthq.dev/weft/core/executor"
 	"wefthq.dev/weft/core/jsonstrict"
 	"wefthq.dev/weft/core/plugin/daemonproto"
 	"wefthq.dev/weft/core/plugin/transport"
@@ -18,16 +19,19 @@ type TaskRequest struct {
 	PolicyDigest string                       `json:"policy_digest"`
 }
 
-// TaskRun identifies the successful completion corroborated by the signed
-// effect receipt. The status audit supplies the retained result ref.
+// TaskRun identifies the signed terminal effect. A completion binds its
+// history row. A review stop binds the parked revision instead.
 type TaskRun struct {
-	HistoryID   string                       `json:"history_id"`
-	RunID       string                       `json:"run_id"`
-	Attempt     uint64                       `json:"attempt"`
-	OperationID string                       `json:"operation_id"`
-	Scope       daemonproto.AdhocEffectScope `json:"owner_scope"`
-	Actor       string                       `json:"implementing_actor"`
-	Ref         string                       `json:"source_ref"`
+	PauseRevision string                       `json:"pause_revision,omitempty"`
+	Reason        string                       `json:"stop_reason,omitempty"`
+	Gate          string                       `json:"requesting_gate,omitempty"`
+	HistoryID     string                       `json:"history_id"`
+	RunID         string                       `json:"run_id"`
+	Attempt       uint64                       `json:"attempt"`
+	OperationID   string                       `json:"operation_id"`
+	Scope         daemonproto.AdhocEffectScope `json:"owner_scope"`
+	Actor         string                       `json:"implementing_actor"`
+	Ref           string                       `json:"source_ref"`
 }
 
 type TaskAttestation struct {
@@ -43,7 +47,8 @@ type TaskAttestation struct {
 	FindingsDigest  string `json:"findings_digest"`
 }
 
-// TaskAttestationV1 deliberately cannot be decoded as flat TaskEvidence.
+// TaskAttestationV1 carries the original envelope. Version 2 uses a pause
+// binding and requires a human judgment.
 // Consumers must first validate the linked prerequisite and run binding.
 type TaskAttestationV1 struct {
 	Version     int             `json:"task_attestation_version"`
@@ -56,7 +61,12 @@ func DecodeTaskAttestation(raw string) (TaskAttestationV1, error) {
 	if err := jsonstrict.Decode([]byte(raw), &e); err != nil {
 		return e, err
 	}
-	if e.Version != 1 || e.Review.Request == nil || e.Review.Request.Version != 1 || e.Attestation.StaticReviewID == "" {
+	a := e.Attestation
+	valid := e.Version == 1 && a.PauseRevision == "" && a.Reason == "" && a.Gate == ""
+	if e.Version == 2 {
+		valid = a.PauseRevision != "" && a.HistoryID == "" && a.Reason == executor.EscalationReasonHumanReviewRequest && a.ReviewerKind == "human"
+	}
+	if !valid || e.Review.Request == nil || e.Review.Request.Version != 1 || e.Attestation.StaticReviewID == "" {
 		return e, errors.New("incomplete or unsupported task attestation")
 	}
 	return e, nil

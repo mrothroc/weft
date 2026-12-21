@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"path/filepath"
 	"slices"
 
 	wire "wefthq.dev/weft/core/plugin/daemonproto"
@@ -19,7 +20,7 @@ import (
 )
 
 // OpenLandRuntime boots the provider layer without dispatch or a store probe.
-func OpenLandRuntime(j *landqueue.Journal) (landqueue.Coordinator, func() error, error) {
+func OpenLandRuntime(j *landqueue.Journal, stop ReviewStopLoader) (landqueue.Coordinator, func() error, error) {
 	var coordinator landqueue.Coordinator
 	m := j.Manifest
 	cfg, err := config.Resolve(m.Scope.Project)
@@ -101,6 +102,9 @@ func OpenLandRuntime(j *landqueue.Journal) (landqueue.Coordinator, func() error,
 		names = append(names, inventory.Names...)
 	}
 	admission := NewLandAdmissionPolicy(landqueue.AdmissionClient{Router: pinned, Scope: m.Scope})
+	if stop != nil {
+		admission.Resolver = landAdhocResolver{project: m.Scope.Project, dbPath: filepath.Join(m.Scope.Project, storepaths.DirName, storepaths.DaemonDBFileName), stop: stop}
+	}
 	coordinator.Identity.Storage = storageIdentity
 	coordinator = landqueue.Coordinator{
 		Git:      landqueue.GitClient{Router: pinned, CleanupRouter: cleanup},

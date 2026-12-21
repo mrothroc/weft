@@ -154,3 +154,46 @@ func (queueGreen) Verify(context.Context, wire.GitLandPrepareResponse) (Verifica
 	return Verification{Passed: true, Drained: true, Digest: strings.Repeat("a", 64)}, nil
 }
 func (queueGreen) Drained(context.Context, wire.GitLandPrepareResponse) bool { return true }
+
+func TestReviewStopRechecksApprovalBeforeWrite(t *testing.T) {
+	for _, changed := range []bool{false, true} {
+		dir, err := os.OpenRoot(t.TempDir())
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer dir.Close()
+		source := admittedEngine().Source
+		item := Item{Key: "first", Source: source, ReviewRef: "approval"}
+		j := NewJournal("test", Manifest{Version: 1, Scope: wire.GitLandScope{Project: "project", Repository: "target", TargetRef: "refs/heads/main"}, Items: []Item{item}})
+		j.ReviewIngress = item.Key
+		git := &queueGit{target: strings.Repeat("4", 40)}
+		a := Admission{Source: source, VerificationTargetOID: git.target, Acceptance: &wire.LandAcceptance{ReviewRef: item.ReviewRef, Reviewer: "reader", Waived: []string{}}}
+		checks := 0
+		c := Coordinator{Git: git, Verifier: queueGreen{}, Ports: Ports{
+			Admit: func(context.Context, Item) (Admission, *Failure) { return a, nil },
+			AdmitAtTarget: func(context.Context, Item, string) (Admission, *Failure) {
+				checks++
+				if changed && checks == 2 {
+					return Admission{}, fail(Refused, MissingReviewVerdict, "stale", "review again")
+				}
+				return a, nil
+			},
+		}}
+		r := c.Run(t.Context(), dir, j)
+		if checks != 2 {
+			t.Fatalf("missing revalidation: %+v", r)
+		}
+		if changed {
+			if r.Outcome != Refused || len(git.applied) != 0 {
+				t.Fatal(r)
+			}
+			continue
+		}
+		if r.Outcome != AllLanded || r.Items[0].Acceptance != a.Acceptance || !j.Items[0].Confirmed {
+			t.Fatal(r)
+		}
+		if r = c.Run(t.Context(), dir, j); r.Outcome != AllLanded || len(git.applied) != 1 || checks != 2 {
+			t.Fatal(r)
+		}
+	}
+}

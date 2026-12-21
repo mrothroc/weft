@@ -21,6 +21,10 @@ func ResolveCompletion(ctx context.Context, dbPath, project, id string, attempt 
 	if err != nil {
 		return adhoclease.LandResultEvidence{}, wire.GitLandSource{}, fmt.Errorf("no usable ad hoc terminal finalizer record: %w", err)
 	}
+	return checkedSource(ctx, dbPath, project, evidence)
+}
+
+func checkedSource(ctx context.Context, dbPath, project string, evidence adhoclease.LandResultEvidence) (adhoclease.LandResultEvidence, wire.GitLandSource, error) {
 	author, err := runstate.New(dbPath).InspectLandingAuthor(ctx, project, evidence.Binding)
 	if err != nil {
 		return adhoclease.LandResultEvidence{}, wire.GitLandSource{}, fmt.Errorf("verify recorded stage attribution: %w", err)
@@ -158,4 +162,23 @@ func (item Item) receiptMatches() bool {
 	}
 	return scope != nil && scope.SourceRoot == item.SourceRoot && scope.TaskRef == item.TaskID &&
 		scope.Audience == item.Owner && scope.StoreID == item.StoreID
+}
+
+// ResolveReviewStop requires a real task attachment even though the immutable
+// inbox record carries no completion receipt.
+func ResolveReviewStop(ctx context.Context, db string, c Candidate) (adhoclease.LandResultEvidence, error) {
+	if c.Kind != executor.TerminalReportEscalate || c.Reason != executor.EscalationReasonHumanReviewRequest {
+		return adhoclease.LandResultEvidence{}, ErrRefused
+	}
+	ref := executor.WorkspaceResultRef{RepositoryCommonDir: c.Source.Repository, Branch: c.Source.Ref, BaseCommit: c.Source.BaseOID, HeadCommit: c.Source.HeadOID}
+	e, err := adhoclease.ReadReviewStop(ctx, db, c.SourceRoot, c.RunID, c.Attempt, ref)
+	if err != nil {
+		return e, err
+	}
+	scope := e.OwnerScope
+	if scope == nil || scope.SourceRoot != c.SourceRoot || scope.TaskRef != c.TaskID || scope.Audience != c.Owner || scope.StoreID != c.StoreID || e.Actor != c.Actor || e.Binding.TaskID != c.TaskID {
+		return e, ErrRefused
+	}
+	_, _, err = checkedSource(ctx, db, c.SourceRoot, e)
+	return e, err
 }

@@ -248,10 +248,15 @@ func TestFailedOrRefusedRunNeverEnqueues(t *testing.T) {
 	for _, tc := range []struct {
 		name string
 		code int
-	}{{"failed", 5}, {"refused", 2}} {
+	}{{"failed", 5}, {"refused", 2}, {"other-stop", 3}} {
 		t.Run(tc.name, func(t *testing.T) {
 			f := newIngressFixture(t, tc.name)
-			if line := f.run(tc.code, tc.name); strings.Contains(line, "enqueue=") {
+			outcome := tc.name
+			if tc.name == "other-stop" {
+				outcome = "escalated"
+			}
+			before := cliFixtureGit(t, f.root, "rev-parse", "HEAD")
+			if line := f.run(tc.code, outcome); strings.Contains(line, "enqueue=") {
 				t.Fatal(line)
 			}
 			f.empty()
@@ -259,6 +264,10 @@ func TestFailedOrRefusedRunNeverEnqueues(t *testing.T) {
 				t.Fatal(out)
 			}
 			f.empty()
+			f.promote("--review-ref", "human-approval")
+			if cliFixtureGit(t, f.root, "rev-parse", "HEAD") != before {
+				t.Fatal("ineligible terminal advanced target")
+			}
 		})
 	}
 }
@@ -339,18 +348,18 @@ func TestPendingReviewCanNeverLand(t *testing.T) {
 	}
 }
 
-func TestEscalatedIngressCannotLand(t *testing.T) {
+func TestEscalatedIngressRequiresHumanAcceptance(t *testing.T) {
 	f := newIngressFixture(t, "review")
 	line := f.run(3, "escalated")
 	f.pending()
-	if out := f.land(0, "inbox"); !strings.Contains(out, "requires_successful_completion") {
+	if out := f.land(0, "inbox"); !strings.Contains(out, "requires_human_acceptance") {
 		t.Fatal(out)
 	}
 	f.manual(0)
 	if !strings.Contains(line, "enqueue=pending_review") {
 		t.Fatal(line)
 	}
-	if out := f.promote("--review-ref", "approved"); !strings.Contains(out, "missing-engine-evidence") || !strings.Contains(out, "successful completion") {
+	if out := f.promote("--review-ref", "approved"); !strings.Contains(out, "missing-review-verdict") {
 		t.Fatal(out)
 	}
 }

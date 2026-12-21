@@ -11,17 +11,18 @@ import (
 )
 
 type taskCodeAttestParams struct {
-	Action         string          `json:"action"`
-	TaskID         string          `json:"task_id"`
-	StaticReviewID string          `json:"static_review_id"`
-	InputID        string          `json:"input_id"`
-	RunID          string          `json:"run_id"`
-	ReviewerID     string          `json:"reviewer_id"`
-	ReviewerKind   string          `json:"reviewer_kind"`
-	Model          string          `json:"model"`
-	Disposition    string          `json:"disposition"`
-	Summary        string          `json:"summary"`
-	Findings       json.RawMessage `json:"findings,omitempty"`
+	AcceptReviewStop bool            `json:"accept_review_stop"`
+	Action           string          `json:"action"`
+	TaskID           string          `json:"task_id"`
+	StaticReviewID   string          `json:"static_review_id"`
+	InputID          string          `json:"input_id"`
+	RunID            string          `json:"run_id"`
+	ReviewerID       string          `json:"reviewer_id"`
+	ReviewerKind     string          `json:"reviewer_kind"`
+	Model            string          `json:"model"`
+	Disposition      string          `json:"disposition"`
+	Summary          string          `json:"summary"`
+	Findings         json.RawMessage `json:"findings,omitempty"`
 }
 
 func (p *Plugin) codeAttestTask(ctx context.Context, req taskCodeAttestParams) (HandlerResult, error) {
@@ -49,7 +50,7 @@ func (p *Plugin) codeAttestTask(ctx context.Context, req taskCodeAttestParams) (
 		}
 		judgment.Findings = findings
 	}
-	cmd := service.TaskCodeAttestCommand{CodeAttestCommand: judgment, TaskID: req.TaskID, StaticReviewID: req.StaticReviewID, RunID: req.RunID}
+	cmd := service.TaskCodeAttestCommand{AcceptReviewStop: req.AcceptReviewStop, CodeAttestCommand: judgment, TaskID: req.TaskID, StaticReviewID: req.StaticReviewID, RunID: req.RunID}
 	out, err := service.NewReleaseCodeAttestService(p.store).AttestTask(ctx, p.services.entity.Tasks, p.projectRootResolved, p.reviewRootResolvedIfAllowed, cmd)
 	if err != nil {
 		var refusal *service.CodeAttestationRefusal

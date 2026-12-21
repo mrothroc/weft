@@ -161,7 +161,25 @@ func runLand(cmd *cobra.Command, args []string, inputs runtimepath.Inputs) (resu
 			return landError(cmd, id, landqueue.Stopped, landqueue.JournalUnavailable, err, "inspect the recorded queue")
 		}
 	}
-	coordinator, closeProviders, err := app.OpenLandRuntime(j)
+	var loader app.ReviewStopLoader
+	if j.ReviewIngress != "" {
+		repo, err := executor.WorktreeCommonDirectory(ctx, root)
+		if err != nil {
+			return landIngressError(cmd, err)
+		}
+		store = ingress.Store{Layout: layout, Project: root, Repository: repo}
+		if len(j.Manifest.Items) != 1 || j.Manifest.Items[0].Key != j.ReviewIngress || j.ID != store.JournalID(j.ReviewIngress) {
+			return landIngressError(cmd, ingress.ErrRefused)
+		}
+		loader = func(ctx context.Context, item landqueue.Item) (ingress.Candidate, error) {
+			c, err := proveImport(ctx, inputs, store, item)
+			if err == nil && c.Kind != executor.TerminalReportEscalate {
+				return c, ingress.ErrRefused
+			}
+			return c, err
+		}
+	}
+	coordinator, closeProviders, err := app.OpenLandRuntime(j, loader)
 	if err != nil {
 		return landError(cmd, id, landqueue.Refused, landqueue.ProviderUnavailable, err, "configure the active storage owner with "+wire.LandSettlementCapability+" and the recorded Git and verification providers")
 	}

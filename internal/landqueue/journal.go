@@ -20,12 +20,13 @@ import (
 const journalLimit = 8 << 20
 
 type Journal struct {
-	Version   int      `json:"version"`
-	ID        string   `json:"id"`
-	Manifest  Manifest `json:"manifest"`
-	Providers Identity `json:"providers"`
-	Updated   string   `json:"updated"`
-	Items     []Entry  `json:"items"`
+	ReviewIngress string   `json:"review_ingress,omitempty"`
+	Version       int      `json:"version"`
+	ID            string   `json:"id"`
+	Manifest      Manifest `json:"manifest"`
+	Providers     Identity `json:"providers"`
+	Updated       string   `json:"updated"`
+	Items         []Entry  `json:"items"`
 }
 
 type Entry struct {

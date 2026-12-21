@@ -18,6 +18,7 @@ import (
 )
 
 type TaskCodeAttestCommand struct {
+	AcceptReviewStop bool
 	CodeAttestCommand
 	TaskID, StaticReviewID, RunID string
 }
@@ -91,7 +92,7 @@ func loadTaskReview(ctx context.Context, tx storage.Store, tasks *TaskService, r
 	default:
 		return nil, staleTaskReview()
 	}
-	snapshot.run, err = tasks.InTransaction(tx).taskReviewRun(ctx, root, task, c.RunID, e)
+	snapshot.run, err = tasks.InTransaction(tx).taskReviewRun(ctx, root, task, c.RunID, e, c.AcceptReviewStop)
 	return snapshot, err
 }
 func staleTaskReview() error {
@@ -149,6 +150,9 @@ func (s *ReleaseCodeAttestService) AttestTask(ctx context.Context, tasks *TaskSe
 	if err != nil {
 		return nil, err
 	}
+	if cmd.AcceptReviewStop && (judgment.ReviewerKind != "human" || judgment.Disposition != releasecode.DispositionApproved) {
+		return nil, codeAttestRefusal("human_acceptance_required", "only a human may manually approve a review stop", model.ErrForbidden)
+	}
 	e := snap.evidence
 	allowed, ok := resolve(e.Root)
 	if !ok || allowed != e.Root {
@@ -192,6 +196,9 @@ func (s *ReleaseCodeAttestService) AttestTask(ctx context.Context, tasks *TaskSe
 		return nil, codeAttestRefusal("result_mismatch", err.Error(), model.ErrConflict)
 	}
 	candidate := releasecode.TaskAttestationV1{Version: 1, Review: e, Attestation: proof}
+	if cmd.AcceptReviewStop {
+		candidate.Version = 2
+	}
 	var out *TaskCodeAttestResult
 	err = s.store.WithTx(ctx, func(tx storage.Store) error {
 		current, err := loadTaskReview(ctx, tx, tasks, root, owner, cmd)
