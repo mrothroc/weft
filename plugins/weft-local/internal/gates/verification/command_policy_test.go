@@ -217,7 +217,7 @@ func TestVerificationGoFallbackKeepsExistingCommands(t *testing.T) {
 		t.Fatalf("Go fallback failed: findings=%+v err=%v", findings, err)
 	}
 	calls, err := os.ReadFile(filepath.Join(root, "calls"))
-	if err != nil || string(calls) != "build ./...\ntest -timeout=19m0s -v ./...\n" {
+	if err != nil || string(calls) != "build ./...\ntest -timeout=19m0s -count=1 -v ./...\n" {
 		t.Fatalf("Go fallback commands = %q, %v", calls, err)
 	}
 }

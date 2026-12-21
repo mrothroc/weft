@@ -20,7 +20,7 @@ func TestBuildTestGateMissingBaseRunsTests(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(findings) != 1 || !strings.Contains(findings[0].Message, "go test -timeout=19m0s -v ./...") || !strings.Contains(findings[0].Message, "missing-base-test-marker") {
+	if len(findings) != 1 || !strings.Contains(findings[0].Message, "go test -timeout=19m0s -count=1 -v ./...") || !strings.Contains(findings[0].Message, "missing-base-test-marker") {
 		t.Fatalf("missing base skipped failing full-suite tests: findings=%+v", findings)
 	}
 }

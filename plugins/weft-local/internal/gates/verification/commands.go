@@ -1,6 +1,7 @@
 package verification
 
 import (
+	"slices"
 	"strings"
 	"time"
 )
@@ -24,9 +25,23 @@ func goTestCommand(prefix, pkgs []string, budget time.Duration) (string, []strin
 	args := make([]string, 0, len(prefix)+len(pkgs)+4)
 	args = append(args, prefix[1:]...)
 	args = applyGoTestTimeout(args, goTestPerBinaryTimeout(budget))
+	// An explicit count disables Go's test result cache and its access logs.
+	// Preserve repeat counts supplied by the project, including through wrappers.
+	if !slices.ContainsFunc(args, isCountFlag) {
+		args = append(args, "-count=1")
+	}
 	args = append(args, "-v")
 	args = append(args, pkgs...)
 	return prefix[0], args
+}
+
+func isCountFlag(arg string) bool {
+	key, _, _ := strings.Cut(arg, "=")
+	switch key {
+	case "-count", "--count", "-test.count", "--test.count":
+		return true
+	}
+	return false
 }
 
 // applyGoTestTimeout leaves a caller-supplied -timeout in place, clamped to

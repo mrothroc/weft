@@ -144,7 +144,7 @@ func TestGateInactivityLimitFiresOnStalledOutput(t *testing.T) {
 		return r
 	}}
 	got, err := g.Evaluate(t.Context(), VerificationInput{Root: root, BaseCommit: base})
-	if err != nil || !got.Blocked || got.CheckSucceeded || len(got.Findings) != 1 || !strings.Contains(got.Findings[0].Message, "./quiet -timeout=14m0s -v ./changed") || !strings.Contains(got.Findings[0].Message, "15m") {
+	if err != nil || !got.Blocked || got.CheckSucceeded || len(got.Findings) != 1 || !strings.Contains(got.Findings[0].Message, "./quiet -timeout=14m0s -count=1 -v ./changed") || !strings.Contains(got.Findings[0].Message, "15m") {
 		t.Fatalf("want rejection with command and limit, got %+v, %v", got, err)
 	}
 }
