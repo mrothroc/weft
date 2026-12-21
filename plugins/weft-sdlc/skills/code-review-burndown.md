@@ -38,7 +38,7 @@ HIGH and CRITICAL findings across reviewers. Every other finding gets a recorded
 disposition: fixed, refuted, or deferred to a backlog task with a
 named test.
 
-If a finding needs human input, follow KB Escalation below. Apply the
+If a finding needs human input, follow Operator decisions below. Apply the
 decision and re-run review only within the budget.
 
 Do not dismiss findings silently. For each finding, fix it,
@@ -122,8 +122,7 @@ For every finding, do one of:
 
 - **Fix the code.** If behavior changed, add or update a test in the
   same PR.
-- **Escalate via KB.** When human input is required (see KB
-  Escalation below).
+- **Request a decision** when human input is required (see Operator decisions below).
 - **Document non-actionable.** Write the rationale into the release
   description, task description, or PR body — with concrete evidence,
   not hand-waving.
@@ -151,7 +150,7 @@ dispatching implementation, list the blockers and verify their status using the
 Examples: missing migration strategy, compatibility trade-off,
 cross-cutting auth or storage decision.
 
-## KB Escalation
+## Operator decisions
 
 When the correct fix depends on human preference, product scope, or
 contested priority, run:
@@ -163,13 +162,20 @@ knowledge action=search project_id="<project_id>" query="<ambiguity>"
 If search returns zero, run a known positive-control query. Try shorter
 terms and allow for projection delay before concluding there is no match.
 
-If no prior decision applies, file a project question with weft-local using
+In Claude Code, prefix each command with `python3 -I "${CLAUDE_SKILL_DIR}/../../hooks/weft-ask.py"`.
+
+If knowledge leaves the question open, run `ask <pid> "<question and recommendation>" "<option>" "<option>"` before asking in chat. Continue unblocked work. Run `check <pid>` when you resume work on that question.
+
+Never answer a reminder yourself. If the operator answers another way, settle your own request by ID. Run `record <pid>`, then repeat with `--settle <id> "<operator’s exact words>"` or `--keep <id>` for each pending request. Never record that answer twice.
+
+If the helper is unavailable before filing, use
 `weft decisions request --project-id <pid> --question "<question and recommendation>" --options '<JSON array>'`.
 Supply the options in order as `{"key":"…","label":"…"}` objects with
-distinct keys and descriptive labels.
+distinct keys and descriptive labels, including
+`{"key":"record","label":"Other — supply a note"}` for a free-text reply.
 
-Keep the `request_id` and continue unblocked work. Use
-`weft decisions await --request-id <id>` or find that ID with
+For manual checks, keep the `request_id` and use
+`weft decisions await --request-id <id> --timeout-seconds 0` or find that ID with
 `weft decisions list --view requests --project-id <pid> --state all`.
 A timeout leaves the request `pending`. A `cancelled` request grants no approval.
 The operator answers with `weft decisions answer --request-id <id> --option <key> --decided-by human`.
@@ -203,7 +209,7 @@ dismissal:
   normal, expected outcome.
 
 **Stop rule.** If blocking findings remain after the budget, or the
-blocking count is not falling, stop the review loop. Follow KB Escalation
+blocking count is not falling, stop the review loop. Follow Operator decisions
 for the scope decision (cut, fail closed, defer or split).
 
 A complete NEEDS_REVISION result can qualify for audited deferrals.

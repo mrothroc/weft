@@ -675,11 +675,18 @@ belong in the public record go in an untracked `AGENTS.local.md`; read it if it 
 
 ## Decision recording
 
-Search knowledge first. For an unresolved project choice on weft-local, use
-`weft decisions request` with options and a recommendation in the question.
-Continue unblocked work and check `weft decisions await` or
-`weft decisions list --view requests --state all --project-id <pid>`.
-The operator’s `weft decisions answer` records the choice in knowledge.
+Search knowledge first. For an unresolved project choice, follow
+[the Claude Code helper recipe](../plugins/weft-sdlc/README.md#asking-the-operator)
+when installed. Ask before turning to chat. Continue unblocked work and run
+`check <pid>` when resuming that question. If the operator replies elsewhere,
+use `record <pid>` to settle by ID and explicitly keep unrelated requests.
+On weft-local the answer creates linked knowledge. Never duplicate it with
+`weft knowledge decide`.
+
+Without the helper, file `weft decisions request` with options and a
+recommendation in the question. Save the ID for
+`weft decisions await --request-id <id> --timeout-seconds 0`.
+Only the operator decides. A cancelled or pending request grants no approval.
 See [agent supervision](../sdlc-contract/docs/agent-supervision.md#processing-escalations)
 for the receipt and the separate parked run procedure. Architectural decisions
 become [ADRs](adr/). Keep agent conclusions in repository docs and designs.

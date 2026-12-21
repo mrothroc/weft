@@ -43,7 +43,7 @@ the affected suite is green.
 
 Do not run `t.Skip` to get a green run. `t.Skip` is not a fix unless
 the user explicitly chose to disable that test as a product decision
-and you can cite the human decision in knowledge (see KB Escalation).
+and you can cite the human decision in knowledge (see Operator decisions).
 
 ## Flake Triage
 
@@ -90,7 +90,7 @@ When tests fail, decide from evidence:
 
 - **Code is wrong** → fix the implementation.
 - **Test is wrong** → fix the assertion, fixture, or setup.
-- **Contract is ambiguous** → run KB escalation (below).
+- **Contract is ambiguous** → see Operator decisions (below).
 
 Never delete assertions or weaken expectations just to pass.
 
@@ -101,7 +101,7 @@ an in-progress release: add one only when the work is critical, and only with
 explicit operator approval of that specific addition. Triage it per
 `weft docs get --topic release-planning` § "Work Discovered Mid-Release".
 
-## KB Escalation
+## Operator decisions
 
 If the failure mode is contested ("test was wrong" vs "code was
 wrong"), run:
@@ -114,13 +114,20 @@ If search returns zero, first run a known positive-control query. A zero can
 mean no prior decision, overly specific terms, or projection delay; try shorter
 terms or synonyms and allow time for recent writes to appear.
 
-If no prior decision applies, file a project question with weft-local using
+In Claude Code, prefix each command with `python3 -I "${CLAUDE_SKILL_DIR}/../../hooks/weft-ask.py"`.
+
+If knowledge leaves the question open, run `ask <pid> "<question and recommendation>" "<option>" "<option>"` before asking in chat. Continue unblocked work. Run `check <pid>` when you resume work on that question.
+
+Never answer a reminder yourself. If the operator answers another way, settle your own request by ID. Run `record <pid>`, then repeat with `--settle <id> "<operator’s exact words>"` or `--keep <id>` for each pending request. Never record that answer twice.
+
+If the helper is unavailable before filing, use
 `weft decisions request --project-id <pid> --question "<question and recommendation>" --options '<JSON array>'`.
 Supply the options in order as `{"key":"…","label":"…"}` objects with
-distinct keys and descriptive labels.
+distinct keys and descriptive labels, including
+`{"key":"record","label":"Other — supply a note"}` for a free-text reply.
 
-Keep the `request_id` and continue unblocked work. Use
-`weft decisions await --request-id <id>` or find that ID with
+For manual checks, keep the `request_id` and use
+`weft decisions await --request-id <id> --timeout-seconds 0` or find that ID with
 `weft decisions list --view requests --project-id <pid> --state all`.
 A timeout leaves the request `pending`. A `cancelled` request grants no approval.
 The operator answers with `weft decisions answer --request-id <id> --option <key> --decided-by human`.

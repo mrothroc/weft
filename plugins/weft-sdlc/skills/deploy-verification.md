@@ -65,8 +65,8 @@ Classify each failure as one of:
   the next release; document the limitation in this release's deploy
   notes.
 - **Environment difference** → write the difference into deploy
-  notes; decide whether to fix environment, code, or test (KB
-  escalation if uncertain).
+  notes; decide whether to fix environment, code, or test (see Operator decisions
+  if uncertain).
 
 If classification is uncertain, keep investigating or escalate via
 the KB section below.
@@ -94,7 +94,7 @@ Do not fix the immediate issue and silently move on. Each follow-up
 task MUST include objective acceptance criteria and dependencies back
 to the verification gap when appropriate.
 
-## KB Escalation
+## Operator decisions
 
 Deployment-time decisions are human decisions when they involve risk,
 rollback, degraded behavior, or user impact. Run:
@@ -103,13 +103,20 @@ rollback, degraded behavior, or user impact. Run:
 knowledge action=search project_id="<project_id>" query="<deployment decision>"
 ```
 
-If no prior decision applies, file a project question with weft-local using
+In Claude Code, prefix each command with `python3 -I "${CLAUDE_SKILL_DIR}/../../hooks/weft-ask.py"`.
+
+If knowledge leaves the question open, run `ask <pid> "<question and recommendation>" "<option>" "<option>"` before asking in chat. Continue unblocked work. Run `check <pid>` when you resume work on that question.
+
+Never answer a reminder yourself. If the operator answers another way, settle your own request by ID. Run `record <pid>`, then repeat with `--settle <id> "<operator’s exact words>"` or `--keep <id>` for each pending request. Never record that answer twice.
+
+If the helper is unavailable before filing, use
 `weft decisions request --project-id <pid> --question "<question and recommendation>" --options '<JSON array>'`.
 Supply the options in order as `{"key":"…","label":"…"}` objects with
-distinct keys and descriptive labels.
+distinct keys and descriptive labels, including
+`{"key":"record","label":"Other — supply a note"}` for a free-text reply.
 
-Keep the `request_id` and continue unblocked work. Use
-`weft decisions await --request-id <id>` or find that ID with
+For manual checks, keep the `request_id` and use
+`weft decisions await --request-id <id> --timeout-seconds 0` or find that ID with
 `weft decisions list --view requests --project-id <pid> --state all`.
 A timeout leaves the request `pending`. A `cancelled` request grants no approval.
 The operator answers with `weft decisions answer --request-id <id> --option <key> --decided-by human`.
@@ -145,7 +152,7 @@ each off only after running the listed action:
    filter.release_id=<next>` and confirm any phase-5/6 gap caught
    here is represented.
 4. **Deployment-time human decisions recorded.** Read back each pivotal
-   decision by its knowledge ID as described in KB Escalation.
+   decision by its knowledge ID as described in Operator decisions.
 
 This phase is complete only when all four checklist entries are
 checked off with captured evidence.

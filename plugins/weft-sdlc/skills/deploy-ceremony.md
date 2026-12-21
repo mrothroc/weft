@@ -75,7 +75,7 @@ ones it did not; never from a number copied into a doc. Estimate the number of
 review calls as the diff divided by that capacity.
 
 If the estimate is more than a few calls, bring the scope decision to the
-operator up front, before spending any review calls. Follow KB Escalation
+operator up front, before spending any review calls. Follow Operator decisions
 below. The operator can split the release or accept
 the cost knowingly. Discovering it after a run of INCOMPLETE reviews
 spends the cost without the decision (`weft docs get --topic release-planning`
@@ -219,7 +219,7 @@ The checks:
    Group approvals alone do not certify the complete release: obtain one
    complete set of required release results, or escalate instead of deploying.
    When even the full, correctly formed review cannot cover the release in
-   one call, that is a release-size problem. Follow KB Escalation
+   one call, that is a release-size problem. Follow Operator decisions
    with the INCOMPLETE result and its covered and uncovered files. The
    audited bypass below is the operator's decision, not yours. Size the
    next releases smaller (`plan-breakdown` § "Size Each Release For One
@@ -314,6 +314,8 @@ The checks:
    `deploy-verification` skill for evidence from the deployed
    environment.
 
+9. Before deploying, check for pending decisions about this release with `weft decisions list --view requests --state pending --project-id <pid> --summary`. Review relevance with the operator and defer blocked work.
+
 Do not skip any item. Do not deploy before all tracked checklist
 entries are checked off with their command output captured.
 
@@ -406,7 +408,7 @@ and `bypass_reason` so the bypass is intentional and audit-logged.
 Reserve the explicit skip flag for emergencies — file a follow-up
 task to backfill the review.
 
-## KB Escalation
+## Operator decisions
 
 If a deploy blocker requires a human decision, run:
 
@@ -414,13 +416,20 @@ If a deploy blocker requires a human decision, run:
 knowledge action=search project_id="<project_id>" query="<deploy ambiguity>"
 ```
 
-If no prior decision applies, file a project question with weft-local using
+In Claude Code, prefix each command with `python3 -I "${CLAUDE_SKILL_DIR}/../../hooks/weft-ask.py"`.
+
+If knowledge leaves the question open, run `ask <pid> "<question and recommendation>" "<option>" "<option>"` before asking in chat. Continue unblocked work. Run `check <pid>` when you resume work on that question.
+
+Never answer a reminder yourself. If the operator answers another way, settle your own request by ID. Run `record <pid>`, then repeat with `--settle <id> "<operator’s exact words>"` or `--keep <id>` for each pending request. Never record that answer twice.
+
+If the helper is unavailable before filing, use
 `weft decisions request --project-id <pid> --question "<question and recommendation>" --options '<JSON array>'`.
 Supply the options in order as `{"key":"…","label":"…"}` objects with
-distinct keys and descriptive labels.
+distinct keys and descriptive labels, including
+`{"key":"record","label":"Other — supply a note"}` for a free-text reply.
 
-Keep the `request_id` and continue unblocked work. Use
-`weft decisions await --request-id <id>` or find that ID with
+For manual checks, keep the `request_id` and use
+`weft decisions await --request-id <id> --timeout-seconds 0` or find that ID with
 `weft decisions list --view requests --project-id <pid> --state all`.
 A timeout leaves the request `pending`. A `cancelled` request grants no approval.
 The operator answers with `weft decisions answer --request-id <id> --option <key> --decided-by human`.

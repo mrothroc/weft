@@ -52,12 +52,18 @@ integrated, and actual start/end records demonstrate any claimed overlap.
 ## Keep a decision across sessions
 
 For a storage choice, search for prior guidance on SQLite first. If the
-choice is open, follow “Processing Escalations” in
-`{{invoke "docs" "get" "topic" "agent-supervision"}}`. Use
-`{{invoke "decisions" "request"}}` with the storage options and your recommendation
-in the question. Continue unblocked work and check `{{invoke "decisions" "await"}}`.
+choice is open and the weft-sdlc helper is installed in Claude Code, use
+`ask <pid> "Use SQLite? I recommend it for local work." "SQLite" "Other database"`
+with the script prefix in the skill. Continue independent work and run
+`check <pid>` when returning to this choice. If the operator replies in chat,
+run `record <pid>` and repeat with `--settle <id> "<exact reply>"` for the
+answered request and `--keep <id>` for each other pending request.
+
+Without the helper, file `{{invoke "decisions" "request"}}` with the options
+and recommendation. Keep the ID for `{{invoke "decisions" "await"}}`.
 When the operator chooses SQLite with `{{invoke "decisions" "answer"}}`,
-weft-local records the answer in knowledge automatically.
+weft-local records the answer in knowledge automatically. Read back the
+linked knowledge ID before citing the choice.
 
 Start a fresh assistant session against the same store and project. Ask it to
 retrieve the storage decision before proposing a database change:
