@@ -120,7 +120,9 @@ func MissingViolation(d Decision) gate.Violation {
 			message = "managed run committed changes but also printed a no-change block: remove the <weft-no-change> block when the task's files changed"
 		}
 	}
-	return gate.Violation{Type: "completion_evidence", Severity: "HIGH", Description: message}
+	return gate.Violation{
+		Type: "completion_evidence", Severity: "HIGH", Description: message,
+	}
 }
 
 // LabelStandalone runs after ordinary verdict calculation so INFO cannot approve it.
@@ -134,7 +136,9 @@ func LabelStandalone(result *gate.GateResult, d Decision) {
 		}
 		result.Annotations = append(result.Annotations, nil)
 	}
-	result.Violations = append(result.Violations, gate.Violation{Type: "standalone_check_verdict", Severity: "INFO", Description: gatecatalog.StandaloneVerdictLabel})
+	result.Violations = append(result.Violations, gate.Violation{
+		Type: "standalone_check_verdict", Severity: "INFO", Description: gatecatalog.StandaloneVerdictLabel,
+	})
 }
 
 func compareTrees(ctx context.Context, root string, args ...string) (string, error) {

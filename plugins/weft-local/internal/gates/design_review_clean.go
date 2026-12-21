@@ -6,7 +6,9 @@ import (
 	"strings"
 
 	"wefthq.dev/weft/core/gate"
+	coreresult "wefthq.dev/weft/core/result"
 	"wefthq.dev/weft/plugins/weft-local/internal/designapproval"
+	"wefthq.dev/weft/plugins/weft-local/internal/gates/remedy"
 	"wefthq.dev/weft/plugins/weft-local/internal/model"
 	pluginreview "wefthq.dev/weft/plugins/weft-local/internal/review"
 	"wefthq.dev/weft/plugins/weft-local/workflow"
@@ -52,7 +54,7 @@ func (g *DesignReviewCleanGate) Check(_ context.Context, output gate.StageOutput
 
 	res := gate.GateResult{GateName: g.Name()}
 	if input.ApprovalSource == model.DesignApprovalOperatorOverride {
-		res.Violations = []gate.Violation{{Type: "design_operator_override", Severity: "high", Description: "operator override provides no independent review evidence"}}
+		res.Violations = []gate.Violation{{Type: "design_operator_override", Severity: "high", Description: "operator override provides no independent review evidence", Remedy: designAttestRemedy(input.DesignID)}}
 		res.Annotations = []any{workflow.ViolationPolicy{ActionClass: workflow.ActionHumanDecision}}
 		return res, nil
 	}
@@ -70,6 +72,7 @@ func (g *DesignReviewCleanGate) Check(_ context.Context, output gate.StageOutput
 				strings.TrimSpace(finding.Message),
 			),
 			Severity: normalizeViolationSeverity(finding.Severity),
+			Remedy:   designAttestRemedy(input.DesignID),
 		})
 		res.Annotations = append(res.Annotations, workflow.ViolationPolicy{ActionClass: workflow.ActionHumanDecision})
 	}
@@ -82,6 +85,7 @@ func (g *DesignReviewCleanGate) Check(_ context.Context, output gate.StageOutput
 				input.DesignID, input.Score, input.Threshold,
 			),
 			Severity: "high",
+			Remedy:   designAttestRemedy(input.DesignID),
 		})
 		res.Annotations = append(res.Annotations, workflow.ViolationPolicy{ActionClass: workflow.ActionHumanDecision})
 	}
@@ -129,6 +133,13 @@ func normalizeViolationSeverity(severity string) string {
 	default:
 		return "info"
 	}
+}
+
+func designAttestRemedy(designID string) *coreresult.Remedy {
+	if strings.TrimSpace(designID) == "" {
+		designID = "<task-id>"
+	}
+	return remedy.Agent(fmt.Sprintf("weft designs review --task-id %s", designID))
 }
 
 var _ gate.Gate = (*DesignReviewCleanGate)(nil)

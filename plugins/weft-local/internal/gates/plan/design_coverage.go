@@ -92,6 +92,7 @@ func checkHighDependencyCount(tasks []PlanTask) []gate.Finding {
 			findings = append(findings, gate.Finding{
 				Severity: "LOW",
 				Category: "Design Coverage",
+				TaskID:   t.ID,
 				// Use a plain ASCII hyphen (not an em-dash) so the message
 				// renders identically across terminals AND matches any
 				// sibling plugin's copy of this gate. The cross-repo
@@ -100,6 +101,7 @@ func checkHighDependencyCount(tasks []PlanTask) []gate.Finding {
 				Message: fmt.Sprintf("task %q has %d dependents - consider requiring a design document",
 					t.Title, dependentCount[t.ID]),
 				Recommendation: new("High-fan-out tasks may benefit from upfront design; review whether this task needs design coverage before implementation"),
+				Remedy:         taskUpdateRemedy(t.ID, "--status", "needs_design"),
 			})
 		}
 	}
@@ -114,8 +116,10 @@ func checkMissingDescription(tasks []PlanTask) []gate.Finding {
 			findings = append(findings, gate.Finding{
 				Severity:       "INFO",
 				Category:       "Design Coverage",
+				TaskID:         t.ID,
 				Message:        fmt.Sprintf("task %q has no description", t.Title),
 				Recommendation: new("Add a description so design necessity can be evaluated"),
+				Remedy:         taskUpdateRemedy(t.ID, "--description", "<description>"),
 			})
 		}
 	}

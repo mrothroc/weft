@@ -19,6 +19,8 @@ import (
 	"encoding/json"
 	"slices"
 	"strings"
+
+	coreresult "wefthq.dev/weft/core/result"
 )
 
 // Finding represents a single observation produced by a review gate.
@@ -26,17 +28,18 @@ import (
 // + opaque core/result.Result.Details payload), not a cross-plugin
 // wire contract. The cloud plugin owns its own Finding shape.
 type Finding struct {
-	Severity       string  `json:"severity"`
-	Category       string  `json:"category"`
-	File           string  `json:"file,omitempty"`
-	Line           int     `json:"line,omitempty"`
-	Message        string  `json:"message"`
-	Recommendation *string `json:"recommendation,omitempty"`
-	TaskID         string  `json:"task_id,omitempty"`
-	Source         string  `json:"source,omitempty"`       // artifact or context (empty means artifact), or deterministic for plan seams
-	ActionClass    string  `json:"action_class,omitempty"` // AUTO_FIX, HUMAN_DECISION, ESCALATE
-	RuleID         string  `json:"rule_id,omitempty"`
-	TargetAnchor   string  `json:"target_anchor,omitempty"`
+	Severity       string             `json:"severity"`
+	Category       string             `json:"category"`
+	File           string             `json:"file,omitempty"`
+	Line           int                `json:"line,omitempty"`
+	Message        string             `json:"message"`
+	Recommendation *string            `json:"recommendation,omitempty"`
+	TaskID         string             `json:"task_id,omitempty"`
+	Source         string             `json:"source,omitempty"`       // artifact or context (empty means artifact), or deterministic for plan seams
+	ActionClass    string             `json:"action_class,omitempty"` // AUTO_FIX, HUMAN_DECISION, ESCALATE
+	RuleID         string             `json:"rule_id,omitempty"`
+	TargetAnchor   string             `json:"target_anchor,omitempty"`
+	Remedy         *coreresult.Remedy `json:"remedy,omitempty"`
 }
 
 // RecommendationText returns the advice, or an empty string when it is absent.

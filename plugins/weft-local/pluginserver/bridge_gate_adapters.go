@@ -16,6 +16,7 @@ import (
 	"wefthq.dev/weft/internal/procidentity"
 	"wefthq.dev/weft/plugins/weft-local/internal/gatecatalog"
 	"wefthq.dev/weft/plugins/weft-local/internal/gates"
+	"wefthq.dev/weft/plugins/weft-local/internal/gates/remedy"
 	"wefthq.dev/weft/plugins/weft-local/internal/gates/runevidence"
 	"wefthq.dev/weft/plugins/weft-local/internal/verificationbudget"
 	"wefthq.dev/weft/plugins/weft-local/workflow"
@@ -67,6 +68,7 @@ func (g *stochasticEvidenceGate) Check(_ context.Context, output gate.StageOutpu
 				Type:        "missing_evidence",
 				Description: "missing non-empty evidence string; workflow context carries no evidence string",
 				Severity:    "high",
+				Remedy:      remedy.DefaultForGate(gatecatalog.StochasticEvidence),
 			}},
 		}, nil
 	}
@@ -166,7 +168,7 @@ func (g *runtimeGateAdapter) Check(ctx context.Context, output gate.StageOutput)
 	}
 	if managed && ctx.Err() == nil && run.Err() == context.DeadlineExceeded {
 		message := fmt.Sprintf("Verification evaluation timed out after %s", verificationbudget.Maximum)
-		result = &gate.GateResult{Reason: message, Violations: []gate.Violation{{Type: "environment", Severity: "INFO", Description: message}}, Annotations: []any{workflow.ViolationPolicy{ActionClass: workflow.ActionHumanDecision}}}
+		result = &gate.GateResult{Reason: message, Violations: []gate.Violation{{Type: "environment", Severity: "INFO", Description: message, Remedy: remedy.DefaultForGate(g.Name())}}, Annotations: []any{workflow.ViolationPolicy{ActionClass: workflow.ActionHumanDecision}}}
 		err = nil
 	}
 	if err != nil {

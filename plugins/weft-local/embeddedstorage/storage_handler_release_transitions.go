@@ -26,6 +26,7 @@ import (
 	"wefthq.dev/weft/core/process"
 	releasegate "wefthq.dev/weft/plugins/weft-local/internal/gates"
 	plangate "wefthq.dev/weft/plugins/weft-local/internal/gates/plan"
+	"wefthq.dev/weft/plugins/weft-local/internal/gates/remedy"
 	"wefthq.dev/weft/plugins/weft-local/internal/model"
 	"wefthq.dev/weft/plugins/weft-local/internal/releasecode"
 	taskservice "wefthq.dev/weft/plugins/weft-local/internal/service"
@@ -341,12 +342,21 @@ func runPlanReviewGate(ctx context.Context, evidence coregate.StageOutput) (core
 		return coregate.GateResult{}, fmt.Errorf("plan_review: expected plangate.PlanInput, got %T", evidence.Data)
 	}
 	if len(input.Tasks) == 0 {
+		project := input.Release.ProjectID
+		if project == "" {
+			project = "<project-id>"
+		}
+		release := input.Release.ID
+		if release == "" {
+			release = "<release-id>"
+		}
 		return coregate.GateResult{
 			Passed: false,
 			Violations: []coregate.Violation{{
 				Type:        "Task Definition",
 				Severity:    "CRITICAL",
 				Description: "release plan has no tasks",
+				Remedy:      remedy.TasksCreate(project, release),
 			}},
 		}, nil
 	}
@@ -366,7 +376,7 @@ func runPlanReviewGate(ctx context.Context, evidence coregate.StageOutput) (core
 	annotations := make([]any, 0, len(res.Findings))
 	for _, finding := range res.Findings {
 		violation := coregate.Violation{
-			Type: finding.Category, Severity: finding.Severity, Description: finding.Message,
+			Type: finding.Category, Severity: finding.Severity, Description: finding.Message, Remedy: finding.Remedy,
 		}
 		var annotation any
 		switch {

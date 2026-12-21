@@ -60,12 +60,16 @@ func runCodeReviewEvidenceChecks(ctx context.Context, input ReleaseDeployInput) 
 	}
 	if !ev.HasAttempts {
 		if !ev.AllowSkipFlag && ev.ReadError == "" && ev.LatestVerdict != "" {
-			return []gate.Violation{codeReviewRefusal(fmt.Sprintf("release %s: release_review_required: version 1 evidence (%s) is historical; re-run the release review with weft code review --release-id %s --base-ref <base> at the deploy commit", input.ReleaseID, ev.LatestVerdict, input.ReleaseID))}, nil, nil
+			violations := []gate.Violation{codeReviewRefusal(fmt.Sprintf("release %s: release_review_required: version 1 evidence (%s) is historical; re-run the release review with weft code review --release-id %s --base-ref <base> at the deploy commit", input.ReleaseID, ev.LatestVerdict, input.ReleaseID))}
+			ensureCodeReviewRemedies(input, violations)
+			return violations, nil, nil
 		}
 		violations, drafts := runCodeReviewEvidenceCheck(input)
 		return violations, drafts, nil
 	}
-	return runReleaseReviewV2Check(ctx, input)
+	violations, drafts, decision := runReleaseReviewV2Check(ctx, input)
+	ensureCodeReviewRemedies(input, violations)
+	return violations, drafts, decision
 }
 
 func runReleaseReviewV2Check(ctx context.Context, input ReleaseDeployInput) ([]gate.Violation, []releasecode.DeferralAuditDraft, *releasecode.ReleaseReviewDecisionDraft) {
@@ -270,7 +274,7 @@ func runReleaseReviewV2Check(ctx context.Context, input ReleaseDeployInput) ([]g
 		Outcome:           releasecode.ReleaseReviewDecisionApproved,
 	}
 	ev.LatestSourceSHA = canonical.result.SourceSHA
-	return appendSourceAdvisory(violations, ev), drafts, decision
+	return appendSourceAdvisory(violations, input, ev), drafts, decision
 }
 
 func v2BypassDecision(input ReleaseDeployInput) ([]gate.Violation, []releasecode.DeferralAuditDraft, *releasecode.ReleaseReviewDecisionDraft) {
