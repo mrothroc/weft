@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"testing"
@@ -185,14 +186,91 @@ func (f *bindingCharacterizationFixture) fail(t *testing.T, lease daemonproto.Wo
 	}
 }
 
+// queueGrantExpired reports whether a stored lease expiry has passed at
+// instant. The value is a task_queue DATETIME column: scanning it into a string
+// makes the SQLite driver render a whole-millisecond value without its trailing
+// zeros, so the stored text ends in 'Z', which sorts after every digit and '.'.
+// Comparing parsed instants, never the text, is what makes a whole-millisecond
+// expiry compare correctly against an instant inside its own millisecond.
+func queueGrantExpired(storedExpiry string, instant time.Time) (bool, error) {
+	expiry, err := timefmt.Parse(storedExpiry)
+	if err != nil {
+		return false, err
+	}
+	return !expiry.After(instant), nil
+}
+
+// releasedRedispatchGrantCheckFailed mirrors the assertion releasedRedispatchGrant
+// makes: the declined grant must be leased and already expired.
+func releasedRedispatchGrantCheckFailed(status, storedExpiry string, instant time.Time) (bool, error) {
+	expired, err := queueGrantExpired(storedExpiry, instant)
+	if err != nil {
+		return false, err
+	}
+	return status != "leased" || !expired, nil
+}
+
+// liveGrantCheckFailed mirrors the assertion liveGrant makes: the grant must be
+// leased and still live.
+func liveGrantCheckFailed(status, storedExpiry string, instant time.Time) (bool, error) {
+	expired, err := queueGrantExpired(storedExpiry, instant)
+	if err != nil {
+		return false, err
+	}
+	return status != "leased" || expired, nil
+}
+
+// grantCheckMessage prints the facts the two helpers assert on: the observed
+// status, the stored expiry, and the comparison instant.
+func grantCheckMessage(status, storedExpiry string, instant time.Time) string {
+	return fmt.Sprintf("status=%q expiry=%q instant=%q", status, storedExpiry, timefmt.Format(instant.UTC()))
+}
+
+// TestQueueGrantExpiryComparison_WholeMillisecond pins the comparison the two
+// characterization helpers make. A stored expiry on a whole millisecond is
+// rendered by the SQLite DATETIME scan without trailing zeros ("...46.842Z"),
+// whose trailing 'Z' sorts after the digits of an instant inside the same
+// millisecond ("...46.842266000Z"). The comparison must compare instants: a
+// text comparison reports the expired grant as live. The instant is fixed, so
+// the test neither sleeps nor depends on the wall clock.
+func TestQueueGrantExpiryComparison_WholeMillisecond(t *testing.T) {
+	// What a bare `Scan(&expiry)` receives for the canonical stored value below.
+	const driverRenderedExpiry = "2026-12-21T08:19:46.842Z"
+	instant := time.Date(2026, 12, 21, 8, 19, 46, 842266000, time.UTC)
+
+	t.Run("released_redispatch_grant_is_expired", func(t *testing.T) {
+		failed, err := releasedRedispatchGrantCheckFailed("leased", driverRenderedExpiry, instant)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if failed {
+			t.Fatalf("released redispatch grant reported not expired: %s", grantCheckMessage("leased", driverRenderedExpiry, instant))
+		}
+	})
+	t.Run("expired_grant_fails_the_live_check", func(t *testing.T) {
+		failed, err := liveGrantCheckFailed("leased", driverRenderedExpiry, instant)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !failed {
+			t.Fatalf("expired grant passed the live check: %s", grantCheckMessage("leased", driverRenderedExpiry, instant))
+		}
+	})
+}
+
 func (f *bindingCharacterizationFixture) liveGrant(t *testing.T, taskID string) {
 	t.Helper()
 	var status, expiry string
 	if err := f.store.DB().QueryRow(`SELECT status, lease_expires_at FROM task_queue WHERE task_id=?`, taskID).Scan(&status, &expiry); err != nil {
 		t.Fatal(err)
 	}
-	if status != "leased" || expiry <= timefmt.Format(time.Now().UTC()) {
-		t.Fatalf("grant status=%q expiry=%q", status, expiry)
+	instant := time.Now().UTC()
+	failed, err := liveGrantCheckFailed(status, expiry, instant)
+	if err != nil {
+		t.Fatalf("grant %s: %v", grantCheckMessage(status, expiry, instant), err)
+	}
+	if failed {
+		t.Fatalf("grant was not live: %s", grantCheckMessage(status, expiry, instant))
 	}
 }
 
@@ -577,7 +655,12 @@ func (f *bindingCharacterizationFixture) releasedRedispatchGrant(t *testing.T, t
 	if err := f.store.DB().QueryRow(`SELECT status,lease_expires_at FROM task_queue WHERE task_id=?`, taskID).Scan(&status, &expiry); err != nil {
 		t.Fatal(err)
 	}
-	if status != "leased" || expiry > timefmt.Format(time.Now().UTC()) {
-		t.Fatal("declined committed grant was not expired")
+	instant := time.Now().UTC()
+	failed, err := releasedRedispatchGrantCheckFailed(status, expiry, instant)
+	if err != nil {
+		t.Fatalf("grant %s: %v", grantCheckMessage(status, expiry, instant), err)
+	}
+	if failed {
+		t.Fatalf("declined committed grant was not expired: %s", grantCheckMessage(status, expiry, instant))
 	}
 }

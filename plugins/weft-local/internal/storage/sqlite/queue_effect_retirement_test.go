@@ -506,3 +506,59 @@ func TestEffectRetirementAtGenerationLimitSurvivesReopen(t *testing.T) {
 		t.Fatalf("exhausted hold committed %d history entries, want one", recorded)
 	}
 }
+
+// TestEffectRetirementWholeMillisecondExpiry guards the normalized expiry read
+// used by effect retirement. A stored expiry on a whole millisecond loses its
+// trailing zeros when the DATETIME column is scanned directly, so a text
+// comparison would place it after an instant inside its own millisecond and
+// refuse an expired retirement. The normalized read keeps the fixed width and
+// must retire at that instant.
+func TestEffectRetirementWholeMillisecondExpiry(t *testing.T) {
+	root, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	s, err := New(filepath.Join(root, "queue.db"), root, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = s.Close() }()
+	// One lease TTL before a whole-millisecond expiry: the stored value ends in
+	// ".842000000Z", which a bare DATETIME scan renders as ".842Z".
+	expiry := time.Date(2026, 12, 21, 8, 19, 46, 842000000, time.UTC)
+	now := expiry.Add(-time.Minute)
+	leaser := NewSQLiteTaskLeaserWithProjectRoot(s.DB(), "holder", root, []string{"engine"})
+	leaser.ConfigureExternalEffectWorkspaceKind(daemonproto.ExternalEffectWorkspaceManaged)
+	if err := leaser.ConfigureLeaseClock(time.Minute, func() time.Time { return now }); err != nil {
+		t.Fatal(err)
+	}
+	ctx := t.Context()
+	if err := leaser.Enqueue(ctx, QueueTaskRecord{
+		AdmissionKey: poolidentity.Key(), Run: poolidentity.Admission(), ProjectRoot: root,
+		TaskID: "task", RawPayload: []byte(`{"task_spec":{"title":"work"},"required_engine":"engine"}`),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	host := daemonproto.ProcessHostIdentity{ScopeID: strings.Repeat("a", 64), BootID: strings.Repeat("b", 64)}
+	grant, err := leaser.LeaseTask(WithProcessRecoverySelection(ctx, host))
+	if err != nil {
+		t.Fatal(err)
+	}
+	canonical := timefmt.Format(expiry)
+	var driverRendered, normalized string
+	if err := s.DB().QueryRow(`SELECT lease_expires_at, `+normalizedQueueExpiry("lease_expires_at")+` FROM task_queue WHERE id=?`, grant.RowID).Scan(&driverRendered, &normalized); err != nil {
+		t.Fatal(err)
+	}
+	if driverRendered == canonical {
+		t.Fatalf("fixture did not reproduce the driver's trimmed DATETIME rendering: %q", driverRendered)
+	}
+	if normalized != canonical {
+		t.Fatalf("normalized expiry = %q, want fixed-width %q", normalized, canonical)
+	}
+	// The comparison instant is inside the same millisecond, after the expiry.
+	now = expiry.Add(266 * time.Microsecond)
+	retired, err := leaser.retireExpiredEffectGrant(ctx, executor.LeaseRef{Token: grant.RowID, Generation: grant.LeaseGeneration}, canonical, "")
+	if err != nil || !retired {
+		t.Fatalf("retirement at instant %q for expiry %q = %t, %v; want true", timefmt.Format(now), canonical, retired, err)
+	}
+}
