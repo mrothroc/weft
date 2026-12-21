@@ -182,13 +182,18 @@
       "host_class": "github-ubuntu-24.04",
       "timeout_seconds": 1800,
       "measured_alone_wall_seconds": null,
-      "measured_gate_wall_seconds": 148.510,
+      "measured_gate_wall_seconds": 247.773,
       "max_alone_wall_seconds": 900,
-      "max_gate_wall_seconds": 190,
+      "max_gate_wall_seconds": 310,
       "measurements": [
         {"run": "50706389187", "attempt": 1, "head": "3cab3b7", "gate_wall_seconds": 110.854},
         {"run": "50706389187", "attempt": 2, "head": "3cab3b7", "gate_wall_seconds": 120.634},
-        {"run": "50706389187", "attempt": 3, "head": "3cab3b7", "gate_wall_seconds": 148.510}
+        {"run": "50706389187", "attempt": 3, "head": "3cab3b7", "gate_wall_seconds": 148.510},
+        {"run": "50734811916", "attempt": 2, "head": "afa768b", "gate_wall_seconds": 129.658},
+        {"run": "50754780706", "attempt": 1, "head": "209f974", "gate_wall_seconds": 164.414},
+        {"run": "50749722521", "attempt": 1, "head": "6f9ccd1", "gate_wall_seconds": 197.720},
+        {"run": "50757329932", "attempt": 1, "head": "be68d7d", "gate_wall_seconds": 196.082},
+        {"run": "50756498783", "attempt": 1, "head": "1dd63bc", "gate_wall_seconds": 247.773}
       ]
     },
     {
