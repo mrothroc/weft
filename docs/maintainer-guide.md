@@ -273,7 +273,7 @@ branches and re-measuring failures that were already understood (KB 202d85fe).
 - **Source-scanning guard tests find code by function name.** Several guards parse or
   rewrite named functions; for example `internal/storepaths/read_policy_ownership_test.go`,
   `internal/daemon/scheduler_producer_composition_test.go` and
-  `internal/cli/adhoc_enroll_recorder_test.go`. Moving a guarded body behind a thin
+  `internal/cli/enrolltest/adhoc_enroll_recorder_test.go`. Moving a guarded body behind a thin
   wrapper, or merging it into another function, makes the guard fail or stop seeing the
   code it protects. Keep the guarded name owning its body, and when a guard goes red
   after a refactor, fix the structure rather than the guard.

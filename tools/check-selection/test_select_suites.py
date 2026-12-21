@@ -225,6 +225,13 @@ class GateGraphTests(GitFixture):
         self.assertSetEqual(default.keys() - {"check-impl"}, expected | LIVE_CHECKS.keys())
         self.assertTrue(LIVE_CHECKS.keys() <= set(default["test"].edges()))
 
+    def test_cli_families_select_budget_gate(self):
+        for package in ("enrolltest", "recoverytest"):
+            with self.subTest(package=package):
+                source = self.write(f"internal/cli/{package}/family_test.go", "package fixture\n")
+                self.assertIn("check-package-budgets", self.graph("check-impl"))
+                source.unlink()
+
     def test_linter_version_selection_also_reaches_hook_selftest(self):
         self.write("internal/scripts/pre-commit-packages-selftest", "# trigger hook checks\n")
         graph = self.graph("check-impl")

@@ -178,6 +178,34 @@
       ]
     },
     {
+      "package": "internal/cli/enrolltest",
+      "host_class": "github-ubuntu-24.04",
+      "timeout_seconds": 1800,
+      "measured_alone_wall_seconds": null,
+      "measured_gate_wall_seconds": 148.510,
+      "max_alone_wall_seconds": 900,
+      "max_gate_wall_seconds": 190,
+      "measurements": [
+        {"run": "50706389187", "attempt": 1, "head": "3cab3b7", "gate_wall_seconds": 110.854},
+        {"run": "50706389187", "attempt": 2, "head": "3cab3b7", "gate_wall_seconds": 120.634},
+        {"run": "50706389187", "attempt": 3, "head": "3cab3b7", "gate_wall_seconds": 148.510}
+      ]
+    },
+    {
+      "package": "internal/cli/recoverytest",
+      "host_class": "github-ubuntu-24.04",
+      "timeout_seconds": 1800,
+      "measured_alone_wall_seconds": null,
+      "measured_gate_wall_seconds": 79.999,
+      "max_alone_wall_seconds": 900,
+      "max_gate_wall_seconds": 100,
+      "measurements": [
+        {"run": "50706389187", "attempt": 1, "head": "3cab3b7", "gate_wall_seconds": 48.662},
+        {"run": "50706389187", "attempt": 2, "head": "3cab3b7", "gate_wall_seconds": 40.246},
+        {"run": "50706389187", "attempt": 3, "head": "3cab3b7", "gate_wall_seconds": 79.999}
+      ]
+    },
+    {
       "package": "plugins/weft-local/pluginserver",
       "host_class": "github-ubuntu-24.04",
       "timeout_seconds": 1800,

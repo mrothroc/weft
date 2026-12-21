@@ -1,6 +1,6 @@
 //go:build unix
 
-package cli
+package recoverytest
 
 import (
 	"database/sql"
@@ -13,6 +13,7 @@ import (
 	"testing"
 
 	"wefthq.dev/weft/internal/daemon/maintenance/maintenancetest"
+	"wefthq.dev/weft/internal/testutil/cliartifact"
 )
 
 func TestWorkspaceRecoveryStartupWithoutPluginApp(t *testing.T) {
@@ -62,10 +63,7 @@ func TestWorkspaceRecoveryStartupWithoutPluginApp(t *testing.T) {
 
 func workspaceRecoveryChild(t *testing.T, source string, args ...string) *exec.Cmd {
 	t.Helper()
-	executable, err := os.Executable()
-	if err != nil {
-		t.Fatal(err)
-	}
+	executable := cliartifact.RequiredCLIExecutable(t)
 	child := exec.CommandContext(t.Context(), executable, append([]string{"-test.run=^TestAdhocEnrollProcess$", "--", "enroll-cli", "workspace"}, args...)...)
 	child.Dir = source
 	return child

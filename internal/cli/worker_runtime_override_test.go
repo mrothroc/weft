@@ -8,8 +8,9 @@ import (
 	"strings"
 	"testing"
 	"time"
+
 	"wefthq.dev/weft/core/executor"
-	"wefthq.dev/weft/internal/testutil/cliartifact"
+	"wefthq.dev/weft/internal/testutil/clifixture"
 	"wefthq.dev/weft/internal/worker/runtimepath"
 	"wefthq.dev/weft/internal/worker/runtimeregistry"
 	"wefthq.dev/weft/internal/workerlabels"
@@ -17,10 +18,7 @@ import (
 
 func committedRuntimeSource(t *testing.T) string {
 	t.Helper()
-	repo := filepath.Join(t.TempDir(), "source")
-	cliartifact.InitGitRepoForCLI(t, repo)
-	cliWorkspaceGit(t, repo, "-c", "user.name=Test", "-c", "user.email=test@example.invalid", "-c", "commit.gpgsign=false", "commit", "--allow-empty", "-m", "initial")
-	return repo
+	return clifixture.CommittedRuntimeSource(t)
 }
 
 func TestWorkerRuntimeConsumersAgreeUnderOverride(t *testing.T) {

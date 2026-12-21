@@ -628,17 +628,22 @@ func TestCommittedLedgerBasesMatchSources(t *testing.T) {
 			t.Errorf("unexpected host class %q", e.HostClass)
 		}
 	}
-	seenInternalCLICI := false
+	ciPackages := map[string]bool{}
 	seenInternalCLIM4 := false
 	for _, e := range l.Entries {
-		if e.Package == "internal/cli" && e.HostClass == ciLabel {
-			seenInternalCLICI = true
+		if e.HostClass == ciLabel {
+			ciPackages[e.Package] = true
 		}
 		if e.Package == "internal/cli" && e.HostClass == "m4" {
 			seenInternalCLIM4 = true
 		}
 	}
-	if !seenInternalCLICI {
+	for _, pkg := range cliFamilyPackages {
+		if !ciPackages[pkg] {
+			t.Errorf("%s must have a measured CI entry", pkg)
+		}
+	}
+	if !ciPackages["internal/cli"] {
 		t.Error("internal/cli must have a CI entry from the cited runs")
 	}
 	if !seenInternalCLIM4 {
@@ -767,5 +772,25 @@ func TestRecordedButNotRequestedSkips(t *testing.T) {
 	}
 	if !strings.Contains(stdout, "SKIP internal/daemon/dispatch") {
 		t.Fatalf("unrequested recorded package not skipped: %q", stdout)
+	}
+}
+
+var cliFamilyPackages = []string{"internal/cli/enrolltest", "internal/cli/recoverytest"}
+
+// A timing marker does not create a budget. Until the first gate measurements
+// exist, a new package is silent, even when explicitly requested.
+func TestCLIAbsentBudget(t *testing.T) {
+	for _, pkg := range cliFamilyPackages {
+		full := "wefthq.dev/weft/" + pkg
+		timing := requestedMarker(full) + strings.ReplaceAll(dispatchTiming, "wefthq.dev/weft/internal/daemon/dispatch", full)
+		code, stdout, stderr := runFixture(t, "m5", m5DispatchLedger, timing)
+		if code != 0 || strings.Contains(stdout+stderr, pkg) {
+			t.Fatalf("unrecorded package %s: code=%d stdout=%q stderr=%q", pkg, code, stdout, stderr)
+		}
+		other := strings.ReplaceAll(m5DispatchLedger, "internal/daemon/dispatch", pkg)
+		code, stdout, stderr = runFixture(t, "other", other, timing)
+		if code != 0 || !strings.Contains(stdout, "UNBUDGETED "+pkg+" on other") {
+			t.Fatalf("missing class: code=%d stdout=%q stderr=%q", code, stdout, stderr)
+		}
 	}
 }

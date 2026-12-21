@@ -239,6 +239,11 @@ func TestCLIArtifactExplicitRepositoryRoot(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	for _, path := range []string{"internal/cli/enrolltest", "internal/cli/recoverytest"} {
+		if actual, err := RepositoryRoot(path); err != nil || actual != want {
+			t.Errorf("composition root %s = %q, %v, want %q", path, actual, err, want)
+		}
+	}
 	got, err := RepositoryRoot("internal/testutil/cliartifact")
 	if err != nil || got != want || RepositoryPath("go.mod") != filepath.Join(want, "go.mod") {
 		t.Fatalf("explicit root lost: got %q, want %q, error %v", got, want, err)

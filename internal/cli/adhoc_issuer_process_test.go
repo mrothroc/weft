@@ -18,6 +18,7 @@ import (
 	"strings"
 	"testing"
 	"time"
+
 	coreplugin "wefthq.dev/weft/core/plugin"
 	"wefthq.dev/weft/core/plugin/daemonproto"
 	wire "wefthq.dev/weft/core/plugin/transport"
@@ -602,18 +603,8 @@ func assertIssuerOutputKeys(t *testing.T, raw []byte) {
 	}
 }
 
-func writeIssuerFixtureFile(path string, data []byte, mode os.FileMode) (err error) {
-	root, err := os.OpenRoot(filepath.Dir(path))
-	if err != nil {
-		return err
-	}
-	defer func() { err = errors.Join(err, root.Close()) }()
-	file, err := root.OpenFile(filepath.Base(path), os.O_CREATE|os.O_WRONLY|os.O_TRUNC, mode)
-	if err != nil {
-		return err
-	}
-	_, err = file.Write(data)
-	return errors.Join(err, file.Close())
+func writeIssuerFixtureFile(path string, data []byte, mode os.FileMode) error {
+	return enrollmenttest.WriteFixtureFile(path, data, mode)
 }
 
 func readIssuerFixtureFile(p string) ([]byte, error) { return enrollmenttest.ReadFixtureFile(p) }

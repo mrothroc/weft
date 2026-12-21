@@ -1,4 +1,4 @@
-package cli
+package recoverytest
 
 import (
 	"database/sql"
@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"wefthq.dev/weft/core/executor"
+	"wefthq.dev/weft/internal/testutil/clifixture"
 )
 
 const wantInspectionGuidance = "inspection-only: use weft workspace recovery-discard for eligible ad hoc workspaces"
@@ -76,13 +77,13 @@ func TestWorkspaceRecoveryDiscardPreEngineEscalation(t *testing.T) {
 	if _, err := os.Lstat(filepath.Dir(record.RootDir)); !os.IsNotExist(err) {
 		t.Fatalf("discard left the workspace slot: %v", err)
 	}
-	if strings.Contains(cliWorkspaceGit(t, f.source, "worktree", "list", "--porcelain"), record.RootDir) {
+	if strings.Contains(clifixture.WorkspaceGit(t, f.source, "worktree", "list", "--porcelain"), record.RootDir) {
 		t.Fatal("discard left a Git worktree registration")
 	}
 	if _, err := os.Stat(sibling.RootDir); err != nil {
 		t.Fatalf("discard removed sibling: %v", err)
 	}
-	if got := cliWorkspaceGit(t, f.source, "rev-parse", "refs/heads/"+record.Branch); got != record.BaseCommit {
+	if got := clifixture.WorkspaceGit(t, f.source, "rev-parse", "refs/heads/"+record.Branch); got != record.BaseCommit {
 		t.Fatalf("discard lost branch: %s", got)
 	}
 	var payload, state, created, confirmed string
@@ -150,7 +151,7 @@ func TestWorkspaceRecoveryDiscardRefusesHeldMaterial(t *testing.T) {
 			}
 			switch tc.name {
 			case "git-lock":
-				cliWorkspaceGit(t, f.source, "worktree", "lock", record.RootDir)
+				clifixture.WorkspaceGit(t, f.source, "worktree", "lock", record.RootDir)
 			case "changed-digest":
 				digest = strings.Repeat("f", 64)
 			case "stale-activity":
@@ -180,7 +181,7 @@ func TestWorkspaceRecoveryDiscardRefusesHeldMaterial(t *testing.T) {
 			if _, err := os.Stat(record.RootDir); err != nil {
 				t.Fatalf("refusal lost tree: %v", err)
 			}
-			if !strings.Contains(cliWorkspaceGit(t, f.source, "worktree", "list", "--porcelain"), record.RootDir) {
+			if !strings.Contains(clifixture.WorkspaceGit(t, f.source, "worktree", "list", "--porcelain"), record.RootDir) {
 				t.Fatal("refusal lost worktree registration")
 			}
 			var audits int

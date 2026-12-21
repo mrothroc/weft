@@ -3,16 +3,17 @@ package cli
 import (
 	"context"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"reflect"
 	"runtime"
 	"strings"
 	"testing"
 	"time"
+
 	"wefthq.dev/weft/core/executor"
 	"wefthq.dev/weft/core/worker"
 	"wefthq.dev/weft/internal/testutil/cliartifact"
+	"wefthq.dev/weft/internal/testutil/clifixture"
 	"wefthq.dev/weft/internal/worker/runtimepath"
 	"wefthq.dev/weft/internal/worker/runtimeregistry"
 	"wefthq.dev/weft/internal/workerlabels"
@@ -95,11 +96,7 @@ func TestProvisionerForShape_WorkerLeasesUseDistinctTrees(t *testing.T) {
 
 func cliWorkspaceGit(t *testing.T, root string, args ...string) string {
 	t.Helper()
-	out, err := exec.Command("git", append([]string{"-C", root}, args...)...).CombinedOutput()
-	if err != nil {
-		t.Fatalf("git %v: %v\n%s", args, err, out)
-	}
-	return strings.TrimSpace(string(out))
+	return clifixture.WorkspaceGit(t, root, args...)
 }
 
 func TestProvisionerForShape_BaseResolutionFailsClosed(t *testing.T) {
