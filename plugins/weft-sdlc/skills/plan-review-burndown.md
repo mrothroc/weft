@@ -65,7 +65,7 @@ Triage every finding:
   with evidence, or deferred to a backlog task with a named test.
 
 Do not dismiss findings silently. For every finding, run one of: a
-fix command, a KB escalation, or write a non-actionable rationale
+fix command, an operator decision, or write a non-actionable rationale
 into the release/task description.
 
 Example documentation pattern:
@@ -99,7 +99,7 @@ Valid fix commands:
   ```text
   tasks action=update id="<id>" needs_design=true
   ```
-- **Cite human decisions that constrain the plan.** Follow KB Escalation below.
+- **Cite human decisions that constrain the plan.** Follow Operator decisions below.
 
 Do not patch symptoms. If a finding exposes a structural planning
 problem, fix the structure.
@@ -130,7 +130,7 @@ dismissal:
   normal, expected outcome.
 
 **Stop rule.** If blocking findings remain after the budget, or the
-blocking count is not falling, stop the review loop. Follow KB Escalation
+blocking count is not falling, stop the review loop. Follow Operator decisions
 for the scope decision (cut, fail closed, defer or split).
 
 A complete release-scoped code review with NEEDS_REVISION can use audited
@@ -145,7 +145,7 @@ the release invisible to the quality system.
 If the disposition is ESCALATE, stop the review loop. The reviewer found
 a real conflict that requires domain expertise; this is a judgment, not a
 transient failure. Read `escalation.reason` and `escalation.question`,
-then follow KB Escalation below to resolve the conflict.
+then follow Operator decisions below to resolve the conflict.
 
 Never re-run the gate on an unchanged plan in the hope of a different
 verdict. The reviewer is stochastic, so a second opinion on identical input
@@ -176,7 +176,7 @@ empty stream, with the error). A no-verdict attempt is never recorded
 or reported as a verdict, and does not count as a review; retry it
 as-is. A recorded verdict is never retried as if it were transport.
 
-## KB Escalation
+## Operator decisions
 
 If a finding requires human input, run:
 
@@ -191,13 +191,20 @@ If search returns zero, first run a known positive-control query. A zero can
 mean no prior decision, overly specific terms, or projection delay; try shorter
 terms or synonyms and allow time for recent writes to appear.
 
-If no prior decision applies, file a project question with weft-local using
+In Claude Code, prefix each command with `python3 -I "${CLAUDE_SKILL_DIR}/../../hooks/weft-ask.py"`.
+
+If knowledge leaves the question open, run `ask <pid> "<question and recommendation>" "<option>" "<option>"` before asking in chat. Continue unblocked work. Run `check <pid>` when you resume work on that question.
+
+Never answer a reminder yourself. If the operator answers another way, settle your own request by ID. Run `record <pid>`, then repeat with `--settle <id> "<operator’s exact words>"` or `--keep <id>` for each pending request. Never record that answer twice.
+
+If the helper is unavailable before filing, use
 `weft decisions request --project-id <pid> --question "<question and recommendation>" --options '<JSON array>'`.
 Supply the options in order as `{"key":"…","label":"…"}` objects with
-distinct keys and descriptive labels.
+distinct keys and descriptive labels, including
+`{"key":"record","label":"Other — supply a note"}` for a free-text reply.
 
-Keep the `request_id` and continue unblocked work. Use
-`weft decisions await --request-id <id>` or find that ID with
+For manual checks, keep the `request_id` and use
+`weft decisions await --request-id <id> --timeout-seconds 0` or find that ID with
 `weft decisions list --view requests --project-id <pid> --state all`.
 A timeout leaves the request `pending`. A `cancelled` request grants no approval.
 The operator answers with `weft decisions answer --request-id <id> --option <key> --decided-by human`.

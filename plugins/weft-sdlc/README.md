@@ -31,3 +31,47 @@ To check a new client version manually, leave one question pending and
 finish a turn with the input open. Send no further message. Confirm a
 single background wake, then a Stop with `stop_hook_active=true` and no
 further turn. This sequence was observed on Claude Code 2.1.351.
+
+## Asking the operator
+
+Search knowledge first. From Claude Code’s Bash tool, use the Python 3
+helper to file a question from the current directory and store. Each
+`check` or `record` uses the original directory and store for each request,
+even after you switch worktrees. If a worktree is gone, use `--keep` for
+that ID and continue with the others. The operator can still answer it.
+
+With Python 3.8+ and `fcntl` available, `weft install --client claude-code`
+places `weft-ask.py` in `~/.claude/hooks` for user scope or the project’s
+`.claude/hooks` for project scope. The example uses user scope.
+For a source checkout use `plugins/weft-sdlc/hooks/weft-ask.py` directly.
+
+```sh
+helper="$HOME/.claude/hooks/weft-ask.py"
+python3 -I "$helper" ask "$pid" "Ship today? I recommend waiting." "Wait" "Ship"
+python3 -I "$helper" check "$pid"
+```
+
+Save the ID. Filing returns within ten seconds. If submission is uncertain,
+inspect `weft decisions list --view requests --state all --project-id "$pid" --output-format json`
+before retrying. Continue independent work and explicitly check when you
+return. Pending and cancelled requests grant no approval. For an answer,
+read back `answer.knowledge_decision_id` and cite that ID.
+
+If the operator replies elsewhere, list your outstanding questions and
+account for each ID. For example, with one reply and one unrelated request,
+
+```sh
+python3 -I "$helper" record "$pid"
+python3 -I "$helper" record "$pid" --settle "$answered" "Wait until Monday" --keep "$other"
+```
+
+Use only the operator’s words. A literal option key selects that option.
+Other replies use the stored `record` option and preserve the exact note.
+The answer creates linked knowledge. Never write a second decision.
+For an unrelated human decision, keep all pending IDs explicitly and add
+`--title` and `--rationale`. Direct `weft knowledge decide` bypasses this check.
+
+The helper uses `weft` on PATH and private files under `~/.weft/ask` keyed
+by `CLAUDE_CODE_SESSION_ID` and project. Resuming the same session preserves
+tracking. A new session can inspect the provider’s request list but inherits
+no tracked IDs.

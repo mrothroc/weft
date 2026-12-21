@@ -6,14 +6,14 @@ import (
 )
 
 // TestKBEscalation_ReceiptReadbackAnchors pins the receipt-first recipe in the
-// KB Escalation section of every shared burndown/verification skill.
+// Operator decisions section of every shared burndown/verification skill.
 //
 // Search can lag a write. Pin readback by the answer receipt so a stale
 // search cannot be mistaken for a reason to file another request.
 //
-// The assertions are scoped to the "## KB Escalation" section on purpose: the
+// The assertions are scoped to the "## Operator decisions" section on purpose: the
 // recipe being present anywhere else in the file does not help an agent who is
-// reading the escalation procedure. Section extraction failure is a Fatalf, so a
+// reading the decision procedure. Section extraction failure is a Fatalf, so a
 // renamed heading can never let these subtests pass vacuously.
 func TestKBEscalation_ReceiptReadbackAnchors(t *testing.T) {
 	// One anchor per recipe clause. Anchors are short literals taken from the
@@ -38,30 +38,30 @@ func TestKBEscalation_ReceiptReadbackAnchors(t *testing.T) {
 			if err != nil {
 				t.Fatalf("read embedded skill %s: %v", skill, err)
 			}
-			section, ok := kbEscalationSection(string(body))
+			section, ok := operatorDecisionSection(string(body))
 			if !ok {
-				t.Fatalf("%s.md has no %q heading", skill, kbEscalationHeading)
+				t.Fatalf("%s.md has no %q heading", skill, operatorDecisionHeading)
 			}
-			if strings.TrimSpace(strings.TrimPrefix(section, kbEscalationHeading)) == "" {
-				t.Fatalf("%s.md has an empty %q section", skill, kbEscalationHeading)
+			if strings.TrimSpace(strings.TrimPrefix(section, operatorDecisionHeading)) == "" {
+				t.Fatalf("%s.md has an empty %q section", skill, operatorDecisionHeading)
 			}
 			// forbiddenPhraseAppears collapses the PATTERN only; the body must be
 			// collapsed by the caller (the convention skill_content_test.go uses).
 			collapsed := collapseForPhraseMatch(section)
 			for _, a := range anchors {
 				if !forbiddenPhraseAppears(collapsed, a.phrase) {
-					t.Errorf("%s.md %q section is missing the %q anchor (%s)", skill, kbEscalationHeading, a.phrase, a.why)
+					t.Errorf("%s.md %q section is missing the %q anchor (%s)", skill, operatorDecisionHeading, a.phrase, a.why)
 				}
 			}
 		})
 	}
 }
 
-const kbEscalationHeading = "## KB Escalation"
+const operatorDecisionHeading = "## Operator decisions"
 
-// kbEscalationSection returns the body of the "## KB Escalation" section.
-func kbEscalationSection(body string) (string, bool) {
-	return sectionByHeading(body, kbEscalationHeading)
+// operatorDecisionSection returns the body of the "## Operator decisions" section.
+func operatorDecisionSection(body string) (string, bool) {
+	return sectionByHeading(body, operatorDecisionHeading)
 }
 
 // sectionByHeading returns the section whose heading line equals heading
@@ -97,16 +97,59 @@ var operatorDecisionSkills = []string{
 	"plan-review-burndown", "test-verification-burndown",
 }
 
-// TestOperatorDecisionsRequest pins the instruction in the escalation procedure.
+// TestOperatorDecisionsRequest pins the instruction in the decision procedure.
 func TestOperatorDecisionsRequest(t *testing.T) {
 	for _, skill := range operatorDecisionSkills {
 		body, err := SkillsFS.ReadFile("skills/" + skill + ".md")
 		if err != nil {
 			t.Fatal(err)
 		}
-		section, _ := kbEscalationSection(string(body))
+		section, _ := operatorDecisionSection(string(body))
 		if !strings.Contains(collapseForPhraseMatch(section), "weft decisions request") {
-			t.Errorf("%s missing weft decisions request in %s", skill, kbEscalationHeading)
+			t.Errorf("%s missing weft decisions request in %s", skill, operatorDecisionHeading)
+		}
+	}
+}
+
+func TestOperatorDecisionSettlement(t *testing.T) {
+	files, err := SkillsFS.ReadDir("skills")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, file := range files {
+		body, err := SkillsFS.ReadFile("skills/" + file.Name())
+		if err != nil {
+			t.Fatal(err)
+		}
+		if strings.Contains(collapseForPhraseMatch(string(body)), "kb escalation") {
+			t.Errorf("%s refers to old KB Escalation heading", file.Name())
+		}
+	}
+	for _, name := range operatorDecisionSkills {
+		body, err := SkillsFS.ReadFile("skills/" + name + ".md")
+		if err != nil {
+			t.Fatal(err)
+		}
+		section, _ := operatorDecisionSection(string(body))
+		for _, anchor := range []string{
+			"ask <pid>",
+			"check <pid>` when you resume work on that question",
+			"Never answer a reminder yourself",
+			"settle your own request by ID",
+			"record <pid>", "--settle <id>", "--keep <id>",
+			"Never record that answer twice",
+		} {
+			if !strings.Contains(collapseForPhraseMatch(section), collapseForPhraseMatch(anchor)) {
+				t.Errorf("%s missing %q", name, anchor)
+			}
+		}
+		if name == "deploy-ceremony" {
+			list, _ := sectionByHeading(string(body), "## Pre-Deploy Checklist")
+			for _, anchor := range []string{"Before deploying, check for pending decisions about this release", "weft decisions list --view requests --state pending --project-id <pid> --summary"} {
+				if !strings.Contains(collapseForPhraseMatch(list), collapseForPhraseMatch(anchor)) {
+					t.Errorf("%s missing %q", name, anchor)
+				}
+			}
 		}
 	}
 }

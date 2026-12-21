@@ -35,21 +35,38 @@ func (p *AssetPlan) planStop(root string, server MCPServer, prev map[string]Inde
 	if err != nil {
 		return err
 	}
+	helper, err := safeJoinUnder(root, "hooks", "weft-ask.py")
+	if err != nil {
+		return err
+	}
+	desired[helper] = struct{}{}
 	desired[path] = struct{}{}
-	old, ok := prev[path]
-	if server.Command == "" {
-		if ok {
-			p.NewIndex.Entries = append(p.NewIndex.Entries, old)
+	preserve := func() {
+		for _, file := range []string{path, helper} {
+			if old, ok := prev[file]; ok {
+				p.NewIndex.Entries = append(p.NewIndex.Entries, old)
+			}
 		}
+	}
+	if server.Command == "" {
+		preserve()
 		return nil
 	}
 	py, err := exec.LookPath("python3")
 	if err != nil || !filepath.IsAbs(py) || exec.Command(py, "-I", "-c", "import fcntl, sys; sys.exit(sys.version_info < (3,8))").Run() != nil {
-		if ok {
-			p.NewIndex.Entries = append(p.NewIndex.Entries, old)
-		}
+		preserve()
 		p.Skipped = append(p.Skipped, AssetSkipped{SourcePlugin: "weft-sdlc", SourceID: "weft-stop", AssetType: "stop_hook", Reason: "Reminders will not work here. Install Python 3.8+ with fcntl and rerun weft install --client claude-code"})
+		p.Skipped = append(p.Skipped, AssetSkipped{SourcePlugin: "weft-sdlc", SourceID: "weft-ask", AssetType: "helper", Reason: "Install Python 3.8+ with fcntl and rerun weft install --client claude-code"})
 		return nil
+	}
+	// Only the reminder owns settings. The helper survives a refused Stop group.
+	script, err := plugin.ClaudeAskScript()
+	if err != nil {
+		return err
+	}
+	ask := IndexEntry{Path: helper, AssetType: "helper", SourcePlugin: "weft-sdlc", SourceID: "weft-ask", ContentHash: hashContent(script)}
+	if err := claudeCodePlanWrite(p, prev, ask, script, false); err != nil {
+		return err
 	}
 	data, err := plugin.ClaudeStopScript()
 	if err != nil {
@@ -66,7 +83,7 @@ func (p *AssetPlan) planStop(root string, server MCPServer, prev map[string]Inde
 		return err
 	}
 	if len(p.Drift) == before {
-		p.stop = &stopHook{path: path, previous: old, group: group, args: args}
+		p.stop = &stopHook{path: path, previous: prev[path], group: group, args: args}
 	}
 	return nil
 }

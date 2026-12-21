@@ -152,7 +152,7 @@ at the deploy commit (`weft docs get --topic release-deploy-ceremony`).
 On weft-local the latest attempt per reviewer counts. The gate cannot
 combine approvals from themed groups. A release whose related files cannot be
 reviewed in a single call therefore has no normal path to deployment:
-it ends at an operator decision. Follow KB Escalation below.
+it ends at an operator decision. Follow Operator decisions below.
 
 - **The gate reviews the release, not the pull request.** Several
   well-sized PRs in one release are still one review of all their files.
@@ -270,7 +270,7 @@ contract changes, or careful integration with current behavior.
 If the agent must understand existing architecture before coding,
 that task needs design. Cross-reference `plan-structure`.
 
-## KB Escalation
+## Operator decisions
 
 When scope, priority, or architecture is ambiguous, you MUST search
 for a prior human decision first:
@@ -279,13 +279,20 @@ for a prior human decision first:
 knowledge action=search project_id="<project_id>" query="<ambiguity>"
 ```
 
-If no prior decision applies, file a project question with weft-local using
+In Claude Code, prefix each command with `python3 -I "${CLAUDE_SKILL_DIR}/../../hooks/weft-ask.py"`.
+
+If knowledge leaves the question open, run `ask <pid> "<question and recommendation>" "<option>" "<option>"` before asking in chat. Continue unblocked work. Run `check <pid>` when you resume work on that question.
+
+Never answer a reminder yourself. If the operator answers another way, settle your own request by ID. Run `record <pid>`, then repeat with `--settle <id> "<operator’s exact words>"` or `--keep <id>` for each pending request. Never record that answer twice.
+
+If the helper is unavailable before filing, use
 `weft decisions request --project-id <pid> --question "<question and recommendation>" --options '<JSON array>'`.
 Supply the options in order as `{"key":"…","label":"…"}` objects with
-distinct keys and descriptive labels.
+distinct keys and descriptive labels, including
+`{"key":"record","label":"Other — supply a note"}` for a free-text reply.
 
-Keep the `request_id` and continue unblocked work. Use
-`weft decisions await --request-id <id>` or find that ID with
+For manual checks, keep the `request_id` and use
+`weft decisions await --request-id <id> --timeout-seconds 0` or find that ID with
 `weft decisions list --view requests --project-id <pid> --state all`.
 A timeout leaves the request `pending`. A `cancelled` request grants no approval.
 The operator answers with `weft decisions answer --request-id <id> --option <key> --decided-by human`.
