@@ -2,6 +2,7 @@ package reconcile
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"strings"
 	"time"
@@ -12,9 +13,10 @@ import (
 	"wefthq.dev/weft/core/result"
 )
 
-// Item projects one gate finding. Unevaluated checks can also carry
+// Item projects one gate or run finding. Unevaluated checks can also carry
 // a remedy, without claiming that a violation was observed.
 type Item struct {
+	RunID        string         `json:"run_id,omitempty"`
 	Source       string         `json:"source"`
 	Gate         string         `json:"gate"`
 	BindingIndex int            `json:"binding_index"`
@@ -130,4 +132,17 @@ func (b Binding) findings(r result.Result) []Item {
 		items = append(items, i)
 	}
 	return items
+}
+
+// MarshalJSON keeps ordinal zero on gate findings without inventing a gate for runs.
+func (i Item) MarshalJSON() ([]byte, error) {
+	type plain Item
+	if i.Source != "run" {
+		return json.Marshal(plain(i))
+	}
+	return json.Marshal(struct {
+		plain
+		Gate         string `json:"gate,omitempty"`
+		BindingIndex *int   `json:"binding_index,omitempty"`
+	}{plain: plain(i)})
 }

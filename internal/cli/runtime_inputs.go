@@ -115,6 +115,8 @@ func (i invocation) bind(root *cobra.Command) func() {
 			bind(cmd, func(c *cobra.Command, args []string) error { return runLand(c, args, i.inputs.Paths) })
 		case cmd == landHoldCmd || cmd == landHoldSetCmd || cmd == landHoldStatusCmd || cmd == landHoldReleaseCmd:
 			bind(cmd, func(c *cobra.Command, _ []string) error { return runLandHold(c, i.inputs.Paths) })
+		case cmd == reconcileCmd:
+			bind(cmd, func(c *cobra.Command, _ []string) error { return runReconcile(c, i.inputs.Paths) })
 		case cmd == gateRunCmd:
 			bind(cmd, func(c *cobra.Command, a []string) error { return runGate(c, a, i.inputs) })
 		case cmd == tasksDispatchCmd:

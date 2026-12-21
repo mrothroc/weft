@@ -102,3 +102,21 @@ func (route Route) ObserveGate(ctx context.Context, o reconcile.Observation) (re
 	}
 	return r.Result, nil
 }
+
+// Runtime reads the provider's view without taking a lease.
+func (route Route) Runtime(ctx context.Context, id reconcile.Identity) (daemonproto.ReconcileRuntimeResult, error) {
+	p := daemonproto.ReconcileRuntimeParams{Identity: id, ObserveOnly: true}
+	var zero daemonproto.ReconcileRuntimeResult
+	raw, err := json.Marshal(p)
+	if err != nil {
+		return zero, err
+	}
+	if _, err = daemonproto.DecodeReconcileRuntimeParams(raw); err != nil {
+		return zero, err
+	}
+	raw, err = route.call(ctx, daemonproto.MethodReconcileRuntime, raw)
+	if err != nil {
+		return zero, err
+	}
+	return daemonproto.DecodeReconcileRuntimeResult(raw, p)
+}

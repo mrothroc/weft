@@ -232,3 +232,30 @@ contract. Refusals and failures may include `error_kind`, `cause`, and
 material or an incomplete scan. Live text events are suppressed in this mode.
 The object is host-owned and carries no serving-plugin `_meta`. The relayed
 provider fields are that provider's public diagnostic, not plugin passthrough.
+
+## Report-only reconciliation
+
+Run `weft reconcile --kind sample --id 7 --target ready` for text. Add
+`--output-format json` or `--json` for a single version 1 object. The
+selected daemon must also own storage and advertise `daemon:reconcile-v1`.
+Reconciliation changes no entity, run or lease. It never executes advice.
+
+A successful response includes `entity`, `process_name`, `current`, `target`,
+`status` and an `items` array, empty when there are no findings. A
+`next_transition` report includes the selected `next` edge and its gate
+items in binding order. An `at_target` report omits the edge. Both may
+include [runtime observations](worker-lease-lifecycle.md#report-only-runtime-observations).
+An optional `remedy` pairs a display-only command with `required_authority`
+(`agent` or `operator`). For example, a provider might suggest this item.
+
+```json
+{"source":"run","kind":"gap","run_id":"r7","reason":"run_parked","diagnostic":"Continuation awaits a decision or authorized resumption","remedy":{"command":"sample inspect r7","required_authority":"operator"}}
+```
+
+| Exit | How to read the result |
+| --- | --- |
+| 0 | Inspect the report for findings and incomplete runtime coverage. Violations, gaps, expensive gates and explicit evaluation skips do not change the exit status. |
+| 2 | Read the full report. At least one gate could not be evaluated because of an error, including unavailable observation, invalid declarations or results, and deadlines. |
+| 1 | Request refusal or operational failure. A JSON refusal has `version`, `status` set to `refused`, `reason` and `diagnostic`, without a punch list. |
+
+No result grants permission to transition.

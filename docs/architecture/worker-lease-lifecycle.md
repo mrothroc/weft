@@ -1499,3 +1499,30 @@ grant fallback. Its runtime registry marker is only the latest local observation
 it is not durable provider hold inventory, a complete attempt history, remote
 evidence or proof of death. Removing
 a registry entry removes that marker; absence of a marker proves nothing.
+
+## Report-only runtime observations
+
+[Reconciliation](cli-json-output.md#report-only-reconciliation) uses
+`daemon:reconcile-runtime-v1` on the authorized owner. The provider must
+authorize each `reconcile_runtime_v1` read against the original snapshot.
+It returns a runtime revision covering the current subject, runs, authority
+facts and advice. The host checks for changes across source-side reads.
+Missing capability, inconsistent evidence and unavailable required stores
+yield `not_evaluated` with reason `runtime_unavailable`. An explicit
+`applicability` of `none` requires no source reads.
+
+The host looks up the expected admission in the source project's
+`.weft/daemon.db`. A confirmed missing admission or an authoritative
+provider report of an absent expected run yields `run_missing`. An
+undispatched entity, a queue wait or a missing optional visit cannot
+establish this. A matching outstanding continuation yields `run_parked`.
+A prepared termination yields `terminal_unconfirmed` only with evidence
+that the matching settlement remains outstanding.
+
+Only in-flight acquisitions expecting a lease can report `lease_missing`,
+`lease_fenced` or `lease_expired`. The existing ad hoc issuer checks the
+grant and generation under continuity validation. For pool runs the provider
+reports the lease disposition using its own clock. The latest visit alone
+cannot establish loss. Termination and ordinary release suppress lease
+findings. A report never proves process death, frees capacity or authorizes
+a retry.

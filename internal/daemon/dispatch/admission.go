@@ -12,9 +12,11 @@ import (
 
 	"github.com/google/uuid"
 	"wefthq.dev/weft/core/plugin/daemonproto"
+	"wefthq.dev/weft/internal/daemon/adhoclease"
 	"wefthq.dev/weft/internal/daemon/dispatch/admissionstore"
 	"wefthq.dev/weft/internal/daemon/escalation"
 	"wefthq.dev/weft/internal/storepaths"
+	"wefthq.dev/weft/internal/worker/runtimepath"
 )
 
 // newRunID is the single pool run entropy owner. No correlation is an input.
@@ -25,6 +27,21 @@ func (s *Service) journal() *admissionstore.Store {
 		return s.deps.AdmissionJournal
 	}
 	return admissionstore.New(filepath.Join(s.deps.ProjectRoot, storepaths.DirName, storepaths.DaemonDBFileName))
+}
+
+// OpenExistingIssuer resolves the source journal through the same owner as
+// dispatch. Inspection cannot enroll an issuer or initialize a missing journal.
+func OpenExistingIssuer(ctx context.Context, root string, inputs runtimepath.Inputs) (*adhoclease.ExistingIssuer, error) {
+	layout, err := inputs.Layout()
+	if err != nil {
+		return nil, err
+	}
+	journal := NewService(Deps{ProjectRoot: root}).journal()
+	cfg, err := journal.ExistingAdhocConfig(ctx, layout, inputs)
+	if err != nil {
+		return nil, err
+	}
+	return adhoclease.OpenExistingIssuer(ctx, cfg)
 }
 
 // journalAt resolves the admission journal for a run whose store root may differ
