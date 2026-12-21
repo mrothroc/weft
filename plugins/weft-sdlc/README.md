@@ -40,8 +40,9 @@ helper to file a question from the current directory and store. Each
 even after you switch worktrees. If a worktree is gone, use `--keep` for
 that ID and continue with the others. The operator can still answer it.
 
-For a user install the following example assumes the helper is present under
-`~/.claude/hooks`. For a project install use the project’s `.claude/hooks`.
+With Python 3.8+ and `fcntl` available, `weft install --client claude-code`
+places `weft-ask.py` in `~/.claude/hooks` for user scope or the project’s
+`.claude/hooks` for project scope. The example uses user scope.
 For a source checkout use `plugins/weft-sdlc/hooks/weft-ask.py` directly.
 
 ```sh

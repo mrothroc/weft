@@ -9,5 +9,5 @@ import "embed"
 //
 //go:embed weft-local/plugin.yaml weft-local/workflows/*.yaml weft-local/docs/*.md weft-local/skills/*.md weft-local/schemas/*.json
 //go:embed weft-platform/plugin.yaml weft-platform/skills/*.md
-//go:embed weft-sdlc/plugin.yaml weft-sdlc/skills/*.md weft-sdlc/commands/*.md weft-sdlc/hooks/weft-stop.sh
+//go:embed weft-sdlc/plugin.yaml weft-sdlc/skills/*.md weft-sdlc/commands/*.md weft-sdlc/hooks/weft-stop.sh weft-sdlc/hooks/weft-ask.py
 var BuiltinFS embed.FS

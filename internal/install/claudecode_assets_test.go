@@ -598,3 +598,90 @@ func TestClaudeCodeTargetClientFiltering(t *testing.T) {
 		t.Errorf("writes = %d, want 0 (filtered out)", len(plan.Writes))
 	}
 }
+
+func TestClaudeAskHelper(t *testing.T) {
+	for _, tc := range []string{"conflict", "noPython", "reinstall", "uninstall", "modified"} {
+		t.Run(tc, func(t *testing.T) {
+			home := t.TempDir()
+			t.Setenv("HOME", home)
+			root := filepath.Join(home, ".claude")
+			helper := filepath.Join(root, "hooks", "weft-ask.py")
+			settings := filepath.Join(root, "settings.json")
+			conflict := `{"hooks":{"Stop":[{"hooks":[{"args":["` + filepath.ToSlash(filepath.Join(root, "hooks", "weft-stop.sh")) + `"]}]}]}}`
+			if tc == "conflict" {
+				if err := os.MkdirAll(root, 0700); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(settings, []byte(conflict), 0600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if tc == "noPython" {
+				t.Setenv("PATH", t.TempDir())
+			}
+			ins := &claudeCodeInstaller{}
+			ctx := AssetContext{Server: MCPServer{Command: "weft"}, Scope: ScopeUser, Merged: makeMerged(nil, nil)}
+			install := func() *AssetPlan {
+				t.Helper()
+				plan, err := ins.PlanAssets(ctx, newFakeReader())
+				if err != nil {
+					t.Fatal(err)
+				}
+				if err := ins.ApplyAssets(plan); err != nil {
+					t.Fatal(err)
+				}
+				return plan
+			}
+			plan := install()
+			if tc == "noPython" {
+				if _, err := os.Stat(helper); !os.IsNotExist(err) {
+					t.Fatal("installed helper without Python")
+				}
+				for _, skip := range plan.Skipped {
+					if skip.SourceID == "weft-ask" && strings.Contains(skip.Reason, "Python") {
+						return
+					}
+				}
+				t.Fatal("missing helper skip notice")
+			}
+			if _, err := os.Stat(helper); err != nil {
+				t.Fatal(err)
+			}
+			raw, err := os.ReadFile(settings)
+			if err != nil || strings.Contains(string(raw), "weft-ask") {
+				t.Fatalf("unexpected settings %s: %v", raw, err)
+			}
+			switch tc {
+			case "conflict":
+				if string(raw) != conflict || plan.stop.warning == nil {
+					t.Fatal("Stop conflict not preserved")
+				}
+			case "reinstall":
+				if again := install(); len(again.Writes)+len(again.Removals) != 0 || !again.stop.unchanged {
+					t.Fatal("reinstall changed assets")
+				}
+			case "uninstall", "modified":
+				if tc == "modified" {
+					if err := os.WriteFile(helper, []byte("edited"), 0600); err != nil {
+						t.Fatal(err)
+					}
+				}
+				removal, err := ins.PlanUninstall(ctx)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if err := ins.ApplyAssets(removal); err != nil {
+					t.Fatal(err)
+				}
+				got, err := os.ReadFile(helper)
+				if tc == "modified" {
+					if err != nil || string(got) != "edited" {
+						t.Fatal("lost modified helper")
+					}
+				} else if !os.IsNotExist(err) {
+					t.Fatal("unchanged helper left behind")
+				}
+			}
+		})
+	}
+}

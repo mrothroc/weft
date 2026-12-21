@@ -77,3 +77,8 @@ func loadEmbeddedPlugin(dir string) (DiscoveredPlugin, error) {
 func ClaudeStopScript() ([]byte, error) {
 	return builtinplugins.BuiltinFS.ReadFile("weft-sdlc/hooks/weft-stop.sh")
 }
+
+// ClaudeAskScript reads the shipped helper independently of checkout plugins.
+func ClaudeAskScript() ([]byte, error) {
+	return builtinplugins.BuiltinFS.ReadFile("weft-sdlc/hooks/weft-ask.py")
+}

@@ -1,6 +1,8 @@
 package weftsdlc
 
 import (
+	"bytes"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -10,7 +12,12 @@ import (
 )
 
 func TestAskAssets(t *testing.T) {
-	t.Setenv("HOME", t.TempDir())
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	script, err := PluginFS.ReadFile("hooks/weft-ask.py")
+	if err != nil {
+		t.Fatal(err)
+	}
 	client, err := install.New("claude-code")
 	if err != nil {
 		t.Fatal(err)
@@ -23,18 +30,22 @@ func TestAskAssets(t *testing.T) {
 		})
 	}
 	for _, scope := range []install.Scope{install.ScopeUser, install.ScopeProject} {
-		ctx := install.AssetContext{Scope: scope, ProjectRoot: t.TempDir(), Merged: merged}
+		ctx := install.AssetContext{Scope: scope, ProjectRoot: t.TempDir(), Merged: merged, Server: install.MCPServer{Command: "weft"}}
 		plan, err := client.(install.AssetCapableInstaller).PlanAssets(ctx,
 			func(_, path string) ([]byte, error) { return PluginFS.ReadFile(path) })
 		if err != nil {
 			t.Fatal(err)
 		}
-		// The companion installs hooks beside skills under the managed root.
-		target := filepath.Join(filepath.Dir(plan.IndexPath), "hooks", "weft-ask.py")
-		for _, w := range plan.Writes {
-			if filepath.Base(w.Path) == "weft-ask.py" {
-				target = w.Path
-			}
+		root := home
+		if scope == install.ScopeProject {
+			root = ctx.ProjectRoot
+		}
+		target := filepath.Join(root, ".claude", "hooks", "weft-ask.py")
+		if err := client.(install.AssetCapableInstaller).ApplyAssets(plan); err != nil {
+			t.Fatal(err)
+		}
+		if got, err := os.ReadFile(target); err != nil || !bytes.Equal(got, script) {
+			t.Errorf("%s missing installed helper or wrong bytes: %v", scope, err)
 		}
 		count := 0
 		for _, w := range plan.Writes {
@@ -54,8 +65,5 @@ func TestAskAssets(t *testing.T) {
 		if count != len(operatorDecisionSkills) {
 			t.Fatalf("%s planned %d skills", scope, count)
 		}
-	}
-	if _, err := PluginFS.ReadFile("hooks/weft-ask.py"); err != nil {
-		t.Error(err)
 	}
 }
