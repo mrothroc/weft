@@ -155,7 +155,7 @@ resume=""`, 1)
 	var list struct {
 		Bindings []adhoclease.BindingRecoveryEntry `json:"retained_bindings"`
 	}
-	raw := f.run(t, "workspace", "recovery-list", "--root", f.root, "--json")
+	raw := f.run(t, "workspace", "recovery-list", "--root", f.root)
 	if json.Unmarshal([]byte(raw), &list) != nil || len(list.Bindings) != 1 {
 		t.Fatal(raw)
 	}
