@@ -368,6 +368,7 @@ func renderDispatchOutcome(out io.Writer, result dispatch.DispatchOutcome, err e
 			_, _ = fmt.Fprintln(out, "WARNING", warning.Message)
 		}
 		for _, p := range warning.Processes {
+			// timefmt-format-allow: human-readable CLI output, not a SQLite column
 			_, _ = fmt.Fprintf(out, "WARNING pid=%d started_at=%s executable=%q %s Check with %s\n", p.PID, p.StartedAt.Format(time.RFC3339Nano), p.Executable, warning.Message, p.CheckCommand)
 		}
 	}
