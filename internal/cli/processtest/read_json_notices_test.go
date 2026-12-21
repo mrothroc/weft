@@ -94,6 +94,10 @@ func TestReadNoticeProviderChild(t *testing.T) {
 }
 
 func serveToolFixture(name string, reply func(*transport.Writer, transport.Request) error) error {
+	return serveComponentFixture(name, []string{"tools"}, reply)
+}
+
+func serveComponentFixture(name string, components []string, reply func(*transport.Writer, transport.Request) error) error {
 	reader, writer := transport.NewReader(os.Stdin), transport.NewWriter(os.Stdout)
 	for {
 		frame, err := reader.ReadFrame()
@@ -111,7 +115,7 @@ func serveToolFixture(name string, reply func(*transport.Writer, transport.Reque
 		case transport.TypeInit:
 			err = writer.WriteFrame(transport.InitResponse{
 				Type: transport.TypeInitResponse, Name: name, Version: "1.0.0",
-				Components: []string{"tools"}, ProtocolVersion: transport.ProtocolVersion,
+				Components: components, ProtocolVersion: transport.ProtocolVersion,
 			})
 		case transport.TypeShutdown:
 			return nil

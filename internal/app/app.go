@@ -35,6 +35,7 @@ var appDiscoverProcessProvider = plugin.DiscoverBundledProcessProviderExcluding
 // App is the composition root that wires storage, services, and tools together.
 // It owns the lifecycle of all components.
 type App struct {
+	reconcileResolver    *process.ProcessResolver
 	maintenanceContext   context.Context
 	maintenanceFinish    func() error
 	processInputs        runtimepath.ProcessInputs
@@ -398,6 +399,7 @@ func NewWithContext(ctx context.Context, dbPath, projectRoot string, resolved *c
 		capabilityRegistry:   capReg,
 		componentRouter:      componentRouter,
 		daemonRouter:         daemonRouter,
+		reconcileResolver:    execution.resolver,
 		questFirer:           questFirer,
 		strandID:             strandID,
 		coreQuestBackend:     coreQuestBackend,

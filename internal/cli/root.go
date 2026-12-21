@@ -206,7 +206,7 @@ func initializeApp(cmd *cobra.Command, args []string, inputs runtimepath.Process
 	registerCLICapabilities(capReg)
 
 	coreRead := cmd == workerEscalationsCmd
-	isRead := coreRead || isStorageReadVerb(cmd.Name())
+	isRead := coreRead || cmd == reconcileCmd || isStorageReadVerb(cmd.Name())
 	requireStorage := !coreRead && commandRequiresStorageReady(commandName(topLevelCommand(rootCmd, cmd)))
 	if !coreRead && (!isRead || !requireStorage) {
 		if err := location.prepareWrite(); err != nil {
@@ -470,7 +470,7 @@ func dbSelectionFromArgs(args []string) (string, bool) {
 
 func shouldRegisterStartupPluginCommands(resolved commandResolution) bool {
 	cmd := resolved.cmd
-	if cmd == gateCmd || cmd == gateRunCmd || cmd == recoverBindingCmd || isWorkspaceRecoveryCommand(cmd) || cmd == workspaceListCmd || usesOwnDaemonRoute(cmd) {
+	if cmd == reconcileCmd || cmd == gateCmd || cmd == gateRunCmd || cmd == recoverBindingCmd || isWorkspaceRecoveryCommand(cmd) || cmd == workspaceListCmd || usesOwnDaemonRoute(cmd) {
 		return false
 	}
 	if resolved.leadingUsage || startupHelpRequested(resolved) || resolved.unresolvedHelp || foregroundDispatchRequested(resolved) {
@@ -643,6 +643,9 @@ func (i invocation) execute() {
 		if cliApp != nil {
 			_ = cliApp.Close()
 			cliApp = nil
+		}
+		if cmd == reconcileCmd {
+			err = reconcileFailure(cmd, err)
 		}
 		if cmd == gateRunCmd {
 			finalizeGateError(err, resolved.remaining)

@@ -32,6 +32,15 @@ func continuing(ctx context.Context) *continuation {
 }
 
 func frozenExecution(r admissionstore.Record) (DispatchInput, *executor.WorkflowSpec, error) {
+	input, w, err := readFrozenRun(r)
+	if err == nil && w == nil {
+		return input, nil, executor.ErrContinuityBindingMismatch
+	}
+	return input, w, err
+}
+
+// Workflow-free runs have an admission but cannot be continued.
+func readFrozenRun(r admissionstore.Record) (DispatchInput, *executor.WorkflowSpec, error) {
 	var frozen struct {
 		Input     DispatchInput
 		Workflow  *executor.WorkflowSpec
@@ -49,7 +58,7 @@ func frozenExecution(r admissionstore.Record) (DispatchInput, *executor.Workflow
 		w = q.Workflow
 		version = q.Contract.ExecutionSettingsVersion
 	}
-	if w.HasStageOverrides() != (version == executor.StageOverridesVersion) || w == nil || input.Executor == "" || input.TaskID == "" || input.Placement != r.Run.Placement {
+	if w.HasStageOverrides() != (version == executor.StageOverridesVersion) || input.Executor == "" || input.TaskID == "" || input.Placement != r.Run.Placement {
 		return input, nil, executor.ErrContinuityBindingMismatch
 	}
 	if w.HasStageOverrides() {
@@ -287,4 +296,34 @@ func ContinuationActor(start executor.ParkedStart, target string) string {
 		return start.SourceAuthor
 	}
 	return "adhoc-" + target
+}
+
+// CheckObservedRun compares the immutable source to an authorized expectation.
+// It does not plan a continuation or touch the retained workspace.
+func CheckObservedRun(r admissionstore.Record, subject string, v daemonproto.RunExpectation) (string, error) {
+	input, w, err := readFrozenRun(r)
+	if err != nil || input.TaskID != subject || r.Run.Placement != v.Placement {
+		return "", executor.ErrContinuityBindingMismatch
+	}
+	if w == nil || w.ProcessYAML == "" {
+		if v.Park == nil && v.Mode == string(executor.ExecutionLegacy) {
+			return "", nil
+		}
+		return "", executor.ErrContinuityBindingMismatch
+	}
+	digest := fmt.Sprintf("%x", sha256.Sum256([]byte(w.ProcessYAML)))
+	if p := v.Park; p != nil {
+		e := p.Evidence
+		if !e.Valid() || e.DefinitionSHA256 != digest || e.RunID != v.RunID || e.Placement != v.Placement || e.Attempt != v.Attempt || e.Generation != v.Generation || e.ExecutionID != v.ExecutionID || string(e.Mode) != v.Mode {
+			return "", executor.ErrContinuityBindingMismatch
+		}
+		def, err := w.EffectiveDefinition()
+		if err != nil {
+			return "", err
+		}
+		if _, ok := def.States[p.Cursor]; !ok || !def.WorkStates()[p.Origin] {
+			return "", executor.ErrContinuityBindingMismatch
+		}
+	}
+	return digest, nil
 }
