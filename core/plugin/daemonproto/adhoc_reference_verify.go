@@ -280,7 +280,7 @@ func AdhocEffectMode(kind string) string {
 	switch kind {
 	case "reserve":
 		return "acquiring"
-	case "release":
+	case "release", AdhocAuditedRelease:
 		return "recovery"
 	case "complete", "fail", "escalate":
 		return "settling"
@@ -314,9 +314,13 @@ func validateAdhocOperation(op AdhocEffectOperation) error {
 	if op.Version != AdhocEffectVersion || !validAdhocScope(op.Scope) || !validAdhocBinding(op.AdhocEffectBinding) {
 		return AdhocReferenceFailure("adhoc_reference_invalid")
 	}
-	command, err := DecodeTaskAdhocCommand(op.Command)
+	command, err := DecodeAdhocOperationCommand(op)
 	if err != nil {
-		if rule, path, ok := strictDecodeDetail(op.Command, &TaskAdhocCommand{}); ok {
+		var target any = &TaskAdhocCommand{}
+		if op.Kind == AdhocAuditedRelease {
+			target = &AdhocAuditedReleaseCommand{}
+		}
+		if rule, path, ok := strictDecodeDetail(op.Command, target); ok {
 			return adhocCommandStrictInvalid(rule, path)
 		}
 		return err

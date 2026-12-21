@@ -66,7 +66,7 @@ func DecodeAdhocContractParams(raw json.RawMessage) (AdhocContractParams, error)
 func DecodeAdhocContractResult(raw json.RawMessage) (AdhocContractResult, error) {
 	p, err := DecodeLifecycle[AdhocContractResult](raw, func(v any) (bool, bool) {
 		x, ok := v.(AdhocContractResult)
-		return ok && x.Version == 2 && ValidAdhocNonce(x.ProviderIncarnation) && x.Supported && x.ReferenceVersion == 1 && x.OperationVersion == 2 && validAdhocScope(x.Task("scope", "scope", "1")) && x.Admission == "host-issued-reference-v1" && x.Retention == "authority-lifetime" && slices.Equal(x.Methods, AdhocEffectMethods()), ok
+		return ok && x.Version == 2 && ValidAdhocNonce(x.ProviderIncarnation) && x.Supported && x.ReferenceVersion == 1 && x.OperationVersion == 2 && validAdhocScope(x.Task("scope", "scope", "1")) && x.Admission == "host-issued-reference-v1" && x.Retention == "authority-lifetime" && (slices.Equal(x.Methods, AdhocEffectMethods()) || slices.Equal(x.Methods, append(AdhocEffectMethods(), MethodTaskAdhocAuditedRelease))), ok
 	})
 	if err != nil {
 		return p, AdhocReferenceFailure("adhoc_reference_required")
@@ -104,8 +104,10 @@ func DecodeAdhocEffectRequest(method string, raw json.RawMessage) (AdhocEffectPa
 		valid = p.Operation.Kind == "reserve"
 	case MethodTaskAdhocRelease:
 		valid = p.Operation.Kind == "release"
+	case MethodTaskAdhocAuditedRelease:
+		valid = p.Operation.Kind == AdhocAuditedRelease
 	case MethodTaskAdhocApply:
-		valid = p.Operation.Kind != "reserve" && p.Operation.Kind != "release"
+		valid = p.Operation.Kind != "reserve" && p.Operation.Kind != "release" && p.Operation.Kind != AdhocAuditedRelease
 	case MethodTaskAdhocInspect:
 		valid = true
 	}

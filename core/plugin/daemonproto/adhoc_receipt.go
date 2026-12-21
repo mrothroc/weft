@@ -33,7 +33,7 @@ func validAdhocReceipt(r AdhocEffectReceipt, p AdhocEffectParams) bool {
 		phase = "reserved"
 	case "complete", "fail", "escalate", "close":
 		phase = "closing"
-	case "release":
+	case "release", AdhocAuditedRelease:
 		phase = "closed"
 	}
 	if r.Phase != "refused" && r.Phase != phase {
@@ -46,7 +46,7 @@ func validAdhocReceipt(r AdhocEffectReceipt, p AdhocEffectParams) bool {
 	} else if r.Refusal != "" || r.RefusalKind != "" {
 		return false
 	}
-	command, err := DecodeTaskAdhocCommand(p.Operation.Command)
+	command, err := DecodeAdhocOperationCommand(p.Operation)
 	if err != nil {
 		return false
 	}
