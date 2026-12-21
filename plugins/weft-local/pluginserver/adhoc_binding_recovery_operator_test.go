@@ -32,6 +32,7 @@ import (
 	"wefthq.dev/weft/internal/executor/executortest"
 	"wefthq.dev/weft/internal/process"
 	"wefthq.dev/weft/internal/procidentity"
+	"wefthq.dev/weft/internal/testutil/e2ehost"
 	"wefthq.dev/weft/internal/worker/runtimepath"
 	localprovider "wefthq.dev/weft/plugins/weft-local"
 	"wefthq.dev/weft/plugins/weft-local/internal/designapproval"
@@ -531,10 +532,8 @@ func TestRecoveryPrintedCommands(t *testing.T) {
 		t.Skip("requires native dispatcher identity")
 	}
 	binary := filepath.Join(t.TempDir(), "weft")
-	build := exec.CommandContext(t.Context(), "go", "build", "-o", binary, "./cmd/weft")
-	build.Dir = "../../.."
-	if out, err := build.CombinedOutput(); err != nil {
-		t.Fatalf("%v: %s", err, out)
+	if err := e2ehost.BuildBinary(t.Context(), "../../..", binary, nil); err != nil {
+		t.Fatal(err)
 	}
 	for _, state := range []string{"claimed", "in_progress", "claimed_from_design", "design_ready", "needs_design"} {
 		t.Run(state, func(t *testing.T) {
