@@ -13,6 +13,7 @@ import (
 // carries correlation and retained result evidence, never authority tokens.
 // Error strings are diagnostic; receipts remain the terminal-report facts.
 type AdhocDispatchResult struct {
+	DetachedWarning   *dispatch.DetachedWarning        `json:"detached_process_warning,omitempty"`
 	Placement         string                           `json:"placement"`
 	AdmissionKey      string                           `json:"admission_key"`
 	RunID             string                           `json:"run_id"`
@@ -53,7 +54,7 @@ type AdhocTerminalReceipt struct {
 
 func adhocDispatchResult(out dispatch.DispatchOutcome, err error) AdhocDispatchResult {
 	status, exitCode := dispatch.ClassifyOutcome(out, err)
-	result := AdhocDispatchResult{Placement: out.Placement, AdmissionKey: out.AdmissionKey, RunID: out.RunID, DispatchedAt: out.DispatchedAt, Result: out.Result, SnapshotStatus: out.SnapshotStatus, SnapshotDeadline: out.SnapshotDeadline, Status: status, ExitCode: exitCode, Recovery: out.Recovery, BindingSettlement: out.BindingSettlement, EngineProvenance: out.EngineProvenance, AdhocDiagnostic: dispatch.DiagnoseAdhoc(out, err)}
+	result := AdhocDispatchResult{DetachedWarning: out.DetachedWarning, Placement: out.Placement, AdmissionKey: out.AdmissionKey, RunID: out.RunID, DispatchedAt: out.DispatchedAt, Result: out.Result, SnapshotStatus: out.SnapshotStatus, SnapshotDeadline: out.SnapshotDeadline, Status: status, ExitCode: exitCode, Recovery: out.Recovery, BindingSettlement: out.BindingSettlement, EngineProvenance: out.EngineProvenance, AdhocDiagnostic: dispatch.DiagnoseAdhoc(out, err)}
 	if err != nil {
 		result.Error = err.Error()
 	}

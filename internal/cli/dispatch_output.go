@@ -362,6 +362,16 @@ func renderDispatchOutcome(out io.Writer, result dispatch.DispatchOutcome, err e
 	if publishErr := result.PublishTerminal(view); publishErr != nil {
 		return outcomePublicationError(publishErr, err)
 	}
+	// Best-effort display only, after the terminal decision has been published.
+	if warning := result.DetachedWarning; warning != nil {
+		if len(warning.Processes) == 0 {
+			_, _ = fmt.Fprintln(out, "WARNING", warning.Message)
+		}
+		for _, p := range warning.Processes {
+			// timefmt-format-allow: human-readable CLI output, not a SQLite column
+			_, _ = fmt.Fprintf(out, "WARNING pid=%d started_at=%s executable=%q %s Check with %s\n", p.PID, p.StartedAt.Format(time.RFC3339Nano), p.Executable, warning.Message, p.CheckCommand)
+		}
+	}
 	terminalErr := dispatchWriteText(out, runTerminalLine(result.RunID, view))
 	if terminalErr != nil {
 		err = errors.Join(err, terminalErr)
