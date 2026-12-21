@@ -338,13 +338,17 @@ func (s *Store) IssueTaskEffect(ctx context.Context, g Grant, b TaskBinding, req
 }
 
 func (s *Store) issueTaskEffect(ctx context.Context, g Grant, b TaskBinding, req TaskEffectRequest, recovery *BindingRecovery) (p daemonproto.AdhocEffectParams, err error) {
+	audited := recovery != nil && recovery.Audited()
+	if audited != (req.Kind == daemonproto.AdhocAuditedRelease) {
+		return p, ErrConflict
+	}
 	var auditID string
 	if recovery != nil {
 		auditID = recovery.audit.ID
 	}
 	err = s.withGate(ctx, g.Run.RunID, false, func() error {
 		if recovery != nil {
-			if _, err := s.proveBindingSettleable(ctx, g, b.ID, recovery.request); err != nil {
+			if _, err := s.proveBindingSettleable(ctx, g, b.ID, recovery.request, recovery.intent.Waived); err != nil {
 				return err
 			}
 		}
@@ -398,7 +402,17 @@ func (s *Store) issueTaskEffect(ctx context.Context, g Grant, b TaskBinding, req
 			}
 			op := daemonproto.AdhocEffectOperation{Version: 2, Scope: req.Scope, AdhocEffectBinding: daemonproto.AdhocEffectBinding{AdhocReceiptBinding: daemonproto.AdhocReceiptBinding{AdhocCorrelation: daemonproto.AdhocCorrelation{Run: daemonproto.AdhocRunBinding{RunID: g.Run.RunID, Attempt: g.Run.Attempt, DispatchedAt: g.Run.DispatchedAt, Placement: g.Run.Placement, PredecessorRunID: g.Run.PredecessorRunID}, ExecutionID: g.OwnerID, LeaseFingerprint: fingerprint, LeaseGeneration: g.Run.Lease.Generation, BindingID: b.ID, ReservationID: b.ReservationID, ActorID: b.ActorID, OperationID: req.OperationID, Kind: req.Kind}, BindingPhase: phase, BindingRevision: revision}, Mode: string(mode)}, Command: req.Command}
 			if mode == Recovery {
-				if e := recoveryReadyExcept(ctx, s.db, g, Operation{ID: req.OperationID}, auditID); e != nil {
+				// Pending operations were checked above. Only a freshly inspected
+				// audited acquisition may settle without establishing general readiness.
+				if audited {
+					row, e := s.bindingSnapshot(ctx, c, b.ID, g.SourceRoot)
+					if e != nil {
+						return e
+					}
+					if row.Newer || row.Token != g.Run.Lease.Token || !GrantReleased(row.GrantState) || revision != recovery.intent.Revision || row.GuardAbsent {
+						return ErrBindingRecoveryConflict
+					}
+				} else if e := recoveryReadyExcept(ctx, s.db, g, Operation{ID: req.OperationID}, auditID); e != nil {
 					return e
 				}
 				op.DrainID, e = boundedContinuityDigest(struct{ Domain, Binding, Execution, Fingerprint string }{"weft/adhoc-drain/v1", b.ID, g.OwnerID, fingerprint})
@@ -406,7 +420,7 @@ func (s *Store) issueTaskEffect(ctx context.Context, g Grant, b TaskBinding, req
 					return e
 				}
 			}
-			command, e := daemonproto.DecodeTaskAdhocCommand(req.Command)
+			command, e := daemonproto.DecodeAdhocOperationCommand(op)
 			if e != nil {
 				return daemonproto.AdhocReferenceFailure("adhoc_reference_invalid")
 			}

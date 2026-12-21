@@ -26,6 +26,8 @@ import (
 	"wefthq.dev/weft/internal/daemon/dispatch/admissionstore"
 	"wefthq.dev/weft/internal/daemon/taskcoord"
 	"wefthq.dev/weft/internal/procidentity"
+	"wefthq.dev/weft/plugins/weft-local/internal/storage"
+	"wefthq.dev/weft/plugins/weft-local/internal/storage/sqlite"
 )
 
 const legacyFencedReason = "observed process identity/census uncertain; sampler_fenced=1; sampler_fenced: subscription stopped; queued results cannot mutate ownership"
@@ -162,7 +164,10 @@ func newLegacyBindingFixture(t *testing.T) legacyBindingFixture {
 func newFencedBindingFixture(t *testing.T, prepare func(*coordFixture, string)) legacyBindingFixture {
 	t.Helper()
 	f := newCoordFixture(t)
-	call := strandRetainedBinding(t, f)
+	return openFencedFixture(t, f, strandRetainedBinding(t, f), prepare)
+}
+
+func openFencedFixture(t *testing.T, f *coordFixture, call taskcoord.Call, prepare func(*coordFixture, string)) legacyBindingFixture {
 	ctx := t.Context()
 	journal := admissionstore.New(filepath.Join(f.root, ".weft", "daemon.db"))
 	inputs := f.runtimeInputs(t)
@@ -477,4 +482,170 @@ OR json_extract(CAST(payload AS TEXT),'$.value.legacy_host_attestation')<>?)`, r
 		t.Fatalf("audit intent carries an observation or lacks the attestation: %v", err)
 	}
 	t.Log("identical retry settled; two attempt observations were recorded apart from the attested intent")
+}
+
+func TestAuditedBinding(t *testing.T) {
+	ctx := t.Context()
+	f := newCoordFixture(t)
+	moveBindingToExitedOwner(t, f)
+	f.reserve(t)
+	if err := f.adapter.Activate(ctx); err != nil {
+		t.Fatal(err)
+	}
+	var leader execproc.ProcessIdentity
+	l := openFencedFixture(t, f, f.adapter.Call, func(f *coordFixture, path string) { leader = addFencedDrain(t, f, path, false, false) })
+	host := daemonproto.ProcessHostIdentity{ScopeID: strings.Repeat("a", 64), BootID: strings.Repeat("b", 64)}
+	// Model a recorded dispatcher even on hosts without a native machine ID.
+	op, err := adhoclease.NewOperation("dispatcher_identity", map[string]any{"binding_id": f.adapter.Binding.ID, "pid": 42, "birth": leader.Birth, "uid": os.Geteuid(), "host": host})
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = l.openHostDB(t).Exec(`UPDATE adhoc_operations SET payload=?, request_digest=?, receipt=CAST(json_set(CAST(receipt AS TEXT),'$.digest',?) AS BLOB) WHERE kind='dispatcher_identity' AND lease_token=?`, []byte(op.Payload), op.Digest, op.Digest, f.adapter.Grant.Run.Lease.Token)
+	if err != nil {
+		t.Fatal(err)
+	}
+	reused := leader
+	reused.Group = 1
+	reused.Birth = timefmt.Format(time.Now().Add(time.Hour).UTC())
+	c := legacyCensus{table: procidentity.IndependentTable{Host: host, OperatorUID: int64(os.Geteuid()), Processes: []procidentity.NativeProcess{{Process: reused}}}}
+	l.attachment.SetRecoveryCensusForTest(time.Unix(1, 0), c.capture)
+	row := l.retained(t)
+	req := adhoclease.BindingRecoveryRequest{BindingID: row.ID, ExpectedRecord: row.Digest, Reason: "verified reuse", Source: f.root}
+	req.AcceptUnprovenDrain = true
+	req.ExpectedRevision = row.Revision
+	if _, _, err = l.attachment.BeginBindingRecovery(ctx, req); !errors.Is(err, adhoclease.ErrBindingOwnerUnproven) {
+		t.Fatalf("live grant: %v", err)
+	}
+	req.AcceptUnprovenDrain = false
+	req.ExpectedRevision = 0
+	if err := f.host.Fence(ctx, f.adapter.Grant); err != nil {
+		t.Fatal(err)
+	}
+	row = l.retained(t)
+	req.ExpectedRecord = row.Digest
+	if _, _, err = l.attachment.BeginBindingRecovery(ctx, req); err == nil || !strings.Contains(err.Error(), "recovery identity uncertainty") {
+		t.Fatalf("ordinary: %v", err)
+	}
+	req.AcceptUnprovenDrain = true
+	req.ExpectedRevision = row.Revision
+	blank := req
+	blank.Reason = " "
+	if _, _, err = l.attachment.BeginBindingRecovery(ctx, blank); err == nil {
+		t.Fatal("blank reason accepted")
+	}
+	c.err = errors.New("incomplete census")
+	if _, _, err = l.attachment.BeginBindingRecovery(ctx, req); !errors.Is(err, adhoclease.ErrBindingOwnerUnproven) {
+		t.Fatalf("census unavailable: %v", err)
+	}
+	c.err = nil
+	for _, bad := range []adhoclease.BindingRecoveryRequest{
+		{BindingID: row.ID, Source: f.root, ExpectedRecord: row.Digest, Reason: req.Reason, AcceptUnprovenDrain: true, ExpectedRevision: row.Revision + 1},
+		{BindingID: row.ID, Source: f.root, ExpectedRecord: strings.Repeat("0", 64), Reason: req.Reason, AcceptUnprovenDrain: true, ExpectedRevision: row.Revision},
+	} {
+		if _, _, err = l.attachment.BeginBindingRecovery(ctx, bad); !errors.Is(err, adhoclease.ErrBindingRecoveryConflict) {
+			t.Fatalf("stale request: %v", err)
+		}
+	}
+	if _, err = newRootTaskService(f.store, f.root).Release(ctx, f.task, l.claimant, "before settlement"); err == nil {
+		t.Fatal("guard allowed status change")
+	}
+	c.table.Processes = append(c.table.Processes, procidentity.NativeProcess{Process: execproc.ProcessIdentity{PID: 777777, Group: leader.Group, Birth: leader.Birth}})
+	if _, _, err = l.attachment.BeginBindingRecovery(ctx, req); !errors.Is(err, adhoclease.ErrBindingDrainUnproven) {
+		t.Fatalf("live group: %v", err)
+	}
+	c.table.Processes = c.table.Processes[:1]
+	handle, _, err := l.attachment.BeginBindingRecovery(ctx, req)
+	if err != nil {
+		t.Fatalf("audited: %v", err)
+	}
+	if _, err = taskcoord.SettleBinding(ctx, handle, l.settleOpen(l.call)); !errors.Is(err, taskcoord.ErrAuditedReleaseUnsupported) {
+		t.Fatalf("missing capability: %v", err)
+	}
+	var audit daemonproto.AdhocAuditReceipt
+	var saved daemonproto.AdhocEffectResult
+	call := func(ctx context.Context, method string, raw json.RawMessage) (json.RawMessage, error) {
+		switch method {
+		case daemonproto.MethodTaskAdhocContract:
+			data, e := l.call(ctx, method, raw)
+			if e != nil {
+				return nil, e
+			}
+			contract, e := daemonproto.DecodeAdhocContractResult(data)
+			if e != nil {
+				return nil, e
+			}
+			contract.Methods = append(contract.Methods, daemonproto.MethodTaskAdhocAuditedRelease)
+			return json.Marshal(contract)
+		case daemonproto.MethodTaskAdhocAuditedRelease:
+			p, e := daemonproto.DecodeAdhocEffectRequest(method, raw)
+			if e != nil {
+				t.Fatal(e)
+			}
+			if _, e = daemonproto.AuthenticateAdhocEffectReference(p, daemonproto.AdhocEffectTrust{Scope: f.adapter.Scope, Keys: f.adapter.Bootstrap.Keys}); e != nil {
+				t.Fatal(e)
+			}
+			for _, wrong := range []string{daemonproto.MethodTaskAdhocApply, daemonproto.MethodTaskAdhocRelease} {
+				if _, e = daemonproto.DecodeAdhocEffectRequest(wrong, raw); e == nil {
+					t.Fatalf("released through %s", wrong)
+				}
+			}
+			command, e := daemonproto.DecodeAdhocAuditedReleaseCommand(p.Operation.Command)
+			if e != nil || command.Reason != req.Reason {
+				t.Fatal("bad command", e)
+			}
+			audit = command.Receipt
+			var digest string
+			if e = f.store.DB().QueryRow("SELECT request_digest FROM adhoc_task_guards WHERE binding_id=?", row.ID).Scan(&digest); e != nil || digest != command.GuardVersion {
+				t.Fatal("guard mismatch", e)
+			}
+			if e = f.store.WithTx(ctx, func(tx storage.Store) error { return sqlite.ReleaseAdhocReferenceGuard(ctx, tx, p) }); e != nil {
+				t.Fatal(e)
+			}
+			r, e := daemonproto.NewAdhocEffectReceipt(p, "closed", "")
+			if e != nil {
+				t.Fatal(e)
+			}
+			saved = daemonproto.AdhocEffectResult{Version: 2, Receipt: r}
+			return nil, errors.New("lost response")
+		case daemonproto.MethodTaskAdhocInspect:
+			saved.Historical = true
+			return json.Marshal(saved)
+		default:
+			return l.call(ctx, method, raw)
+		}
+	}
+	c.table.Processes[0].Process = leader
+	if _, err = taskcoord.SettleBinding(ctx, handle, l.settleOpen(call)); !errors.Is(err, adhoclease.ErrBindingDrainUnproven) || audit.OperationID != "" {
+		t.Fatalf("late live process: %v", err)
+	}
+	c.table.Processes[0].Process = reused
+	if _, err = taskcoord.SettleBinding(ctx, handle, l.settleOpen(call)); !errors.Is(err, adhoclease.ErrBindingRemoteUnproven) || audit.OperationID == "" {
+		t.Fatalf("lost acknowledgement: %v", err)
+	}
+	// A reused PID can disappear before historical reconciliation.
+	c.table.Processes = nil
+	handle, _, err = l.attachment.BeginBindingRecovery(ctx, req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	result, err := taskcoord.SettleBinding(ctx, handle, l.settleOpen(call))
+	if err != nil || !result.GuardAbsent || daemonproto.AdhocAuditReceipt(result.Receipt) != audit {
+		t.Fatalf("release: %+v %v", result, err)
+	}
+	_, replay, err := l.attachment.BeginBindingRecovery(ctx, req)
+	if err != nil || replay == nil || replay.Receipt != result.Receipt {
+		t.Fatal("replay", err)
+	}
+	task, err := newRootTaskService(f.store, f.root).Release(ctx, f.task, l.claimant, "release after settlement")
+	if err != nil || task.Status != "todo" {
+		t.Fatalf("status write: %v", err)
+	}
+	// Exercise both admission fences for a fresh dispatch without launching an engine.
+	b := f.adapter.Binding
+	next, err := acquireFixtureBinding(ctx, admissionstore.New(l.cfg.Path), f.host, f.root, f.task, b.PluginOwner, b.StoreID, "next-actor")
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.adapter.Grant, f.adapter.Binding = next.Grant, next.Binding
+	f.reserve(t)
 }

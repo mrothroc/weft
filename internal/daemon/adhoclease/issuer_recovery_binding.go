@@ -27,11 +27,13 @@ var (
 )
 
 type BindingRecoveryRequest struct {
-	BindingID      string `json:"binding_id"`
-	Source         string `json:"source_root"`
-	ExpectedRecord string `json:"expected_record"`
-	Reason         string `json:"reason"`
-	AllowUnknown   string `json:"allow_unknown,omitempty"`
+	AcceptUnprovenDrain bool   `json:"accept_unproven_drain,omitempty"`
+	ExpectedRevision    uint64 `json:"expected_revision,omitempty"`
+	BindingID           string `json:"binding_id"`
+	Source              string `json:"source_root"`
+	ExpectedRecord      string `json:"expected_record"`
+	Reason              string `json:"reason"`
+	AllowUnknown        string `json:"allow_unknown,omitempty"`
 	// LegacyHostAttestation is the operator's audited statement that this is the
 	// machine and PID namespace that ran a binding recorded without dispatcher
 	// identity. It is part of the audit intent and so of its digest.
@@ -39,6 +41,9 @@ type BindingRecoveryRequest struct {
 }
 
 func (r BindingRecoveryRequest) Validate() error {
+	if r.AcceptUnprovenDrain != (r.ExpectedRevision != 0) || r.AcceptUnprovenDrain && (r.AllowUnknown != "" || r.LegacyHostAttestation != "") {
+		return errors.New("--accept-unproven-drain requires a positive --expected-revision and cannot be combined with overrides")
+	}
 	id, err := uuid.Parse(r.BindingID)
 	digest, digestErr := hex.DecodeString(r.ExpectedRecord)
 	if err != nil || id.String() != r.BindingID || digestErr != nil || len(digest) != 32 ||
@@ -55,6 +60,7 @@ func validRecoveryReason(reason string) bool {
 }
 
 type bindingRecoveryIntent struct {
+	Waived []string `json:"waived_drains,omitempty"`
 	BindingRecoveryRequest
 	Action     string   `json:"action"`
 	Actor      string   `json:"actor"`
@@ -156,15 +162,26 @@ func (a *EffectAttachment) BeginBindingRecovery(ctx context.Context, req Binding
 		} else if row.Digest != req.ExpectedRecord || row.Phase == "closed" && row.GuardAbsent {
 			return ErrBindingRecoveryConflict
 		}
+		if req.AcceptUnprovenDrain {
+			if !GrantReleased(row.GrantState) {
+				return ErrBindingOwnerUnproven
+			}
+			if !row.GuardAbsent && row.Revision != req.ExpectedRevision || state == "" && len(row.Unresolved) != 0 {
+				return ErrBindingRecoveryConflict
+			}
+			if _, err := s.reserveVersion(ctx, row.ID, row.Token); err != nil {
+				return err
+			}
+		}
 		if row.Newer || !GrantReleased(row.GrantState) && row.CurrentGeneration != row.Generation {
 			return ErrBindingRecoveryConflict
 		}
-		obs, err := s.proveBindingSettleable(ctx, g, row.ID, req)
+		obs, err := s.proveBindingSettleable(ctx, g, row.ID, req, intent.Waived)
 		if err != nil {
 			return err
 		}
 		if state == "" {
-			intent = bindingRecoveryIntent{BindingRecoveryRequest: req, Action: bindingRecoveryAction, Actor: actor, Epoch: row.Epoch, Generation: row.Generation, Revision: row.Revision, Unresolved: row.Unresolved}
+			intent = bindingRecoveryIntent{Waived: obs.Waived, BindingRecoveryRequest: req, Action: bindingRecoveryAction, Actor: actor, Epoch: row.Epoch, Generation: row.Generation, Revision: row.Revision, Unresolved: row.Unresolved}
 			audit, err = NewOperation("reconcile", intent)
 			if err != nil {
 				return err
@@ -174,7 +191,7 @@ func (a *EffectAttachment) BeginBindingRecovery(ctx context.Context, req Binding
 				return err
 			}
 		}
-		if obs.Proof == proofLegacyAttested || len(obs.Recovered) != 0 {
+		if obs.Proof == proofLegacyAttested || len(obs.Recovered) != 0 || len(obs.Waived) != 0 {
 			if err := s.write(ctx, func(q *sql.Conn) error {
 				return s.recordRecoveryObservation(ctx, q, g, row.ID, audit.ID, obs)
 			}); err != nil {

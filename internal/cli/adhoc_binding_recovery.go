@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"time"
 
@@ -49,7 +50,13 @@ func runRecoverBinding(cmd *cobra.Command, args []string, inputs runtimepath.Pro
 	reason, _ := cmd.Flags().GetString("reason")
 	override, _ := cmd.Flags().GetString("allow-unknown")
 	attestation, _ := cmd.Flags().GetString("legacy-host-attestation")
-	req := adhoclease.BindingRecoveryRequest{BindingID: args[0], ExpectedRecord: digest, Reason: reason, AllowUnknown: override, LegacyHostAttestation: attestation}
+	accept, _ := cmd.Flags().GetBool("accept-unproven-drain")
+	rev, _ := cmd.Flags().GetString("expected-revision")
+	revision, parseErr := strconv.ParseUint(rev, 10, 64)
+	if cmd.Flags().Changed("expected-revision") && (!accept || parseErr != nil || revision == 0) {
+		return errors.New("--expected-revision requires --accept-unproven-drain and a positive binding revision")
+	}
+	req := adhoclease.BindingRecoveryRequest{AcceptUnprovenDrain: accept, ExpectedRevision: revision, BindingID: args[0], ExpectedRecord: digest, Reason: reason, AllowUnknown: override, LegacyHostAttestation: attestation}
 	if err := req.Validate(); err != nil {
 		return err
 	}
@@ -140,6 +147,9 @@ func runRecoverBinding(cmd *cobra.Command, args []string, inputs runtimepath.Pro
 func bindingRecoveryDiagnostic(err error, operation, state string, req adhoclease.BindingRecoveryRequest, runtimeDir string) error {
 	quote := func(value string) string { return "'" + strings.ReplaceAll(value, "'", "'\"'\"'") + "'" }
 	next := "weft adhoc recover-binding " + req.BindingID + " --root " + quote(req.Source) + " --expected-record " + req.ExpectedRecord + " --reason " + quote(req.Reason)
+	if req.AcceptUnprovenDrain {
+		next += " --accept-unproven-drain --expected-revision " + strconv.FormatUint(req.ExpectedRevision, 10)
+	}
 	if req.AllowUnknown != "" {
 		next += " --allow-unknown " + quote(req.AllowUnknown)
 	}

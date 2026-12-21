@@ -80,6 +80,7 @@ type RecoveryObservation struct {
 	IssuerPresent bool                            `json:"issuer_present"`
 	Rebooted      bool                            `json:"rebooted"`
 	Checked       []execproc.ProcessIdentity      `json:"checked,omitempty"`
+	Waived        []string                        `json:"waived_drains,omitempty"`
 	Recovered     []string                        `json:"recovered_drains,omitempty"`
 }
 
@@ -106,7 +107,7 @@ func captureRecoveryCensus(ctx context.Context, fixture *recoveryCensusProbe) (r
 
 // proveBindingSettleable judges the owner and drain gates on one fresh census, so
 // both see the same view. Each settlement effect proves them again.
-func (s *Store) proveBindingSettleable(ctx context.Context, g Grant, binding string, req BindingRecoveryRequest) (RecoveryObservation, error) {
+func (s *Store) proveBindingSettleable(ctx context.Context, g Grant, binding string, req BindingRecoveryRequest, admitted []string) (RecoveryObservation, error) {
 	census, err := captureRecoveryCensus(ctx, s.testRecoveryCensus)
 	if err != nil {
 		return RecoveryObservation{}, ErrBindingOwnerUnproven
@@ -116,11 +117,31 @@ func (s *Store) proveBindingSettleable(ctx context.Context, g Grant, binding str
 		return obs, err
 	}
 	obs.ObservedAt = timefmt.Format(s.now().UTC())
+	if req.AcceptUnprovenDrain {
+		if obs.Proof != proofDispatcherIdentity {
+			return obs, ErrBindingOwnerUnproven
+		}
+		obs.Waived, err = s.auditedDrains(ctx, g, census)
+		// A reused PID may disappear while the provider settles. Never broaden
+		// the original waiver to cover a newly conflicted execution.
+		if err == nil && len(admitted) == 0 && len(obs.Waived) == 0 {
+			return obs, ErrBindingDrainUnproven
+		}
+		if len(admitted) != 0 {
+			for _, id := range obs.Waived {
+				if !slices.Contains(admitted, id) {
+					return obs, ErrBindingDrainUnproven
+				}
+			}
+		}
+		return obs, err
+	}
 	obs.Recovered, err = recoverFencedDrains(ctx, s.db, g, census, obs.Rebooted)
 	return obs, err
 }
 
 type legacyDrain struct {
+	raw       []byte
 	execution string
 	runner    execproc.ProcessIdentity
 	evidence  execproc.ProcessEvidence
@@ -142,6 +163,7 @@ func (s *Store) legacyDrains(ctx context.Context, g Grant) ([]legacyDrain, error
 			return nil, err
 		}
 		if len(raw) != 0 {
+			d.raw = raw
 			if err := daemonproto.DecodeClosed(raw, &d.evidence); err != nil || d.evidence.Nonce != d.execution {
 				return nil, legacyRefusal("an execution drain receipt is unreadable or names another execution: " + fmt.Sprint(err))
 			}
@@ -484,7 +506,7 @@ func recoverFencedDrain(nonce, phase string, raw []byte, census recoveryCensus, 
 	facts := execproc.ProcessFinishFacts{Uncertainty: "snapshot_unavailable", OutageCount: 1}
 	out, _, err := execproc.RecoverProcessEvidence(proof, facts, current, nil)
 	if err != nil || !out.DrainKnown {
-		return false, errors.Join(ErrBindingDrainUnproven, fmt.Errorf("execution %s: %v", nonce, err))
+		return false, errors.Join(ErrBindingDrainUnproven, fmt.Errorf("execution %s: %w", nonce, err))
 	}
 	return true, nil
 }
