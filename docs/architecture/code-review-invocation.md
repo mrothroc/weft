@@ -259,27 +259,6 @@ its audit reference to the operation, applied commit, verified tree, review
 and policy digest. The original completion stays in place. Investigate a
 flagged settlement before relying on the task audit.
 
-### Accept a human-review stop
-
-On weft-local, find a task-backed `HUMAN_REVIEW_REQUESTED` result with
-`weft land inbox --root "$project"`. Use its original base and retained
-head for the static review above. Inspect the escalation and the complete
-diff. An independent human who accepts it can record that judgment while
-the task is paused.
-
-```bash
-weft code attest_task --accept-review-stop --task-id "$task" --run-id "$run" \
-  --static-review-id "$static" --input-id "$digest" \
-  --reviewer-kind human --reviewer-id "$reviewer" \
-  --disposition approved --summary "$judgment"
-```
-
-Pass the returned `review_result_id` as `--review-ref` with
-[`weft land --from-ingress`](result-landing.md#collecting-ad-hoc-results-for-review).
-Use the original project and keep the retained branch at the reviewed head.
-The reviewer name is self-declared. The store records the time. Acceptance
-preserves the original escalation and all landing verification requirements.
-
 ### Plugin authors — other review and storage providers
 
 A provider that supports the same flow should derive the reviewer and

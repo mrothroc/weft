@@ -78,12 +78,9 @@ writes these private records under the effective runtime root.
 project, run and attempt. Evidence includes the task attachment when present,
 engine, accepted terminal event identity and digest, physical source and
 exact Git tuple. Completion also requires the finalizer receipt, attribution
-checks and live branch validation. Review stops show `requires_human_acceptance` and the exact interval
-to review. On weft-local an independent human can
-[accept a task-backed review stop](code-review-invocation.md#accept-a-human-review-stop)
-without dispatching another run. The inbox describes the requirement and
-shows the journal's pinned acceptance once imported. Taskless stops have
-no task attestation and remain ineligible.
+checks and live branch validation. Review stops carry execution evidence
+only. They show `requires_successful_completion` and always refuse import
+with `missing-engine-evidence`. A new successful run is required.
 
 On success the outcome line includes `enqueue=pending_review` and
 `enqueue_key`. If collection fails, dispatch and `weft run wait` preserve
@@ -97,7 +94,7 @@ when collection was off. Manual insertion rechecks the frozen delivery,
 accepts identical evidence under the same key and refuses conflicts. It
 leaves the published outcome unchanged.
 
-After independent review, import a completed result or accepted review stop with
+After independent review, import a completed result with
 `weft land --root ROOT --from-ingress KEY --review-ref R --repository REPO --target-ref REF --git-provider G --verification-provider V`.
 The original source must be the landing project. A linked source remains
 visible without being relabeled. The host compares the frozen selection
@@ -329,8 +326,8 @@ queue reports `provider-unavailable` and retains the confirmed write for
 reconciliation. Weft-local's old `gates/land_settle` route returns
 `FORBIDDEN` with `settlement_storage_owner_required`.
 
-Before preparing a rebase, the host sends available gate evidence from the
-same confirmed delivery to the pinned gates owner via
+Before preparing a rebase, the host sends evaluated gate evidence from the
+same confirmed completion to the pinned gates owner via
 `land_verification_receipt`. Weft-local reads the policy from the commit at the
 target ref. The receipt must match the retained result and its own complete
 policy, including all commands required by the target in target order. Results
@@ -630,16 +627,6 @@ it also preserves the ranking and admission principles of
 
 ## Decision 4 — Declared verification on the rebased tree
 
-**All required landing gates must pass.** Manual acceptance under Decision 5
-waives no gate. If `verification` requested human review, evaluate it again
-on the rebased tree. Red, unavailable or another request for review blocks
-the update. A dispatch-only gate keeps its historical verdict and its
-normal workflow obligations. The journal and each affected land receipt
-record the acceptance ID, reviewer, time, terminal operation, requesting
-gate when present and `waived_gates: []`. An engine request may have no
-gate name. An escalation supplies no completion gate receipts. If Decision 3
-requires a source receipt, its absence still blocks preparation.
-
 Weft-local resolves the project's active workflow as declared by the
 project and the policy owner, using the ADR 0009 resolver, the tiered
 `core/process.LoadProjectWorkflowFile` and the same parse and static
@@ -705,8 +692,7 @@ the new one, with the target unchanged.
 ## Decision 5 — Engine and review evidence
 
 For a dispatched result, resolve exact run ID, attempt, project, provider
-scope and canonical delivery tuple. Except for the human-review amendment
-below, require the confirmed successful
+scope and canonical delivery tuple. Require the confirmed successful
 terminal delivery selected by the one `RunFinalizer`, with the original
 base and the retained ref resolving to the recorded head. Compare the
 run binding against the terminal operation and any run-state visit used
@@ -753,19 +739,6 @@ delivery coming separately from the finalizer's receipt owner.
   or a lane's assertion without a session artifact refuses. Session
   evidence attributes execution. The independent review and verification
   establish what can land.
-
-**Human-review amendment (KB `e823e66c`).** A confirmed ad hoc
-`HUMAN_REVIEW_REQUESTED` escalation can land directly from pending review.
-The host compares the frozen delivery, settled operation, task attachment
-and live retained branch. Weft-local requires the current human acceptance
-of the complete original `base..head`, bound to that run, attempt and
-pause. A failed run, refused delivery, different escalation or agent-only
-approval cannot qualify. A raw manifest cannot select this exception.
-Recheck the same approval before a new preparation and before applying
-the verified candidate. If the retained head changes, refuse the update.
-After an uncertain write, reconcile its original receipt before settlement.
-The weft-local audit records integration without completing the paused task,
-answering its question or granting completed-branch removal authority.
 
 For all placements, resolve a code-review receipt for the canonical
 repository, original head and reviewed base, with its verdict, issuer and
