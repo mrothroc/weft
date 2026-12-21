@@ -4,7 +4,9 @@ package gatecache
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io/fs"
+	"math"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -23,7 +25,7 @@ type Provider func(ctx context.Context, workspace, common string) (Paths, error)
 
 var (
 	errUnsafe     = errors.New("check ownership, permissions and location of the runtime host-go-cache directories")
-	errOverBudget = errors.New("host-go-cache reached 8 GiB; drain users and clean the private cache before retrying")
+	errOverBudget = errors.New("verification cache at or above limit")
 )
 
 // New captures the serving plugin's host inputs. Resolution and creation
@@ -71,7 +73,7 @@ func contains(parent, child string) bool {
 	return err != nil || filepath.IsLocal(rel)
 }
 
-func prepare(ctx context.Context, root *os.Root, name string, remaining int64) (Paths, error) {
+func prepare(ctx context.Context, root *os.Root, name string, limit int64) (Paths, error) {
 	if err := ctx.Err(); err != nil {
 		return Paths{}, err
 	}
@@ -84,6 +86,7 @@ func prepare(ctx context.Context, root *os.Root, name string, remaining int64) (
 	}
 	defer cache.Close()
 	// An admission limit, not a quota. Concurrent builds can grow the pair.
+	var total, build int64
 	identities := make(map[string]fs.FileInfo)
 	for _, leaf := range []string{"build", "mod"} {
 		if runtimepath.EnsurePrivateChild(cache, leaf) != nil {
@@ -112,9 +115,12 @@ func prepare(ctx context.Context, root *os.Root, name string, remaining int64) (
 			if err != nil || !entry.Mode().IsRegular() {
 				return errUnsafe
 			}
-			remaining -= entry.Size()
-			if remaining <= 0 {
-				return errOverBudget
+			if entry.Size() > math.MaxInt64-total {
+				return errUnsafe
+			}
+			total += entry.Size()
+			if leaf == "build" {
+				build += entry.Size()
 			}
 			return nil
 		})
@@ -134,7 +140,28 @@ func prepare(ctx context.Context, root *os.Root, name string, remaining int64) (
 			return Paths{}, errUnsafe
 		}
 	}
+	if total >= limit {
+		return Paths{}, &budgetError{dir: cache.Name(), build: build, mod: total - build, limit: limit}
+	}
 	return Paths{filepath.Join(cache.Name(), "build"), filepath.Join(cache.Name(), "mod")}, nil
+}
+
+type budgetError struct {
+	dir               string
+	build, mod, limit int64
+}
+
+func (*budgetError) Unwrap() error { return errOverBudget }
+
+func (e *budgetError) Error() string {
+	quote := func(path string) string { return "'" + strings.ReplaceAll(path, "'", "'\"'\"'") + "'" }
+	summary := fmt.Sprintf("%s uses %d bytes (build %d bytes, mod %d bytes, limit %d bytes). Stop new evaluations and wait for all cache users to exit. ", quote(e.dir), e.build+e.mod, e.build, e.mod, e.limit)
+	clean := "GOENV=off GOFLAGS= GOCACHE=" + quote(filepath.Join(e.dir, "build")) + " go clean -cache"
+	if e.mod < e.limit {
+		return summary + "To clean build only, run " + clean
+	}
+	return summary + "Modules alone reach the limit. Build cleanup will not suffice. Confirm you can restore dependencies before clearing both caches. Then run " + clean +
+		" && GOENV=off GOFLAGS= GOMODCACHE=" + quote(filepath.Join(e.dir, "mod")) + " go clean -modcache"
 }
 
 // Apply preserves the caller's filtering. A nil environment normally

@@ -91,7 +91,7 @@ func TestVerificationTestTimeoutExceedingBudgetSuppliesNoEvidence(t *testing.T) 
 	writeFile(t, filepath.Join(root, "slow-test"), "#!/bin/sh\nexec sleep 20\n")
 	writeFile(t, filepath.Join(root, ".weft", "process.yaml"), commandPolicyWorkflow+"verification: {go_test: [./slow-test], test_timeout: 250ms}\n")
 	got, err := (&BuildTestGate{}).Evaluate(t.Context(), VerificationInput{Root: root, BaseCommit: base})
-	requireCandidateTestTimeoutWithoutEvidence(t, got, err, "./slow-test -timeout=225ms -v ./changed")
+	requireCandidateTestTimeoutWithoutEvidence(t, got, err, "./slow-test -timeout=225ms -count=1 -v ./changed")
 }
 
 func TestVerificationTestProcessUsesSpecTimeout(t *testing.T) {
@@ -124,7 +124,7 @@ func TestVerificationTestProcessUsesSpecTimeout(t *testing.T) {
 		return result
 	}}
 	got, err := g.Evaluate(t.Context(), VerificationInput{Root: root, BaseCommit: base})
-	requireCandidateTestTimeoutWithoutEvidence(t, got, err, "./slow-test -timeout=15.3s -v ./changed")
+	requireCandidateTestTimeoutWithoutEvidence(t, got, err, "./slow-test -timeout=15.3s -count=1 -v ./changed")
 }
 
 type timeoutOnOutput chan struct{}

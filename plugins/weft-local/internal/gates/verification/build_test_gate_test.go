@@ -309,12 +309,12 @@ func TestGoTestArgs_IncludesVerboseFlag(t *testing.T) {
 		{
 			name: "wildcard",
 			pkgs: []string{"./..."},
-			want: []string{"test", "-timeout=14m0s", "-v", "./..."},
+			want: []string{"test", "-timeout=14m0s", "-count=1", "-v", "./..."},
 		},
 		{
 			name: "explicit_packages",
 			pkgs: []string{"./internal/foo", "./internal/bar"},
-			want: []string{"test", "-timeout=14m0s", "-v", "./internal/foo", "./internal/bar"},
+			want: []string{"test", "-timeout=14m0s", "-count=1", "-v", "./internal/foo", "./internal/bar"},
 		},
 	}
 	for _, tt := range tests {

@@ -78,7 +78,7 @@ func main() {
 			t.Fatalf("Evaluate() error = %v", err)
 		}
 		for _, finding := range got.Findings {
-			if strings.Contains(finding.Message, "go test -timeout=4m30s -v ./internal/cli") &&
+			if strings.Contains(finding.Message, "go test -timeout=4m30s -count=1 -v ./internal/cli") &&
 				strings.Contains(finding.Message, "unsupported_test_build_configuration: missing handoff") {
 				return
 			}

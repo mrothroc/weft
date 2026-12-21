@@ -73,7 +73,7 @@ func TestBuildTestGateDirtyWork(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if len(findings) != 1 || !strings.Contains(findings[0].Message, "go test -timeout=4m30s -v "+target+"` failed") || !strings.Contains(findings[0].Message, "dirty-selection-marker") {
+			if len(findings) != 1 || !strings.Contains(findings[0].Message, "go test -timeout=4m30s -count=1 -v "+target+"` failed") || !strings.Contains(findings[0].Message, "dirty-selection-marker") {
 				t.Fatalf("dirty work was not tested with targets %q: %+v", target, findings)
 			}
 		})
@@ -177,7 +177,7 @@ exec "$SELECTION_REAL_GIT" "$@"
 				}
 				findings = findings[:1]
 			}
-			if len(findings) != 1 || !strings.Contains(findings[0].Message, "go test -timeout=19m0s -v ./...` failed") || !strings.Contains(findings[0].Message, "dirty-selection-marker") {
+			if len(findings) != 1 || !strings.Contains(findings[0].Message, "go test -timeout=19m0s -count=1 -v ./...` failed") || !strings.Contains(findings[0].Message, "dirty-selection-marker") {
 				t.Fatalf("selection failure %s skipped failing full-suite tests: %+v", failure, findings)
 			}
 		})

@@ -1,9 +1,12 @@
 package gatecache
 
 import (
+	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 
 	"wefthq.dev/weft/internal/worker/runtimepath"
@@ -87,10 +90,57 @@ func TestCacheAdmissionBudget(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if _, err := prepare(t.Context(), root, "cache", 2); err != errOverBudget {
+	if _, err := prepare(t.Context(), root, "cache", 2); !errors.Is(err, errOverBudget) {
 		t.Fatalf("at limit: %v", err)
 	}
 	if _, err := prepare(t.Context(), root, "cache", 3); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestCacheBudgetRefusal(t *testing.T) {
+	root, err := os.OpenRoot(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := root.Close(); err != nil {
+			t.Error(err)
+		}
+	})
+	const name = "cache user's $dir"
+	paths, err := prepare(t.Context(), root, name, 10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := strings.ReplaceAll(filepath.Dir(paths.Build), "'", "'\"'\"'")
+	for _, tc := range []struct {
+		build, mod int
+		limit      int64
+		suffix     string
+	}{
+		{6, 2, 5, "To clean build only, run GOENV=off GOFLAGS= GOCACHE='%s/build' go clean -cache"},
+		{2, 3, 5, "To clean build only, run GOENV=off GOFLAGS= GOCACHE='%s/build' go clean -cache"},
+		{1, 5, 5, "Modules alone reach the limit. Build cleanup will not suffice. Confirm you can restore dependencies before clearing both caches. Then run GOENV=off GOFLAGS= GOCACHE='%[1]s/build' go clean -cache && GOENV=off GOFLAGS= GOMODCACHE='%[1]s/mod' go clean -modcache"},
+	} {
+		for leaf, n := range map[string]int{paths.Build: tc.build, paths.Mod: tc.mod} {
+			if err := os.WriteFile(filepath.Join(leaf, "entry"), make([]byte, n), 0600); err != nil {
+				t.Fatal(err)
+			}
+		}
+		_, err := prepare(t.Context(), root, name, tc.limit)
+		total := tc.build + tc.mod
+		want := fmt.Sprintf("'%s' uses %d bytes (build %d bytes, mod %d bytes, limit %d bytes). Stop new evaluations and wait for all cache users to exit. ", dir, total, tc.build, tc.mod, tc.limit) + fmt.Sprintf(tc.suffix, dir)
+		if !errors.Is(err, errOverBudget) || err.Error() != want {
+			t.Errorf("got %v, want %s", err, want)
+		}
+		if _, err := prepare(t.Context(), root, name, int64(total+1)); err != nil {
+			t.Fatal(err)
+		}
+		for leaf, n := range map[string]int{paths.Build: tc.build, paths.Mod: tc.mod} {
+			if info, err := os.Stat(filepath.Join(leaf, "entry")); err != nil || info.Size() != int64(n) {
+				t.Fatal("admission changed cache contents")
+			}
+		}
 	}
 }

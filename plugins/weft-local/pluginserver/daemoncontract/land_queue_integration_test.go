@@ -424,7 +424,7 @@ func TestPrefixQueueRecheck(t *testing.T) {
 		} else {
 			_ = f.run(landqueue.AllLanded, "")
 			data, err := os.ReadFile(marker)
-			if err != nil || strings.Count(string(data), "build ./...") != 3 || strings.Count(string(data), "test -timeout=4m30s -v") != 3 {
+			if err != nil || strings.Count(string(data), "build ./...") != 3 || strings.Count(string(data), "test -timeout=4m30s -count=1 -v") != 3 {
 				t.Fatalf("prepared calls %q %v", data, err)
 			}
 		}

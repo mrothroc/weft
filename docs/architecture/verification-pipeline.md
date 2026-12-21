@@ -115,8 +115,33 @@ For offline use, prewarm the private pair with the project's trusted
 toolchain and dependencies. Before each applicable evaluation, weft-local
 refuses unsafe directories or a combined logical file size of 8 GiB or
 more. Running commands can exceed this threshold. No automatic deletion
-runs. After confirming all users have drained, an operator can clean
-just this pair, prewarm it again and retry.
+runs. The refusal reports the directory, both sizes, total and limit in
+bytes. The gate audit and foreground dispatch include the cleanup command.
+
+Stop new evaluations and wait for **all** users of this runtime's caches
+to exit, including wrappers and generators. The commands do not check
+for active users. Verify the path in the refusal before running its
+command from a trusted directory with the trusted Go toolchain. In the
+examples, `cache` is the reported absolute path to `host-go-cache`.
+
+If modules alone are below the limit, keep them for offline use and clean
+the build cache only.
+
+```sh
+GOENV=off GOFLAGS= GOCACHE="$cache/build" go clean -cache
+```
+
+If modules alone reach the limit, build cleanup cannot restore admission.
+First confirm that all dependencies can be restored. Then clear both caches.
+
+```sh
+GOENV=off GOFLAGS= GOCACHE="$cache/build" go clean -cache &&
+  GOENV=off GOFLAGS= GOMODCACHE="$cache/mod" go clean -modcache
+```
+
+Recreate a removed module directory with mode `0700` before prewarming
+for offline use. Check that the combined logical size is below 8 GiB
+before retrying. Cleanup alone does not guarantee admission.
 
 ### Repository verification
 
@@ -125,8 +150,15 @@ tier-1 `.weft/process.yaml`. A repository can declare an ordered command plan
 with `verification.commands` or supply its own Go test runner as an argv prefix
 with `verification.go_test`. The keys are mutually exclusive. For a root Go
 module on the build-and-test path, the gate runs `go build ./...`, selects the
-changed packages when it can, and appends `-v` and the selected packages to the
-prefix. It uses `go test` as the default prefix. A positive Go duration in
+changed packages when it can, and appends `-count=1`, `-v` and the selected
+packages to the default `go test` or configured prefix, including wrappers.
+This runs tests afresh without saving result logs and retains compiled
+artifacts. Candidate, base and landing runs preserve an explicit `-count`
+or `-test.count` instead, with one or two dashes and a separate or
+equals-delimited value. Complete `verification.commands` keep their declared
+arguments and caching behavior.
+
+A positive Go duration in
 `verification.test_timeout` replaces the adaptive budget for the candidate test
 phase and the base rerun. This setting is available with either Go test prefix
 and is incompatible with `verification.commands`. When there is no configured
