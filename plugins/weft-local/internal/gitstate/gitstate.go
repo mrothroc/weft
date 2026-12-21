@@ -72,7 +72,7 @@ func Inspect(ctx context.Context, path string) (State, error) {
 		st.Upstream = strings.TrimSpace(upstream)
 	}
 
-	porcelain, err := gitutil.RunGit(ctx, path, 0, "status", "--porcelain")
+	porcelain, err := gitutil.RunGit(ctx, path, 0, "--no-optional-locks", "status", "--porcelain")
 	if err != nil {
 		return st, fmt.Errorf("status --porcelain: %w", err)
 	}
