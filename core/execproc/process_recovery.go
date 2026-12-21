@@ -2,6 +2,10 @@ package execproc
 
 import "errors"
 
+// ErrRecoveryBirthConflict reports retained identity uncertainty with no
+// observed live obstruction. It never establishes drain or authorizes reuse.
+var ErrRecoveryBirthConflict = errors.New("recovery identity uncertainty")
+
 // RecoverProcessEvidence interprets one complete native census against durable
 // final history. It neither samples nor signals, waits, or resumes execution.
 func RecoverProcessEvidence(e ProcessEvidence, facts ProcessFinishFacts, rows []ProcessIdentity, sampleErr error) (ProcessEvidence, ProcessFinishFacts, error) {
@@ -68,6 +72,10 @@ func RecoverProcessEvidence(e ProcessEvidence, facts ProcessFinishFacts, rows []
 	_, live, unknown := tracked.liveProcesses(rows)
 	out.Owned = tracked.ownedSnapshot()
 	facts = tracked.finishFacts()
+	if unknown && len(live) == 0 {
+		out.Reason = ErrRecoveryBirthConflict.Error()
+		return out, facts, ErrRecoveryBirthConflict
+	}
 	if unknown {
 		return refuse("recovery identity uncertainty")
 	}

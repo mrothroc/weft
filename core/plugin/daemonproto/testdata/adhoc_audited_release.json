@@ -1,0 +1,7 @@
+{
+  "owner": {"binding_id":"binding-1","reservation_id":"reservation-1","actor_id":"actor-1"},
+  "guard_version":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+  "reason":"Checked retained processes after timeout",
+  "operator":"uid:501",
+  "receipt":{"version":1,"operation_id":"audit-1","run_id":"run-1","attempt":1,"generation":"1","kind":"reconcile","digest":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"}
+}

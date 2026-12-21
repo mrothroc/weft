@@ -23,6 +23,7 @@ func TestRecoveryCensusUsesRetainedObligations(t *testing.T) {
 		{"absent", []ProcessIdentity{}, true},
 		{"retained_child", []ProcessIdentity{{PID: 4200, Group: 4200, Birth: "child"}}, false},
 		{"birth_mismatch", []ProcessIdentity{{PID: 4200, Group: 4200, Birth: "replacement"}}, false},
+		{"mixed", []ProcessIdentity{{PID: 4200, Group: 4300, Birth: "replacement"}, {PID: 4301, Group: 4100, Birth: "group"}}, false},
 		{"missing_birth", []ProcessIdentity{{PID: 4200, Group: 4200}}, false},
 		{"zombie_child", []ProcessIdentity{{PID: 4200, Group: 4200, Birth: "child", Zombie: true}}, false},
 		{"group_obstruction", []ProcessIdentity{{PID: 4300, Group: 4100, Birth: "foreign"}}, false},
@@ -30,6 +31,9 @@ func TestRecoveryCensusUsesRetainedObligations(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			before := copyProcessEvidence(original)
 			e, next, err := RecoverProcessEvidence(original, facts, tc.rows, nil)
+			if (err == ErrRecoveryBirthConflict) != (tc.name == "birth_mismatch") {
+				t.Fatalf("wrong classification: %v", err)
+			}
 			if tc.success && (err != nil || !e.DrainKnown || !e.Joined || len(e.Owned) != 1 || e.Owned[0] != leader || next.OutageCount != 2) {
 				t.Fatalf("complete later proof: evidence=%+v facts=%+v err=%v", e, next, err)
 			}
