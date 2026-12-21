@@ -5,6 +5,8 @@ import (
 	"os"
 	"runtime"
 	"strings"
+
+	"wefthq.dev/weft/internal/worker/runtimepath"
 )
 
 // canonicalEnvKey normalises an environment variable key for comparison. On
@@ -87,6 +89,7 @@ var PluginEnvAllowlist = []string{
 
 	"USERPROFILE", // Windows home
 
+	runtimepath.AuthorityEnv,    // persistent authority locator for plugins re-executing host enrollment
 	"WEFT_BUNDLED_PLUGIN_CACHE", // non-secret materialization path
 	"WEFT_GATE_SCRIPT_ROOT",     // operator-configured execution root; never a credential
 	"WEFT_HEARTBEAT_INTERVAL",   // host heartbeat tuning (documented contract)

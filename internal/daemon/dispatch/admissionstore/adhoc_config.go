@@ -28,11 +28,7 @@ func (s *Store) RecordedAuthorityRoot(ctx context.Context) (root string, recorde
 		return "", false, err
 	}
 	defer func() { err = errors.Join(err, db.Close()) }()
-	err = db.QueryRowContext(ctx, `SELECT value FROM _dispatch_admission_meta WHERE key=?`, adhoclease.AuthorityRootKey).Scan(&root)
-	if errors.Is(err, sql.ErrNoRows) {
-		return "", false, nil
-	}
-	return root, err == nil, err
+	return adhoclease.ReadAuthorityRoot(ctx, db)
 }
 
 // RecordedAuthorityRootAdvice validates a differing locator for display only.

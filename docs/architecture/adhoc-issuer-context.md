@@ -37,7 +37,8 @@ With `--json`, enrollment returns exactly
 Human output labels the same root, issuer and epoch. Epochs are opaque, not
 numerically ordered. Success exits 0; failures exit 1 with one safe JSON error
 envelope on stderr. The host-only kinds are `adhoc_enrollment_invalid_argument`,
-`adhoc_enrollment_missing`, `adhoc_enrollment_recovery_required` and
+`adhoc_enrollment_missing`, `adhoc_enrollment_authority_root_mismatch`,
+`adhoc_enrollment_recovery_required` and
 `adhoc_enrollment_unavailable`. Existing authority scope, rollback, bootstrap and
 recovery kinds remain distinct. `--db`, `WEFT_DB`, positional arguments and
 provider/engine selectors are unsupported.
@@ -78,6 +79,14 @@ default overlaps either. Overlap refuses with
 `adhoc_reference_bootstrap_required`; explicit overrides do not bypass it.
 Keys and witness remain private owned files (0600) under an owned directory
 (0700). Do not copy a journal to enroll another physical root.
+
+By default the host stores issuer directories under
+`$HOME/.weft/adhoc-authorities`. An absolute `WEFT_ADHOC_AUTHORITY_ROOT`
+override also reaches stdio plugins that re-execute the host. If the source
+journal records a different physical authority root, enrollment and rotation
+refuse with `adhoc_enrollment_authority_root_mismatch` before preparing a new
+issuer. Set the override to the original private parent directory and retry.
+The host never follows a path from the journal or moves an existing issuer.
 
 Explicit rotation uses `weft adhoc enroll --root <absolute-source-root> --rotate`.
 It durably requests drain, then advances epoch with a new key only after every

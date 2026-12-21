@@ -86,14 +86,14 @@ func TestReadNoticeProviderChild(t *testing.T) {
 	if os.Args[len(os.Args)-1] != "serve-notice-fixture" {
 		return
 	}
-	if err := serveReadNoticeFixture(); err != nil {
+	if err := serveToolFixture(readNoticeProvider, replyReadNoticeFixture); err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)
 	}
 	os.Exit(0)
 }
 
-func serveReadNoticeFixture() error {
+func serveToolFixture(name string, reply func(*transport.Writer, transport.Request) error) error {
 	reader, writer := transport.NewReader(os.Stdin), transport.NewWriter(os.Stdout)
 	for {
 		frame, err := reader.ReadFrame()
@@ -110,13 +110,13 @@ func serveReadNoticeFixture() error {
 		switch req.Type {
 		case transport.TypeInit:
 			err = writer.WriteFrame(transport.InitResponse{
-				Type: transport.TypeInitResponse, Name: readNoticeProvider, Version: "1.0.0",
+				Type: transport.TypeInitResponse, Name: name, Version: "1.0.0",
 				Components: []string{"tools"}, ProtocolVersion: transport.ProtocolVersion,
 			})
 		case transport.TypeShutdown:
 			return nil
 		case transport.TypeRequest:
-			err = replyReadNoticeFixture(writer, req)
+			err = reply(writer, req)
 		default:
 			return fmt.Errorf("unexpected fixture frame %q", req.Type)
 		}

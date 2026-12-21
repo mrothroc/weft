@@ -3,6 +3,7 @@ package plugin
 import (
 	"bytes"
 	"log/slog"
+	"slices"
 	"sort"
 	"strings"
 	"testing"
@@ -30,6 +31,17 @@ func TestPluginEnvAllowlist_ContainsInfraKeysExcludesCredentials(t *testing.T) {
 	for _, injected := range []string{"WEFT_PROJECT_ROOT", "WEFT_DB", "WEFT_PLUGIN_CONFIG"} {
 		if PluginEnvAllowlistSet[injected] {
 			t.Fatalf("injected key %q must not be in the ambient allowlist", injected)
+		}
+	}
+}
+
+func TestPluginEnvAllowlist_AuthorityRoot(t *testing.T) {
+	const override = "WEFT_ADHOC_AUTHORITY_ROOT=/private/issuer keys=here"
+	for _, want := range [][]string{nil, {override}} {
+		env := append([]string{"WEFT_API_TOKEN=secret", "UNRELATED=value"}, want...)
+		kept, dropped := filterEnvByAllowlist(env, PluginEnvAllowlistSet)
+		if !slices.Equal(kept, want) || !slices.Equal(dropped, []string{"WEFT_API_TOKEN", "UNRELATED"}) {
+			t.Fatalf("unexpected authority override filtering: kept %v, dropped %v", envKeysOnly(kept), dropped)
 		}
 	}
 }

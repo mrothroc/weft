@@ -153,6 +153,17 @@ func enrollmentEligibleQuery(ctx context.Context, cfg Config, q originReader) (b
 	if err = q.QueryRowContext(ctx, `SELECT value FROM _dispatch_admission_meta WHERE key='authority_id'`).Scan(&identity); err != nil || !daemonproto.ValidLifecycleID(identity) {
 		return false, enrollmentMetadataFailure(err)
 	}
+	if cfg.checkEnrollmentRoot {
+		// Match the physical parent recorded by openStore even when a
+		// caller supplied a symlinked ancestor. Never resolve journal text.
+		parent, err := canonicalPlacementPath(filepath.Dir(cfg.IssuerDirectory))
+		if err != nil {
+			return false, placementConflict()
+		}
+		if err = checkAuthorityRoot(ctx, q, parent, false); err != nil {
+			return false, err
+		}
+	}
 	present, err := checkedContinuityProvenance(ctx, q, cfg.Path, identity)
 	if err != nil {
 		return false, err
@@ -220,6 +231,7 @@ func ReadExistingEnrollment(ctx context.Context, cfg Config) (out IssuerEnrollme
 // EnrollIssuer selects writes only after locked, read-only classification. The
 // caller creates the independently validated parent only for eligible genesis.
 func EnrollIssuer(ctx context.Context, cfg Config, rotate bool) (out IssuerEnrollment, err error) {
+	cfg = cfg.ForEnrollment()
 	if err = ValidateIssuerPlacement(cfg); err != nil {
 		return out, err
 	}

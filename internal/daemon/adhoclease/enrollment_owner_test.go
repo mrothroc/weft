@@ -174,3 +174,34 @@ func TestEnrollmentOwnershipEnclosesCallbackCleanup(t *testing.T) {
 		t.Fatal("ownership outlived callback cleanup")
 	}
 }
+
+func TestEnrollmentResolvesOnlyCandidateAuthorityRoot(t *testing.T) {
+	s, cfg := ownerSource(t)
+	ctx := t.Context()
+	first, err := EnrollIssuer(ctx, cfg, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	parent := filepath.Dir(cfg.IssuerDirectory)
+	alias := filepath.Join(t.TempDir(), "alias")
+	if err := os.Symlink(filepath.Dir(parent), alias); err != nil {
+		t.Fatal(err)
+	}
+	aliasedParent := filepath.Join(alias, filepath.Base(parent))
+	cfg.IssuerDirectory = filepath.Join(aliasedParent, filepath.Base(cfg.IssuerDirectory))
+	if replay, err := EnrollIssuer(ctx, cfg, false); err != nil || replay != first {
+		t.Fatalf("replay through symlinked ancestor = %+v, %v, want %+v", replay, err, first)
+	}
+
+	// Only the physical spelling is valid in the journal, even if the
+	// recorded alias would resolve to the same directory.
+	if _, err := s.db.ExecContext(ctx, "UPDATE _dispatch_admission_meta SET value=? WHERE key=?", aliasedParent, AuthorityRootKey); err != nil {
+		t.Fatal(err)
+	}
+	_, err = EnrollIssuer(ctx, cfg, false)
+	var kind interface{ ErrorKind() string }
+	if !errors.As(err, &kind) || kind.ErrorKind() != EnrollmentAuthorityRootMismatchKind {
+		t.Fatalf("expected conflict for recorded alias, got %v", err)
+	}
+}

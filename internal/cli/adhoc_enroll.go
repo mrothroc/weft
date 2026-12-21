@@ -42,6 +42,8 @@ func enrollmentFailure(kind string) *transport.ProtocolError {
 		code, message = "INVALID_PARAMS", "specify an absolute existing --root; --db and WEFT_DB are not supported"
 	case "adhoc_enrollment_missing":
 		code, message = "NOT_FOUND", "no enrolled ad hoc issuer"
+	case adhoclease.EnrollmentAuthorityRootMismatchKind:
+		code, message = "CONFLICT", "the selected authority root differs from the one recorded for this source. Set WEFT_ADHOC_AUTHORITY_ROOT to the original private authority directory and retry enrollment"
 	case "adhoc_enrollment_recovery_required":
 		code, message = "CONFLICT", "ad hoc enrollment requires separate recovery"
 	case "adhoc_enrollment_filesystem_busy":
@@ -65,7 +67,7 @@ func safeEnrollmentErrorAtRoot(err error, root string) *transport.ProtocolError 
 	if errors.As(err, &typed) {
 		kind := typed.ErrorKind()
 		switch kind {
-		case "adhoc_enrollment_invalid_argument", "adhoc_enrollment_missing", "adhoc_enrollment_unavailable", "adhoc_enrollment_preparation_busy", "adhoc_enrollment_filesystem_busy":
+		case "adhoc_enrollment_invalid_argument", "adhoc_enrollment_missing", "adhoc_enrollment_unavailable", "adhoc_enrollment_preparation_busy", "adhoc_enrollment_filesystem_busy", adhoclease.EnrollmentAuthorityRootMismatchKind:
 			return enrollmentFailure(kind)
 		case "adhoc_enrollment_recovery_required", "adhoc_issuer_context_missing", "adhoc_issuer_context_recovery_required":
 			state := "inconsistent witness"
