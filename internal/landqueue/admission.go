@@ -86,7 +86,7 @@ func (p AdmissionPolicy) AdmitAtTarget(ctx context.Context, item Item, targetOID
 			targetOID = verified
 		}
 		return Admission{
-			Source: engine.Source, Reference: engine.Reference, Subject: review.OwnerSubject,
+			Acceptance: review.Acceptance, Source: engine.Source, Reference: engine.Reference, Subject: review.OwnerSubject,
 			PolicyReference: review.AdmissionRef, ReviewReference: review.ReviewEvidenceRef,
 			OwnerInput:            item.OwnerInput,
 			VerificationTargetOID: targetOID,

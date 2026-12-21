@@ -30,7 +30,7 @@ func init() {
 	landCmd.AddCommand(landAutoCmd, landInboxCmd, landEnqueueCmd)
 	flags := landCmd.Flags()
 	flags.String("from-ingress", "", "pending item key (instead of --queue)")
-	flags.String("review-ref", "", "independent review for the pending result")
+	flags.String("review-ref", "", "independent review ID (human acceptance required for a review stop)")
 	flags.String("repository", "", "canonical repository for the pending result")
 	flags.String("target-ref", "", "full target ref for the pending result")
 	flags.String("git-provider", "", "Git provider for the pending result")
@@ -97,13 +97,21 @@ func landIngressError(cmd *cobra.Command, err error) error {
 
 type inboxRow struct {
 	ingress.Item
-	RequiresCompletion bool   `json:"requires_successful_completion,omitempty"`
-	QueueID            string `json:"queue_id,omitempty"`
-	Status             string `json:"landing_status,omitempty"`
+	RequiresAcceptance bool                 `json:"requires_human_acceptance,omitempty"`
+	Acceptance         *wire.LandAcceptance `json:"acceptance,omitempty"`
+	Guidance           string               `json:"guidance,omitempty"`
+	QueueID            string               `json:"queue_id,omitempty"`
+	Status             string               `json:"landing_status,omitempty"`
 }
 
 func describeIngress(dir *os.Root, s ingress.Store, item ingress.Item) (inboxRow, error) {
-	row := inboxRow{Item: item, RequiresCompletion: item.Kind != executor.TerminalReportComplete}
+	row := inboxRow{Item: item, RequiresAcceptance: item.Kind == executor.TerminalReportEscalate}
+	if row.RequiresAcceptance {
+		row.Guidance = "Review the full base..head and supply the human code attest_task --accept-review-stop result via --review-ref"
+		if item.TaskID == "" || item.SourceRoot != s.Project {
+			row.Guidance = "Import requires a task-backed result from the landing project"
+		}
+	}
 	j, err := landqueue.Load(dir, s.JournalID(item.Key), s.Project)
 	if errors.Is(err, os.ErrNotExist) {
 		return row, nil
@@ -115,6 +123,10 @@ func describeIngress(dir *os.Root, s ingress.Store, item ingress.Item) (inboxRow
 	if len(items) != 1 || items[0].Key != item.Key || items[0].Source != item.Source ||
 		items[0].Run == nil || items[0].Run.ID != item.RunID || items[0].Run.Attempt != item.Attempt {
 		return row, errors.New("mismatched ingress journal")
+	}
+	row.Acceptance = j.Items[0].Admission.Acceptance
+	if row.Acceptance != nil {
+		row.Guidance = "Human acceptance pinned in the landing journal"
 	}
 	row.QueueID, row.Status = j.ID, "imported"
 	if j.Items[0].Settlement != nil {
@@ -131,14 +143,14 @@ func importManifest(cmd *cobra.Command, s ingress.Store, key string) (landqueue.
 	if err != nil {
 		return none, landError(cmd, "", landqueue.Refused, landqueue.Invalid, err, "inspect land inbox")
 	}
-	if item.Kind != executor.TerminalReportComplete {
+	if item.Kind == executor.TerminalReportEscalate && item.TaskID == "" {
 		return none, landError(cmd, "", landqueue.Refused, landqueue.MissingEngineEvidence,
-			errors.New("a review stop requires successful completion"), "dispatch a new run after review")
+			errors.New("review stop has no task binding"), "use a task-backed result")
 	}
 	get := func(name string) string { v, _ := cmd.Flags().GetString(name); return v }
 	review := get("review-ref")
 	if strings.TrimSpace(review) == "" {
-		return none, landError(cmd, "", landqueue.Refused, landqueue.MissingReviewVerdict, nil, "supply --review-ref for an independent review")
+		return none, landError(cmd, "", landqueue.Refused, landqueue.MissingReviewVerdict, nil, "supply --review-ref for an independent review (review stops require human code attest_task --accept-review-stop)")
 	}
 	entry := landqueue.Item{Key: key, Source: item.Source, Run: &landqueue.RunReference{ID: item.RunID, Attempt: item.Attempt}, ReviewRef: review}
 	// A task result reviewed by an independent task-scoped attestation is only
@@ -180,23 +192,34 @@ func checkImport(ctx context.Context, cmd *cobra.Command, inputs runtimepath.Inp
 		return landIngressError(cmd, err)
 	}
 	entry := j.Manifest.Items[0]
-	c, err := dispatch.FrozenDelivery(ctx, inputs, s, entry.Run.ID, entry.Run.Attempt)
+	c, err := proveImport(ctx, inputs, s, entry)
 	if err != nil {
 		return landIngressError(cmd, err)
 	}
-	if c.SourceRoot != s.Project || c.Kind != executor.TerminalReportComplete || c.Source != entry.Source {
-		return landIngressError(cmd, ingress.ErrRefused)
+	if c.Kind == executor.TerminalReportEscalate {
+		j.ReviewIngress = entry.Key
+	}
+	return nil
+}
+
+func proveImport(ctx context.Context, inputs runtimepath.Inputs, s ingress.Store, entry landqueue.Item) (ingress.Candidate, error) {
+	c, err := dispatch.FrozenDelivery(ctx, inputs, s, entry.Run.ID, entry.Run.Attempt)
+	if err != nil {
+		return c, err
+	}
+	if c.SourceRoot != s.Project || c.Source != entry.Source {
+		return c, ingress.ErrRefused
 	}
 	proven, err := s.Prove(ctx, c)
 	if err != nil {
-		return landIngressError(cmd, err)
+		return c, err
 	}
 	saved, err := s.Load(entry.Key)
 	if err != nil {
-		return landIngressError(cmd, err)
+		return c, err
 	}
 	if !reflect.DeepEqual(proven, saved) {
-		return landIngressError(cmd, ingress.ErrRefused)
+		return c, ingress.ErrRefused
 	}
-	return nil
+	return c, nil
 }

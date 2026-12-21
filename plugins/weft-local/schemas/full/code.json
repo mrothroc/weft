@@ -471,9 +471,13 @@
         "action": {
           "const": "attest_task"
         },
+        "accept_review_stop": {
+          "type": "boolean",
+          "description": "Manually accept a human-review stop as an independent human. No landing checks are waived."
+        },
         "task_id": {
           "type": "string",
-          "description": "Task completed by this run."
+          "description": "Task attached to this run."
         },
         "static_review_id": {
           "type": "string",
@@ -485,7 +489,7 @@
         },
         "run_id": {
           "type": "string",
-          "description": "Completing run recorded in the task status history."
+          "description": "Completing run or the review stop being accepted."
         },
         "reviewer_id": {
           "type": "string",

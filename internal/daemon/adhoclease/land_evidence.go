@@ -14,6 +14,7 @@ import (
 // LandResultEvidence identifies the settled finalizer receipt and its exact
 // retained delivery. OwnerScope is opaque outside the policy provider.
 type LandResultEvidence struct {
+	ReviewGate  string
 	RunID       string
 	Attempt     uint64
 	OperationID string
@@ -27,6 +28,16 @@ type LandResultEvidence struct {
 // ReadLandResult resolves an exact run attempt in a single read-only snapshot.
 // It uses the same receipt checks as result-branch inspection and removal.
 func ReadLandResult(ctx context.Context, dbPath, source, runID string, attempt int) (LandResultEvidence, error) {
+	return readLandResult(ctx, dbPath, source, runID, attempt, nil)
+}
+
+// ReadReviewStop corroborates an independently frozen delivery. This result
+// never grants the completion-only authority used for branch removal.
+func ReadReviewStop(ctx context.Context, dbPath, source, runID string, attempt int, ref executor.WorkspaceResultRef) (LandResultEvidence, error) {
+	return readLandResult(ctx, dbPath, source, runID, attempt, &ref)
+}
+
+func readLandResult(ctx context.Context, dbPath, source, runID string, attempt int, stop *executor.WorkspaceResultRef) (LandResultEvidence, error) {
 	if attempt < 1 {
 		return LandResultEvidence{}, errors.New("a positive ad hoc run attempt is required")
 	}
@@ -45,6 +56,6 @@ func ReadLandResult(ctx context.Context, dbPath, source, runID string, attempt i
 	if err := tx.QueryRowContext(ctx, "SELECT value FROM _dispatch_admission_meta WHERE key='authority_id'").Scan(&reader.authorityID); err != nil {
 		return LandResultEvidence{}, err
 	}
-	evidence, _, err := reader.completedWorkspaceResult(ctx, tx, source, runID, attempt, nil)
+	evidence, _, err := reader.settledWorkspaceResult(ctx, tx, source, runID, attempt, nil, stop)
 	return evidence, err
 }

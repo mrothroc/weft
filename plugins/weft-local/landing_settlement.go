@@ -46,7 +46,7 @@ func (p *Plugin) SettleLanding(ctx context.Context, req wire.LandSettlementReque
 		}
 		response.Disposition = "flagged"
 		response.Reason = "flag-audit-unconfirmed"
-		response.NextStep = "check the pinned approval, completed run and dependencies, then retry settlement for this operation"
+		response.NextStep = "check the pinned approval, terminal binding and dependencies, then retry settlement for this operation"
 		return response, nil
 	}
 	taskID, err := landNamedTask(req.OwnerInput)

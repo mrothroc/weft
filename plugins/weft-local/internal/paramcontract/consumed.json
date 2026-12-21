@@ -12,6 +12,7 @@
     "summary": true
   },
   "code.attest_task": {
+    "accept_review_stop": true,
     "action": true,
     "disposition": true,
     "findings": true,

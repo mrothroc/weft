@@ -45,7 +45,7 @@ var outcomes = []struct {
 	code    int
 	meaning string
 }{
-	{AllLanded, 0, "A nonempty queue has a confirmed landing for every item and every named task has confirmed completion with recorded land evidence."},
+	{AllLanded, 0, "A nonempty queue has a confirmed landing for every item and every named task has acknowledged land evidence, including status-neutral audits for accepted review stops."},
 	{Refused, 3, "A definite refusal blocked the next update, including `held`, `target-moved`, `verification-red` and `rebase-conflict`. An earlier prefix may have landed."},
 	{Stopped, 4, "Cancellation, an operational failure, uncertain effect or post-write check prevented completion of the queue. Preserve any known effects in the report."},
 	{Flagged, 5, "Every item landed and at least one named task's completion or completion evidence remains flagged."},
@@ -130,16 +130,17 @@ func fail(outcome Outcome, reason Reason, detail, next string) *Failure {
 }
 
 type ItemResult struct {
-	Key           string      `json:"key"`
-	State         string      `json:"state"`
-	Reason        Reason      `json:"reason,omitempty"`
-	VerifiedTree  string      `json:"verified_tree_oid,omitempty"`
-	ObservedTree  string      `json:"observed_tree_oid,omitempty"`
-	AppliedCommit string      `json:"applied_commit_oid,omitempty"`
-	Failure       *Failure    `json:"failure,omitempty"`
-	Cleanup       *Failure    `json:"cleanup_failure,omitempty"`
-	Released      bool        `json:"released,omitempty"`
-	Settlement    *Settlement `json:"settlement,omitempty"`
+	Acceptance    *wire.LandAcceptance `json:"acceptance,omitempty"`
+	Key           string               `json:"key"`
+	State         string               `json:"state"`
+	Reason        Reason               `json:"reason,omitempty"`
+	VerifiedTree  string               `json:"verified_tree_oid,omitempty"`
+	ObservedTree  string               `json:"observed_tree_oid,omitempty"`
+	AppliedCommit string               `json:"applied_commit_oid,omitempty"`
+	Failure       *Failure             `json:"failure,omitempty"`
+	Cleanup       *Failure             `json:"cleanup_failure,omitempty"`
+	Released      bool                 `json:"released,omitempty"`
+	Settlement    *Settlement          `json:"settlement,omitempty"`
 }
 
 type Report struct {

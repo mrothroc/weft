@@ -50,6 +50,9 @@ verification:
 `
 
 type landFixture struct {
+	budgetStop                                       bool
+	reviewStop                                       bool
+	inbox                                            string
 	deliveries                                       map[string]string
 	t                                                *testing.T
 	dir, root, target, home, initial, base, manifest string
@@ -67,7 +70,9 @@ func newLandFixture(t *testing.T, scenario string) *landFixture {
 	f.write("source/.weft/process.yaml", landProcess, 0600)
 	// Match the initialized project's treatment of the store files and permanent lock.
 	f.write("source/.gitignore", ".weft/*.db*\n/.weft/project-store.lock\n", 0600)
-	if scenario == "attested" {
+	f.budgetStop = scenario == "budget-stop"
+	f.reviewStop = scenario == "review-stop" || f.budgetStop
+	if scenario == "attested" || f.reviewStop {
 		f.deliveries = make(map[string]string)
 		f.write("source/check.sh", `set -eu
 test "$(cat target-only)" = seed
@@ -103,7 +108,7 @@ if test -e beta; then test "$(cat beta)" = beta; fi
 	f.write("source/target-only", "seed\n", 0600)
 	f.commit("initial target")
 	f.initial = f.git("rev-parse", "HEAD")
-	f.git("push", "-q", f.target, "HEAD:"+landRef)
+	cliFixtureGit(t, f.target, "fetch", "-q", "--no-tags", f.root, "HEAD:"+landRef)
 	f.git("checkout", "-q", "operator")
 	switch scenario {
 	case "manual":

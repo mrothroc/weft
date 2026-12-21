@@ -176,7 +176,7 @@ an unlanded refusal, the result is still `refused`.
 <!-- weft:generated id=land-exit-status -->
 | Queue outcome | Exit | Meaning |
 | --- | ---: | --- |
-| `all-landed` | 0 | A nonempty queue has a confirmed landing for every item and every named task has confirmed completion with recorded land evidence. |
+| `all-landed` | 0 | A nonempty queue has a confirmed landing for every item and every named task has acknowledged land evidence, including status-neutral audits for accepted review stops. |
 | `refused` | 3 | A definite refusal blocked the next update, including `held`, `target-moved`, `verification-red` and `rebase-conflict`. An earlier prefix may have landed. |
 | `stopped` | 4 | Cancellation, an operational failure, uncertain effect or post-write check prevented completion of the queue. Preserve any known effects in the report. |
 | `landed-with-flags` | 5 | Every item landed and at least one named task's completion or completion evidence remains flagged. |

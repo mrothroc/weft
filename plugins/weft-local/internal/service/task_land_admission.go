@@ -107,6 +107,9 @@ func TaskLandEvidence(ctx context.Context, store storage.Store, tasks *TaskServi
 		return releasecode.TaskEvidence{}, err
 	}
 	a, run := proof.Attestation, req.RunEvidence
+	if (proof.Version == 2) != (run.Stop != nil) || run.Stop != nil && (a.Reason != run.Stop.Reason || a.Gate != run.Stop.Gate || a.ReviewerKind != "human" || row.ReviewedAt.IsZero()) {
+		return releasecode.TaskEvidence{}, errLandProof
+	}
 	if run.OwnerScope == nil || a.Scope != *run.OwnerScope || a.RunID != run.RunID || a.Attempt != run.Attempt || a.Actor != run.Actor || a.OperationID != run.ReceiptRef {
 		return releasecode.TaskEvidence{}, errLandProof
 	}
@@ -116,7 +119,7 @@ func TaskLandEvidence(ctx context.Context, store storage.Store, tasks *TaskServi
 	}
 	var snap *taskReviewSnapshot
 	cmd := TaskCodeAttestCommand{
-		TaskID: row.TaskID, StaticReviewID: a.StaticReviewID, RunID: run.RunID,
+		AcceptReviewStop: run.Stop != nil, TaskID: row.TaskID, StaticReviewID: a.StaticReviewID, RunID: run.RunID,
 		CodeAttestCommand: CodeAttestCommand{InputID: a.InputID},
 	}
 	err = storage.ReadTx(ctx, store, func(tx storage.Store) error {

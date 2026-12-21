@@ -37,6 +37,10 @@ type workspaceReceiptQuery interface {
 
 func (s *Store) completedWorkspaceResult(ctx context.Context, q workspaceReceiptQuery, source, runID string, attempt int,
 	checkHandoff func() error) (LandResultEvidence, string, error) {
+	return s.settledWorkspaceResult(ctx, q, source, runID, attempt, checkHandoff, nil)
+}
+
+func (s *Store) settledWorkspaceResult(ctx context.Context, q workspaceReceiptQuery, source, runID string, attempt int, checkHandoff func() error, stop *executor.WorkspaceResultRef) (LandResultEvidence, string, error) {
 	const unavailable = "terminal_evidence_unavailable"
 	const unsettled = "run_not_settled"
 	var evidence LandResultEvidence
@@ -54,7 +58,10 @@ ORDER BY attempt DESC LIMIT 1`, runID, source, attempt, attempt).Scan(&token); e
 	if err != nil {
 		return evidence, unavailable, fmt.Errorf("verify confirmed terminal finalizer receipt: %w", err)
 	}
-	if op.Kind != "complete" {
+	if stop != nil && op.Kind != "escalate" {
+		return evidence, unavailable, errors.New("expected a confirmed review stop")
+	}
+	if stop == nil && op.Kind != "complete" {
 		return evidence, unavailable, errors.New("result requires a confirmed completion")
 	}
 	if checkHandoff != nil {
@@ -75,6 +82,16 @@ ORDER BY attempt DESC LIMIT 1`, runID, source, attempt, attempt).Scan(&token); e
 	command, err := inspectionDiscardCommand(ctx, q, grant, op)
 	if err != nil {
 		return evidence, unavailable, fmt.Errorf("verify delivered result: %w", err)
+	}
+	if stop != nil {
+		e := command.Event
+		if grant.TaskRef == "" || command.ownerScope == nil || e == nil || e.TaskID != grant.TaskRef || e.Reason != executor.EscalationReasonHumanReviewRequest || e.Metadata["lease_branch"] != stop.Branch || e.Metadata["lease_head"] != stop.HeadCommit || stop.HeadCommit == "" || stop.HeadCommit == stop.BaseCommit || command.Result != nil {
+			return evidence, unavailable, errors.New("review stop does not match the retained delivery")
+		}
+		if _, recovery := e.Metadata["artifact_recovery"]; recovery {
+			return evidence, unavailable, ErrConflict
+		}
+		return LandResultEvidence{RunID: grant.Run.RunID, Attempt: grant.Run.Attempt, OperationID: op.ID, OwnerScope: command.ownerScope, Actor: command.actor, Binding: grant.Binding(), Ref: *stop, ReviewGate: e.Metadata["gate_name"]}, "", nil
 	}
 	if command.Result == nil || !command.Result.Success || command.Result.WorkspaceResultRef == nil {
 		return evidence, unavailable, errors.New("completion has no successful managed result")

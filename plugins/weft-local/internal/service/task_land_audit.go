@@ -7,17 +7,19 @@ import (
 	"strings"
 
 	wire "wefthq.dev/weft/core/plugin/daemonproto"
+	"wefthq.dev/weft/core/timefmt"
 	"wefthq.dev/weft/plugins/weft-local/internal/model"
 	"wefthq.dev/weft/plugins/weft-local/internal/releasecode"
 	"wefthq.dev/weft/plugins/weft-local/internal/storage"
 )
 
 type landAudit struct {
-	Version   int                `json:"land_version"`
-	Operation string             `json:"operation_id"`
-	Item      string             `json:"item_key"`
-	Scope     wire.GitLandScope  `json:"scope"`
-	Source    wire.GitLandSource `json:"source"`
+	Acceptance *wire.LandAcceptance `json:"acceptance,omitempty"`
+	Version    int                  `json:"land_version"`
+	Operation  string               `json:"operation_id"`
+	Item       string               `json:"item_key"`
+	Scope      wire.GitLandScope    `json:"scope"`
+	Source     wire.GitLandSource   `json:"source"`
 	LandReviewPin
 	Run      releasecode.TaskRun `json:"run"`
 	Commit   string              `json:"applied_commit_oid"`
@@ -90,16 +92,13 @@ func (s *TaskService) RecordTaskLanding(ctx context.Context, req wire.LandSettle
 			return errLandProof
 		}
 		bound := s.InTransaction(tx)
-		run, err := bound.taskReviewRun(ctx, req.Scope.Project, task, a.RunID, proof.Review)
-		if err != nil {
-			return err
-		}
-		if run != a.TaskRun {
-			return errLandProof
+		var acceptance *wire.LandAcceptance
+		if proof.Version == 2 {
+			acceptance = &wire.LandAcceptance{ReviewRef: row.ID, Operation: a.OperationID, Reviewer: proof.Review.Actor, Kind: a.ReviewerKind, ReviewedAt: timefmt.Format(row.ReviewedAt), Stop: wire.LandReviewStop{Reason: a.Reason, Gate: a.Gate}, Waived: []string{}}
 		}
 		data, err := json.Marshal(landAudit{
 			Version: 1, Operation: req.OperationID, Item: req.ItemKey, Scope: req.Scope,
-			Source: req.Source, LandReviewPin: pin, Run: run, Commit: req.AppliedCommitOID,
+			Source: req.Source, LandReviewPin: pin, Run: a.TaskRun, Acceptance: acceptance, Commit: req.AppliedCommitOID,
 			Tree: req.VerifiedTreeOID, Policy: req.PolicyDigest, Operator: actor,
 		})
 		if err != nil {
@@ -109,6 +108,13 @@ func (s *TaskService) RecordTaskLanding(ctx context.Context, req wire.LandSettle
 		id, err = findLandAudit(ctx, tx, req.OperationID, task.ID, summary)
 		if err != nil || id != "" {
 			return err
+		}
+		run, err := bound.taskReviewRun(ctx, req.Scope.Project, task, a.RunID, proof.Review, proof.Version == 2)
+		if err != nil {
+			return err
+		}
+		if run != a.TaskRun {
+			return errLandProof
 		}
 		blockers, err := bound.unfinishedImplementationBlockers(ctx, task.ID)
 		if err != nil {
