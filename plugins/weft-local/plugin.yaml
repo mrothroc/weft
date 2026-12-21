@@ -266,6 +266,14 @@ components:
         category: review
         trust: local
         label: "Independent attestation of design review verdicts"
+      - name: daemon:reconcile-v1
+        category: worker
+        trust: local
+        label: Read release lifecycle and deploy gate evidence
+      - name: daemon:reconcile-runtime-v1
+        category: worker
+        trust: local
+        label: Report release run applicability
       - name: daemon:adhoc-entry-v1
         category: worker
         trust: local

@@ -74,6 +74,9 @@ outer request deadline has the canonical encoding described below.
 | `prerequisite_check` |
 | `prompt_augment` |
 | `prompt_extract` |
+| `reconcile_observe_gate_v1` |
+| `reconcile_runtime_v1` |
+| `reconcile_snapshot_v1` |
 | `retry_classify` |
 | `retry_prompt` |
 | `run_continuation_v1` |
