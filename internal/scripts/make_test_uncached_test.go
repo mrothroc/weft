@@ -289,3 +289,43 @@ func TestNoTargetSpecificVariables(t *testing.T) {
 		}
 	}
 }
+
+// Exercise real package discovery and the default exclusion pattern. Replace
+// only the wrapper program and the unrelated serialized runner in a temp tree.
+func TestCLIFamilyGateSelection(t *testing.T) {
+	data, err := os.ReadFile("../../Makefile")
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	writeMakeTestFixture(t, dir, data)
+	packages := []string{"internal/cli", "internal/cli/enrolltest", "internal/cli/recoverytest"}
+	for _, pkg := range packages {
+		toolchainWrite(t, filepath.Join(dir, pkg, "family_test.go"), "package fixture\n")
+	}
+	toolchainWrite(t, filepath.Join(dir, "tools/cli-test-build-context/main.go"), `package main
+import("fmt";"os")
+func main(){
+ if os.Getenv("WEFT_PACKAGE_TIMING_OUT")==""{panic("missing timing output")}
+ for _,arg:=range os.Args[1:]{fmt.Println("operand",arg)}
+}
+`)
+	cmd := exec.Command("make", "-s", "test", "VERSION=0.0.0-dev", "test_serial_command=:")
+	cmd.Dir = dir
+	cmd.Env = append(os.Environ(), "MAKEFLAGS=", "MFLAGS=", "MAKEFILES=", "GOWORK=off", "GOENV=off", "GOFLAGS=")
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		t.Fatalf("make test: %v\n%s", err, out)
+	}
+	for _, operand := range []string{"--", "test", "-count=1"} {
+		if strings.Count(string(out), "operand "+operand+"\n") != 1 {
+			t.Errorf("expected wrapper operand %s once:\n%s", operand, out)
+		}
+	}
+	for _, pkg := range packages {
+		if strings.Count(string(out), "operand example.test/fixture/"+pkg+"\n") != 1 {
+			t.Errorf("expected %s once in ordinary leg:\n%s", pkg, out)
+		}
+	}
+	t.Logf("parallel wrapper received\n%s", out)
+}

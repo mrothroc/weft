@@ -1,4 +1,4 @@
-package cli
+package recoverytest
 
 import (
 	"encoding/json"
@@ -10,6 +10,7 @@ import (
 
 	"wefthq.dev/weft/core/executor"
 	"wefthq.dev/weft/internal/daemon/adhoclease"
+	"wefthq.dev/weft/internal/testutil/clifixture"
 )
 
 // discardRefusalNextCommand builds the exact command-recovery-discard-prints
@@ -87,7 +88,7 @@ func TestWorkspaceRecoveryDiscardRefusalCases(t *testing.T) {
 			f := newRecoveryCommandFixture(t)
 			record, digest := f.workspace(t, "refusal-run", tc.fault)
 			requireWorkspaceDiscardRefusal(t, f, record, digest, tc.code)
-			if !strings.Contains(cliWorkspaceGit(t, f.source, "worktree", "list", "--porcelain"), record.RootDir) {
+			if !strings.Contains(clifixture.WorkspaceGit(t, f.source, "worktree", "list", "--porcelain"), record.RootDir) {
 				t.Fatal("refusal lost the worktree registration")
 			}
 		})

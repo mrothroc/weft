@@ -14,7 +14,7 @@ import (
 // RepositoryRoot captures lexical location only; list-only and idle children inspect no checkout.
 func RepositoryRoot(packagePath string) (string, error) {
 	switch packagePath {
-	case "internal/cli", "internal/cli/processtest", "internal/testutil/cliartifact":
+	case "internal/cli", "internal/cli/processtest", "internal/cli/recoverytest", "internal/cli/enrolltest", "internal/testutil/cliartifact":
 	default:
 		return "", fmt.Errorf("unknown artifact composition root: %q", packagePath)
 	}

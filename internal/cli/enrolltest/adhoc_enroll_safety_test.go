@@ -1,6 +1,6 @@
 //go:build darwin || linux
 
-package cli
+package enrolltest
 
 import (
 	"database/sql"
@@ -13,6 +13,7 @@ import (
 	"wefthq.dev/weft/internal/daemon/dispatch"
 	"wefthq.dev/weft/internal/daemon/dispatch/admissionstore"
 	"wefthq.dev/weft/internal/testutil/adhoclegacy"
+	"wefthq.dev/weft/internal/testutil/enrollmenttest"
 	"wefthq.dev/weft/internal/worker/runtimepath"
 )
 
@@ -78,7 +79,7 @@ func TestAdhocEnrollRestoredJournalRefuses(t *testing.T) {
 	if e != nil || closeErr != nil || busy != 0 {
 		t.Fatalf("rollback fixture checkpoint: %v %v busy=%d", e, closeErr, busy)
 	}
-	if e = writeIssuerFixtureFile(cfg.Path, old, 0600); e != nil {
+	if e = enrollmenttest.WriteFixtureFile(cfg.Path, old, 0600); e != nil {
 		t.Fatal(e)
 	}
 	before := enrollmentFiles(t, cfg.Path, cfg.IssuerDirectory)
@@ -107,7 +108,7 @@ func TestAdhocEnrollPreEnrollmentClone(t *testing.T) {
 	if e = os.Mkdir(filepath.Join(clone.root, ".weft"), 0700); e != nil {
 		t.Fatal(e)
 	}
-	if e = writeIssuerFixtureFile(filepath.Join(clone.root, ".weft", "daemon.db"), raw, 0600); e != nil {
+	if e = enrollmenttest.WriteFixtureFile(filepath.Join(clone.root, ".weft", "daemon.db"), raw, 0600); e != nil {
 		t.Fatal(e)
 	}
 	out, diag, e := clone.invoke(t)

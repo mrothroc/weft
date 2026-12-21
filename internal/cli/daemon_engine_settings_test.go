@@ -18,6 +18,7 @@ import (
 	"wefthq.dev/weft/internal/install"
 	"wefthq.dev/weft/internal/mcp"
 	"wefthq.dev/weft/internal/plugin"
+	"wefthq.dev/weft/internal/testutil/clifixture"
 	"wefthq.dev/weft/internal/testutil/nativecapture"
 	"wefthq.dev/weft/internal/worker/runtimepath"
 )
@@ -33,9 +34,7 @@ transitions:
 
 func settingsWrite(t *testing.T, path, body string) {
 	t.Helper()
-	if err := os.WriteFile(path, []byte(body), 0600); err != nil {
-		t.Fatal(err)
-	}
+	clifixture.SettingsWrite(t, path, body)
 }
 func settingsConfig(effort string) string {
 	return "executors:\n - name: native\n   adapter: codex\n   model: configured-model\n   max_concurrent: 1\n   options: {effort: " + effort + "}\n"

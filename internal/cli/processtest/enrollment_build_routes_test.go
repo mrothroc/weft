@@ -18,23 +18,15 @@ import (
 )
 
 func testEnrollmentBuildRoutes(t *testing.T) {
-	dir := cliartifact.RepositoryPath("internal/cli/processtest")
-	entries, err := os.ReadDir(dir)
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, entry := range entries {
-		if entry.IsDir() || !strings.HasSuffix(entry.Name(), ".go") {
-			continue
-		}
-		raw, err := os.ReadFile(filepath.Join(dir, entry.Name()))
-		if err != nil {
-			t.Fatal(err)
-		}
-		if err := checkEnrollmentBuildRoutes(entry.Name(), raw); err != nil {
-			t.Fatal(err)
-		}
-	}
+	testBuildDirectory(t, "processtest", nil)
+	testBuildDirectory(t, "enrolltest", map[string][]string{
+		"adhoc_enroll_eligibility_busy_test.go:enrollmentEligibilityOverlay": {"BarrierOwnerOverlay"},
+		"adhoc_enroll_recorder_test.go:TestAdhocEnrollHostOnlyProcess":       {"OwnedGoCommand", "RunCLICompileContext"},
+		"b1_enrollment_inputs_test.go:buildB1EnrollmentOverlay":              {"BuildOverlay"},
+		"b1_enrollment_inputs_test.go:testB1OverlayPolicyIsolation":          {"OverlayBase"},
+		"enrollment_shared_test.go:buildEnrollmentOverlay":                   {"BuildOverlay"},
+		"enrollment_shared_test.go:enrollmentOverlayBase":                    {"OverlayBase"},
+	})
 	for _, tc := range []struct{ name, source, want string }{
 		{"legacy", `import e "wefthq.dev/weft/internal/testutil/enrollmenttest"
 func extra(t *testing.T) { e.BuildOverlay(t, nil) }`, "BuildOverlay"},
@@ -46,12 +38,42 @@ func extra(t *testing.T) { a.OwnedGoCommand(t, nil, "test", "-c", "./internal/cl
 func extra() { e.Command("/private/go", "test", "-c", "./internal/cli").Run() }`, "Command"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			err := checkEnrollmentBuildRoutes("extra_test.go", []byte("package processtest\n"+tc.source))
+			err := checkEnrollmentBuildRoutes("extra_test.go", []byte("package processtest\n"+tc.source), nil)
 			if err == nil || !strings.Contains(err.Error(), "extra build route "+tc.want) {
 				t.Fatalf("source guard accepted extra route: %v", err)
 			}
 			t.Log(err)
 		})
+	}
+}
+
+func testBuildDirectory(t *testing.T, pkg string, required map[string][]string) {
+	t.Helper()
+	dir := cliartifact.RepositoryPath("internal/cli/" + pkg)
+	files := 0
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, entry := range entries {
+		if entry.IsDir() || !strings.HasSuffix(entry.Name(), ".go") {
+			continue
+		}
+		files++
+		raw, err := os.ReadFile(filepath.Join(dir, entry.Name()))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := checkEnrollmentBuildRoutes(entry.Name(), raw, required); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	if files == 0 {
+		t.Fatalf("empty build route inventory in %s", pkg)
+	}
+	for owner, missing := range required {
+		t.Errorf("%s/%s missing build routes %v", pkg, owner, missing)
 	}
 }
 
@@ -75,7 +97,7 @@ var otherBuildRoutes = map[string][]string{
 	"worker_keychain_inertness_test.go:recordWorkerProofMetadata":           {"CommandContext"},
 }
 
-func checkEnrollmentBuildRoutes(name string, raw []byte) error {
+func checkEnrollmentBuildRoutes(name string, raw []byte, required map[string][]string) error {
 	fs := token.NewFileSet()
 	file, err := parser.ParseFile(fs, name, raw, 0)
 	if err != nil {
@@ -102,6 +124,10 @@ func checkEnrollmentBuildRoutes(name string, raw []byte) error {
 			owner += fn.Name.Name
 		}
 		remaining := slices.Clone(otherBuildRoutes[owner])
+		if required != nil {
+			remaining = required[owner]
+		}
+		calls := map[ast.Expr]bool{}
 		consume := func(symbol string) bool {
 			index := slices.Index(remaining, symbol)
 			if index < 0 {
@@ -110,6 +136,11 @@ func checkEnrollmentBuildRoutes(name string, raw []byte) error {
 			remaining = slices.Delete(remaining, index, index+1)
 			return true
 		}
+		permitted := consume
+		if required != nil {
+			// Only a direct call can satisfy the new directory's inventory.
+			permitted = func(string) bool { return false }
+		}
 		ast.Inspect(decl, func(node ast.Node) bool {
 			if err != nil {
 				return false
@@ -117,18 +148,28 @@ func checkEnrollmentBuildRoutes(name string, raw []byte) error {
 			switch n := node.(type) {
 			case *ast.SelectorExpr:
 				pkg, ok := n.X.(*ast.Ident)
-				if ok && pkg.Obj == nil && !enrollmentBuildSelectorAllowed(imports[pkg.Name], n.Sel.Name, owner, consume) {
+				if ok && pkg.Obj == nil && required != nil && calls[n] && (imports[pkg.Name] == enrollmentFixtureImport || imports[pkg.Name] == cliArtifactImport) && consume(n.Sel.Name) {
+					return true
+				}
+				if ok && pkg.Obj == nil && !enrollmentBuildSelectorAllowed(imports[pkg.Name], n.Sel.Name, file.Name.Name+"/"+owner, permitted) {
 					err = fmt.Errorf("%s: extra build route %s", fs.Position(n.Pos()), n.Sel.Name)
 				}
 			case *ast.CallExpr:
-				if command := rawEnrollmentGoCommand(n, imports); command != "" && !consume(command) {
+				calls[n.Fun] = true
+				if command := rawEnrollmentGoCommand(n, imports); command != "" && !permitted(command) {
 					err = fmt.Errorf("%s: extra build route %s", fs.Position(n.Pos()), command)
 				}
 			}
 			return err == nil
 		})
+		if err != nil {
+			return err
+		}
+		if required != nil && len(remaining) == 0 {
+			delete(required, owner)
+		}
 	}
-	return err
+	return nil
 }
 
 func enrollmentBuildSelectorAllowed(path, selector, owner string, consume func(string) bool) bool {
@@ -136,9 +177,9 @@ func enrollmentBuildSelectorAllowed(path, selector, owner string, consume func(s
 	case enrollmentFixtureImport:
 		switch selector {
 		case "OrdinaryBinary":
-			return owner == "enrollment_shared_test.go:buildEnrollmentOverlay"
+			return owner == "processtest/enrollment_shared_test.go:buildEnrollmentOverlay"
 		case "BuildWALOverlay":
-			return owner == "enrollment_shared_test.go:buildEnrollmentWALOverlay"
+			return owner == "processtest/enrollment_shared_test.go:buildEnrollmentWALOverlay"
 		case "BuildOverlay", "OverlayBase", "SQLiteTraceOverlay", "BarrierOwnerOverlay":
 			return false
 		}

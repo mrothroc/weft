@@ -8,14 +8,11 @@ import (
 	"encoding/json"
 	"errors"
 	"os"
-	"os/exec"
-	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
 	"time"
 
-	"wefthq.dev/weft/core/execproc"
 	"wefthq.dev/weft/core/executor"
 	"wefthq.dev/weft/core/gate"
 	"wefthq.dev/weft/core/worker"
@@ -24,24 +21,10 @@ import (
 	"wefthq.dev/weft/internal/daemon/taskcoord"
 	"wefthq.dev/weft/internal/mcp"
 	"wefthq.dev/weft/internal/plugin"
-	"wefthq.dev/weft/internal/process"
-	"wefthq.dev/weft/internal/worker/runtimepath"
+	"wefthq.dev/weft/internal/testutil/clifixture"
 )
 
-const cliFixtureWorkflow = `process: {name: cli-fixture}
-initial: first
-states:
- - {name: first, executor_action: implement}
- - {name: second, executor_action: implement}
- - {name: done, terminal: true, terminal_kind: success}
-transitions:
- - {from: first, to: [second]}
- - {from: second, to: [done]}
-gate_bindings:
- - {transition: {from: first, to: second}, gate: fixture_check, auto: true, on_unavailable: fail}
- - {transition: {from: second, to: done}, gate: fixture_check, auto: true, on_unavailable: fail}
-gates: {fixture_check: {}}
-`
+const cliFixtureWorkflow = clifixture.Workflow
 
 type cliFixtureEngine struct {
 	calls         int
@@ -71,8 +54,7 @@ func (e *cliFixtureEngine) Execute(ctx context.Context, lease executor.TaskLease
 		e.cancel()
 		return gate.StageOutput{}, ctx.Err()
 	}
-	r := execproc.Run(ctx, execproc.Spec{Binary: "/bin/sh", Args: []string{"-c", `i=0; while [ "$i" -lt 100000 ]; do i=$((i+1)); done; printf 'fixture stage\n' >> result.txt; exec git -c maintenance.auto=false -c commit.gpgsign=false -c user.name=Fixture -c user.email=fixture@example.invalid commit -qam fixture`}, Dir: ws.RootDir, Timeout: 10 * time.Second, WaitDelay: time.Second})
-	return gate.StageOutput{Stage: "work", Data: "fixture committed"}, r.Err
+	return clifixture.Commit(ctx, ws)
 }
 
 type cliFixtureGate struct {
@@ -82,59 +64,22 @@ type cliFixtureGate struct {
 
 func (g *cliFixtureGate) RunGates(_ context.Context, names []string, out gate.StageOutput) (*gate.RunResult, error) {
 	g.calls++
-	input, ok := out.Data.(worker.WorkflowGateInput)
-	if !ok || !input.WorkspaceManaged || input.WorkspaceSnapshot == nil {
-		return nil, errors.New("fixture gate missing managed input")
-	}
-	if g.unavailable {
-		return nil, &gate.EvaluationError{Reason: "provider_unavailable"}
-	}
-	r := &gate.RunResult{Accepted: true}
-	for _, name := range names {
-		if name != "fixture_check" {
-			return nil, errors.New("unexpected production gate")
-		}
-		r.Merge(gate.GateResult{GateName: name, Passed: true, Violations: []gate.Violation{{Type: "fixture_finding", Severity: "INFO", Description: "fixture observation"}}})
-	}
-	return r, nil
+	return clifixture.Evaluate(names, out, g.unavailable)
 }
+
 func cliFixtureGit(t *testing.T, root string, args ...string) string {
 	t.Helper()
-	out, err := exec.CommandContext(t.Context(), "git", append([]string{"-c", "commit.gpgsign=false", "-c", "maintenance.auto=false", "-C", root}, args...)...).CombinedOutput()
-	if err != nil {
-		t.Fatalf("fixture git: %v\n%s", err, out)
-	}
-	return strings.TrimSpace(string(out))
+	return clifixture.Git(t, root, args...)
 }
+
 func cliWorkflowFixture(t *testing.T) (string, *cliFixtureEngine, *cliFixtureGate, *dispatch.AdhocDeps, mcp.DaemonToolDeps) {
 	t.Helper()
 	singleShotCommandFixture(t)
-	t.Setenv("GIT_CONFIG_GLOBAL", os.DevNull)
-	t.Setenv("GIT_CONFIG_NOSYSTEM", "1")
-	root, err := filepath.EvalSymlinks(t.TempDir())
-	if err != nil {
-		t.Fatal(err)
-	}
-	cliFixtureGit(t, root, "init", "-q", "-b", "main")
-	if err := os.MkdirAll(filepath.Join(root, ".weft"), 0700); err != nil {
-		t.Fatal(err)
-	}
-	for name, body := range map[string]string{"result.txt": "", ".gitignore": ".weft/daemon.db*\n", ".weft/project-root": "", ".weft/process.yaml": cliFixtureWorkflow} {
-		if err := os.WriteFile(filepath.Join(root, name), []byte(body), 0600); err != nil {
-			t.Fatal(err)
-		}
-	}
-	cliFixtureGit(t, root, "add", ".")
-	cliFixtureGit(t, root, "-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", "commit", "-qm", "initial")
-	engine := &cliFixtureEngine{}
-	gates := &cliFixtureGate{}
-	a := &dispatch.AdhocDeps{RuntimeInputs: runtimepath.Capture(), Capabilities: runcomposition.Capabilities{Gates: gates, Prompts: worker.DefaultPromptContextExtractor()}, EngineFactory: func(string) (executor.RuntimeEngine, error) { return engine, nil }, LeaseTiming: &dispatch.AdhocLeaseTiming{TTL: time.Minute, RenewalCadence: 10 * time.Second}}
-	resolver, err := process.NewProcessResolver(t.Context(), root, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	return root, engine, gates, a, mcp.DaemonToolDeps{ProjectRoot: root, Adhoc: a, ProcessResolver: resolver}
+	engine, gates := &cliFixtureEngine{}, &cliFixtureGate{}
+	root, a, deps := clifixture.SetupWorkflow(t, engine, gates)
+	return root, engine, gates, a, deps
 }
+
 func installCLIFixtureTool(t *testing.T, deps mcp.DaemonToolDeps) {
 	t.Helper()
 	tool := mcp.NewDaemonToolWithDeps(nil, deps)

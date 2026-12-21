@@ -4,12 +4,11 @@ import (
 	"bytes"
 	"context"
 	"errors"
-	"os"
 	"strings"
 	"testing"
 
-	"github.com/spf13/pflag"
 	"wefthq.dev/weft/internal/mcp"
+	"wefthq.dev/weft/internal/testutil/clifixture"
 )
 
 // Exercise the registered command without booting a provider or executing an
@@ -71,46 +70,9 @@ func (p *singleShotPoolTripwire) DispatchTask(context.Context, mcp.DispatchParam
 	return "", errors.New("foreground request incorrectly entered pool")
 }
 
-func isolateSingleShotRuntime(t *testing.T) {
-	t.Helper()
-	t.Setenv("HOME", t.TempDir())
-	t.Setenv("WEFT_DB", "")
-	t.Setenv("WEFT_API_KEY", "")
-	t.Setenv("WEFT_WORKER_CREDENTIAL", "")
-	runtime := t.TempDir()
-	if err := os.Chmod(runtime, 0700); err != nil {
-		t.Fatal(err)
-	}
-	t.Setenv("WEFT_RUNTIME_DIR", runtime)
-}
+func isolateSingleShotRuntime(t *testing.T) { t.Helper(); clifixture.IsolateRuntime(t) }
 
 func singleShotCommandFixture(t *testing.T) *bytes.Buffer {
 	t.Helper()
-	isolateSingleShotRuntime(t)
-	previousContext := tasksDispatchCmd.Context()
-	previousOut, previousErr := tasksDispatchCmd.OutOrStdout(), tasksDispatchCmd.ErrOrStderr()
-	tasksDispatchCmd.Flags().VisitAll(func(flag *pflag.Flag) {
-		value, changed := flag.Value.String(), flag.Changed
-		t.Cleanup(func() {
-			if err := flag.Value.Set(value); err != nil {
-				t.Error(err)
-			}
-			flag.Changed = changed
-		})
-		if err := flag.Value.Set(flag.DefValue); err != nil {
-			t.Fatal(err)
-		}
-		flag.Changed = false
-	})
-	out := &bytes.Buffer{}
-	tasksDispatchCmd.SetContext(t.Context())
-	tasksDispatchCmd.SetOut(out)
-	tasksDispatchCmd.SetErr(out)
-	t.Cleanup(func() {
-		tasksDispatchCmd.SetArgs(nil)
-		tasksDispatchCmd.SetContext(previousContext)
-		tasksDispatchCmd.SetOut(previousOut)
-		tasksDispatchCmd.SetErr(previousErr)
-	})
-	return out
+	return clifixture.PrepareCommand(t, tasksDispatchCmd)
 }

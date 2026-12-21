@@ -1,6 +1,6 @@
 //go:build unix
 
-package cli
+package enrolltest
 
 import (
 	"bytes"
@@ -15,14 +15,16 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+
 	"wefthq.dev/weft/internal/testutil/cliartifact"
+	"wefthq.dev/weft/internal/testutil/enrollmenttest"
 )
 
 // The overlay records at real entries before any effect, and never ships hooks.
 func TestAdhocEnrollHostOnlyProcess(t *testing.T) {
 	cliartifact.ParallelProcess(t)
 	f := newEnrollmentFixtureExplicit(t)
-	repo, e := filepath.Abs("../..")
+	repo, e := cliartifact.AbsRepositoryPath(".")
 	if e != nil {
 		t.Fatal(e)
 	}
@@ -135,7 +137,7 @@ func TestAdhocEnrollHostOnlyProcess(t *testing.T) {
 		}
 		raw = append(raw, controls.String()...)
 		dst := filepath.Join(dir, fmt.Sprintf("overlay-%d.go", fileIndex))
-		if e = writeIssuerFixtureFile(dst, raw, 0600); e != nil {
+		if e = enrollmenttest.WriteFixtureFile(dst, raw, 0600); e != nil {
 			t.Fatal(e)
 		}
 		replace[source] = dst

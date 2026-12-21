@@ -250,7 +250,7 @@ that identifies it:
   the task blocks with `cannot confirm lease renewal`. Cause not yet established.
 - `internal/daemon/adhoclease` `TestRenewalDriverBusyWaitIgnoresCancellation`:
   `driver busy wait not reached`, from a wall-clock poll under load.
-- `internal/cli` `TestAdhocEnrollConcurrent`: `neither concurrent enrollment
+- `internal/cli/enrolltest` `TestAdhocEnrollConcurrent`: `neither concurrent enrollment
   completed` under load.
 - `internal/cli` as a package: under heavy load it can reach `go test`'s
   package timeout, which names whichever test happened to be running

@@ -67,9 +67,11 @@ file into this package raced a parallel scanner of the real tree and failed
 `make check`; copy what you need into `t.TempDir()` and probe the copy.
 
 **This package uses `GO_TEST_TIMEOUT` (10m by default).** Use the `default` key
-from `make print-test-timeouts` to see its configured limit. Put a new test that spawns `weft`
-subprocesses in `internal/cli/processtest`, which builds its binary through
-`internal/testutil/cliartifact`, rather than adding to this package's run time.
+from `make print-test-timeouts` to see its configured limit. Put enrollment tests
+in `internal/cli/enrolltest` and workspace recovery tests in
+`internal/cli/recoverytest`. Keep the CLI re-exec entry and direct private-state
+checks here. Put other new tests that spawn `weft` subprocesses in
+`internal/cli/processtest`. All three use `internal/testutil/cliartifact`.
 When the timeout fires, the test it names was only the one still running:
 [e2e-harness.md § Known intermittent tests](../../docs/architecture/e2e-harness.md#known-intermittent-tests).
 

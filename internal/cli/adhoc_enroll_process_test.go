@@ -13,9 +13,9 @@ import (
 	"os/exec"
 	"path/filepath"
 	"reflect"
-	"strings"
 	"testing"
 	"time"
+
 	"wefthq.dev/weft/internal/daemon/adhoclease"
 	"wefthq.dev/weft/internal/daemon/dispatch/admissionstore"
 	"wefthq.dev/weft/internal/testutil/enrollmenttest"
@@ -76,28 +76,7 @@ type enrollmentFixture struct{ root string }
 
 func newEnrollmentFixture(t *testing.T) enrollmentFixture {
 	t.Helper()
-	physical := func(path string) string {
-		if e := os.Chmod(path, 0700); e != nil {
-			t.Fatal(e)
-		}
-		p, e := filepath.EvalSymlinks(path)
-		if e != nil {
-			t.Fatal(e)
-		}
-		return p
-	}
-	home := physical(t.TempDir())
-	t.Setenv("HOME", home)
-	t.Setenv("USERPROFILE", home)
-	t.Setenv("WEFT_HOME", filepath.Join(home, ".weft"))
-	t.Setenv("WEFT_DB", "")
-	for _, name := range []string{"WEFT_API_TOKEN", "WEFT_AUTH_TOKEN", "WEFT_AUTH_TOKEN_PATH", "WEFT_TENANT_ID", "WEFT_WORKER_CREDENTIAL"} {
-		t.Setenv(name, "")
-	}
-	t.Setenv("WEFT_BUNDLED_PLUGIN_CACHE", filepath.Join(home, "cold-cache"))
-	t.Setenv(runtimepath.AuthorityEnv, physical(t.TempDir()))
-	t.Setenv(runtimepath.Env, physical(t.TempDir()))
-	return enrollmentFixture{physical(t.TempDir())}
+	return enrollmentFixture{enrollmenttest.LegacyRoot(t)}
 }
 
 func enrollmentConfig(t *testing.T, root string, supplied ...fixtureInputs) adhoclease.Config {
@@ -204,13 +183,7 @@ func TestAdhocEnrollFresh(t *testing.T) {
 	}
 }
 
-type enrollmentFile struct {
-	Bytes []byte
-	Mode  os.FileMode
-	Size  int64
-	Mod   time.Time
-	Stat  map[string]any
-}
+type enrollmentFile = enrollmenttest.File
 
 func enrollmentFiles(t *testing.T, paths ...string) map[string]enrollmentFile {
 	t.Helper()
@@ -223,45 +196,7 @@ func enrollmentFiles(t *testing.T, paths ...string) map[string]enrollmentFile {
 			t.Fatal(err)
 		}
 		// #nosec G703 -- Paths belong to isolated test fixtures; os.Root anchors content reads during traversal.
-		e := filepath.WalkDir(path, func(p string, d os.DirEntry, e error) error {
-			if e != nil {
-				return e
-			}
-			if strings.HasSuffix(p, "daemon.db-wal") || strings.HasSuffix(p, "daemon.db-shm") {
-				return nil
-			}
-			i, e := os.Lstat(p)
-			if e != nil {
-				return e
-			}
-			var b []byte
-			if !d.IsDir() {
-				relative, e := filepath.Rel(parent, p)
-				if e != nil {
-					return e
-				}
-				file, e := root.Open(relative)
-				if e != nil {
-					return e
-				}
-				b, e = io.ReadAll(file)
-				if e = errors.Join(e, file.Close()); e != nil {
-					return e
-				}
-			}
-			stat := map[string]any{}
-			v := reflect.ValueOf(i.Sys()).Elem()
-			typ := v.Type()
-			for j := 0; j < v.NumField(); j++ {
-				name := typ.Field(j).Name
-				if strings.HasPrefix(name, "Atim") {
-					continue
-				}
-				stat[name] = v.Field(j).Interface()
-			}
-			out[p] = enrollmentFile{b, i.Mode(), i.Size(), i.ModTime(), stat}
-			return nil
-		})
+		e := enrollmenttest.WalkFiles(root, parent, path, out)
 		if e = errors.Join(e, root.Close()); e != nil {
 			t.Fatal(e)
 		}
