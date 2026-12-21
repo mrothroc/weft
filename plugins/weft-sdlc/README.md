@@ -75,3 +75,36 @@ The helper uses `weft` on PATH and private files under `~/.weft/ask` keyed
 by `CLAUDE_CODE_SESSION_ID` and project. Resuming the same session preserves
 tracking. A new session can inspect the provider’s request list but inherits
 no tracked IDs.
+
+### Stop watcher
+
+When registered, `weft-ask.py check --stop` checks this session’s requests
+at the end of every turn, including the first turn after resume. A second
+Stop asks the existing watcher to check immediately. No open requests means
+no provider calls. The watcher reads each ID directly every five minutes
+for up to 24 hours from its first Stop. The bundled summary covers only one
+project. Each request uses its original directory, store and provider.
+
+An answer, cancellation or first expiry wakes the session once. Expiry
+keeps the request pending. Later Stops still check it once per turn.
+If the client cuts the watcher short, the next Stop uses the remaining
+window. A failed lookup leaves requests tracked for the next check.
+For questions filed before this watcher upgrade, run `check <pid>` once
+per project to import the old project-specific files.
+
+Claude Code 2.1.351 woke after 690 seconds with a 43200-second timeout.
+Longer waits, the proposed 86500-second timeout, interactive terminals
+and machine sleep remain unverified. The 24-hour window is a setting
+until the live check confirms it. Tests set `WEFT_ASK_TEST=1` to enable
+`WEFT_ASK_TEST_INTERVAL` and `WEFT_ASK_TEST_WINDOW` in seconds so they
+can exercise polling and expiry without waiting five minutes or a day.
+
+#### Live check after installation
+
+Record client, weft and provider versions, hook settings and UTC times.
+File a scratch question and leave the interactive session idle. After
+690 seconds, answer from another terminal. Capture the request ID, Stop,
+exit status, receipt and one continuation without typing. Repeat for
+cancellation and for an unanswered question through 24 hours. Verify one
+expiry notice, then answer and check delivery on the next turn. Record
+any sleep or early cutoff and check that closing the session ends polling.
