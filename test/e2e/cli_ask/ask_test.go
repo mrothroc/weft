@@ -8,10 +8,12 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
 
+	"wefthq.dev/weft/internal/storepaths"
 	"wefthq.dev/weft/test/e2e/internal/e2eutil"
 )
 
@@ -41,6 +43,9 @@ func (s *session) run(ok bool, action string, args ...string) string {
 	cmd := exec.CommandContext(ctx, "python3", append([]string{"-I", script, action, s.pid}, args...)...)
 	cmd.Dir = s.dir
 	cmd.Env = e2eutil.BuildTestEnv(s.home, s.db, "CLAUDE_CODE_SESSION_ID="+s.id, "PATH="+s.bin+":"+os.Getenv("PATH"))
+	if s.db == "" {
+		cmd.Env = slices.DeleteFunc(cmd.Env, func(pair string) bool { return strings.HasPrefix(pair, "WEFT_DB=") })
+	}
 	out, err := cmd.CombinedOutput()
 	if (err == nil) != ok || ctx.Err() != nil {
 		s.t.Fatalf("%s: %v: %s", action, err, out)
@@ -164,4 +169,54 @@ func TestRecordChat(t *testing.T) {
 	s.list("records", 2)
 	containsAll(t, s.run(true, "record", "--settle", b, "choice_2"), `"option": "choice_2"`)
 	containsAll(t, s.list("requests", 1), foreign)
+}
+
+func TestAskAcrossWorktrees(t *testing.T) {
+	a := scratch(t)
+	b := *a
+	b.dir = e2eutil.InitializedProject(t)
+	b.db = ""
+	// Seed B's default store with the same project ID before filing either request.
+	seed, err := os.ReadFile(a.db)
+	if err != nil {
+		t.Fatal(err)
+	}
+	target := filepath.Join(b.dir, storepaths.DirName, storepaths.ProjectDBFileName)
+	if err := os.WriteFile(target, seed, 0600); err != nil { // #nosec G703 -- test-owned temporary project directory.
+		t.Fatal(err)
+	}
+	first := a.ask()
+	second := b.ask()
+	containsAll(t, b.run(true, "check"), first, second, "2 pending decisions")
+	containsAll(t, b.run(true, "record", "--settle", first, "Monday", "--keep", second), first, "Monday")
+	containsAll(t, a.list("records", 1), first)
+	// Reading B from A must unset A's WEFT_DB and use B's directory.
+	containsAll(t, a.run(true, "check"), second, "1 pending")
+	containsAll(t, a.run(true, "record", "--settle", second, "Tuesday"), "Tuesday")
+	containsAll(t, b.run(true, "check"), "0 pending")
+}
+
+func TestAskRemovedWorktree(t *testing.T) {
+	s := scratch(t)
+	original, err := filepath.EvalSymlinks(s.dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	first := s.ask()
+	s.dir = e2eutil.InitializedProject(t)
+	moved := filepath.Join(t.TempDir(), "moved")
+	if err := os.Rename(original, moved); err != nil {
+		t.Fatal(err)
+	}
+	containsAll(t, s.run(true, "check"), first, original, "still pending", "operator can still answer")
+	second := s.ask()
+	containsAll(t, s.run(true, "check"), first, second, "still pending")
+	s.run(false, "record", "--settle", first, "Monday", "--keep", second)
+	containsAll(t, s.run(true, "record", "--keep", first, "--settle", second, "Tuesday"), first, "still pending", "Tuesday")
+	containsAll(t, s.list("requests", 1), first)
+	s.cli("decisions", "answer", "--request-id", first, "--option", "choice_1", "--note", "Wednesday", "--decided-by", "human")
+	if err := os.Rename(moved, original); err != nil {
+		t.Fatal(err)
+	}
+	containsAll(t, s.run(true, "check"), first, "Wednesday")
 }

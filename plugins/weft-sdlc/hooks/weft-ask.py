@@ -15,22 +15,31 @@ def encode(value):
     return json.dumps(value, ensure_ascii=False)
 
 
-def invoke(*args):
-    result = subprocess.run(["weft", *args], stdout=subprocess.PIPE, timeout=9, check=True)
+def invoke(*args, entry=None):
+    env = os.environ.copy()
+    cwd = None
+    if entry is not None:
+        cwd = entry["cwd"]
+        if entry["db"] is None:
+            env.pop("WEFT_DB", None)
+        else:
+            env["WEFT_DB"] = entry["db"]
+    result = subprocess.run(["weft", *args], cwd=cwd, env=env, stdout=subprocess.PIPE,
+                            timeout=9, check=True)
     return json.loads(result.stdout)
 
 
-def decision(action, project, *, owner=None, **fields):
+def decision(action, project, *, entry=None, **fields):
     args = ["decisions", action, "--contract-version=1"]
     args.extend("--" + k.replace("_", "-") + "=" + v for k, v in fields.items())
-    data = invoke(*args)
+    data = invoke(*args, entry=entry)
     plugin = data["_meta"]["serving_plugin"]
     identity = [plugin["id"], plugin["origin"]]
     row = data["request"] if action == "await" else data
     if (data["contract_version"] != 1 or row["contract_version"] != 1
             or row["subject_kind"] != "project" or row["project_id"] != project
             or not row["request_id"] or not all(identity)
-            or (owner and identity != owner)
+            or (entry is not None and identity != entry["owner"])
             or row["request_id"] != fields.get("request_id", row["request_id"])):
         raise ValueError("Unexpected decision provider or request")
     return row, identity
@@ -84,15 +93,26 @@ def deliver(row, path, entries):
 def collect(project, path, entries):
     pending = {}
     for rid, entry in list(entries.items()):
-        owner = entry["owner"]
-        row, _ = decision("await", project, owner=owner, request_id=rid, timeout_seconds="0")
+        try:
+            row, _ = decision("await", project, entry=entry, request_id=rid, timeout_seconds="0")
+        except (FileNotFoundError, NotADirectoryError) as error:
+            # A missing executable is a lookup failure, not a removed worktree.
+            if error.filename != entry["cwd"]:
+                raise
+            pending[rid] = None
+            continue
         if row["state"] == "pending":
             pending[rid] = row
         else:
             deliver(row, path, entries)
     print(f"{len(pending)} pending decisions, 0 blocking")
     for rid, row in pending.items():
-        print(rid, encode(row["question"]), encode(row["options"]))
+        if row is None:
+            print(f"{rid} cannot be read from its filing directory {encode(entries[rid]['cwd'])}. "
+                  "It is still pending as far as this session knows. "
+                  "The operator can still answer it. Use --keep for this ID.")
+        else:
+            print(rid, encode(row["question"]), encode(row["options"]))
     return pending
 
 
@@ -111,19 +131,21 @@ def record(args, pending, path, entries):
     # Validate every disposition before the first provider write.
     answers = {}
     for rid, reply in args.settle:
+        if pending[rid] is None:
+            raise ValueError(f"Cannot verify {rid}. Use --keep {rid} until its directory is restored.")
         keys = {o["key"] for o in pending[rid]["options"]}
         option = reply if reply in keys else "record"
         if not reply.strip() or reply == "record" or option not in keys:
             raise ValueError("Supply the operator's exact reply or keep the request")
         answers[rid] = option, reply
     for rid, (option, reply) in answers.items():
-        owner = entries[rid]["owner"]
+        entry = entries[rid]
         try:
-            row, _ = decision("answer", args.project, owner=owner, request_id=rid,
+            row, _ = decision("answer", args.project, entry=entry, request_id=rid,
                               option=option, note=reply, decided_by="human")
         except (subprocess.CalledProcessError, subprocess.TimeoutExpired):
             # A racing operator or an ambiguous response requires a fresh read.
-            winner, _ = decision("await", args.project, owner=owner,
+            winner, _ = decision("await", args.project, entry=entry,
                                  request_id=rid, timeout_seconds="0")
             if winner["state"] != "pending":
                 deliver(winner, path, entries)
@@ -159,9 +181,6 @@ def main():
     with path.with_suffix(".lock").open("a") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         entries = json.loads(path.read_bytes()) if path.exists() else {}
-        for entry in entries.values():
-            if entry["db"] != os.getenv("WEFT_DB") or entry["cwd"] != os.getcwd():
-                raise ValueError(f"Use the original store and directory {entry['cwd']}")
         if args.action == "ask":
             ask(args, path, entries)
         else:

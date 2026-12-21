@@ -35,8 +35,12 @@ further turn. This sequence was observed on Claude Code 2.1.351.
 ## Asking the operator
 
 Search knowledge first. From Claude Code’s Bash tool, use the Python 3
-helper in the same directory and store throughout the question. For a
-user install the following example assumes the helper is present under
+helper to file a question from the current directory and store. Each
+`check` or `record` uses the original directory and store for each request,
+even after you switch worktrees. If a worktree is gone, use `--keep` for
+that ID and continue with the others. The operator can still answer it.
+
+For a user install the following example assumes the helper is present under
 `~/.claude/hooks`. For a project install use the project’s `.claude/hooks`.
 For a source checkout use `plugins/weft-sdlc/hooks/weft-ask.py` directly.
 
