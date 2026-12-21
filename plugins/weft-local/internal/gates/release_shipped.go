@@ -209,7 +209,8 @@ func (g *ReleaseShippedGate) Check(ctx context.Context, output gate.StageOutput)
 			Type:        "completeness",
 			Description: desc,
 			Severity:    "critical",
-			Remedy:      remedy.Agent(fmt.Sprintf("weft tasks list --release-id %s", input.ReleaseID)),
+			Remedy: remedy.Agent(fmt.Sprintf("weft tasks list --project-id %s --release-id %s",
+				valueOrString(input.CodeReview.ProjectID, "<project-id>"), input.ReleaseID)),
 		})
 		res.Annotations = append(res.Annotations, workflow.ViolationPolicy{ActionClass: workflow.ActionHumanDecision})
 	}

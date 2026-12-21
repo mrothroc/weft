@@ -229,6 +229,33 @@ func TestWeftLocalExpensiveGatesDeclared(t *testing.T) {
 	}
 }
 
+// TestIncompleteTasksRemedyNamesTheProject keeps the suggested command runnable
+// outside a bound checkout: listing by release alone is refused there because no
+// project scope resolves.
+func TestIncompleteTasksRemedyNamesTheProject(t *testing.T) {
+	for project, want := range map[string]string{
+		"proj-1": "weft tasks list --project-id proj-1 --release-id rel-1",
+		"":       "weft tasks list --project-id <project-id> --release-id rel-1",
+	} {
+		res, err := NewReleaseShippedGate().Check(context.Background(), gate.StageOutput{Data: ReleaseDeployInput{
+			ReleaseID: "rel-1", TaskCount: 1, IncompleteTaskTitles: []string{"Finish work"},
+			CodeReview: CodeReviewEvidence{ProjectID: project},
+		}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		var got string
+		for _, v := range res.Violations {
+			if v.Type == "completeness" && v.Remedy != nil {
+				got = v.Remedy.Command
+			}
+		}
+		if got != want {
+			t.Errorf("project %q: remedy = %q, want %q", project, got, want)
+		}
+	}
+}
+
 func TestWeftLocalOperatorOnlyRemediesMarked(t *testing.T) {
 	// Audited deploy bypass.
 	bypass := ReleaseDeployInput{ReleaseID: "rel-op", CodeReview: CodeReviewEvidence{
