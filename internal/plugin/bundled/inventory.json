@@ -17,8 +17,8 @@
     },
     {
       "path": "staged/weft-local/docs/agent-supervision.md",
-      "size_bytes": 62011,
-      "sha256": "34ea861b6f00a9f156afae8220db716ed9bc1facb48c1025693b8a2ce765744b"
+      "size_bytes": 61940,
+      "sha256": "420573ad1e5f85f8058c9ca6d48716d46dcb2f25e9e857768687b234fa100bfe"
     },
     {
       "path": "staged/weft-local/docs/dependency-management.md",
@@ -97,8 +97,8 @@
     },
     {
       "path": "staged/weft-local/schemas/decisions.json",
-      "size_bytes": 9617,
-      "sha256": "52449968240073018fc2b2044b79e17a8f6111cd8cebaef357ae66d6d678962e"
+      "size_bytes": 9672,
+      "sha256": "2591d77af0f64660ac337878a4f39c1cd549f33e2a67000c447689e9146e1adb"
     },
     {
       "path": "staged/weft-local/schemas/designs.json",
@@ -196,5 +196,5 @@
       "sha256": "7200862fc78bf4199a6a190e47e4f3ca7fc40d79aab1ca3a1728528ec8076a18"
     }
   ],
-  "aggregate_size_bytes": 466567
+  "aggregate_size_bytes": 466551
 }

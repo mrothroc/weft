@@ -89,6 +89,9 @@ func (c *claudeCodeInstaller) PlanAssets(
 		}
 	}
 
+	if err := plan.planStop(root, ctx.Server, prevByPath, desiredPaths); err != nil {
+		return nil, err
+	}
 	// Removals: previously-managed paths that aren't desired anymore.
 	for path, prev := range prevByPath {
 		if _, keep := desiredPaths[path]; keep {

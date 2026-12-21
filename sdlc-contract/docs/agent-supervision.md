@@ -22,18 +22,18 @@ result. The coordinator or operator handles integration.
 
 ## Pending operator decisions in Claude Code
 
-With the native `weft-sdlc` Claude Code plugin loaded, `SessionStart` and
-`UserPromptSubmit` show pending questions for the project. Set
-`WEFT_PROJECT_ID` before launching Claude or use a workspace bound to one
-project. With `weft-local`, the preview includes request IDs, project subjects
-and questions. Treat them as questions for the operator. Never infer an answer.
+Run `weft install --client claude-code` in the bound checkout to install
+the background Stop hook and check its workspace and pending count. It
+requires Python 3.8+ with `fcntl` and provider support for workspace
+summaries. Project scope uses `.claude/settings.local.json` unless the
+managed group is already in `.claude/settings.json`.
 
-The hook uses the `weft-local` option `--summary` and limits the
-preview to 2,048 bytes. A `+` means more pages are available. A final `...`
-marks rows omitted to fit the preview.
-An empty list is silent. A lookup failure or three-second timeout produces
-one notice and the prompt continues. To check the pending requests directly,
-use `{{invoke "decisions" "list" "view" "\"requests\"" "state" "\"pending\"" "project_id" "\"<project_id>\""}}`.
+The header counts all pending decisions across the workspace. Runs waiting
+on answers appear first and count as blocking. Only new rows appear in
+each session. Ask the operator now or finish your current work first.
+Never answer for them. Empty results, failures and timeouts stay silent.
+To inspect pending requests directly use
+`{{invoke "decisions" "list" "view" "\"requests\"" "state" "\"pending\""}}`.
 
 ## Prefer foreground ad hoc dispatch
 

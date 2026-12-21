@@ -7,6 +7,9 @@ import (
 )
 
 func (c *claudeCodeInstaller) ApplyAssets(plan *AssetPlan) error {
+	if plan.stop != nil {
+		return plan.applyStop()
+	}
 	return applyManagedAssetPlan(plan)
 }
 
@@ -18,7 +21,16 @@ func (c *claudeCodeInstaller) PlanUninstall(ctx AssetContext) (*AssetPlan, error
 	if err != nil {
 		return nil, err
 	}
-	return planAgentSkillDirectoryUninstall(c.Name(), ctx, indexPath)
+	plan, err := planAgentSkillDirectoryUninstall(c.Name(), ctx, indexPath)
+	if err != nil {
+		return nil, err
+	}
+	for _, r := range plan.Removals {
+		if r.Entry.AssetType == "stop_hook" {
+			plan.stop = &stopHook{previous: r.Entry, path: r.Path}
+		}
+	}
+	return plan, nil
 }
 
 // stableSortPlan sorts every slice in the plan so two equivalent plans

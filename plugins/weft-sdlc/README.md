@@ -1,26 +1,33 @@
 # weft-sdlc
 
-Weft syncs SDLC skills and slash commands through `weft install`. To load the
-native Claude Code hooks as well, launch Claude from the project directory
-with the plugin directory on disk. For example, in a multi-project workspace,
-select one project for this session with the hook's `WEFT_PROJECT_ID` setting.
+Run `weft install --client claude-code` from the checkout to sync skills,
+commands and the background Stop hook. It requires Python 3.8 or later with
+`fcntl`. Install records the absolute Python and weft paths and checks the
+workspace and pending count. Reinstall after moving either executable.
+
+User scope uses `~/.claude/settings.json`. Project scope writes
+`.claude/settings.local.json` unless the managed group already lives in
+`.claude/settings.json`. Uninstall removes only the unchanged managed group
+and script. Preserve the managed index for updates and removal.
+
+Set `name` and `project_id`, skip completed steps and repeat assignment for
+each project. Keep the same store and install scope throughout.
 
 ```sh
-WEFT_PROJECT_ID=demo claude --plugin-dir /absolute/path/to/plugins/weft-sdlc
+weft workspace create "$name"
+weft workspace assign "$name" "$project_id"
+weft workspace bind "$name"
+weft install --client claude-code
 ```
 
-Omit the variable when the checkout's bound Weft workspace has one project.
-The hook uses `weft decisions list --view requests --state pending --summary`
-and adds `--project-id` when specified. It never requests all projects.
-The hook uses POSIX sh and the standard sleep utility. Keep `weft` on PATH.
-The `--summary` option belongs to `weft-local`. It returns plain text for one
-project. Omit it for structured JSON or MCP results.
+One user install follows the checkout's binding. Linked worktrees share the
+binding. Select a shared local store with `--install-db` when needed.
+The provider must support pending request summaries for the bound workspace.
+The hook shows new questions once per session, retaining workspace totals.
+Only runs count as blocking. The operator answers. Failure, timeout or a
+continuation stays silent. Run install again to check the configuration.
 
-On `SessionStart` and `UserPromptSubmit`, Claude receives the pending count
-and a preview of request IDs, subjects and questions. A `+` after the count
-means more pages exist. Question previews use up to 768 UTF-8 bytes. Only
-whole lines that fit within 2,048 bytes are shown. A final `...` marks omitted rows.
-An empty list is silent.
-Missing tools, ambiguous scope, provider failures and the three-second
-deadline produce one notice and exit successfully. Claude's hook timeout is
-four seconds. The hook only reads requests. Leave answers to the operator.
+To check a new client version manually, leave one question pending and
+finish a turn with the input open. Send no further message. Confirm a
+single background wake, then a Stop with `stop_hook_active=true` and no
+further turn. This sequence was observed on Claude Code 2.1.351.

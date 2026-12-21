@@ -9,6 +9,9 @@ import (
 )
 
 func TestMain(m *testing.M) {
+	if stopFixtureInvocation(os.Args[1:]) {
+		return
+	}
 	configureCaptureV2CollectorFixture()
 	if lifetimeCollectorTestBoot() {
 		return

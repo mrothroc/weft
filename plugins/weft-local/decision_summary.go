@@ -1,37 +1,29 @@
 package weftlocal
 
 import (
-	"fmt"
-	"strings"
-	"unicode"
+	"context"
 
 	coreplugin "wefthq.dev/weft/core/plugin"
-	"wefthq.dev/weft/plugins/weft-local/internal/model"
-	"wefthq.dev/weft/plugins/weft-local/internal/textutil"
+	"wefthq.dev/weft/plugins/weft-local/internal/service"
+	"wefthq.dev/weft/plugins/weft-local/internal/storage"
+	hd "wefthq.dev/weft/sdlc-contract/humandecision"
 )
 
-func pendingDecisionSummary(items []model.HumanDecisionRequest, more bool) HandlerResult {
-	var out strings.Builder
-	if len(items) > 0 {
-		suffix := ""
-		if more {
-			suffix = "+"
+func pendingDecisionSummary(ctx context.Context, svc service.HumanDecisions, filter storage.HumanDecisionFilter) (HandlerResult, error) {
+	text, err := hd.PendingDecisionSummary(func(offset int) ([]hd.SummaryRequest, error) {
+		filter.Offset = offset
+		rows, err := svc.List(ctx, filter)
+		if err != nil {
+			return nil, err
 		}
-		fmt.Fprintf(&out, "Pending operator decisions (%d%s)\n", len(items), suffix)
-	}
-	const questionBytes = 768
-	for _, item := range items {
-		question := strings.Map(func(r rune) rune {
-			if unicode.IsControl(r) || unicode.IsSpace(r) {
-				return ' '
-			}
-			return r
-		}, textutil.TruncateUTF8(item.Question, questionBytes))
-		if len(item.Question) > questionBytes {
-			question += "…"
+		page := make([]hd.SummaryRequest, len(rows))
+		for i, r := range rows {
+			page[i] = hd.SummaryRequest{RequestID: r.ID, ProjectID: r.ProjectID, SubjectKind: r.SubjectKind, RunID: r.RunID, TaskID: r.TaskID, Question: r.Question}
 		}
-		fmt.Fprintf(&out, "- %s [%s %s] %s\n", item.ID, item.SubjectKind, item.ProjectID, question)
+		return page, nil
+	})
+	if err != nil {
+		return HandlerResult{}, err
 	}
-	control := coreplugin.CLIControl{Stdout: out.String()}
-	return result(coreplugin.CLIControlEnvelope{CLI: &control})
+	return result(coreplugin.CLIControlEnvelope{CLI: &coreplugin.CLIControl{Stdout: text}}), nil
 }

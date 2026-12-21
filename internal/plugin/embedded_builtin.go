@@ -72,3 +72,8 @@ func loadEmbeddedPlugin(dir string) (DiscoveredPlugin, error) {
 		},
 	}, nil
 }
+
+// ClaudeStopScript always uses shipped code, even inside a checkout with local plugins.
+func ClaudeStopScript() ([]byte, error) {
+	return builtinplugins.BuiltinFS.ReadFile("weft-sdlc/hooks/weft-stop.sh")
+}

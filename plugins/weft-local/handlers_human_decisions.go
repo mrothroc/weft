@@ -94,17 +94,19 @@ func (p *Plugin) listHumanDecisions(ctx context.Context, req decisionListParams)
 	}
 	pg := parsePagination(req.Limit, req.Offset)
 	state := req.State.or("pending")
-	if req.Summary && (state != "pending" || len(scope.ProjectIDs) != 1) {
-		return HandlerResult{}, invalidParams("summary requires pending requests for a single project")
+	filter := storage.HumanDecisionFilter{Subject: subject, TaskID: req.TaskID.Value, ProjectIDs: resolvedProjects(scope), State: state, Limit: pg.Limit + 1, Offset: pg.Offset}
+	if req.Summary {
+		if state != "pending" || req.AllProjects || req.Offset != 0 || len(scope.ProjectIDs) == 0 {
+			return HandlerResult{}, invalidParams("summary requires scoped pending requests without offset")
+		}
+		filter.Limit = pg.Limit
+		return pendingDecisionSummary(ctx, svc, filter)
 	}
-	rows, err := svc.List(ctx, storage.HumanDecisionFilter{Subject: subject, TaskID: req.TaskID.Value, ProjectIDs: resolvedProjects(scope), State: state, Limit: pg.Limit + 1, Offset: pg.Offset})
+	rows, err := svc.List(ctx, filter)
 	if err != nil {
 		return HandlerResult{}, err
 	}
 	return packListPage(p, rows, pg, func(items []model.HumanDecisionRequest, page mcp.PaginatedResult[json.RawMessage]) HandlerResult {
-		if req.Summary {
-			return pendingDecisionSummary(items, page.Pagination.HasMore)
-		}
 		return scopedReadResult(result(struct {
 			Version int `json:"contract_version"`
 			mcp.PaginatedResult[json.RawMessage]

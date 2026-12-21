@@ -6,8 +6,8 @@
 //
 // weft-sdlc is intentionally an asset-only plugin. It declares no MCP
 // tools and no runtime components. Weft installs skills on every supported
-// client and slash commands on Claude Code. Claude Code loads the hooks
-// when the native plugin directory is enabled.
+// client and slash commands on Claude Code. The installer registers the Stop hook
+// in Claude Code settings.
 //
 // The embedded byte slices below are exposed so the binary can ship
 // the plugin without depending on a working repository checkout. The
