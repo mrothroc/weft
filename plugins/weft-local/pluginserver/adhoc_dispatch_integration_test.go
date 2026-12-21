@@ -270,12 +270,20 @@ gates: {verification: {}}
 verification: {commands: [[/bin/test, -s, delivery.txt]], environment: {required: [GOTMPDIR]}}
 `
 
-type environmentGate struct{ result *gate.GateResult }
+type environmentGate struct {
+	result *gate.GateResult
+	// Run the standalone verification fixture under the test lifetime.
+	// The CLI test separately exercises process observation under the lease.
+	standalone context.Context
+}
 
 func (g *environmentGate) RunGates(ctx context.Context, names []string, output gate.StageOutput) (*gate.RunResult, error) {
 	input, ok := output.Data.(worker.WorkflowGateInput)
 	if !ok || !input.WorkspaceManaged || !slices.Equal(names, []string{"verification"}) {
 		return nil, errors.New("expected managed verification")
+	}
+	if g.standalone != nil {
+		ctx = g.standalone
 	}
 	result, err := runtimegates.NewVerificationGateRunner(input.Root).RunLocal(ctx, names[0], output)
 	if err != nil {
@@ -349,10 +357,21 @@ func testAdhocTaskBackedDispatchWithRelease(t *testing.T, control adhocDispatchC
 	if err := f.host.AbandonUnadmitted(t.Context(), f.adapter.Grant, f.adapter.Binding, taskcoord.Operation(old)); err != nil {
 		t.Fatal(err)
 	}
+	bindingRefusal := len(faults) > 0 && faults[0] == "binding_refusal"
+	var decisionKey string
+	if bindingRefusal && len(faults) > 1 {
+		decisionKey = faults[1]
+	}
 	var check *environmentGate
 	body := taskBackedSingleStageWorkflow
 	if withWorkflow {
 		body = taskBackedWorkflowFixture
+		if bindingRefusal {
+			body, _, _ = strings.Cut(environmentWorkflow, "verification: {commands:")
+			body = strings.NewReplacer("executor_action: implement}", "executor_action: implement, escalation_state: escalated}", "terminal: true, terminal_kind: failure", "escalation_handler: escalated").Replace(body) + "hints:\n  escalation_handler.escalated: Surface the exact question\n"
+			check = &environmentGate{standalone: t.Context()}
+			faults = nil
+		}
 		if slices.Equal(faults, []string{"missing_environment"}) {
 			body = environmentWorkflow
 			check = &environmentGate{}
@@ -371,7 +390,11 @@ func testAdhocTaskBackedDispatchWithRelease(t *testing.T, control adhocDispatchC
 		}
 	}
 	git("init", "-q")
-	if err := os.WriteFile(filepath.Join(f.root, ".gitignore"), []byte(".weft/*.db*\n"), 0600); err != nil {
+	ignore := ".weft/*.db*\n"
+	if bindingRefusal {
+		ignore += ".weft/verification.yaml\n"
+	}
+	if err := os.WriteFile(filepath.Join(f.root, ".gitignore"), []byte(ignore), 0600); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.WriteFile(filepath.Join(f.root, "delivery.txt"), nil, 0600); err != nil {
@@ -404,6 +427,9 @@ func testAdhocTaskBackedDispatchWithRelease(t *testing.T, control adhocDispatchC
 				return err
 			}
 			pruneGit(t, root, "-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", "commit", "-qam", "delivery")
+			if bindingRefusal {
+				return os.WriteFile(filepath.Join(root, ".weft", "verification.yaml"), []byte("verification: {commands: [[test, -s, delivery.txt]]}\n"), 0600)
+			}
 			return nil
 		}
 	}
@@ -508,6 +534,53 @@ func testAdhocTaskBackedDispatchWithRelease(t *testing.T, control adhocDispatchC
 	if control.hold != nil {
 		if err == nil || !strings.Contains(err.Error(), "lease lost: cancelled") {
 			t.Fatalf("cancelled dispatch: %v (ctx.Err()=%v, context.Cause=%v)", err, ctx.Err(), context.Cause(ctx))
+		}
+		return
+	}
+	if bindingRefusal {
+		if outcome.Observation == nil || !outcome.Observation.Terminal.Confirmed || outcome.Observation.Terminal.Kind != executor.TerminalReportEscalate || check.result == nil || check.result.Passed || len(check.result.Violations) != 1 || check.result.Violations[0].Type != "verification_policy_binding" {
+			t.Fatalf("gate=%+v outcome=%+v err=%v", check.result, outcome, err)
+		}
+		record, readErr := f.store.GetTask(ctx, f.task)
+		if readErr != nil || record.Status != "escalated" {
+			t.Fatalf("task=%+v err=%v", record, readErr)
+		}
+		rows, readErr := p.PendingEscalations(ctx, f.task)
+		if readErr != nil || len(rows) != 1 {
+			t.Fatalf("rows=%+v err=%v", rows, readErr)
+		}
+		row := rows[0]
+		request := assertProjectedRun(t, p, record, row, outcome.Observation.RunID)
+		raw, err := json.Marshal(request)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Logf("stored=%s title=%q description=%q", raw, row.Metadata["decision_title"], row.Metadata["decision_description"])
+		if !strings.Contains(request.Question, "cannot bind verification policy") || strings.Contains(request.Question, "Surface the exact question") || row.Metadata["decision_title"] != "Human review requested at verification" || !strings.Contains(row.Metadata["decision_description"], "verification_policy_binding") || len(request.Options) != 3 || request.Options[0].Label != "Address the reported issue" || request.Options[2].Key != "record" {
+			t.Fatal(request)
+		}
+		if decisionKey != "" {
+			answer := map[string]any{"action": "answer", "request_id": request.ID, "option": decisionKey, "decided_by": "human"}
+			if decisionKey == "record" {
+				raw, _ := json.Marshal(answer)
+				if _, err := p.HandleRequest(ctx, "decisions", raw); err == nil {
+					t.Fatal("record without note accepted")
+				}
+			}
+			answer["note"] = "Check the committed policy"
+			payload, _ := json.Marshal(answer)
+			receipt, err := p.HandleRequest(ctx, "decisions", payload)
+			if err != nil || !strings.Contains(string(receipt), decisionKey) || !strings.Contains(string(receipt), "Check the committed policy") {
+				t.Fatalf("answer=%s err=%v", receipt, err)
+			}
+			current, err := f.store.GetTask(ctx, f.task)
+			want := model.TaskStatusInProgress
+			if decisionKey == "record" {
+				want = model.TaskStatusEscalated
+			}
+			if err != nil || current.Status != want || engine.calls != 1 {
+				t.Fatalf("answer effects=%+v err=%v", current, err)
+			}
 		}
 		return
 	}
@@ -818,4 +891,18 @@ func assertRunHandoff(t *testing.T, p *weftlocal.Plugin, f *coordFixture, record
 	if got, err := cmd.Output(); err != nil || strings.TrimSpace(string(got)) != head {
 		t.Fatal("changed retained head", err)
 	}
+}
+
+func TestRunDefaultChoiceEffects(t *testing.T) {
+	for _, key := range []string{"choice_1", "choice_2", "record"} {
+		t.Run(key, func(t *testing.T) { testAdhocTaskBackedDispatch(t, true, "binding_refusal", key) })
+	}
+	row := storedGatePrompt(t, "Test checkout failed")
+	if !slices.Equal(row.Options, []string{"Address the reported issue", "investigate manually"}) {
+		t.Fatalf("unexpected actions %q", row.Options)
+	}
+}
+
+func TestAdhocVerificationRequest(t *testing.T) {
+	testAdhocTaskBackedDispatch(t, true, "binding_refusal")
 }

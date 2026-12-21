@@ -14,12 +14,13 @@
 package workflow
 
 import (
-	"fmt"
+	"context"
 	"strings"
 
 	"wefthq.dev/weft/core/executor"
 	"wefthq.dev/weft/core/gate"
 	"wefthq.dev/weft/core/worker"
+	"wefthq.dev/weft/internal/redaction"
 )
 
 // Action labels recognized by the SDLC retry/escalation pipeline.
@@ -210,32 +211,25 @@ func (p *Provider) PartitionIndices(_ string, violations []gate.Violation, annot
 	return autoFixIndices, escalateIndices
 }
 
-// EscalationPrompt returns the first non-empty Question/Options pair from
-// the violations' policies, falling back to the supplied default and a
-// canned options list. Implements RetryPolicyProvider.
-func (p *Provider) EscalationPrompt(gateName string, violations []gate.Violation, annotations []any, fallback string) (string, []string) {
-	for i, v := range violations {
+// EscalationPrompt selects policy data only. Legacy fallback text may be an engine instruction.
+func (p *Provider) EscalationPrompt(gateName string, violations []gate.Violation, annotations []any, _ string) (string, []string) {
+	in := executor.EscalationPromptInput{Source: executor.GatePrompt, Gate: gateName, Reason: executor.EscalationReasonHumanReviewRequest, Findings: violations}
+	selected := false
+	for i := range violations {
 		pol := PolicyAt(annotations, i)
 		if !isEscalatePolicy(pol) {
 			continue
 		}
-		question := strings.TrimSpace(pol.Question)
-		if question == "" {
-			if strings.TrimSpace(fallback) != "" {
-				question = fallback
-			} else if gateName != "" {
-				question = fmt.Sprintf("Gate %q requested human review: %s", gateName, strings.TrimSpace(v.Description))
-			} else {
-				question = fmt.Sprintf("Human review requested: %s", strings.TrimSpace(v.Description))
-			}
+		if !selected || strings.TrimSpace(pol.Question) != "" {
+			in.PolicyQuestion, in.Options = pol.Question, pol.Options
+			selected = true
 		}
-		options := append([]string{}, pol.Options...)
-		if len(options) == 0 {
-			options = defaultEscalationOptions()
+		if strings.TrimSpace(in.PolicyQuestion) != "" {
+			break
 		}
-		return question, options
 	}
-	return fallback, defaultEscalationOptions()
+	prompt := executor.BuildEscalationPrompt(executor.WithDiagnosticSanitizer(context.Background(), redaction.SanitizeDiagnostic), in)
+	return prompt.PolicyReply, prompt.Options
 }
 
 // ShouldEscalate returns true if any violation has a policy that
@@ -321,15 +315,4 @@ func isEscalatePolicy(p ViolationPolicy) bool {
 		return true
 	}
 	return false
-}
-
-// defaultEscalationOptions returns the canned options list used when a
-// gate does not supply its own. Kept identical to the original wording so
-// downstream tooling sees the same prompts.
-func defaultEscalationOptions() []string {
-	return []string{
-		"Provide the preferred approach and resume",
-		"Request another revision with specific guidance",
-		"Cancel or re-scope the task",
-	}
 }

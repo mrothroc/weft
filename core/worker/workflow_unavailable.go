@@ -137,8 +137,9 @@ func (w *WorkflowRunner) handleUnavailableWithStop(ctx context.Context, lease *e
 			metadata["reviewed_head"] = record.ReviewedHead
 		}
 	}
-	question := fmt.Sprintf("Gate %q could not be evaluated (unavailability_class=%s unavailable_reason=%s policy_action=%s). Workflow paused for human review. Restore the evaluator and resume, or explicitly revise the binding policy.", name, class, reason, policy)
-	event, err := w.buildHumanReviewEvent(ctx, lease, workspace, state, handler, "GATE_UNAVAILABLE", question, nil, metadata)
+	const code = executor.EscalationReasonGateUnavailable
+	p := executor.BuildEscalationPrompt(ctx, executor.EscalationPromptInput{Source: executor.GatePrompt, Reason: code, Gate: name, Class: string(class), Cause: reason, Action: policy})
+	event, err := w.buildHumanReviewEvent(ctx, lease, workspace, state, handler, code, p.Question, p.Options, p.Metadata(metadata, code))
 	if err != nil {
 		return gateSequenceResult{}, err
 	}

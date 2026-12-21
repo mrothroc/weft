@@ -132,7 +132,7 @@ func TestInjectRevisionInfo_NoDataRace(t *testing.T) {
 	go func() {
 		defer wg.Done()
 		for !stop.Load() {
-			ev := rt.buildEscalationEvent("RACE_TEST")
+			ev := rt.buildEscalationEvent(t.Context(), "RACE_TEST")
 			// Touch the field so the compiler cannot elide the read.
 			if len(ev.TaskSpec) == 0 {
 				t.Errorf("escalation event TaskSpec unexpectedly empty")

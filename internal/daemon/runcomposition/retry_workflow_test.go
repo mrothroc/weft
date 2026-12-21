@@ -25,7 +25,7 @@ func TestAdhocWorkflowHonoursPluginRetryPolicy(t *testing.T) {
 	runner := caps.Workflow(source, func(string) (executor.RuntimeEngine, error) { return engine, nil }, &executionProvisioner{root: t.TempDir()})
 	lease := retryWorkflowLease()
 	lease.Run.Placement = "adhoc"
-	err := runner.RunWorkflow(t.Context(), &lease)
+	err := runner.RunWorkflow(executor.WithDiagnosticSanitizer(t.Context(), func(s string) string { return s }), &lease)
 	var handled *executor.HandledRunError
 	if !errors.As(err, &handled) {
 		t.Fatalf("RunWorkflow = %v, want a handled escalation", err)
@@ -55,7 +55,7 @@ func TestPoolWorkflowHonoursPluginRetryPolicy(t *testing.T) {
 		&executionProvisioner{root: t.TempDir()}, caps.GateRunner(), worker.WorkerIdentity{WorkerID: "fixture-worker"},
 		1, time.Millisecond, time.Millisecond)
 	caps.ConfigurePool(loop)
-	if err := loop.Run(ctx); err != nil || ctx.Err() != context.Canceled {
+	if err := loop.Run(executor.WithDiagnosticSanitizer(ctx, func(s string) string { return s })); err != nil || ctx.Err() != context.Canceled {
 		t.Fatalf("WorkerLoop.Run = %v, context = %v, want shutdown after the only lease", err, ctx.Err())
 	}
 	assertRetryWorkflowHumanDecision(t, source, engine, daemon)
@@ -108,7 +108,7 @@ func assertRetryWorkflowHumanDecision(t *testing.T, source *retryWorkflowSource,
 		t.Fatalf("escalations = %+v after %d engine turns, want one escalation", source.escalations, engine.turns)
 	}
 	event := source.escalations[0]
-	if event.Reason != executor.EscalationReasonHumanReviewRequest || event.Question != "Review the baseline failure?" || event.RevisionCount != 0 {
+	if event.Reason != executor.EscalationReasonHumanReviewRequest || event.Question != "Review the baseline failure? Human review requested at verification. environment – Failure reproduces on the base." || event.RevisionCount != 0 {
 		t.Errorf("escalation reason=%q question=%q revisions=%d, want the provider's human decision on the first turn", event.Reason, event.Question, event.RevisionCount)
 	}
 	if engine.turns != 1 || len(source.evaluations) != 1 || source.evaluations[0].Attempt != 1 {

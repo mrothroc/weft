@@ -321,7 +321,7 @@ func (w *WorkerLoop) resumeGateEvaluation(ctx context.Context, cp *executor.Gate
 		}
 	}
 	if len(remainingGates) == 0 && restored.auto.rejected() {
-		return w.rejectResumedSequence(ctx, cp)
+		return w.rejectAutomaticPrefix(ctx, cp, restored.auto)
 	}
 	if len(remainingGates) == 0 {
 		return w.settleCheckpointGates(ctx, cp, cp.PassedGates, protected, evaluatedPass)
@@ -420,7 +420,7 @@ func (w *WorkerLoop) resumeGateEvaluation(ctx context.Context, cp *executor.Gate
 				"task_id", cp.TaskID,
 				"gate", gn,
 				"violations", len(result.Violations))
-			return w.rejectResumedSequence(ctx, cp)
+			return w.rejectResumedSequence(ctx, cp, gn, result.Violations)
 		}
 
 		completedGateResults = append(completedGateResults, result.Results...)
@@ -437,7 +437,7 @@ func (w *WorkerLoop) resumeGateEvaluation(ctx context.Context, cp *executor.Gate
 	}
 
 	if restored.auto.rejected() {
-		return w.rejectResumedSequence(ctx, cp)
+		return w.rejectAutomaticPrefix(ctx, cp, restored.auto)
 	}
 	return w.settleCheckpointGates(ctx, cp, completedGateResults, protected, evaluatedPass)
 }
@@ -708,6 +708,7 @@ func (w *WorkerLoop) escalateCheckpoint(ctx context.Context, cp *executor.GateCh
 
 func (w *WorkerLoop) reportCheckpointEscalation(ctx context.Context, cp *executor.GateCheckpoint, event executor.EscalationEvent) error {
 	var err error
+	executor.CompleteEscalationPrompt(ctx, &event)
 	if _, captured := ctx.Value(leaseHandleKey{}).(*LeaseHandle); captured {
 		ctx, err = prepareWorkerTerminal(ctx, executor.TerminalPayload{Kind: executor.TerminalReportEscalate, Event: event})
 		if err != nil {
@@ -788,9 +789,30 @@ func (w *WorkerLoop) cleanupCheckpoint(ctx context.Context, taskID string) bool 
 	return executor.DeleteCheckpointMetered(cleanupCtx, w.checkpointStore, taskID)
 }
 
-func (w *WorkerLoop) rejectResumedSequence(ctx context.Context, cp *executor.GateCheckpoint) error {
-	if escErr := w.escalateCheckpoint(ctx, cp, "GATE_REJECTED_ON_RESUME"); escErr != nil {
+func (w *WorkerLoop) rejectAutomaticPrefix(ctx context.Context, cp *executor.GateCheckpoint, a *automaticProgress) error {
+	for _, v := range a.Prefix {
+		if v.Outcome == executor.GateEvaluationOutcomeRejected {
+			return w.rejectResumedSequence(ctx, cp, v.Gate, nil)
+		}
+	}
+	return w.rejectResumedSequence(ctx, cp, "", nil)
+}
+func (w *WorkerLoop) rejectResumedSequence(ctx context.Context, cp *executor.GateCheckpoint, name string, findings []gate.Violation) error {
+	if escErr := w.reportGateStop(ctx, cp, executor.EscalationPromptInput{Reason: "GATE_REJECTED_ON_RESUME", Gate: name, Findings: findings}); escErr != nil {
 		return escErr
 	}
 	return &executor.HandledRunError{Reason: "GATE_REJECTED_ON_RESUME"}
+}
+
+func (w *WorkerLoop) reportGateStop(ctx context.Context, cp *executor.GateCheckpoint, in executor.EscalationPromptInput) error {
+	in.Source = executor.GatePrompt
+	e := executor.EscalationEvent{TaskID: cp.TaskID, Reason: in.Reason, Metadata: executor.EngineModelMetadata(cp.RequiredEngine, cp.Model)}
+	executor.BuildEscalationPrompt(ctx, in).Apply(&e)
+	e.Metadata["gate_name"] = in.Gate
+	if in.Reason == executor.EscalationReasonGateUnavailable {
+		e.Metadata["unavailability_class"] = in.Class
+		e.Metadata["unavailable_reason"] = in.Cause
+		e.Metadata["policy_action"] = in.Action
+	}
+	return w.reportCheckpointEscalation(ctx, cp, e)
 }

@@ -110,31 +110,11 @@ func (w *WorkflowRunner) submitHumanReviewFinalization(ctx context.Context, requ
 	return w.finalizer.Finalize(ctx, request)
 }
 
-// buildViolationEscalationPrompt delegates to the plugin-supplied policy
-// provider to extract the human-facing question and options. When the
-// provider returns ("", nil) the runner falls back to its canned wording.
-func buildViolationEscalationPrompt(policy RetryPolicyProvider, gateName string, violations []gate.Violation, annotations []any, fallback string) (string, []string) {
-	if policy == nil {
-		policy = defaultRetryPolicyProvider{}
-	}
-	question, options := policy.EscalationPrompt(gateName, violations, annotations, fallback)
-	if question == "" {
-		question = fallback
-	}
-	if len(options) == 0 {
-		options = []string{
-			"Provide the preferred approach and resume",
-			"Request another revision with specific guidance",
-			"Cancel or re-scope the task",
-		}
-	}
-	return question, options
-}
-
 type workStageAttemptState struct {
 	artifactRewrite   bool
 	siblingGuidance   string
 	lastFindings      []gate.Violation
+	rejectedFindings  []gate.Violation
 	findingRefs       []string
 	lastAnnotations   []any
 	lastOutput        *gate.StageOutput
@@ -147,6 +127,7 @@ type gateSequenceResult struct {
 	preserveWorkspace bool
 	allPassed         bool
 	rejectedGate      string
+	rejectedStart     int
 	allViolations     []gate.Violation
 	allAnnotations    []any
 	terminal          bool

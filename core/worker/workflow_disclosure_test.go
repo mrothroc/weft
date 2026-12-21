@@ -128,7 +128,11 @@ func TestUnavailablePolicyDisclosureLogsAndDiagnostics(t *testing.T) {
 						if len(backend.escalateCalls) != 1 {
 							t.Fatalf("escalate calls=%v", backend.escalateCalls)
 						}
-						diagnostic = backend.escalateCalls[0].event.Question
+						event := backend.escalateCalls[0].event
+						if event.Question != "Gate unavailable at remote_check. Class unresolved. Cause provider_unavailable. Policy escalate. How should evaluation be restored?" {
+							t.Errorf("unavailable question=%q", event.Question)
+						}
+						diagnostic = event.Question + " unavailability_class=" + event.Metadata["unavailability_class"] + " policy_action=" + event.Metadata["policy_action"]
 					}
 					for _, field := range []string{"remote_check", "unavailability_class=unresolved", "policy_action=" + action} {
 						if !strings.Contains(diagnostic, field) {

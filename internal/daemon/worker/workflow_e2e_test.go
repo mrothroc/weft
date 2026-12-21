@@ -786,7 +786,7 @@ func TestE2E_WorkflowRunner_CustomProcessUsesInlineEscalationHandler(t *testing.
 
 	done := make(chan error, 1)
 	go func() {
-		done <- loop.Run(ctx)
+		done <- loop.Run(executor.WithDiagnosticSanitizer(ctx, func(s string) string { return s }))
 	}()
 
 	select {
@@ -834,8 +834,8 @@ func TestE2E_WorkflowRunner_CustomProcessUsesInlineEscalationHandler(t *testing.
 	if evt.Metadata["escalation_handler"] != "pipeline_ops" {
 		t.Fatalf("escalation_handler = %q, want pipeline_ops", evt.Metadata["escalation_handler"])
 	}
-	if !strings.Contains(evt.Question, "Pipeline ops decision required for task wf-custom-escalate-task") {
-		t.Fatalf("question missing custom escalation hint: %q", evt.Question)
+	if strings.Contains(evt.Question, "Pipeline ops decision required") || !strings.Contains(evt.Question, "quality_review") || !strings.Contains(evt.Question, "choose the downstream publishing target") {
+		t.Fatalf("unexpected human question: %q", evt.Question)
 	}
 	if len(evt.Options) == 0 {
 		t.Fatal("expected escalation options for human review request")

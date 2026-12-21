@@ -173,14 +173,15 @@ func (w *WorkflowRunner) rewindAutomatic(ctx context.Context, lease *executor.Ta
 	selected := rejected[primary]
 	src := selected.source
 	if !w.revisionBudget.CanRerun() {
-		return "", w.handleBudgetExhaustion(ctx, lease, ws, def, prev, from, to, src.GateName, 1)
+		return "", w.handleBudgetExhaustion(ctx, lease, ws, def, prev, from, to, src.GateName, 1, src.Violations)
 	}
 	w.lastRejectedGate, w.lastRejectedRoute = src, selected.route
 	pending := &workStageAttemptState{
-		lastFindings:    slices.Clone(src.Violations),
-		findingRefs:     findingRefsForRejection(src, src.Violations),
-		lastAnnotations: selected.annotations,
-		lastGateName:    src.GateName, lastOutput: w.lastWorkOutput,
+		lastFindings:     slices.Clone(src.Violations),
+		rejectedFindings: src.Violations,
+		findingRefs:      findingRefsForRejection(src, src.Violations),
+		lastAnnotations:  selected.annotations,
+		lastGateName:     src.GateName, lastOutput: w.lastWorkOutput,
 		gateFrom: from, gateTo: to, evaluationAttempt: 1,
 	}
 	for i, r := range rejected {

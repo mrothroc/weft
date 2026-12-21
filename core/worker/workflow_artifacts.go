@@ -217,10 +217,10 @@ func (w *WorkflowRunner) executeArtifactWorkAttempt(ctx context.Context, engine 
 			}
 		}
 		if !routed && !w.revisionBudget.CanRerun() {
-			return gate.StageOutput{}, w.handleBudgetExhaustion(ctx, lease, ws, def, name, name, name, "artifact_hook", attempt+1)
+			return gate.StageOutput{}, w.handleBudgetExhaustion(ctx, lease, ws, def, name, name, name, "artifact_hook", attempt+1, findings)
 		}
 		copy := out
-		w.pendingRevision = &workStageAttemptState{lastFindings: findings, lastGateName: "artifact_hook", lastOutput: &copy, gateFrom: name, gateTo: target, evaluationAttempt: attempt + 1}
+		w.pendingRevision = &workStageAttemptState{rejectedFindings: findings, lastFindings: findings, lastGateName: "artifact_hook", lastOutput: &copy, gateFrom: name, gateTo: target, evaluationAttempt: attempt + 1}
 		if routed {
 			return out, nil
 		}
@@ -252,7 +252,7 @@ func (w *WorkflowRunner) refusedPublication(ctx context.Context, lease *executor
 		input := r.Inputs[0]
 		metadata := buildStateEscalationMetadata(state.Name, "artifact_hook", ws)
 		metadata["reason"], metadata["artifact_ref"], metadata["artifact_revision"] = reason, input.StoredRef, input.Revision
-		question, _ := boundedtext.Normalize(fmt.Sprintf("Invalid verdict after one rewrite at %s. Inspect the retained output. %s", state.Name, refusal.Message), 512)
+		question, _ := boundedtext.Normalize(fmt.Sprintf("Invalid verdict after one rewrite at %s. Inspect the retained output. %s", state.Name, executor.SanitizeFinding(ctx, refusal.Message)), 512)
 		return w.escalateForHumanReview(ctx, lease, ws, state.Name, "artifact_hook", reason, question, nil, metadata)
 	}
 	if !refusal.Rewrite {

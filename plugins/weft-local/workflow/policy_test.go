@@ -152,11 +152,11 @@ func TestProvider_EscalationPrompt_FallsBackToProvidedFallback(t *testing.T) {
 	violations := []gate.Violation{{Type: "arch", Description: "blah"}}
 	annotations := []any{ViolationPolicy{ActionClass: ActionHumanDecision}}
 	q, opts := p.EscalationPrompt("design_review", violations, annotations, "supplied fallback")
-	if q != "supplied fallback" {
-		t.Errorf("question = %q, want supplied fallback", q)
+	if q != "Human review requested at design_review. arch – blah. What should change?" {
+		t.Errorf("question = %q, want finding", q)
 	}
-	if len(opts) != 3 {
-		t.Errorf("default options should have 3 entries, got %d", len(opts))
+	if !reflect.DeepEqual(opts, []string{"Address the reported issue"}) {
+		t.Errorf("want one guidance option, got %d", len(opts))
 	}
 }
 
@@ -175,11 +175,11 @@ func TestProvider_EscalationPrompt_NoEscalationPolicies(t *testing.T) {
 	violations := []gate.Violation{{Type: "x"}}
 	annotations := []any{ViolationPolicy{ActionClass: ActionAutoFix}}
 	q, opts := p.EscalationPrompt("g", violations, annotations, "fallback")
-	if q != "fallback" {
-		t.Errorf("question = %q, want literal fallback", q)
+	if q != "Human review requested at g. x. What should change?" {
+		t.Errorf("question = %q, want gate evidence", q)
 	}
-	if len(opts) != 3 {
-		t.Errorf("opts len = %d, want 3 default options", len(opts))
+	if !reflect.DeepEqual(opts, []string{"Address the reported issue"}) {
+		t.Errorf("opts len = %d, want guidance option", len(opts))
 	}
 }
 
@@ -280,4 +280,18 @@ func indexOf(s, sub string) int {
 		}
 	}
 	return -1
+}
+
+func TestProvider_EscalationPrompt_FindingBeforeFallback(t *testing.T) {
+	v := []gate.Violation{{Description: "Test checkout failed"}}
+	a := []any{ViolationPolicy{ActionClass: ActionEscalate}}
+	p := NewProvider()
+	q, o := p.EscalationPrompt("verification", v, a, "Surface the exact question")
+	if q != "Human review requested at verification. Test checkout failed. What should change?" || !reflect.DeepEqual(o, []string{"Address the reported issue"}) {
+		t.Errorf("question=%q options=%q", q, o)
+	}
+	q, o = p.EscalationPrompt("verification", append(v, v...), append(a, ViolationPolicy{ActionClass: ActionHumanDecision, Question: "Accept?", Options: []string{"Yes"}}), "instruction")
+	if q != "Accept?" || !reflect.DeepEqual(o, []string{"Yes"}) {
+		t.Errorf("policy=%q options=%q", q, o)
+	}
 }

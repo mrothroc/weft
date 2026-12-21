@@ -381,12 +381,7 @@ func TestRefactorB_AutoGateBudgetExhaustionOneEscalate(t *testing.T) {
 	if err := json.Unmarshal([]byte(rows[0].Metadata), &metadata); err != nil {
 		t.Fatalf("decode escalation metadata %q: %v", rows[0].Metadata, err)
 	}
-	if metadata["gate_name"] != "remote_check" {
-		t.Fatalf("escalation gate_name = %q, want remote_check (the auto-rewind gate), metadata=%s", metadata["gate_name"], rows[0].Metadata)
-	}
-	if !strings.Contains(rows[0].Question, "revision budget exhaustion") {
-		t.Fatalf("escalation is not budget exhaustion: %s", rows[0].Question)
-	}
+	e2eutil.AssertBudgetEscalation(t, rows[0], metadata, "remote_check", 0)
 	stop()
 	if got := countTerminalTransitions(t, env, task); got != 1 {
 		t.Fatalf("auto-rewind terminal transitions = %d, want exactly 1", got)

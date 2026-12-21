@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -128,21 +129,27 @@ func (w *WorkflowRunner) checkArtifactRevisionRounds(ctx context.Context, lease 
 	metadata["repeated_findings"] = strconv.FormatBool(repeated)
 	metadata["artifact_visit"] = strconv.FormatUint(ack.Binding.Visit, 10)
 	metadata["reason"] = reason
-	question := artifactRoundQuestion(data, round, maxRounds, reason, metadata)
+	question := artifactRoundQuestion(ctx, data, round, maxRounds, reason, metadata)
 	return w.escalateForHumanReview(ctx, lease, ws, state, handler, reason, question, nil, metadata)
 }
 
-func artifactRoundQuestion(data executor.ArtifactStageOutput, round, maxRounds int, reason string, metadata map[string]string) string {
+func artifactRoundQuestion(ctx context.Context, data executor.ArtifactStageOutput, round, maxRounds int, reason string, metadata map[string]string) string {
 	ref, revision := data.Receipt.StoredRef, data.Receipt.Revision
 	if len(data.Inputs) == 1 {
 		ref, revision = data.Inputs[0].StoredRef, data.Inputs[0].Revision
 	}
 	metadata["artifact_ref"], metadata["artifact_revision"] = ref, revision
 
-	findings := data.Receipt.Findings
+	findings := slices.Clone(data.Receipt.Findings)
 	if findings == nil {
 		for _, message := range data.Receipt.Feedback {
 			findings = append(findings, executor.ArtifactFinding{Message: message})
+		}
+	}
+	for i := range findings {
+		f := &findings[i]
+		for _, field := range []*string{&f.Message, &f.Severity, &f.Category, &f.Recommendation, &f.RuleID, &f.TargetAnchor} {
+			*field = executor.SanitizeFinding(ctx, *field)
 		}
 	}
 	encoded, _ := json.Marshal(findings)

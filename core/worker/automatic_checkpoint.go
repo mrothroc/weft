@@ -169,7 +169,7 @@ func (w *WorkerLoop) recordResumedAutomatic(ctx context.Context, cp *executor.Ga
 	}
 	if a.Hold {
 		if record.PolicyAction == "escalate" {
-			if e := w.escalateCheckpoint(ctx, cp, "GATE_UNAVAILABLE"); e != nil {
+			if e := w.reportGateStop(ctx, cp, executor.EscalationPromptInput{Reason: executor.EscalationReasonGateUnavailable, Gate: gn, Class: string(record.UnavailabilityClass), Cause: record.UnavailableReason, Action: record.PolicyAction}); e != nil {
 				return nil, e
 			}
 			return nil, &executor.HandledRunError{Reason: "GATE_UNAVAILABLE"}

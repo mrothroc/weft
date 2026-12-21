@@ -750,7 +750,7 @@ func TestRevisionBudgetExhaustion(t *testing.T) {
 		transitions = append(transitions, to)
 	})
 
-	err := rt.Run(context.Background())
+	err := rt.Run(WithDiagnosticSanitizer(t.Context(), func(s string) string { return s }))
 	if !isHandledOutcome(err) {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -890,7 +890,7 @@ func TestEscalationIncludesHistory(t *testing.T) {
 		lease.TaskSpec = json.RawMessage(`{"title":"test task","acceptance":["handles errors"]}`)
 		rt := NewRunnerRuntime(lease, &stubProvisioner{}, eng, gr, ts)
 
-		err := rt.Run(context.Background())
+		err := rt.Run(WithDiagnosticSanitizer(t.Context(), func(s string) string { return s }))
 		if !isHandledOutcome(err) {
 			t.Fatalf("unexpected error: %v", err)
 		}
