@@ -48,6 +48,36 @@ type enrollmentBeginner interface {
 	BeginTx(ctx context.Context, opts *sql.TxOptions) (*sql.Tx, error)
 }
 
+// enrollmentCommitProbe is nil in production. Tests set it to end the read-only
+// transaction's context at the seam between the last classification query and
+// Commit, reproducing the driver's background rollback without timing.
+var enrollmentCommitProbe func(*sql.Tx)
+
+// commitReadTx commits a completed read-only transaction. database/sql rolls a
+// transaction back in the background when its context ends, and the next Commit
+// returns sql.ErrTxDone, which does not wrap the context error. commitReadError
+// restores the caller's captured cancellation cause in that case.
+func commitReadTx(ctx context.Context, tx *sql.Tx) error {
+	if enrollmentCommitProbe != nil {
+		enrollmentCommitProbe(tx)
+	}
+	return commitReadError(ctx, tx.Commit())
+}
+
+// commitReadError returns a read transaction's commit result unchanged unless
+// the context has ended and the driver already rolled the transaction back. A
+// real commit failure under a live context is never relabelled a cancellation.
+func commitReadError(ctx context.Context, err error) error {
+	if err == nil || !errors.Is(err, sql.ErrTxDone) {
+		return err
+	}
+	cause := context.Cause(ctx)
+	if cause == nil {
+		return err
+	}
+	return errors.Join(cause, err)
+}
+
 // WithEnrollmentReader keeps the classified read-only connection attached during
 // bootstrap. Competing readers cannot reconstruct its WAL index during cutover.
 // An actual-use retained connection (RetainEnrollmentReader) is borrowed for the
@@ -141,7 +171,7 @@ func enrollmentEligible(ctx context.Context, cfg Config, reader enrollmentBeginn
 	if err != nil {
 		return false, err
 	}
-	return eligible, tx.Commit()
+	return eligible, commitReadTx(ctx, tx)
 }
 
 func enrollmentEligibleQuery(ctx context.Context, cfg Config, q originReader) (bool, error) {

@@ -336,7 +336,7 @@ func provenanceMigrationCandidate(ctx context.Context, cfg Config) (candidate bo
 		return false, classify(err)
 	}
 	candidate = !present && tables == 4 && (version == "2" || version == "3") && daemonproto.ValidLifecycleID(identity)
-	return candidate, tx.Commit()
+	return candidate, commitReadTx(ctx, tx)
 }
 
 // sourceConnectionKey borrows a connection after its SQL transaction committed.
