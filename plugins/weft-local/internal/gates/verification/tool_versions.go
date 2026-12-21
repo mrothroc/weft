@@ -3,6 +3,7 @@ package verification
 import (
 	"context"
 	"errors"
+	"log/slog"
 	"maps"
 	"os"
 	"path/filepath"
@@ -52,7 +53,7 @@ func (e *Environment) check(ctx context.Context, root string, env []string, cach
 	}
 	for _, name := range e.Required {
 		if strings.TrimSpace(values[name]) == "" {
-			return nil, &EnvironmentError{"missing_env", name}
+			return nil, &EnvironmentError{Kind: "missing_env", Item: name}
 		}
 	}
 	paths := resolvedTools{}
@@ -64,6 +65,7 @@ func (e *Environment) check(ctx context.Context, root string, env []string, cach
 		}
 		path, err := resolveTool(root, values["PATH"], name)
 		if err != nil {
+			logToolRefusal(ctx, name, err)
 			return nil, err
 		}
 		version, err := probeVersion(budget, name, path, values["PATH"], cache)
@@ -71,26 +73,42 @@ func (e *Environment) check(ctx context.Context, root string, env []string, cach
 			return nil, ctx.Err()
 		}
 		if err != nil {
+			logToolRefusal(ctx, name, err)
 			return nil, err
 		}
 		if version != e.Tools[name] {
-			return nil, &EnvironmentError{"tool_version_mismatch", name}
+			return nil, &EnvironmentError{Kind: "tool_version_mismatch", Item: name}
 		}
 		paths[name] = path
 	}
 	return paths, nil
 }
 
+// toolUnverifiable builds the refusal shared by every check, carrying the fixed
+// reason code that names the check.
+func toolUnverifiable(name, code string) *EnvironmentError {
+	return &EnvironmentError{Kind: toolUnverifiableKind, Item: name, Code: code}
+}
+
+// logToolRefusal emits the gate's log line for a tool refusal. It carries the
+// tool name and the fixed reason code only; no path, stderr or tool output
+// rides because the same refusal is also rendered into the violation.
+func logToolRefusal(ctx context.Context, name string, err error) {
+	var failure *EnvironmentError
+	if errors.As(err, &failure) && failure.Kind == toolUnverifiableKind {
+		slog.WarnContext(ctx, "verification tool unverifiable", "tool", name, "reason", failure.Code)
+	}
+}
+
 // A shadowing file is authoritative even if it cannot be executed safely.
 func resolveTool(root, search, name string) (string, error) {
-	unsafe := &EnvironmentError{"tool_unverifiable", name}
 	workspace, err := filepath.Abs(root)
 	if err != nil {
-		return "", unsafe
+		return "", toolUnverifiable(name, resolveReasonWorkspaceUnresolvable)
 	}
 	workspace, err = filepath.EvalSymlinks(workspace)
 	if err != nil {
-		return "", unsafe
+		return "", toolUnverifiable(name, resolveReasonWorkspaceUnresolvable)
 	}
 	outside := func(path string) bool {
 		rel, err := filepath.Rel(workspace, path)
@@ -100,7 +118,7 @@ func resolveTool(root, search, name string) (string, error) {
 	dirs := filepath.SplitList(search)
 	for _, dir := range dirs {
 		if !filepath.IsAbs(dir) || slices.Contains(strings.Split(dir, string(filepath.Separator)), "..") {
-			return "", unsafe
+			return "", toolUnverifiable(name, resolveReasonSearchPathUnsafe)
 		}
 	}
 	for _, dir := range dirs {
@@ -108,23 +126,29 @@ func resolveTool(root, search, name string) (string, error) {
 		if _, err := os.Lstat(candidate); errors.Is(err, os.ErrNotExist) {
 			continue
 		} else if err != nil {
-			return "", unsafe
+			return "", toolUnverifiable(name, resolveReasonLstatFailed)
 		}
 		realDir, err := filepath.EvalSymlinks(dir)
-		if err != nil || !outside(realDir) {
-			return "", unsafe
+		if err != nil {
+			return "", toolUnverifiable(name, resolveReasonDirUnresolvable)
+		}
+		if !outside(realDir) {
+			return "", toolUnverifiable(name, resolveReasonDirInsideWorkspace)
 		}
 		path, err := filepath.EvalSymlinks(candidate)
-		if err != nil || !outside(path) {
-			return "", unsafe
+		if err != nil {
+			return "", toolUnverifiable(name, resolveReasonTargetUnresolvable)
+		}
+		if !outside(path) {
+			return "", toolUnverifiable(name, resolveReasonTargetInsideWorkspace)
 		}
 		info, err := os.Stat(path)
 		if err != nil || !info.Mode().IsRegular() || info.Mode().Perm()&0111 == 0 {
-			return "", unsafe
+			return "", toolUnverifiable(name, resolveReasonNotExecutable)
 		}
 		return path, nil
 	}
-	return "", &EnvironmentError{"missing_tool", name}
+	return "", &EnvironmentError{Kind: "missing_tool", Item: name}
 }
 
 func probeVersion(ctx context.Context, name, path, search string, cache gatecache.Paths) (string, error) {
@@ -143,9 +167,19 @@ func probeVersion(ctx context.Context, name, path, search string, cache gatecach
 	if errors.As(raw.Err, &observation) || (observed && raw.Class == execproc.StartError && !errors.As(raw.Err, &launch)) {
 		return "", raw.Err
 	}
-	unverifiable := &EnvironmentError{"tool_unverifiable", name}
-	if ctx.Err() != nil || raw.Class != execproc.Success || raw.Err != nil || raw.StdoutTruncated || raw.StderrTruncated || raw.Stderr != "" {
-		return "", unverifiable
+	switch {
+	case ctx.Err() != nil:
+		return "", toolUnverifiable(name, probeReasonContextEnded)
+	case raw.Class == execproc.Timeout:
+		return "", toolUnverifiable(name, probeReasonTimeout)
+	case raw.Class == execproc.ExitError:
+		return "", toolUnverifiable(name, probeReasonExitStatus)
+	case raw.Class != execproc.Success || raw.Err != nil:
+		return "", toolUnverifiable(name, probeReasonFailed)
+	case raw.StdoutTruncated || raw.StderrTruncated:
+		return "", toolUnverifiable(name, probeReasonTruncated)
+	case raw.Stderr != "":
+		return "", toolUnverifiable(name, probeReasonStderr)
 	}
 	line := strings.TrimSuffix(raw.Stdout, "\n")
 	if name == "make" {
@@ -153,7 +187,7 @@ func probeVersion(ctx context.Context, name, path, search string, cache gatecach
 	}
 	match := probe.reply.FindStringSubmatch(line)
 	if match == nil || !probe.validVersion(match[1]) {
-		return "", unverifiable
+		return "", toolUnverifiable(name, probeReasonUnparseable)
 	}
 	return match[1], nil
 }
