@@ -584,3 +584,41 @@ func TestLegacyOwnerProofNeedsACleanAbsoluteImageForANeverExecRow(t *testing.T) 
 	_, err := judgeLegacyOwners(t.Context(), RecoveryObservation{}, []legacyDrain{legacyTestDrain()}, census, legacyRoots, legacyTestUID, legacyReprobe)
 	requireLegacyRefusal(t, "a never-exec fork of a process in a recorded group", "pre-exec descendant", err)
 }
+
+// The waiver covers only an unambiguous later occupant outside all recorded
+// groups. It must not convert uncertainty into positive drain evidence.
+func TestAuditedDrainBirthConflict(t *testing.T) {
+	db, err := sql.Open("sqlite", ":memory:")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = db.Close() }()
+	d := legacyTestDrain()
+	if _, err = db.Exec(`CREATE TABLE adhoc_execution_drains (execution_id,runner_pid,runner_start_identity,phase,drain_receipt,lease_token);
+ INSERT INTO adhoc_execution_drains VALUES(?,?,?,?,?,'')`, d.execution, d.runner.PID, d.runner.Birth, d.phase, fencedReceipt(t, d.evidence)); err != nil {
+		t.Fatal(err)
+	}
+	birth := mustParse(t, legacyChild.Birth)
+	later := legacyRow(legacyChild.PID, 1, 9000, birth.Add(time.Hour), "/usr/bin/true")
+	unreadable := later
+	unreadable.ReadError = procidentity.ErrProcessUnverifiable
+	for _, tc := range []struct {
+		name string
+		rows []procidentity.NativeProcess
+		ok   bool
+	}{
+		{"later", []procidentity.NativeProcess{later}, true},
+		{"unreadable", []procidentity.NativeProcess{unreadable}, false},
+		{"clock skew", []procidentity.NativeProcess{legacyRow(legacyChild.PID, 1, 9000, birth.Add(time.Second), "/usr/bin/true")}, false},
+		{"recorded group", []procidentity.NativeProcess{later, legacyRow(9999, 1, legacyChild.Group, birth, "/usr/bin/true")}, false},
+		{"runner", []procidentity.NativeProcess{later, {Process: legacyRunner}}, false},
+		{"live leader", []procidentity.NativeProcess{later, {Process: legacyLeader}}, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ids, e := (&Store{db: db}).auditedDrains(t.Context(), Grant{}, recoveryCensus{table: procidentity.IndependentTable{Processes: tc.rows}})
+			if tc.ok && (e != nil || len(ids) != 1 || ids[0] != d.execution) || !tc.ok && !errors.Is(e, ErrBindingDrainUnproven) {
+				t.Fatalf("waived %v: %v", ids, e)
+			}
+		})
+	}
+}

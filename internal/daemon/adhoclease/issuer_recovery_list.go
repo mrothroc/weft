@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"strconv"
 )
 
 const (
@@ -128,6 +129,9 @@ func (s *Store) retainedBinding(ctx context.Context, q bindingRecoveryReader, so
 		return nil, nil
 	}
 	row.Command = []string{"weft", "adhoc", "recover-binding", id, "--root", source, "--expected-record", digest, "--reason", reason}
+	if intent.AcceptUnprovenDrain {
+		row.Command = append(row.Command, "--accept-unproven-drain", "--expected-revision", strconv.FormatUint(intent.ExpectedRevision, 10))
+	}
 	return &row.BindingRecoveryEntry, nil
 }
 

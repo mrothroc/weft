@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"slices"
 
 	"wefthq.dev/weft/core/plugin/daemonproto"
 	"wefthq.dev/weft/internal/daemon/adhoclease"
@@ -44,7 +45,10 @@ func SettleBinding(ctx context.Context, recovery *adhoclease.BindingRecovery, op
 }
 
 func settleProviderBinding(ctx context.Context, recovery *adhoclease.BindingRecovery, scope daemonproto.AdhocEffectScope, call Call) error {
-	if err := verifyRecoveryScope(ctx, scope, call); err != nil {
+	if err := verifyRecoveryScope(ctx, scope, call, recovery.Audited()); err != nil {
+		if errors.Is(err, ErrAuditedReleaseUnsupported) {
+			return err
+		}
 		return errors.Join(adhoclease.ErrBindingRemoteUnproven, sanitizeDiagnostic(err))
 	}
 	pending, err := recovery.Pending(ctx)
@@ -52,7 +56,7 @@ func settleProviderBinding(ctx context.Context, recovery *adhoclease.BindingReco
 		return err
 	}
 	for _, request := range pending {
-		if request.Operation.Scope != scope {
+		if recovery.Audited() && request.Operation.Kind != daemonproto.AdhocAuditedRelease || request.Operation.Scope != scope {
 			return adhoclease.ErrBindingRecoveryConflict
 		}
 		if err := settleOriginalReference(ctx, recovery, call, request); err != nil {
@@ -74,7 +78,11 @@ func settleProviderBinding(ctx context.Context, recovery *adhoclease.BindingReco
 	if err != nil {
 		return err
 	}
-	result, err := call(ctx, daemonproto.MethodTaskAdhocRelease, raw)
+	method := daemonproto.MethodTaskAdhocRelease
+	if recovery.Audited() {
+		method = daemonproto.MethodTaskAdhocAuditedRelease
+	}
+	result, err := call(ctx, method, raw)
 	if err != nil {
 		return errors.Join(adhoclease.ErrBindingRemoteUnproven, sanitizeDiagnostic(err))
 	}
@@ -91,7 +99,9 @@ func settleProviderBinding(ctx context.Context, recovery *adhoclease.BindingReco
 	return nil
 }
 
-func verifyRecoveryScope(ctx context.Context, scope daemonproto.AdhocEffectScope, call Call) error {
+var ErrAuditedReleaseUnsupported = errors.New("adhoc_audited_release_unsupported: upgrade the original provider to support audited release")
+
+func verifyRecoveryScope(ctx context.Context, scope daemonproto.AdhocEffectScope, call Call, audited bool) error {
 	raw, err := call(ctx, daemonproto.MethodTaskAdhocContract, json.RawMessage(`{"version":2}`))
 	if err != nil {
 		return err
@@ -102,6 +112,9 @@ func verifyRecoveryScope(ctx context.Context, scope daemonproto.AdhocEffectScope
 	}
 	if contract.AdhocAttachmentScope != scope.Attachment() {
 		return daemonproto.AdhocReferenceFailure("adhoc_reference_scope_mismatch")
+	}
+	if audited && !slices.Contains(contract.Methods, daemonproto.MethodTaskAdhocAuditedRelease) {
+		return ErrAuditedReleaseUnsupported
 	}
 	request := daemonproto.AdhocScopeParams{Version: 2, TaskRef: scope.TaskRef, ExpectedScope: contract.AdhocAttachmentScope}
 	raw, err = json.Marshal(request)

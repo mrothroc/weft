@@ -19,6 +19,9 @@ type bindingOverride struct {
 }
 
 func (s *Store) matchesBindingRecoveryRequest(ctx context.Context, g Grant, row bindingRecoverySnapshot, audit Operation, intent bindingRecoveryIntent, req BindingRecoveryRequest) bool {
+	if req.AcceptUnprovenDrain || intent.AcceptUnprovenDrain {
+		return req == intent.BindingRecoveryRequest
+	}
 	if req == intent.BindingRecoveryRequest {
 		return true
 	}
@@ -175,7 +178,7 @@ func (r *BindingRecovery) Fence(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	if !absent {
+	if !absent && !r.Audited() {
 		if err := r.store.CloseTaskIntent(ctx, r.grant, r.binding); err != nil {
 			if absent, checkErr := r.GuardAbsent(ctx); checkErr != nil || !absent {
 				return err
@@ -347,6 +350,19 @@ func (r *BindingRecovery) IssueRelease(ctx context.Context, scope daemonproto.Ad
 	if err != nil {
 		return p, err
 	}
+	if r.Audited() {
+		version, err := r.store.reserveVersion(ctx, r.binding.ID, r.grant.Run.Lease.Token)
+		if err != nil {
+			return p, err
+		}
+		command, err := json.Marshal(daemonproto.AdhocAuditedReleaseCommand{
+			Owner:        daemonproto.AdhocReleaseOwner{BindingID: r.binding.ID, ReservationID: r.binding.ReservationID, ActorID: r.binding.ActorID},
+			GuardVersion: version, Reason: r.intent.Reason, Operator: r.intent.Actor, Receipt: daemonproto.AdhocAuditReceipt(r.store.Receipt(r.grant, r.audit))})
+		if err != nil {
+			return p, err
+		}
+		return r.store.issueTaskEffect(ctx, r.grant, r.binding, TaskEffectRequest{Scope: scope, Kind: daemonproto.AdhocAuditedRelease, Command: command, VerificationKeys: keys.Keys}, r)
+	}
 	return r.store.issueTaskEffect(ctx, r.grant, r.binding, TaskEffectRequest{Scope: scope, Kind: "release",
 		Command: json.RawMessage(`{}`), VerificationKeys: keys.Keys}, r)
 }
@@ -358,7 +374,7 @@ func (r *BindingRecovery) releaseSlot(ctx context.Context, q rowReader) (string,
 	var priorReceipt bool
 	if err := q.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM adhoc_issued_references ref
 JOIN adhoc_operations op USING(operation_id) WHERE ref.binding_id=? AND ref.lease_token=?
-AND ref.outcome_kind='receipt' AND op.kind='release')`, r.binding.ID, r.grant.Run.Lease.Token).Scan(&priorReceipt); err != nil {
+AND ref.outcome_kind='receipt' AND op.kind IN ('release','audited_release'))`, r.binding.ID, r.grant.Run.Lease.Token).Scan(&priorReceipt); err != nil {
 		return "", err
 	}
 	if priorReceipt {

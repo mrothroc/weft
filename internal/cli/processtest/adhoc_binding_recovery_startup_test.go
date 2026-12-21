@@ -32,7 +32,7 @@ func TestAdhocBindingRecoveryStartupUsesSelectedSource(t *testing.T) {
 
 func TestAdhocBindingRecoveryHelp(t *testing.T) {
 	out, err := enrollmentChild(t, "enroll-cli", "adhoc", "recover-binding", "--help").CombinedOutput()
-	for _, want := range []string{"--expected-record", "--reason", "--allow-unknown", "--json"} {
+	for _, want := range []string{"--expected-record", "--accept-unproven-drain", "--expected-revision", "--reason", "--allow-unknown", "--json"} {
 		if err != nil || !strings.Contains(string(out), want) {
 			t.Fatalf("recovery help missing %s: %v\n%s", want, err, out)
 		}

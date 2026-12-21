@@ -122,7 +122,7 @@ type Receipt struct {
 func terminal(kind string) bool { return kind == "complete" || kind == "fail" || kind == "escalate" }
 
 func admissible(mode Mode, kind string) bool {
-	if kind == dispatcherIdentityKind || kind == recoveryObservationKind || kind == workspaceSnapshotKind {
+	if kind == daemonproto.AdhocAuditedRelease || kind == dispatcherIdentityKind || kind == recoveryObservationKind || kind == workspaceSnapshotKind {
 		return false
 	}
 	switch mode {

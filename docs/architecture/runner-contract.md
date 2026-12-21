@@ -1454,12 +1454,14 @@ Follow the procedure for the binding named in the outcome.
 | `--root <value>` | yes | absolute original source checkout |
 | `--expected-record <value>` | yes | binding record digest from workspace recovery-list |
 | `--reason <value>` | yes | operator reason recorded in the audit |
+| `--accept-unproven-drain` | no | accept residual identity uncertainty for this guard only (requires --expected-revision) |
+| `--expected-revision <value>` | no | binding revision from workspace recovery-list for --accept-unproven-drain |
 | `--allow-unknown <value>` | no | audited justification for an authenticated cancel when receipt lookup is unavailable |
 | `--legacy-host-attestation <value>` | no | audited statement that this machine and PID namespace ran a binding recorded without dispatcher identity |
 | `--json` | no | emit the settlement receipt as a single JSON object |
 <!-- /weft:generated id=recover-binding-flags -->
 
-The command requires proof that the run's owner is gone and that its engine
+By default the command requires proof that the run's owner is gone and that its engine
 processes drained. A live owner, an unverifiable owner or an unproven drain
 leaves the binding held.
 
@@ -1584,6 +1586,35 @@ identifies its operation and next command. Keep the original reason, digest and
 attestation for exact retry. To add override authorization to an incomplete
 audit, use the newly listed record digest and the original reason. A successful
 retry returns the original receipt.
+
+**Audited release after a timeout.** If ordinary recovery reports
+`recovery identity uncertainty`, an operator who has checked the remaining
+processes can accept that uncertainty for this guard alone. Use the
+`record_digest` and `binding_revision` from the same recovery-list row.
+
+```text
+weft adhoc recover-binding <binding-id> --root <absolute-source> --expected-record <digest> --accept-unproven-drain --expected-revision <revision> --reason '<why release is safe>' --json
+```
+
+The grant must already be retired with a confirmed reservation and no
+outstanding effects. The original dispatcher and runners must be absent.
+Admission and signing each require a complete census on the original host
+and boot. Only joined executions with the sampler fence described above
+qualify. Conflicting PIDs must have readable later births outside the
+identity tolerance and recorded groups. Live members, uncertain ownership,
+other drain failures and stale fences keep the binding held. Neither
+`--legacy-host-attestation` nor `--allow-unknown` can accompany this flag.
+
+The provider must advertise `task_adhoc_audited_release`. Otherwise
+`adhoc_audited_release_unsupported` leaves the guard held. Upgrade the
+original provider and retry the identical command. The bundled weft-local
+provider does not advertise this optional method. There is no fallback
+to ordinary release. The signed request binds the original reservation
+digest, owner, operator UID, reason and audit receipt. Only the matching
+closed receipt confirms release. Keep the original arguments for replay
+after interruption. Verify the row disappears and follow ordinary claim
+policy before a fresh dispatch. The waiver leaves drain evidence, workspace
+restrictions and same-run admission checks intact.
 
 For a row that stays unproven, record the installed version, source and
 runtime, full run and binding IDs, old epoch, binding and grant states,

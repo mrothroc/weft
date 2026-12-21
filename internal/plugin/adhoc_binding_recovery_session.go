@@ -71,7 +71,7 @@ func bindingRecoveryRuntime(selected DiscoveredPlugin) (DiscoveredPlugin, error)
 func (s *AdhocRecoverySession) Call(ctx context.Context, method string, params json.RawMessage) (json.RawMessage, error) {
 	switch method {
 	case daemonproto.MethodTaskAdhocContract, daemonproto.MethodTaskAdhocScope,
-		daemonproto.MethodTaskAdhocInspect, daemonproto.MethodTaskAdhocCancel, daemonproto.MethodTaskAdhocRelease:
+		daemonproto.MethodTaskAdhocInspect, daemonproto.MethodTaskAdhocCancel, daemonproto.MethodTaskAdhocRelease, daemonproto.MethodTaskAdhocAuditedRelease:
 	default:
 		return nil, daemonproto.AdhocReferenceFailure("adhoc_reference_invalid")
 	}
