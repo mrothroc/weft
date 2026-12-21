@@ -1,6 +1,6 @@
 # ADR 0028 — Report the next transition's gates as a punch list
 
-Status: Proposed
+Status: Accepted (2026-12-21); operator-ratified 2026-12-21.
 
 The operator's 2026-12-19 decisions put reconciliation in core, define the goal as a state of the entity's own process and limit the capability to reporting. The core purity rule in [CONTRIBUTING.md](../../CONTRIBUTING.md#core-domain-neutrality) applies to the algorithm, vocabulary and routing. Plugins own entity semantics, evidence and suggested commands. Core never executes a remedy, submits work, records an evaluation or advances an entity.
 
