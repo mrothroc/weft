@@ -64,7 +64,7 @@ var guidance = map[string]RefusalGuidance{
 	"TIMEOUT_INVALID":                          {Cause: "The per-run --timeout was not a positive duration.", NextStep: "Pass a positive Go duration such as 45m, then retry."},
 	"DISPATCH_FLAG_UNSUPPORTED":                {Cause: "The flag is not supported by the selected placement.", NextStep: "Use --placement adhoc or remove the flag."},
 	"adhoc_dispatch_prepare_failed":            {Cause: "The host could not finish the reported preparation step.", NextStep: "Correct the reported source, task or executor problem before dispatch."},
-	"adhoc_task_binding_retained":              {Cause: "The task still has an unresolved ad hoc binding left by an earlier run.", NextStep: "Run the reported recover-binding command, then dispatch this task again."},
+	"adhoc_task_binding_retained":              {Cause: "The task still has an unresolved ad hoc binding left by an earlier run.", NextStep: "Run the reported recover-binding command and follow its instructions for checking the claim."},
 	"adhoc_dispatch_provider_refused":          {Cause: "The provider rejected or could not confirm the reported operation.", NextStep: "Give the provider owner the error kind, public message and operation."},
 	"dispatch_workflow_required":               {Cause: "The stored task has no resolved workflow.", NextStep: workflowRequiredRemedy},
 	projectWorkflowInvalidReason:               {Cause: "The project's active workflow file exists but cannot be loaded.", NextStep: "Fix the file at the reported path and line, then dispatch again."},

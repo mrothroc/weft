@@ -226,9 +226,10 @@ VALUES(?,?,?,?,?,?,?,?,'pending',?)`, op.ID, g.Run.Lease.Token, g.Run.RunID, g.R
 }
 
 func bindingResult(row bindingRecoverySnapshot, receipt Receipt, replayed bool, settlement string) BindingRecoveryResult {
+	task := "'" + strings.ReplaceAll(row.Task, "'", "'\"'\"'") + "'"
 	return BindingRecoveryResult{BindingID: row.ID, RunID: row.Run, IssuerEpoch: row.Epoch, State: "confirmed",
 		GuardAbsent: true, Receipt: receipt, Replayed: replayed, Settlement: settlement,
-		NextPolicy: "If the claimant remains, use the ordinary task release, then re-claim or reopen the task before a fresh dispatch."}
+		NextPolicy: "The run's hold is clear. In the original checkout, check `weft tasks get --task-id " + task + "`. If a claim remains, run `weft tasks release --task-id " + task + " --agent-id YOUR_ID` with your own ID and follow its guidance."}
 }
 
 func (r *BindingRecovery) AuditState(ctx context.Context) string {

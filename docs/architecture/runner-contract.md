@@ -1403,7 +1403,7 @@ outcome. The host supplies guidance from the validated reason.
 | `adhoc_reference_reused` | A reference or operation ID was presented with different facts. | Have the provider inspect the exact original operation. |
 | `adhoc_reference_scope_mismatch` | The reference and selected source, store or task scope disagree. | Verify the selected source and provider store; have the owner check the task scope. |
 | `adhoc_reference_stale` | The reference is no longer eligible for first use. | Inspect the original acquisition and settle it before redispatch. |
-| `adhoc_task_binding_retained` | The task still has an unresolved ad hoc binding left by an earlier run. | Run the reported recover-binding command, then dispatch this task again. |
+| `adhoc_task_binding_retained` | The task still has an unresolved ad hoc binding left by an earlier run. | Run the reported recover-binding command and follow its instructions for checking the claim. |
 | `dispatch_admission_policy_refused` | Provider admission policy refused the pool submission. | Follow the guidance for the reported reason code. |
 | `dispatch_project_workflow_invalid` | The project's active workflow file exists but cannot be loaded. | Fix the file at the reported path and line, then dispatch again. |
 | `dispatch_workflow_required` | The stored task has no resolved workflow. | Supply --workflow <name> or configure the task project's process_name or active project workflow file, then dispatch again. |
@@ -1443,8 +1443,25 @@ Follow the procedure for the binding named in the outcome.
 
 4. **Verify** that the row is absent from a fresh list, and record the receipt
    digest.
-5. **Release the claim**, with the ordinary `weft tasks release` by the
-   claimant, then re-claim or reopen the task through the normal path.
+5. **Check the claim** in the original checkout with the printed
+   `weft tasks get` command. If a claim remains, run the printed
+   `weft tasks release` command with your own agent ID. Follow the
+   provider’s instructions. Stop if ownership changes.
+
+For weft-local, recovery leaves the claim intact. When the release refusal
+can match the claimant to a closed release receipt and retired session
+with no competing hold or active session, it prints the next commands.
+
+- For `claimed` or `in_progress` with no outstanding design, the coordinator
+  can release the claim using the quoted coordinator identity.
+- For `design_ready` or a claim awaiting design approval, update the task to
+  `needs_design` with your own ID. Releasing to `todo` would leave the
+  design requirement unmet and block workflow entry.
+- For `needs_design`, dispatch directly.
+
+After any required repair succeeds, run the printed ad hoc dispatch.
+The new reservation takes the claim. An existing draft still belongs to
+its author and may stop the new run at artifact preparation.
 
 `recover-binding` takes these flags:
 
@@ -1567,17 +1584,13 @@ response that leaves the guard in place reports `provider guard release was
 refused`. An installed provider can refuse the release three ways:
 
 - `adhoc_reference_cancelled` at release: rerun the list. If the binding row is
-  gone, do the plain task release; otherwise it stays held for the provider's
+  gone, follow step 5 above; otherwise it stays held for the provider's
   idempotent-release follow-up. This differs from `adhoc_reference_cancelled`
   when inspecting the original receipt, which permits cancellation.
 - No active guard: an earlier release may have succeeded with only its response
   lost. Retry the identical request once; if it repeats, the binding stays held
   for the same follow-up. Do not force it.
 - A competing hold owns the task: stop; the binding stays held for the operator.
-
-That the plain task release succeeds once such a provider's guard is cleared
-is inferred from that provider's contract; this repository's tests prove it on
-the bundled weft-local store.
 
 Standard error announces `recover-binding operation_id=` before mutation.
 With `--json`, a successful invocation writes one receipt object to stdout,
