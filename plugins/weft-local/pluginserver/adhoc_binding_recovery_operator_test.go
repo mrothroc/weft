@@ -78,7 +78,17 @@ func TestBindingRecoveryOwnerChild(t *testing.T) {
 
 func acquireFixtureBinding(ctx context.Context, j *admissionstore.Store, s *adhoclease.Store, root, task, owner, store, actor string) (out bindingOwnerResult, err error) {
 	key := uuid.NewString()
-	record, _, err := j.Resolve(ctx, admissionstore.Candidate{Scope: "fixture", Kind: "enqueue", Key: key, Digest: "fixture", Placement: "adhoc", FrozenRequest: []byte(`{}`)}, uuid.NewString)
+	frozen, err := json.Marshal(struct {
+		Input    dispatch.DispatchInput
+		Workflow executor.WorkflowSpec
+	}{
+		Input:    dispatch.DispatchInput{Placement: "adhoc", EnqueueInput: dispatch.EnqueueInput{Root: root, TaskID: task, Executor: "codex", Model: "fixture", Workflow: "software-engineering"}},
+		Workflow: executor.WorkflowSpec{ProcessName: "software-engineering", ProcessYAML: string(sdlc.MustRead("software-engineering"))},
+	})
+	if err != nil {
+		return out, err
+	}
+	record, _, err := j.Resolve(ctx, admissionstore.Candidate{Scope: "fixture", Kind: "enqueue", Key: key, Digest: "fixture", Placement: "adhoc", FrozenRequest: frozen}, uuid.NewString)
 	if err != nil {
 		return out, err
 	}
@@ -540,7 +550,7 @@ func TestRecoveryPrintedCommands(t *testing.T) {
 			f := prepareRecoveryClaim(t, state)
 			replay := recoverClaim(t, f)
 			gitfixture.Init(t, f.root, gitfixture.InitOptions{Files: map[string]string{".gitignore": ".weft/\n"}})
-			for name, data := range map[string]string{"config.json": "{}", "daemon.yaml": "default_executor: codex\nexecutors:\n - name: codex\n   adapter: codex\n   model: fixture\n   max_concurrent: 1\n"} {
+			for name, data := range map[string]string{"config.json": "{}", "daemon.yaml": "executors:\n - name: codex\n   adapter: codex\n   max_concurrent: 1\n"} {
 				if err := os.WriteFile(filepath.Join(f.root, ".weft", name), []byte(data), 0600); err != nil {
 					t.Fatal(err)
 				}
@@ -567,7 +577,7 @@ func TestRecoveryPrintedCommands(t *testing.T) {
 				t.Fatal(raw)
 			}
 			want := "The run's hold is clear. In the original checkout, check `weft tasks get --task-id '" + f.task + "'`. If a claim remains, run `weft tasks release --task-id '" + f.task + "' --agent-id YOUR_ID` with your own ID and follow its guidance."
-			if result.NextPolicy != want || !strings.HasSuffix(text, want+"\n") {
+			if !strings.HasPrefix(result.NextPolicy, want) || !strings.HasSuffix(text, result.NextPolicy+"\n") {
 				t.Fatalf("missing neutral instructions: %s / %s", text, result.NextPolicy)
 			}
 			commands := func(message string) [][]string {
@@ -586,6 +596,9 @@ func TestRecoveryPrintedCommands(t *testing.T) {
 				return list
 			}
 			steps := commands(result.NextPolicy)
+			if len(steps) != 3 || !slices.Equal(steps[2], []string{"tasks", "dispatch", "--task-id", f.task, "--placement", "adhoc", "--executor", "codex", "--workflow", "software-engineering", "--model", "fixture"}) {
+				t.Fatal(result.NextPolicy)
+			}
 			if out, e := run(steps[0]...); e != nil || !strings.Contains(out, f.adapter.Binding.ActorID) {
 				t.Fatal(out)
 			}
@@ -605,7 +618,7 @@ func TestRecoveryPrintedCommands(t *testing.T) {
 			}
 			advice := commands(failure.Message)
 			if state != "needs_design" {
-				if len(advice) != 2 {
+				if len(advice) != 1 {
 					t.Fatal(refusal)
 				}
 				if strings.Contains(state, "design") && !slices.Equal(advice[0], []string{"tasks", "update", "--task-id", f.task, "--status", "needs_design", "--agent-id", "planner"}) {
@@ -616,7 +629,7 @@ func TestRecoveryPrintedCommands(t *testing.T) {
 				}
 				advice = advice[1:]
 			}
-			if len(advice) != 1 || !slices.Equal(advice[0], []string{"tasks", "dispatch", f.task, "--placement", "adhoc"}) {
+			if len(advice) != 0 || !strings.Contains(failure.Message, "rerun instructions from recover-binding") {
 				t.Fatal(refusal)
 			}
 			entry := "todo"
@@ -628,7 +641,7 @@ func TestRecoveryPrintedCommands(t *testing.T) {
 				t.Fatalf("entry=%+v %v", task, e)
 			}
 			// The fake fails after admission. Observe the new durable reservation.
-			out, _ := run(advice[0]...)
+			out, _ := run(steps[2]...)
 			var actor string
 			e = f.store.DB().QueryRow(`SELECT json_extract(CAST(receipt AS TEXT),'$.actor_id') FROM adhoc_effect_consumptions WHERE effect_kind='reserve' AND outcome='receipt' AND effect_phase='reserved' AND binding_id<>?`, f.adapter.Binding.ID).Scan(&actor)
 			if e != nil || actor == "" || actor == f.adapter.Binding.ActorID || !strings.Contains(out, `state="`+entry+`"`) {
@@ -707,7 +720,7 @@ func TestRecoveryReleaseRefusal(t *testing.T) {
 				t.Fatal("refusal changed task", e)
 			}
 			allowed := scenario == "settled" || scenario == "settled_design"
-			if strings.Contains(err.Error(), "weft tasks dispatch") != allowed || strings.Contains(err.Error(), "*coordinator*") != (scenario == "settled") {
+			if strings.Contains(err.Error(), "weft tasks dispatch") || strings.Contains(err.Error(), "rerun instructions from recover-binding") != allowed || strings.Contains(err.Error(), "*coordinator*") != (scenario == "settled") {
 				t.Errorf("unexpected recovery advice: %v", err)
 			}
 			for _, bad := range []string{"design_cleared", "--force", "waiver", "--override-by"} {
