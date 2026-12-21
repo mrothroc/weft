@@ -192,7 +192,7 @@ func (r *ExistingIssuer) issuerSnapshotHeld(ctx context.Context, audience, keyID
 	if err = checkedContinuityIdentity(ctx, w); err != nil {
 		return out, head, err
 	}
-	if err = tx.Commit(); err != nil {
+	if err = commitReadTx(ctx, tx); err != nil {
 		return out, head, err
 	}
 	return issuerBootstrap(audience, keys), head, nil

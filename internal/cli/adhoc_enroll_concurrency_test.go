@@ -41,7 +41,7 @@ func TestAdhocEnrollLockContentionUnavailable(t *testing.T) {
 	defer cancel()
 	_, err = admissionstore.New(cfg.Path).EnrollAdhocAuthority(ctx, cfg.Layout, runtimepath.Capture(), false)
 	if !errors.Is(err, context.DeadlineExceeded) || safeEnrollmentError(err).ErrorKind() != "adhoc_enrollment_unavailable" {
-		t.Fatal("lock contention lost its cancellation cause or unavailable classification")
+		t.Fatalf("lock contention lost its cancellation cause or unavailable classification: err=%v kind=%q", err, safeEnrollmentError(err).ErrorKind())
 	}
 	if !reflect.DeepEqual(before, enrollmentFiles(t, cfg.Path, cfg.IssuerDirectory)) {
 		t.Fatal("contended read-only enrollment changed authority")
