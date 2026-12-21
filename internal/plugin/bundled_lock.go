@@ -61,6 +61,11 @@ func openBundledLock(lockPath string) (*os.File, error) {
 	return file, nil
 }
 
+// TryExclusiveFileLock holds the lock until the caller closes file.
+func TryExclusiveFileLock(file *os.File) (bool, error) {
+	return tryBundledFileLock(file)
+}
+
 func acquireBundledLock(lockPath string) (*os.File, error) {
 	return lockBundledFile(lockPath, bundledLockWaitTimeout)
 }

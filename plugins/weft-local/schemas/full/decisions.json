@@ -92,7 +92,7 @@
         },
         "summary": {
           "type": "boolean",
-          "description": "Return a plain-text preview of pending requests for one project (requires view=requests, state=pending). Empty results print nothing."
+          "description": "Return all pending requests as text for the bound workspace or specified project (view=requests, state=pending). Limit sets page size. Offset must be zero. Includes totals even when empty."
         },
         "subject_kind": {
           "type": "string",

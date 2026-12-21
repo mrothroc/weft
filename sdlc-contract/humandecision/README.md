@@ -99,3 +99,25 @@ without skips before claiming v1, alongside provider transport tests.
 | protected-run | Cancel run then attempt stale or claimed handoff | FAILED_PRECONDITION then refused, unchanged with no effects |
 | legacy | Use pending alias and inspect resolved history, try overwrite | Answered with attribution, unchanged history, conflict, no redirect |
 | interrupted | Fail knowledge insert then retry | Refused and unchanged before retry, then answered with one audit and knowledge record |
+
+## Optional pending summary
+
+Providers supporting reminders serve
+`weft decisions list --view requests --state pending --summary` as plain
+CLI text. With no scope flag, authorize every project in the injected
+`WEFT_WORKSPACE`. Refuse missing or empty workspaces, all-projects scope,
+nonzero offsets and nonpending states. Keep explicit project selection.
+This presentation leaves structured v1 reads unchanged.
+
+Call `PendingDecisionSummary` with a page reader over authorized v1 requests
+in list order. Project each request into `SummaryRequest`. Honor the offset
+and return an empty page only at the end. Limit controls internal page size.
+Fail on any source error without writing partial text. Return the result as
+CLI control stdout. Run `RunSummaryConformance(t, renderer)` to check the
+exact bytes and failure behavior.
+
+The Stop script depends on UTF-8 lines terminated by LF, decimal workspace
+totals (including zero), fixed guidance and one row per request beginning
+with `- ` and a JSON string ID. All fields are JSON strings. Blocking runs
+precede project requests, using the task when the run ID is unknown.
+Session filtering and the count of withheld rows belong to the script.

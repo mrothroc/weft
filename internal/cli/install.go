@@ -264,10 +264,10 @@ func runInstall(cmd *cobra.Command, _ []string, p runInstallParams) error {
 			_, _ = fmt.Fprintf(installOutput, "error %s: %v\n", ins.Name(), err)
 			continue
 		}
+		entry := serverEntry
 		if p.remove {
 			cfg, err = mcp.Remove(cfg, install.ServerName)
 		} else {
-			entry := serverEntry
 			previous := install.ServerEntry(cfg, install.ServerName)
 			entry.Env = previous.Env
 			oldDB := entry.Env["WEFT_DB"]
@@ -314,7 +314,7 @@ func runInstall(cmd *cobra.Command, _ []string, p runInstallParams) error {
 			_, _ = fmt.Fprintln(installOutput, "---")
 			// Print asset sync diff alongside the MCP dry-run.
 			if !p.skipAssets {
-				if assetErr := syncManagedAssets(ins, scope, root, merged, readSourceFile, p.remove, true, p.force); assetErr != nil && firstErr == nil {
+				if assetErr := syncManagedAssets(ins, scope, root, merged, readSourceFile, p.remove, true, p.force, entry); assetErr != nil && firstErr == nil {
 					firstErr = assetErr
 				}
 			}
@@ -341,7 +341,7 @@ func runInstall(cmd *cobra.Command, _ []string, p runInstallParams) error {
 		// — the operator still has a working connection and can re-run
 		// install to reconcile assets.
 		if !p.skipAssets {
-			if assetErr := syncManagedAssets(ins, scope, root, merged, readSourceFile, p.remove, false, p.force); assetErr != nil && firstErr == nil {
+			if assetErr := syncManagedAssets(ins, scope, root, merged, readSourceFile, p.remove, false, p.force, entry); assetErr != nil && firstErr == nil {
 				firstErr = assetErr
 			}
 			written = append(written, managedAssetPaths(ins, scope, root)...)
@@ -367,7 +367,7 @@ func syncManagedAssets(
 	root string,
 	merged *assets.MergedAssets,
 	readSourceFile func(string, string) ([]byte, error),
-	remove, dryRun, force bool,
+	remove, dryRun, force bool, server ...install.MCPServer,
 ) error {
 	asAsset, ok := ins.(install.AssetCapableInstaller)
 	if !ok {
@@ -379,6 +379,9 @@ func syncManagedAssets(
 		WeftVersion: effectiveVersion(),
 		Merged:      merged,
 		Force:       force && !remove,
+	}
+	if len(server) > 0 {
+		ctx.Server = server[0]
 	}
 	return runAssetSyncForInstaller(installOutput, asAsset, ctx, readSourceFile, remove, dryRun)
 }

@@ -253,7 +253,7 @@ func runAssetSyncForInstaller(
 		return fmt.Errorf("%s plan assets: %w", ins.Name(), err)
 	}
 	emitted := printAssetPlan(w, plan, dryRun)
-	if !emitted {
+	if !emitted && plan.IsEmpty() {
 		_, _ = fmt.Fprintf(w, "%s assets: no changes\n", ins.Name())
 		return nil
 	}
@@ -263,5 +263,6 @@ func runAssetSyncForInstaller(
 	if err := ins.ApplyAssets(plan); err != nil {
 		return fmt.Errorf("%s apply assets: %w", ins.Name(), err)
 	}
+	plan.CheckStop(w)
 	return nil
 }

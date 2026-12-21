@@ -68,6 +68,7 @@ type AssetSkipped struct {
 // not re-read source files or re-aggregate. This makes the plan a
 // natural unit-test boundary — golden files for plans are byte-stable.
 type AssetPlan struct {
+	stop *stopHook
 	// Client identifies the adapter that produced the plan.
 	Client string
 	// Scope is the user-or-project scope used.
@@ -94,12 +95,13 @@ type AssetPlan struct {
 // IsEmpty returns true when the plan would not change disk state.
 // Used by the CLI to print "no changes".
 func (p *AssetPlan) IsEmpty() bool {
-	return len(p.Writes) == 0 && len(p.Removals) == 0
+	return p.stop == nil && len(p.Writes) == 0 && len(p.Removals) == 0
 }
 
 // AssetContext bundles the read-only inputs every adapter needs to plan
 // its work. Passed by value so adapters cannot mutate the caller's view.
 type AssetContext struct {
+	Server MCPServer
 	// Scope is the user-or-project scope.
 	Scope Scope
 	// ProjectRoot is the absolute path of the repo root for project

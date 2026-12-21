@@ -67,7 +67,8 @@ type IndexEntry struct {
 	// weft (`sha256:<64 hex chars>`). For per-file entries this is the
 	// hash of the entire file. For agents_md_block entries this is the
 	// hash of the rendered block bytes only.
-	ContentHash string `json:"content_hash"`
+	ContentHash   string `json:"content_hash"`
+	StopGroupHash string `json:"stop_group_hash,omitempty"`
 }
 
 // ManagedIndex is the parsed `.weft-managed-index.json` document.
