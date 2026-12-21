@@ -118,13 +118,23 @@ func AFLogBudgetEscalation(t *testing.T, row AFEscalationRow, attempts int) {
 	if err := json.Unmarshal([]byte(row.Metadata), &metadata); err != nil {
 		t.Fatal(err)
 	}
-	// The budget reason is carried by the question; unlike unavailable, this
-	// production path need not copy the event's reason into metadata_json.
-	if !strings.Contains(row.Question, "revision budget exhaustion") || metadata["gate_name"] != "verification" || metadata["attempt_count"] != fmt.Sprint(attempts) || metadata["workflow_state"] != "escalated" {
-		t.Fatalf("not the expected BUDGET_EXHAUSTED escalation: %s %s", row.Question, row.Metadata)
+	// The first evaluation is free. Each subsequent evaluation uses one rerun.
+	AssertBudgetEscalation(t, row, metadata, "verification", attempts-1)
+	if metadata["attempt_count"] != fmt.Sprint(attempts) || metadata["workflow_state"] != "escalated" ||
+		!strings.Contains(row.Question, "deliberate negative verdict") {
+		t.Fatalf("unexpected verification escalation: %s %s", row.Question, row.Metadata)
 	}
 	if row.Path == "" || metadata["worktree_path"] != row.Path {
 		t.Fatalf("missing/mismatched worktree_path: %+v", row)
+	}
+}
+
+func AssertBudgetEscalation(t *testing.T, row AFEscalationRow, metadata map[string]string, gate string, reruns int) {
+	t.Helper()
+	if metadata["reason"] != "BUDGET_EXHAUSTED" || metadata["gate_name"] != gate ||
+		!strings.Contains(row.Question, "Revision budget exhausted at "+gate+".") ||
+		!strings.Contains(row.Question, fmt.Sprintf("Reruns %d/%d.", reruns, reruns)) {
+		t.Fatalf("expected budget exhaustion at %s after %d reruns: %s %s", gate, reruns, row.Question, row.Metadata)
 	}
 }
 

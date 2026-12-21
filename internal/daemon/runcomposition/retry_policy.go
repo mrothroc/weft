@@ -3,11 +3,13 @@ package runcomposition
 import (
 	"encoding/json"
 	"log/slog"
+	"slices"
 
 	"wefthq.dev/weft/core/gate"
 	"wefthq.dev/weft/core/worker"
 	"wefthq.dev/weft/internal/daemon/daemonproto"
 	"wefthq.dev/weft/internal/plugin"
+	"wefthq.dev/weft/internal/redaction"
 )
 
 // RetryPolicy selects the active daemon provider's policy for both placements.
@@ -97,7 +99,7 @@ func (b *pluginRetryPolicyBackend) Partition(gateName string, violations []gate.
 func (b *pluginRetryPolicyBackend) EscalationPrompt(gateName string, violations []gate.Violation, annotations []any, fallback string) (string, []string) {
 	params := daemonproto.RetryPromptParams{
 		GateName:    gateName,
-		Violations:  violations,
+		Violations:  retryFindings(violations),
 		Annotations: encodeRetryAnnotations(annotations, len(violations)),
 		Fallback:    fallback,
 	}
@@ -108,12 +110,21 @@ func (b *pluginRetryPolicyBackend) EscalationPrompt(gateName string, violations 
 	return res.Question, res.Options
 }
 
+func retryFindings(vs []gate.Violation) []gate.Violation {
+	safe := slices.Clone(vs)
+	for i := range safe {
+		safe[i].Description = redaction.SanitizeDiagnostic(safe[i].Description)
+		safe[i].Type = redaction.SanitizeDiagnostic(safe[i].Type)
+	}
+	return safe
+}
+
 // classify issues a single daemon.retry_classify round-trip. ClassifyForRetry,
 // ShouldEscalate, and Partition all derive from this one response.
 func (b *pluginRetryPolicyBackend) classify(gateName string, violations []gate.Violation, annotations []any) (daemonproto.RetryClassifyResult, error) {
 	params := daemonproto.RetryClassifyParams{
 		GateName:    gateName,
-		Violations:  violations,
+		Violations:  retryFindings(violations),
 		Annotations: encodeRetryAnnotations(annotations, len(violations)),
 	}
 	var res daemonproto.RetryClassifyResult

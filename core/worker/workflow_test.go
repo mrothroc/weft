@@ -613,6 +613,7 @@ func TestWorkflowRunner_Escalation(t *testing.T) {
 	runner := NewWorkflowRunner(backend, factory, prov, gr)
 	lease := newTestLease("software-engineering", "needs_design", "completed")
 	lease.Contract.RevisionBudget = 2
+	lease.Contract.Model = "small"
 
 	err := runner.RunWorkflow(context.Background(), &lease)
 	if !isHandledOutcome(err) {

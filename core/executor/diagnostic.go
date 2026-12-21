@@ -30,3 +30,15 @@ func commandDiagnostic(ctx context.Context, original string) string {
 	}
 	return redactToken(original)
 }
+
+// SanitizeFinding masks the original field before any excerpt is made.
+// A host without a publication policy cannot publish raw findings.
+func SanitizeFinding(ctx context.Context, value string) string {
+	if value == "" {
+		return ""
+	}
+	if sanitize, ok := ctx.Value(diagnosticSanitizerKey{}).(func(string) string); ok && sanitize != nil {
+		return sanitize(value)
+	}
+	return "[REDACTED]"
+}

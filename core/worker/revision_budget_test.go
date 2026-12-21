@@ -321,3 +321,31 @@ func TestRevisionAdmissionAfterReadiness(t *testing.T) {
 		})
 	}
 }
+
+func TestBudgetPromptBothRunners(t *testing.T) {
+	for _, mode := range []string{"workflow", "flat", "automatic"} {
+		t.Run(mode, func(t *testing.T) {
+			f := newWorkflowContractFixture(t)
+			if mode == "automatic" {
+				f.lease.Workflow.ProcessYAML = workflowContractAutoRewind
+			}
+			f.gates.fn = func(_ context.Context, names []string, _ int) (*gate.RunResult, error) {
+				if names[0] == "revision-check" {
+					return approveResult(names[0]), nil
+				}
+				return workflowContractReject(names[0]), nil
+			}
+			ctx := executor.WithDiagnosticSanitizer(t.Context(), func(s string) string { return s })
+			if mode == "flat" {
+				assertHandled(t, executor.NewRunnerRuntime(*f.lease, f.prov, f.engine, f.gates, f.backend).Run(ctx))
+			} else {
+				assertHandled(t, f.runner(false, nil).RunWorkflow(ctx, f.lease))
+			}
+			f.trace.wantReports(t, "escalate")
+			e := f.backend.events[0]
+			if !strings.Contains(e.Question, "rejection feedback") || !strings.Contains(e.Question, "Reruns 0/0.") || !strings.HasPrefix(e.Question, "Revision budget exhausted at "+e.Metadata["gate_name"]+".") || len(e.Options) != 1 || e.Options[0] != "Reassess the remaining work" {
+				t.Fatalf("budget question=%q choices=%q", e.Question, e.Options)
+			}
+		})
+	}
+}

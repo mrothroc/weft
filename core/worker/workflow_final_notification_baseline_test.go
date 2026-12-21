@@ -161,6 +161,10 @@ func TestWorkflowFinalNotificationBaseline(t *testing.T) {
 			TaskSpec: []byte(`{"input":1}`), Options: []string{"continue", "stop"}, Metadata: map[string]string{"state": "review"},
 			Dehydration: &executor.DehydrationPayload{WorkspacePatch: []byte("original patch"), EngineMetadata: map[string]string{"model": "original"}},
 		}
+		want.Question = "Engine requests human review. The engine requested guidance. How should work proceed?"
+		want.Metadata["decision_title"] = "Engine requests human review"
+		want.Metadata["decision_description"] = "The engine requested guidance."
+		want.Metadata["reason"] = want.Reason
 		entry := &executor.TerminalEntry{From: "working", State: "review"}
 		progress := &executor.TerminalProgress{Percentage: 90, Message: "review"}
 		runner.reporter = guardTaskSource(f.backend, h)

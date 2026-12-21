@@ -335,3 +335,16 @@ func TestMarshalViolationsWithRemedy(t *testing.T) {
 		t.Fatalf("wire %s %v", raw, err)
 	}
 }
+
+func TestRetryPromptFindingBeforeFallback(t *testing.T) {
+	b := &daemonRetryBackend{provider: workflow.NewProvider()}
+	params, err := json.Marshal(daemonproto.RetryPromptParams{GateName: "verification", Violations: []coreresult.Violation{{Description: "Test checkout failed"}}, Annotations: []json.RawMessage{json.RawMessage(`{"action_class":"ESCALATE"}`)}, Fallback: "Surface the exact question"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw, err := b.handleRetryPrompt(t.Context(), params)
+	var got daemonproto.RetryPromptResult
+	if err != nil || json.Unmarshal(raw, &got) != nil || got.Question != "Human review requested at verification. Test checkout failed. What should change?" || !reflect.DeepEqual(got.Options, []string{"Address the reported issue"}) {
+		t.Fatalf("prompt=%s err=%v", raw, err)
+	}
+}

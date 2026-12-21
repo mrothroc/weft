@@ -711,3 +711,25 @@ func taskSpecsContainRevision(taskSpecs []json.RawMessage, needle string) bool {
 	}
 	return false
 }
+
+func TestGateEscalationStoresFinding(t *testing.T) {
+	f := newWorkflowContractFixture(t)
+	f.lease.Workflow.ProcessYAML = strings.NewReplacer("gate: inspect", "gate: earlier\n - transition: {from: working, to: checked}\n   gate: verification", "executor_action: execute}", "executor_action: execute, escalation_state: paused}\n - {name: paused, escalation_handler: pause}").Replace(terminalProcess) + "hints:\n  escalation_handler.pause: Surface the exact question\n"
+	f.gates.fn = func(_ context.Context, names []string, _ int) (*gate.RunResult, error) {
+		if names[0] == "earlier" {
+			r := approveResult(names[0])
+			r.Violations = []gate.Violation{{Description: "earlier warning"}}
+			return r, nil
+		}
+		r := workflowContractReject(names[0])
+		r.Violations = []gate.Violation{{Description: "Test checkout failed"}, {Description: "automatic correction"}}
+		r.Annotations = []any{"HUMAN_DECISION", "AUTO_FIX"}
+		return r, nil
+	}
+	assertHandled(t, f.runner(false, nil).RunWorkflow(executor.WithDiagnosticSanitizer(t.Context(), func(s string) string { return s }), f.lease))
+	f.trace.wantReports(t, "escalate")
+	e := f.backend.events[0]
+	if f.gates.calls != 2 || e.Reason != executor.EscalationReasonHumanReviewRequest || e.Question != "Human review requested at verification. Test checkout failed. What should change?" || e.Metadata["workflow_state"] != "paused" || !slices.Equal(e.Options, []string{"Address the reported issue"}) {
+		t.Fatalf("question=%q metadata=%v options=%q", e.Question, e.Metadata, e.Options)
+	}
+}

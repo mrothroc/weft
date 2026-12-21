@@ -8,15 +8,21 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+	"time"
 
 	"wefthq.dev/weft/core/executor"
+	"wefthq.dev/weft/core/gate"
 	coreproto "wefthq.dev/weft/core/plugin/daemonproto"
 	"wefthq.dev/weft/internal/daemon/daemonproto"
 	daemonesc "wefthq.dev/weft/internal/daemon/escalation"
+	"wefthq.dev/weft/internal/redaction"
 	weftlocal "wefthq.dev/weft/plugins/weft-local"
+	"wefthq.dev/weft/plugins/weft-local/internal/escalationoutbox"
 	"wefthq.dev/weft/plugins/weft-local/internal/model"
 	"wefthq.dev/weft/plugins/weft-local/internal/service"
+	"wefthq.dev/weft/plugins/weft-local/internal/storage"
 	"wefthq.dev/weft/plugins/weft-local/internal/storage/sqlite"
+	"wefthq.dev/weft/plugins/weft-local/workflow"
 )
 
 // A test-owned table lets the pre-outbox implementation reach the behavioral
@@ -315,5 +321,88 @@ func TestWorkerOutboxInteractivePauseNeverRecreated(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(root, ".weft", "daemon.db")); !os.IsNotExist(err) {
 		t.Fatalf("interactive pause created daemon.db: %v", err)
+	}
+}
+
+func storedGatePrompt(t *testing.T, finding string) *daemonesc.Escalation {
+	t.Helper()
+	root := t.TempDir()
+	if err := os.Mkdir(filepath.Join(root, ".weft"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	e := outboxEvent()
+	ctx := executor.WithDiagnosticSanitizer(t.Context(), redaction.SanitizeDiagnostic)
+	executor.GateReviewPrompt(ctx, executor.EscalationPromptInput{Gate: "verification", Findings: []gate.Violation{{Description: finding}}}, []any{workflow.ViolationPolicy{ActionClass: workflow.ActionEscalate}}, workflow.NewProvider()).Apply(&e)
+	raw, err := json.Marshal(coreproto.WorkerEscalateParams{LeaseToken: "fixture", Event: e})
+	if err != nil {
+		t.Fatal(err)
+	}
+	decoded, err := coreproto.DecodeWorkerEscalateParams(raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, pending, err := storage.FreezeEscalationIntent("fixture", root, "pause", decoded.Event, time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	record, err := escalationoutbox.Record(*pending)
+	if err != nil {
+		t.Fatal(err)
+	}
+	store, err := daemonesc.NewStore(filepath.Join(root, ".weft", "daemon.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	first, err := store.CreateEscalation(t.Context(), record)
+	if closeErr := store.Close(); err != nil || closeErr != nil {
+		t.Fatal(err, closeErr)
+	}
+	rows := readOutboxEscalations(t, root)
+	if len(rows) != 1 || rows[0].ID != first.ID || !reflect.DeepEqual(rows[0].Options, record.Options) || !reflect.DeepEqual(rows[0].Metadata, record.Metadata) || rows[0].Question != e.Question {
+		t.Fatal("delivery changed on restart")
+	}
+	return rows[0]
+}
+
+func TestLegacyEscalationPromptRoundTrip(t *testing.T) {
+	row := storedGatePrompt(t, strings.Repeat("broken ", 100))
+	raw, err := json.Marshal(coreproto.TaskCreateEscalationParams{TaskID: row.TaskID, Question: row.Question, Options: row.Options, Metadata: row.Metadata})
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := coreproto.DecodeTaskCreateEscalationParams(raw)
+	if err != nil || got.Question != row.Question || !strings.Contains(got.Question, "verification. broken") {
+		t.Fatalf("legacy decode length=%d err=%v", len(row.Question), err)
+	}
+	for _, n := range []int{512, 513} {
+		q := strings.Repeat("x", n)
+		got.Question = q
+		raw, err := json.Marshal(got)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, err = coreproto.DecodeTaskCreateEscalationParams(raw)
+		if (err == nil) != (n == 512) {
+			t.Fatalf("lifecycle length %d: %v", n, err)
+		}
+		view := coreproto.OutsideDecisionView{ID: row.ID, EntityRef: row.TaskID, Revision: "first", Origin: "run", OutcomeID: "outcome", Question: q, Options: row.Options, Metadata: row.Metadata, CreatedAt: row.CreatedAt.UTC(), ConsumptionState: "unclaimed"}
+		raw, err = json.Marshal(view)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, err = coreproto.DecodeOutsideDecisionView(raw)
+		if (err == nil) != (n == 512) {
+			t.Fatalf("outside decision length %d: %v", n, err)
+		}
+	}
+}
+
+func TestStoredFindingRedacted(t *testing.T) {
+	secret := "sk-" + strings.Repeat("x", 20)
+	row := storedGatePrompt(t, strings.Repeat("a", 170)+" safe "+secret)
+	for _, s := range []string{row.Question, row.Metadata["decision_description"]} {
+		if strings.Contains(s, secret) || !strings.Contains(s, "safe [REDACTED]") {
+			t.Error("stored field did not mask token")
+		}
 	}
 }

@@ -437,7 +437,7 @@ func (r *RunnerRuntime) Run(ctx context.Context) (runErr error) {
 			}
 			if !r.revisionBudget.TryAdmitRerun() {
 				releaseExec()
-				return r.escalateForHumanReview(ctx, EscalationReasonBudgetExhausted, "", nil, nil)
+				return r.escalateForHumanReview(ctx, EscalationReasonBudgetExhausted, "", nil, map[string]string{"worktree_path": workspace.RootDir})
 			}
 			r.mu.Lock()
 			findings := r.lastFindings
@@ -676,27 +676,28 @@ func (r *RunnerRuntime) Run(ctx context.Context) (runErr error) {
 		r.mu.RLock()
 		classifier := r.escalationClassifier
 		r.mu.RUnlock()
-		if escalationRequested(classifier, gateResult.Violations, gateResult.Annotations) {
+		name, findings, annotations := rejectionEvidence(gateResult, r.lease.Contract.GateNames)
+		if escalationRequested(classifier, findings, annotations) {
 			r.transition(StateReject)
 			r.mu.Lock()
-			r.lastFindings = gateResult.Violations
-			r.lastGateName = gateResult.GateFamilyName
+			r.lastFindings = findings
+			r.lastGateName = name
 			outputCopy := output
 			r.lastOutput = &outputCopy
 			r.mu.Unlock()
-			question, options := buildHumanReviewPrompt(classifier, gateResult.GateFamilyName, gateResult.Violations, gateResult.Annotations)
+			prompt := GateReviewPrompt(ctx, EscalationPromptInput{Gate: name, Findings: findings}, annotations, classifier)
 			metadata := map[string]string{
-				"gate_name":      gateResult.GateFamilyName,
+				"gate_name":      name,
 				"worktree_path":  workspace.RootDir,
 				"workflow_state": string(StateReject),
 			}
-			return r.escalateForHumanReview(ctx, EscalationReasonHumanReviewRequest, question, options, metadata)
+			return r.escalateForHumanReview(ctx, EscalationReasonHumanReviewRequest, prompt.Question, prompt.Options, prompt.Metadata(metadata, EscalationReasonHumanReviewRequest))
 		}
 
 		// Keep acknowledged rejection findings for the next admitted rerun.
 		r.mu.Lock()
-		r.lastFindings = gateResult.Violations
-		r.lastGateName = gateResult.GateFamilyName
+		r.lastFindings = findings
+		r.lastGateName = name
 		outputCopy := output
 		r.lastOutput = &outputCopy
 		r.mu.Unlock()
@@ -704,7 +705,7 @@ func (r *RunnerRuntime) Run(ctx context.Context) (runErr error) {
 		if !r.revisionBudget.CanRerun() {
 			r.transition(StateReject)
 			metadata := map[string]string{
-				"gate_name":     gateResult.GateFamilyName,
+				"gate_name":     name,
 				"worktree_path": workspace.RootDir,
 			}
 			return r.escalateForHumanReview(ctx, EscalationReasonBudgetExhausted, "", nil, metadata)
@@ -746,7 +747,15 @@ func (r *RunnerRuntime) escalateForHumanReview(ctx context.Context, reason, ques
 // after the report is accepted.
 func (r *RunnerRuntime) escalate(ctx context.Context, reason, question string, options []string, metadata map[string]string, retainCheckpoint bool) error {
 	r.ensureFinalizer(ctx)
-	event := r.buildEscalationEvent(reason)
+	event := r.buildEscalationEvent(ctx, reason)
+	if reason == EscalationReasonBudgetExhausted && question == "" {
+		r.mu.RLock()
+		in := EscalationPromptInput{Source: GatePrompt, Reason: reason, Gate: r.lastGateName, Findings: r.lastFindings, Used: r.revisionBudget.Used(), Limit: r.revisionBudget.Limit(), Engine: r.lease.RequiredEngine, Model: r.lease.Contract.Model}
+		r.mu.RUnlock()
+		p := BuildEscalationPrompt(ctx, in)
+		question, options, metadata = p.Question, p.Options, p.Metadata(metadata, reason)
+		metadata["gate_name"] = in.Gate
+	}
 	event.Question = question
 	event.Options = append([]string{}, options...)
 	// Caller metadata adds path-specific keys, but the lease is the single

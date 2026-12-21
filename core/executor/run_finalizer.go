@@ -309,6 +309,9 @@ func (f *RunFinalizer) prepare(ctx context.Context, request Finalization, stop f
 			session.BeginTerminalDrain(deadline)
 		}
 	}
+	if frozen.Payload.Kind == TerminalReportEscalate {
+		CompleteEscalationPrompt(ctx, &frozen.Payload.Event)
+	}
 	if frozen.Diagnostic != nil {
 		diagnostic := *frozen.Diagnostic
 		var truncated bool

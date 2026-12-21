@@ -48,6 +48,6 @@ func FinalizeProcessObservation(ctx context.Context, finalizer *RunFinalizer, er
 func (r *RunnerRuntime) finalizeProcessObservation(ctx context.Context, err error) (bool, error) {
 	return FinalizeProcessObservation(ctx, r.finalizer, err, func(failure *ExecutionFailureError) (EscalationEvent, error) {
 		r.transition(StateReport)
-		return r.buildEscalationEvent(failure.Reason), nil
+		return r.buildEscalationEvent(ctx, failure.Reason), nil
 	})
 }

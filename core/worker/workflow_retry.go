@@ -124,24 +124,6 @@ func buildRetryPrompt(template string, violations []gate.Violation, annotations 
 	return b.String()
 }
 
-func buildBudgetExhaustionQuestion(gateName string, revisions int, lease *executor.TaskLease, workspace *executor.Workspace) string {
-	engine, model, taskID := "", "", ""
-	if lease != nil {
-		engine = lease.RequiredEngine
-		model = lease.Contract.Model
-		taskID = lease.TaskID
-	}
-	return fmt.Sprintf(
-		"Workflow escalated after revision budget exhaustion at gate %q. Attempts: %d. Engine: %s. Model: %s. Task: %s. Worktree path: %s",
-		gateName,
-		revisions,
-		engine,
-		model,
-		taskID,
-		workspaceRootDir(workspace),
-	)
-}
-
 // AugmentLeaseForRetry creates a copy of the lease with retry prompt context
 // prepended to the task spec. Returns the original lease unchanged if the
 // rendered prompt is empty. `policy` may be nil; the renderer uses the
@@ -203,7 +185,7 @@ func (w *WorkflowRunner) executeWorkAttempt(
 	pending := w.pendingRevision
 	if pending != nil {
 		if !w.revisionBudget.TryAdmitRerun() {
-			return gate.StageOutput{}, w.handleBudgetExhaustion(ctx, lease, workspace, def, workState, pending.gateFrom, pending.gateTo, pending.lastGateName, pending.evaluationAttempt)
+			return gate.StageOutput{}, w.handleBudgetExhaustion(ctx, lease, workspace, def, workState, pending.gateFrom, pending.gateTo, pending.lastGateName, pending.evaluationAttempt, pending.rejectedFindings)
 		}
 		guidance := w.selectedRetryPrompt(def, workState, pending.gateFrom)
 		guidance += pending.siblingGuidance
@@ -448,6 +430,7 @@ func (w *WorkflowRunner) evaluateGateSequence(
 	var passedGateResults []gate.GateResult
 	allPassed := true
 	var rejectedGate string
+	var rejectedStart int
 
 	for pos, gn := range gateNames {
 		gateOutput := gate.StageOutput{Data: input.forBinding(plan.bindings[pos])}
@@ -521,6 +504,8 @@ func (w *WorkflowRunner) evaluateGateSequence(
 		if !result.Accepted {
 			allPassed = false
 			rejectedGate = gn
+			// Only this occurrence owns the rejection. Earlier warnings still inform retries.
+			rejectedStart = len(allViolations) - len(result.Violations)
 			break // short-circuit: skip remaining gates
 		}
 
@@ -539,8 +524,8 @@ func (w *WorkflowRunner) evaluateGateSequence(
 		}
 	}
 	return gateSequenceResult{
-		allPassed:      allPassed,
-		rejectedGate:   rejectedGate,
+		allPassed:    allPassed,
+		rejectedGate: rejectedGate, rejectedStart: rejectedStart,
 		allViolations:  allViolations,
 		allAnnotations: allAnnotations,
 	}, nil
@@ -615,6 +600,7 @@ func (w *WorkflowRunner) handleGateRejection(
 	def *process.ProcessDefinition,
 	workState, gateFrom, gateTo string,
 	rejectedGate string,
+	rejectedStart int,
 	allViolations []gate.Violation,
 	allAnnotations []any,
 	attempt int,
@@ -626,7 +612,7 @@ func (w *WorkflowRunner) handleGateRejection(
 	// prompt rendering and follow-up retries see the correct
 	// per-violation policy.
 	policy := w.retryPolicy()
-	autoFix, autoFixAnnotations, escalateViolations, escalateAnnotations := policy.Partition(rejectedGate, allViolations, allAnnotations)
+	autoFix, autoFixAnnotations, escalateViolations, escalateAnnotations := policy.Partition(rejectedGate, allViolations[rejectedStart:], allAnnotations[rejectedStart:])
 
 	// Human escalation ends this lease before omega, budget or automatic revision.
 	if len(escalateViolations) > 0 {
@@ -660,6 +646,7 @@ func (w *WorkflowRunner) handleGateRejection(
 			metadata["gate_name"] = rejectedGate
 			metadata["omega"] = fmt.Sprintf("%.3f", omega)
 			metadata["omega_threshold"] = fmt.Sprintf("%.3f", w.getOmegaThreshold())
+			p := executor.BuildEscalationPrompt(ctx, executor.EscalationPromptInput{Source: executor.GatePrompt, Reason: "WEAK_ENGINE", Gate: rejectedGate, Omega: metadata["omega"], Threshold: metadata["omega_threshold"], Findings: autoFix})
 			if escErr := w.escalateForHumanReview(
 				ctx,
 				lease,
@@ -667,9 +654,7 @@ func (w *WorkflowRunner) handleGateRejection(
 				escalationState,
 				handler,
 				"WEAK_ENGINE",
-				buildStateEscalationQuestion(def, escalationState, lease, workspace),
-				nil,
-				metadata,
+				p.Question, p.Options, p.Metadata(metadata, "WEAK_ENGINE"),
 			); escErr != nil {
 				return gateRejectionResult{}, escErr
 			}
@@ -678,7 +663,7 @@ func (w *WorkflowRunner) handleGateRejection(
 	}
 
 	if !w.revisionBudget.CanRerun() {
-		if err := w.handleBudgetExhaustion(ctx, lease, workspace, def, workState, gateFrom, gateTo, rejectedGate, attempt+1); err != nil {
+		if err := w.handleBudgetExhaustion(ctx, lease, workspace, def, workState, gateFrom, gateTo, rejectedGate, attempt+1, autoFix); err != nil {
 			return gateRejectionResult{}, err
 		}
 		return gateRejectionResult{terminal: true}, nil
@@ -753,7 +738,7 @@ func (w *WorkflowRunner) runWorkStage(
 			return true, gateTo, false, nil
 		}
 
-		rejectionResult, rejectionErr := w.handleGateRejection(ctx, lease, workspace, def, workState, gateFrom, gateTo, gateResult.rejectedGate, gateResult.allViolations, gateResult.allAnnotations, attempt)
+		rejectionResult, rejectionErr := w.handleGateRejection(ctx, lease, workspace, def, workState, gateFrom, gateTo, gateResult.rejectedGate, gateResult.rejectedStart, gateResult.allViolations, gateResult.allAnnotations, attempt)
 		if rejectionErr != nil {
 			return false, "", true, rejectionErr
 		}
@@ -766,10 +751,11 @@ func (w *WorkflowRunner) runWorkStage(
 
 		outputCopy := output
 		w.pendingRevision = &workStageAttemptState{
-			lastFindings:    append([]gate.Violation(nil), rejectionResult.allViolations...),
-			findingRefs:     findingRefsForRejection(w.lastRejectedGate, rejectionResult.allViolations),
-			lastAnnotations: append([]any(nil), rejectionResult.allAnnotations...),
-			lastGateName:    gateResult.rejectedGate, lastOutput: &outputCopy,
+			rejectedFindings: gateResult.allViolations[gateResult.rejectedStart:],
+			lastFindings:     append([]gate.Violation(nil), rejectionResult.allViolations...),
+			findingRefs:      findingRefsForRejection(w.lastRejectedGate, rejectionResult.allViolations),
+			lastAnnotations:  append([]any(nil), rejectionResult.allAnnotations...),
+			lastGateName:     gateResult.rejectedGate, lastOutput: &outputCopy,
 			gateFrom: gateFrom, gateTo: gateTo, evaluationAttempt: attempt + 1,
 		}
 
@@ -835,24 +821,11 @@ func (w *WorkflowRunner) escalateGateViolations(
 	if escalationState == "" {
 		escalationState = gateFrom
 	}
-	question, options := buildViolationEscalationPrompt(
-		policy,
-		rejectedGate,
-		escalateViolations,
-		escalateAnnotations,
-		buildStateEscalationQuestion(def, escalationState, lease, workspace),
-	)
-	if escErr := w.escalateForHumanReview(
-		ctx,
-		lease,
-		workspace,
-		escalationState,
-		handler,
-		executor.EscalationReasonHumanReviewRequest,
-		question,
-		options,
-		workEscalationMetadata(workState, escalationState, handler, workspace),
-	); escErr != nil {
+	p := executor.GateReviewPrompt(ctx, executor.EscalationPromptInput{Gate: rejectedGate, Findings: escalateViolations}, escalateAnnotations, policy)
+	metadata := workEscalationMetadata(workState, escalationState, handler, workspace)
+	metadata["gate_name"] = rejectedGate
+	const reason = executor.EscalationReasonHumanReviewRequest
+	if escErr := w.escalateForHumanReview(ctx, lease, workspace, escalationState, handler, reason, p.Question, p.Options, p.Metadata(metadata, reason)); escErr != nil {
 		return gateRejectionResult{}, escErr
 	}
 
@@ -870,6 +843,7 @@ func (w *WorkflowRunner) handleBudgetExhaustion(
 	workState, gateFrom, gateTo string,
 	rejectedGate string,
 	evaluationAttempt int,
+	findings []gate.Violation,
 ) error {
 	escalationState, handler := findEscalationState(def, gateFrom, workState, gateTo)
 	if escalationState == "" {
@@ -883,17 +857,9 @@ func (w *WorkflowRunner) handleBudgetExhaustion(
 	metadata := workEscalationMetadata(workState, escalationState, handler, workspace)
 	metadata["gate_name"] = rejectedGate
 	metadata["attempt_count"] = fmt.Sprintf("%d", evaluationAttempt)
-	if escErr := w.escalateForHumanReview(
-		ctx,
-		lease,
-		workspace,
-		escalationState,
-		handler,
-		executor.EscalationReasonBudgetExhausted,
-		buildBudgetExhaustionQuestion(rejectedGate, evaluationAttempt, lease, workspace),
-		nil,
-		metadata,
-	); escErr != nil {
+	const reason = executor.EscalationReasonBudgetExhausted
+	p := executor.BuildEscalationPrompt(ctx, executor.EscalationPromptInput{Source: executor.GatePrompt, Reason: reason, Gate: rejectedGate, Findings: findings, Used: w.revisionBudget.Used(), Limit: w.revisionBudget.Limit(), Engine: lease.RequiredEngine, Model: lease.Contract.Model})
+	if escErr := w.escalateForHumanReview(ctx, lease, workspace, escalationState, handler, reason, p.Question, p.Options, p.Metadata(metadata, reason)); escErr != nil {
 		return escErr
 	}
 	return nil

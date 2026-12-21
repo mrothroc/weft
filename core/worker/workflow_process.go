@@ -2,7 +2,6 @@ package worker
 
 import (
 	"context"
-	"fmt"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -45,28 +44,6 @@ func stateEscalationState(def *process.ProcessDefinition, state string) string {
 		return ""
 	}
 	return s.EscalationState
-}
-
-func escalationQuestionTemplate(def *process.ProcessDefinition, state string) string {
-	if def == nil {
-		return ""
-	}
-	handler := stateEscalationHandler(def, state)
-	if handler == "" {
-		return ""
-	}
-	if template := def.Hints["escalation_handler."+handler]; template != "" {
-		return template
-	}
-	if state == "waiting_for_human" || state == "escalated" {
-		if hint := def.Hints["transition."+state]; hint != "" {
-			return hint
-		}
-		if state == "escalated" {
-			return def.Hints["transition.waiting_for_human"]
-		}
-	}
-	return ""
 }
 
 func stateRetryPrompt(def *process.ProcessDefinition, state string) string {
@@ -170,15 +147,6 @@ func findEscalationState(def *process.ProcessDefinition, candidates ...string) (
 	}
 
 	return "", ""
-}
-
-func buildStateEscalationQuestion(def *process.ProcessDefinition, state string, lease *executor.TaskLease, workspace *executor.Workspace) string {
-	handler := stateEscalationHandler(def, state)
-	question := interpolateHint(escalationQuestionTemplate(def, state), buildStateTemplateVars(lease, workspace, state, handler))
-	if question != "" {
-		return question
-	}
-	return fmt.Sprintf("Workflow state %q requires human input before task %s can continue. Worktree path: %s", state, lease.TaskID, workspaceRootDir(workspace))
 }
 
 func buildStateEscalationMetadata(state, handler string, workspace *executor.Workspace) map[string]string {

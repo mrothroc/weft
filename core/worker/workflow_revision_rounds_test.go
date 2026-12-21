@@ -102,7 +102,7 @@ transitions:
 			})
 			runner := NewWorkflowRunner(backend, func(string) (executor.RuntimeEngine, error) { return engine, nil }, provisioner, nil)
 			runner.runStates, runner.artifactHooks, runner.executionSettingsVersion = state, hooks, 1
-			err := runner.RunWorkflow(t.Context(), lease)
+			err := runner.RunWorkflow(executor.WithDiagnosticSanitizer(t.Context(), func(v string) string { return v }), lease)
 			if calls != 2*wantRounds || hooks.rounds != wantRounds {
 				t.Fatalf("launches=%d rounds=%d, want %d and %d: %v", calls, hooks.rounds, 2*wantRounds, wantRounds, err)
 			}
@@ -176,7 +176,7 @@ func TestRevisionRoundsQuestion(t *testing.T) {
 		Inputs:  []executor.ArtifactInput{{StoredRef: "actual-input", Revision: "reviewed-revision"}},
 		Receipt: executor.ArtifactAck{StoredRef: "ref", Revision: "later-revision", Findings: []executor.ArtifactFinding{finding}},
 	}
-	question := artifactRoundQuestion(data, 5, 5, "STAGE_REVISION_ROUND_LIMIT", meta)
+	question := artifactRoundQuestion(executor.WithDiagnosticSanitizer(t.Context(), func(v string) string { return v }), data, 5, 5, "STAGE_REVISION_ROUND_LIMIT", meta)
 	if !utf8.ValidString(question) || len(question) > 512 || !strings.Contains(question, "actual-input@reviewed-revision") ||
 		!strings.Contains(question, "round 5/5") || !strings.Contains(question, "metadata") {
 		t.Fatalf("question lacks usable evidence: %q", question)

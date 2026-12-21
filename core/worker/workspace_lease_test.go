@@ -187,7 +187,7 @@ func TestWorkflowRecoveryHelperPersistsInspection(t *testing.T) {
 	ws := &executor.Workspace{RootDir: t.TempDir()}
 	runner.finalizer = runner.newFinalizer(context.Background(), &lease)
 	runner.finalizer.SetWorkspace(ws)
-	if err := runner.handleBudgetExhaustion(context.Background(), &lease, ws, &process.ProcessDefinition{}, "work", "work", "done", "verification", 1); err != nil {
+	if err := runner.handleBudgetExhaustion(context.Background(), &lease, ws, &process.ProcessDefinition{}, "work", "work", "done", "verification", 1, nil); err != nil {
 		assertHandled(t, err)
 	} else {
 		t.Fatal("accepted escalation did not end the lease")

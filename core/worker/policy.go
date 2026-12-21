@@ -37,7 +37,7 @@ type RetryPolicyProvider interface {
 
 	// EscalationPrompt returns the human-facing question and options
 	// for the given violations. Returns ("", nil) to let the caller
-	// fall back to its built-in default. The annotations slice is
+	// use executor.GateReviewPrompt defaults. The annotations slice is
 	// aligned-by-index with violations.
 	EscalationPrompt(gateName string, violations []gate.Violation, annotations []any, fallback string) (question string, options []string)
 

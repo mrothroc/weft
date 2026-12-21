@@ -430,7 +430,9 @@ func (w *WorkflowRunner) runWorkflow(ctx context.Context, lease *executor.TaskLe
 			payload = executor.TerminalPayload{Kind: executor.TerminalReportFail, Reason: fmt.Sprintf("%s: %s", WorkflowTerminalFailureReason, state)}
 		}
 		if handler != "" {
-			event, err := w.buildHumanReviewEvent(ctx, lease, workspace, state, handler, strings.ToUpper(handler), buildStateEscalationQuestion(def, state, lease, workspace), nil, buildStateEscalationMetadata(state, handler, workspace))
+			reason := strings.ToUpper(handler)
+			p := executor.BuildEscalationPrompt(ctx, executor.EscalationPromptInput{Source: executor.HandlerPrompt, Reason: reason, State: state, TaskID: lease.TaskID})
+			event, err := w.buildHumanReviewEvent(ctx, lease, workspace, state, handler, reason, p.Question, p.Options, p.Metadata(buildStateEscalationMetadata(state, handler, workspace), reason))
 			if err != nil {
 				return err
 			}

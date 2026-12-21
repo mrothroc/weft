@@ -18,8 +18,11 @@ func TestEscalationQuestionTemplate_PrefersHandlerHint(t *testing.T) {
 		},
 	}
 
-	if got := escalationQuestionTemplate(def, "awaiting_input"); got != "handler hint" {
-		t.Fatalf("escalationQuestionTemplate() = %q, want %q", got, "handler hint")
+	if def.Hints["escalation_handler."+stateEscalationHandler(def, "awaiting_input")] != "handler hint" {
+		t.Fatal("engine hint unavailable")
+	}
+	if got := stateEscalationHandler(def, "awaiting_input"); got != "operator_input" {
+		t.Fatalf("stateEscalationHandler() = %q, want %q", got, "operator_input")
 	}
 }
 
@@ -30,8 +33,8 @@ func TestEscalationQuestionTemplate_EmptyWithoutHandler(t *testing.T) {
 		},
 	}
 
-	if got := escalationQuestionTemplate(def, "awaiting_input"); got != "" {
-		t.Fatalf("escalationQuestionTemplate() = %q, want empty string", got)
+	if got := stateEscalationHandler(def, "awaiting_input"); got != "" {
+		t.Fatalf("stateEscalationHandler() = %q, want empty string", got)
 	}
 }
 
@@ -63,7 +66,7 @@ func TestBuildStateEscalationQuestion_InterpolatesStateAndHandler(t *testing.T) 
 	lease := &executor.TaskLease{LeaseGeneration: "1", LeaseTimeout: time.Minute, TaskID: "task-123"}
 	workspace := &executor.Workspace{RootDir: "/tmp/project-alpha"}
 
-	got := buildStateEscalationQuestion(def, "awaiting_input", lease, workspace)
+	got := interpolateHint(def.Hints["escalation_handler.operator_input"], buildStateTemplateVars(lease, workspace, "awaiting_input", stateEscalationHandler(def, "awaiting_input")))
 	want := "State awaiting_input using operator_input for task task-123 in /tmp/project-alpha."
 	if got != want {
 		t.Fatalf("buildStateEscalationQuestion() = %q, want %q", got, want)

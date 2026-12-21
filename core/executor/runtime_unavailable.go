@@ -55,8 +55,8 @@ func (r *RunnerRuntime) handleUnavailableGate(ctx context.Context, cause error, 
 		if workspace != nil && workspace.RootDir != "" {
 			metadata["worktree_path"] = workspace.RootDir
 		}
-		question := fmt.Sprintf("Gate %q could not be evaluated (%s). Workflow paused for human review. Restore the evaluator and resume, or explicitly revise the binding policy.", record.GateName, d.Reason)
-		return false, r.escalateForHumanReview(ctx, EscalationReasonGateUnavailable, question, nil, metadata)
+		p := BuildEscalationPrompt(ctx, EscalationPromptInput{Source: GatePrompt, Reason: EscalationReasonGateUnavailable, Gate: record.GateName, Class: string(d.Class), Cause: d.Reason, Action: d.PolicyAction})
+		return false, r.escalateForHumanReview(ctx, EscalationReasonGateUnavailable, p.Question, p.Options, p.Metadata(metadata, EscalationReasonGateUnavailable))
 	default:
 		return false, fmt.Errorf("invalid unavailable policy action %q", d.PolicyAction)
 	}

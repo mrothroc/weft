@@ -1,8 +1,8 @@
 package executor
 
 import (
+	"context"
 	"encoding/json"
-	"fmt"
 	"strings"
 
 	"wefthq.dev/weft/core/gate"
@@ -108,7 +108,7 @@ type EscalationClassifier interface {
 
 	// EscalationPrompt returns the human-facing question and options
 	// for the given violations. Returns ("", nil) to let the caller
-	// fall back to its built-in default.
+	// use GateReviewPrompt defaults.
 	EscalationPrompt(gateName string, violations []gate.Violation, annotations []any, fallback string) (question string, options []string)
 }
 
@@ -135,49 +135,6 @@ func escalationRequested(classifier EscalationClassifier, violations []gate.Viol
 	return classifier.ShouldEscalate(violations, annotations)
 }
 
-// buildHumanReviewPrompt asks the classifier for the human-facing
-// prompt. When the classifier returns empty values, falls back to a
-// summary built from the violation descriptions.
-func buildHumanReviewPrompt(classifier EscalationClassifier, gateName string, violations []gate.Violation, annotations []any) (string, []string) {
-	if classifier == nil {
-		classifier = noopEscalationClassifier{}
-	}
-	fallback := defaultHumanReviewQuestion(gateName, violations)
-	question, options := classifier.EscalationPrompt(gateName, violations, annotations, fallback)
-	if question == "" {
-		question = fallback
-	}
-	if len(options) == 0 {
-		options = []string{
-			"Provide the preferred approach and resume",
-			"Request another revision with specific guidance",
-			"Cancel or re-scope the task",
-		}
-	}
-	return question, options
-}
-
-// defaultHumanReviewQuestion builds the canned summary used when the
-// classifier does not supply a custom prompt. Identical wording to the
-// original fallback so downstream tooling sees the same string.
-func defaultHumanReviewQuestion(gateName string, violations []gate.Violation) string {
-	var summaries []string
-	for _, v := range violations {
-		summary := strings.TrimSpace(v.Description)
-		if summary != "" {
-			summaries = append(summaries, summary)
-		}
-	}
-	question := "Human review requested after gate rejection"
-	if gateName != "" {
-		question = fmt.Sprintf("Gate %q requested human review", gateName)
-	}
-	if len(summaries) > 0 {
-		question = question + ": " + strings.Join(summaries, "; ")
-	}
-	return question
-}
-
 // GateAttempt is one gate evaluation within a single revision attempt.
 type GateAttempt struct {
 	// AttemptNumber is the 1-based revision attempt index.
@@ -199,7 +156,7 @@ type GateAttempt struct {
 // Note: When multiple gates are evaluated per attempt, the resulting
 // GateAttempt entries will share the same AttemptNumber. This is by design —
 // each entry represents one gate's outcome within that attempt.
-func (r *RunnerRuntime) buildEscalationEvent(reason string) EscalationEvent {
+func (r *RunnerRuntime) buildEscalationEvent(ctx context.Context, reason string) EscalationEvent {
 	r.mu.RLock()
 	defer r.mu.RUnlock()
 
@@ -208,7 +165,7 @@ func (r *RunnerRuntime) buildEscalationEvent(reason string) EscalationEvent {
 		for _, gr := range run.Results {
 			var findings []string
 			for _, v := range gr.Violations {
-				findings = append(findings, v.Description)
+				findings = append(findings, SanitizeFinding(ctx, v.Description))
 			}
 			disp := "PASSED"
 			if !gr.Passed {
@@ -226,7 +183,7 @@ func (r *RunnerRuntime) buildEscalationEvent(reason string) EscalationEvent {
 		if len(run.Results) == 0 && len(run.Violations) > 0 {
 			var findings []string
 			for _, v := range run.Violations {
-				findings = append(findings, v.Description)
+				findings = append(findings, SanitizeFinding(ctx, v.Description))
 			}
 			disp := "PASSED"
 			if !run.Accepted {
@@ -285,4 +242,34 @@ func lastFailedGateName(history []gate.RunResult) string {
 		}
 	}
 	return ""
+}
+
+// rejectionEvidence prefers the aggregate policy alignment. Some runners only
+// populate individual gate results, in which case reconstruct both slices.
+func rejectionEvidence(r *gate.RunResult, roster []string) (string, []gate.Violation, []any) {
+	name := r.GateFamilyName
+	vs, ann := r.Violations, r.Annotations
+	if len(vs) == 0 {
+		ann = nil
+		var failed []string
+		for _, g := range r.Results {
+			if g.Passed || g.NotApplicable {
+				continue
+			}
+			failed = append(failed, g.GateName)
+			vs = append(vs, g.Violations...)
+			if len(g.Annotations) == len(g.Violations) {
+				ann = append(ann, g.Annotations...)
+			} else {
+				ann = append(ann, make([]any, len(g.Violations))...)
+			}
+		}
+		if len(failed) == 1 && failed[0] != "" {
+			name = failed[0]
+		}
+	}
+	if name == "" {
+		name = strings.Join(roster, ",")
+	}
+	return name, vs, ann
 }

@@ -385,3 +385,40 @@ func TestUnavailableRecoveryErrorPreservesCause(t *testing.T) {
 		})
 	}
 }
+
+func TestUnavailablePromptLiveAndResumed(t *testing.T) {
+	t.Run("resumed automatic", func(t *testing.T) {
+		reporter := &rrRecordingBackend{resumeMockBackend: &resumeMockBackend{}}
+		loop := newWorkerLoopForResume(reporter, &wfMockGateRunner{}, newResumeMockCheckpointStore())
+		cp := terminalCheckpoint("fixture", "lease", t.TempDir())
+		cp.StageOutput = []byte(`{"completion_evidence":{}}`)
+		saved := restoredCompletion{auto: &automaticProgress{Policies: []string{""}}}
+		_, err := loop.recordResumedAutomatic(t.Context(), &cp, saved, "inspect", nil, workflowContractUnavailable(), nil, executor.NewGateInvocationLedger(nil))
+		if !isHandledOutcome(err) || len(reporter.escalateCalls) != 1 {
+			t.Fatalf("resumed unavailable: %v", err)
+		}
+		checkUnavailablePrompt(t, reporter.escalateCalls[0].event)
+	})
+
+	for _, mode := range []string{"workflow", "flat"} {
+		t.Run(mode, func(t *testing.T) {
+			f := newWorkflowContractFixture(t)
+			f.gates.fn = func(context.Context, []string, int) (*gate.RunResult, error) {
+				return nil, workflowContractUnavailable()
+			}
+			if mode == "flat" {
+				assertHandled(t, executor.NewRunnerRuntime(*f.lease, f.prov, f.engine, f.gates, f.backend).Run(t.Context()))
+			} else {
+				assertHandled(t, f.runner(false, nil).RunWorkflow(t.Context(), f.lease))
+			}
+			f.trace.wantReports(t, "escalate")
+			checkUnavailablePrompt(t, f.backend.events[0])
+		})
+	}
+}
+func checkUnavailablePrompt(t *testing.T, e executor.EscalationEvent) {
+	t.Helper()
+	if e.Metadata["decision_title"] != "Gate unavailable at inspect" || !strings.Contains(e.Question, "Class unavailable. Cause transport_failure. Policy escalate.") || len(e.Options) != 1 || e.Options[0] != "Check evaluator availability" {
+		t.Fatalf("unavailable question=%q options=%q", e.Question, e.Options)
+	}
+}

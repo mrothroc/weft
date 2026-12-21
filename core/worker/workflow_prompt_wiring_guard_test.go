@@ -367,3 +367,24 @@ func explicitCapabilityWorkflowFactory(fn *ast.FuncDecl) bool {
 	result, ok := fn.Body.List[5].(*ast.ReturnStmt)
 	return ok && len(result.Results) == 1 && ident(result.Results[0], "w")
 }
+
+func TestHumanPromptNeverReadsHandlerHints(t *testing.T) {
+	for _, dir := range []string{".", "../executor"} {
+		files, err := filepath.Glob(filepath.Join(dir, "*.go"))
+		if err != nil || len(files) == 0 {
+			t.Fatal(dir, err)
+		}
+		for _, file := range files {
+			if strings.HasSuffix(file, "_test.go") {
+				continue
+			}
+			data, err := os.ReadFile(file)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if strings.Contains(string(data), `"escalation_handler.`) || filepath.Base(file) != "escalation_prompt.go" && strings.Contains(string(data), ".EscalationPrompt(") {
+				t.Errorf("human question bypass in %s", file)
+			}
+		}
+	}
+}

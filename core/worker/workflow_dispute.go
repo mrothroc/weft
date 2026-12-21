@@ -453,5 +453,7 @@ func (w *WorkflowRunner) escalateDispute(ctx context.Context, lease *executor.Ta
 		metadata["reviewed_head"] = w.dispute.reviewedHead
 	}
 	question := fmt.Sprintf("Review the unresolved dispute for gate %q in evaluation %s.", metadata["gate_name"], metadata["evaluation_id"])
-	return w.escalateForHumanReview(ctx, lease, workspace, state, handler, executor.EscalationReasonHumanReviewRequest, question, nil, metadata)
+	const reason = executor.EscalationReasonHumanReviewRequest
+	p := executor.BuildEscalationPrompt(ctx, executor.EscalationPromptInput{Source: executor.DisputePrompt, Reason: reason, Gate: metadata["gate_name"], Detail: question})
+	return w.escalateForHumanReview(ctx, lease, workspace, state, handler, reason, p.Question, p.Options, p.Metadata(metadata, reason))
 }

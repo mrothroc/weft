@@ -110,3 +110,26 @@ func (errorDaemonRouter) RouteDaemon(_ context.Context, _ *plugin.Request) (*plu
 func TestRetryPolicyBackend_NoPluginWorkflowImport(t *testing.T) {
 	assertFileHasNoImportPrefix(t, "retry_policy.go", "wefthq.dev/weft/plugins/weft-local")
 }
+
+type findingRouter struct {
+	t     *testing.T
+	calls int
+}
+
+func (r *findingRouter) RouteDaemon(_ context.Context, req *plugin.Request) (*plugin.Response, error) {
+	r.calls++
+	if strings.Contains(string(req.Params), "sk-") || !strings.Contains(string(req.Params), "safe [REDACTED]") {
+		r.t.Error("retry request exposed an unmasked finding")
+	}
+	return nil, context.DeadlineExceeded
+}
+func TestRetryFindingRedacted(t *testing.T) {
+	r := &findingRouter{t: t}
+	p := NewPluginRetryPolicyBackend(r)
+	v := []gate.Violation{{Description: "safe sk-" + strings.Repeat("x", 20)}}
+	p.ShouldEscalate(v, nil)
+	p.EscalationPrompt("review", v, nil, "")
+	if r.calls != 2 || !strings.Contains(v[0].Description, "sk-") {
+		t.Fatal("missing calls or mutated verdict")
+	}
+}

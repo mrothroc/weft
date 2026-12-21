@@ -487,7 +487,7 @@ func TestRunnerRuntime_HumanReviewRequestedSkipsRevisionLoop(t *testing.T) {
 
 	rt := newRuntime(&stubProvisioner{}, eng, gr, ts)
 	rt.SetEscalationClassifier(stubEscalationClassifier{})
-	err := rt.Run(context.Background())
+	err := rt.Run(WithDiagnosticSanitizer(t.Context(), func(v string) string { return v }))
 	if !isHandledOutcome(err) {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -501,7 +501,7 @@ func TestRunnerRuntime_HumanReviewRequestedSkipsRevisionLoop(t *testing.T) {
 	if ts.lastEscalation.Reason != EscalationReasonHumanReviewRequest {
 		t.Fatalf("expected escalation reason %q, got %q", EscalationReasonHumanReviewRequest, ts.lastEscalation.Reason)
 	}
-	if ts.lastEscalation.Question != "Which cache backend should we standardize on?" {
+	if ts.lastEscalation.Question != "Which cache backend should we standardize on? Human review requested at code_review. architecture – choose the cache backend." {
 		t.Fatalf("question = %q", ts.lastEscalation.Question)
 	}
 	if len(ts.lastEscalation.Options) != 3 {

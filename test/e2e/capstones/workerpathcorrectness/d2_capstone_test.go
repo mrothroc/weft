@@ -250,7 +250,10 @@ func externalEffectEscalation(t *testing.T, f *e2eutil.PublicationFixture) escal
 	}
 	var found []escalationRow
 	for _, row := range envelope.Data {
-		if strings.Contains(row.Question, "EXTERNAL_EFFECT_VIOLATION") {
+		if row.Metadata["reason"] == "EXTERNAL_EFFECT_VIOLATION" {
+			if !strings.Contains(row.Question, "EXTERNAL_EFFECT_VIOLATION") {
+				t.Fatalf("external effect question lost the violation code: %s", row.Question)
+			}
 			found = append(found, row)
 		}
 	}

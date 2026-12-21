@@ -25,6 +25,7 @@ import (
 	"wefthq.dev/weft/internal/daemon/taskcoord"
 	iexecutor "wefthq.dev/weft/internal/executor"
 	"wefthq.dev/weft/internal/executor/cliexec"
+	"wefthq.dev/weft/internal/redaction"
 	"wefthq.dev/weft/internal/worker/runtimepath"
 )
 
@@ -854,6 +855,9 @@ func (p *PreparedDispatch) Submit(ctx context.Context) (out DispatchOutcome, err
 		runOnce = a.WrapRunOnce(runOnce)
 	}
 	workspacePossible = true
+	ctx = executor.WithDiagnosticSanitizer(ctx, func(original string) string {
+		return redaction.SanitizeDiagnosticForPublication(original, []string{p.input.Root})
+	})
 	observation, err := runOnce(ctx, worker.RunInput{Lease: lease, Authority: authority.Authority(grant), HostAdhoc: true, RenewalCadence: cadence, NextSequence: 1, ResultExpectation: "workspace_result"})
 	out.Observation = &observation
 	for _, receipt := range observation.Events {
