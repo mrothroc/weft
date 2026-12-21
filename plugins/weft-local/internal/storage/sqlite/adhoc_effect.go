@@ -8,6 +8,7 @@ import (
 
 	"wefthq.dev/weft/core/plugin/daemonproto"
 	"wefthq.dev/weft/core/timefmt"
+	"wefthq.dev/weft/plugins/weft-local/internal/model"
 	"wefthq.dev/weft/plugins/weft-local/internal/storage"
 )
 
@@ -198,4 +199,51 @@ func PutAdhocCancellation(ctx context.Context, tx storage.Store, p daemonproto.A
 	}
 	err = putAdhocConsumption(ctx, tx, p.Reference, "cancelled", raw, now)
 	return adhocCancelResult(p, "cancelled", raw, false), err
+}
+
+// SettledAdhocClaim checks provider evidence for advice only. A missing guard
+// alone cannot distinguish a retired binding from an unrelated claim.
+func SettledAdhocClaim(ctx context.Context, tx storage.Store, task *model.Task) bool {
+	storeTx, err := completionTransactionStore(tx)
+	if err != nil || task.ClaimedAt == nil {
+		return false
+	}
+	holds, err := competingDispatchTaskHolds(ctx, storeTx.tx, task.ID, dispatchAuthority{})
+	if err != nil || holds != 0 {
+		return false
+	}
+	sessions, err := tx.ListWorkSessions(ctx, storage.WorkSessionFilter{TaskID: task.ID})
+	if err != nil {
+		return false
+	}
+	var binding, run string
+	for _, session := range sessions {
+		if session.Status == model.WorkSessionStatusActive {
+			return false
+		}
+		if session.AgentID != task.ClaimedBy || session.ExecutionSource != "daemon.adhoc" || session.Status != model.WorkSessionStatusEnded || session.Metadata["terminal_reason"] != "adhoc_binding_retired" {
+			continue
+		}
+		if binding != "" || session.EndedAt == nil || task.ClaimedAt.After(*session.EndedAt) {
+			return false
+		}
+		binding, run = session.Metadata["adhoc_binding_id"], session.Metadata["run_id"]
+		if binding == "" || run == "" {
+			return false
+		}
+	}
+	if binding == "" {
+		return false
+	}
+	var raw []byte
+	var count int
+	err = storeTx.tx.QueryRowContext(ctx, `SELECT receipt, count(*) OVER () FROM adhoc_effect_consumptions
+ WHERE binding_id=? AND effect_kind='release' AND outcome='receipt' AND effect_phase='closed'`, binding).Scan(&raw, &count)
+	var r daemonproto.AdhocEffectReceipt
+	if err != nil || count != 1 || daemonproto.DecodeClosed(raw, &r) != nil {
+		return false
+	}
+	store, err := AdhocStoreID(ctx, tx)
+	return err == nil && r.Scope.StoreID == store && r.Scope.TaskRef == task.ID && r.ActorID == task.ClaimedBy && r.Run.RunID == run && r.BindingID == binding &&
+		r.Kind == "release" && r.Phase == "closed" && r.Refusal == "" && r.RefusalKind == "" && CheckAdhocTaskScope(ctx, tx, r.Scope) == nil
 }

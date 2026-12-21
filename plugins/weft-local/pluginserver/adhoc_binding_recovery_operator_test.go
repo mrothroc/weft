@@ -18,18 +18,27 @@ import (
 	"testing"
 	"time"
 
+	"github.com/google/shlex"
 	"github.com/google/uuid"
 	"wefthq.dev/weft/core/executor"
 	"wefthq.dev/weft/core/plugin/daemonproto"
+	"wefthq.dev/weft/core/testutil/gitfixture"
+	"wefthq.dev/weft/core/timefmt"
 	"wefthq.dev/weft/internal/daemon/adhoclease"
 	"wefthq.dev/weft/internal/daemon/dispatch"
 	"wefthq.dev/weft/internal/daemon/dispatch/admissionstore"
 	"wefthq.dev/weft/internal/daemon/runcomposition"
 	"wefthq.dev/weft/internal/daemon/taskcoord"
+	"wefthq.dev/weft/internal/executor/executortest"
 	"wefthq.dev/weft/internal/process"
+	"wefthq.dev/weft/internal/procidentity"
 	"wefthq.dev/weft/internal/worker/runtimepath"
 	localprovider "wefthq.dev/weft/plugins/weft-local"
+	"wefthq.dev/weft/plugins/weft-local/internal/designapproval"
+	"wefthq.dev/weft/plugins/weft-local/internal/model"
+	"wefthq.dev/weft/plugins/weft-local/internal/service"
 	"wefthq.dev/weft/plugins/weft-local/workflow"
+	sdlc "wefthq.dev/weft/sdlc-contract"
 )
 
 type bindingOwnerResult struct {
@@ -282,7 +291,7 @@ func exerciseRetainedBinding(t *testing.T, override bool) {
 	if f.count(t, "adhoc_effect_consumptions") != before+2 || !slices.Equal(originalBindingReceipts(t, f), businessReceipts) {
 		t.Fatal("recovery changed original operation consumption")
 	}
-	if audit := result.Receipt.OperationID; audit != attachment.BindingRecoveryOperationID(row.ID) || !strings.Contains(result.NextPolicy, "release, then re-claim or reopen") {
+	if audit := result.Receipt.OperationID; audit != attachment.BindingRecoveryOperationID(row.ID) || !strings.Contains(result.NextPolicy, "weft tasks release --task-id") {
 		t.Fatal("recovery audit/claimant guidance missing")
 	}
 	hostDB, err := sql.Open("sqlite", cfg.Path)
@@ -439,4 +448,298 @@ func dispatchRecoveredFixtureTask(t *testing.T, f *coordFixture) {
 		t.Fatalf("fresh dispatch did not complete after ordinary claim release: %v", err)
 	}
 	t.Log("a fresh dispatch completed after ordinary claim release")
+}
+
+// Exercise the real provider and recovery journal with an exited fixture
+// dispatcher. Model its absence independently of unrelated host processes.
+func recoverClaim(t *testing.T, f *coordFixture) []string {
+	t.Helper()
+	ctx := t.Context()
+	l := openFencedFixture(t, f, f.adapter.Call, func(*coordFixture, string) {})
+	host := daemonproto.ProcessHostIdentity{ScopeID: strings.Repeat("a", 64), BootID: strings.Repeat("b", 64)}
+	op, err := adhoclease.NewOperation("dispatcher_identity", map[string]any{"binding_id": f.adapter.Binding.ID, "pid": 42, "birth": timefmt.Format(time.Now().Add(-time.Minute).UTC()), "uid": os.Geteuid(), "host": host})
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = l.openHostDB(t).Exec(`UPDATE adhoc_operations SET payload=?, request_digest=?, receipt=CAST(json_set(CAST(receipt AS TEXT),'$.digest',?) AS BLOB) WHERE kind='dispatcher_identity' AND lease_token=?`, []byte(op.Payload), op.Digest, op.Digest, f.adapter.Grant.Run.Lease.Token)
+	if err != nil {
+		t.Fatal(err)
+	}
+	census := legacyCensus{table: procidentity.IndependentTable{Host: host, OperatorUID: int64(os.Geteuid())}}
+	l.attachment.SetRecoveryCensusForTest(time.Unix(1, 0), census.capture)
+	row := l.retained(t)
+	req := adhoclease.BindingRecoveryRequest{BindingID: row.ID, Source: f.root, ExpectedRecord: row.Digest, Reason: "fixture recovery"}
+	h, _, err := l.attachment.BeginBindingRecovery(ctx, req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	res, err := taskcoord.SettleBinding(ctx, h, l.settleOpen(f.adapter.Call))
+	if err != nil || !res.GuardAbsent || res.State != "confirmed" {
+		t.Fatal("settlement", err)
+	}
+	return []string{"adhoc", "recover-binding", row.ID, "--root", f.root, "--expected-record", row.Digest, "--reason", req.Reason}
+}
+
+func prepareRecoveryClaim(t *testing.T, state string) *coordFixture {
+	t.Helper()
+	f := newCoordFixture(t)
+	ctx := t.Context()
+	moveBindingToExitedOwner(t, f)
+	if state == "design_ready" {
+		hooks, r := prepareAdhocDesignPublication(t, f)
+		if _, err := hooks.Invoke(ctx, r); err != nil {
+			t.Fatal(err)
+		}
+		return f
+	}
+	dir := filepath.Join(f.root, ".weft")
+	if err := os.Remove(filepath.Join(dir, "process.yaml")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(dir, "workflows"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "workflows", "default.yaml"), sdlc.MustRead("software-engineering"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if state == "claimed_from_design" {
+		if _, err := newRootTaskService(f.store, f.root).TransitionTask(ctx, f.task, service.TaskTransitionCommand{Status: model.TaskStatusNeedsDesign, ChangedBy: "planner"}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	f.reserve(t)
+	if err := f.adapter.Activate(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if state == "in_progress" {
+		enterAdhocCheckedWork(t, f)
+	}
+	if state == "needs_design" {
+		req, err := f.adapter.Request("state", service.AdhocTaskCommand{State: state})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err = f.adapter.Execute(ctx, req); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return f
+}
+
+func TestRecoveryPrintedCommands(t *testing.T) {
+	if !nativeIdentityAvailable() {
+		t.Skip("requires native dispatcher identity")
+	}
+	binary := filepath.Join(t.TempDir(), "weft")
+	build := exec.CommandContext(t.Context(), "go", "build", "-o", binary, "./cmd/weft")
+	build.Dir = "../../.."
+	if out, err := build.CombinedOutput(); err != nil {
+		t.Fatalf("%v: %s", err, out)
+	}
+	for _, state := range []string{"claimed", "in_progress", "claimed_from_design", "design_ready", "needs_design"} {
+		t.Run(state, func(t *testing.T) {
+			f := prepareRecoveryClaim(t, state)
+			replay := recoverClaim(t, f)
+			gitfixture.Init(t, f.root, gitfixture.InitOptions{Files: map[string]string{".gitignore": ".weft/\n"}})
+			for name, data := range map[string]string{"config.json": "{}", "daemon.yaml": "default_executor: codex\nexecutors:\n - name: codex\n   adapter: codex\n   model: fixture\n   max_concurrent: 1\n"} {
+				if err := os.WriteFile(filepath.Join(f.root, ".weft", name), []byte(data), 0600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			bin := t.TempDir()
+			executortest.WriteFakeEngine(t, filepath.Join(bin, "codex"), executortest.WithReadinessArgv("#!/bin/sh\nexit 1\n", "login", "status"))
+			run := func(args ...string) (string, error) {
+				cmd := exec.CommandContext(t.Context(), binary, args...)
+				cmd.Dir = f.root
+				cmd.Env = append(f.environ(t), "PATH="+bin+":"+os.Getenv("PATH"), "WEFT_CLI_DISABLE_PLUGIN_SKEW_DIAGNOSTICS=1")
+				out, err := cmd.Output()
+				if failure, ok := err.(*exec.ExitError); ok {
+					out = append(out, failure.Stderr...)
+				}
+				return string(out), err
+			}
+			text, err := run(replay...)
+			if err != nil {
+				t.Fatal(text)
+			}
+			raw, err := run(append(replay, "--json")...)
+			var result adhoclease.BindingRecoveryResult
+			if err != nil || json.Unmarshal([]byte(raw), &result) != nil {
+				t.Fatal(raw)
+			}
+			want := "The run's hold is clear. In the original checkout, check `weft tasks get --task-id '" + f.task + "'`. If a claim remains, run `weft tasks release --task-id '" + f.task + "' --agent-id YOUR_ID` with your own ID and follow its guidance."
+			if result.NextPolicy != want || !strings.HasSuffix(text, want+"\n") {
+				t.Fatalf("missing neutral instructions: %s / %s", text, result.NextPolicy)
+			}
+			commands := func(message string) [][]string {
+				t.Helper()
+				var list [][]string
+				for i, part := range strings.Split(message, "`") {
+					if i%2 == 0 {
+						continue
+					}
+					args, e := shlex.Split(strings.ReplaceAll(part, "YOUR_ID", "planner"))
+					if e != nil || len(args) < 3 || args[0] != "weft" || args[1] != "tasks" {
+						t.Fatalf("bad command %q", part)
+					}
+					list = append(list, args[1:])
+				}
+				return list
+			}
+			steps := commands(result.NextPolicy)
+			if out, e := run(steps[0]...); e != nil || !strings.Contains(out, f.adapter.Binding.ActorID) {
+				t.Fatal(out)
+			}
+			refusal, e := run(steps[1]...)
+			var failure struct{ Code, Message string }
+			code := "FORBIDDEN"
+			if state == "needs_design" {
+				code = "INVALID_PARAMS"
+			}
+			if e == nil || json.NewDecoder(strings.NewReader(refusal)).Decode(&failure) != nil || failure.Code != code {
+				t.Fatal(refusal)
+			}
+			for _, bad := range []string{"--force", "waiver", "design_cleared", "--override-by"} {
+				if strings.Contains(refusal, bad) {
+					t.Fatal(refusal)
+				}
+			}
+			advice := commands(failure.Message)
+			if state != "needs_design" {
+				if len(advice) != 2 {
+					t.Fatal(refusal)
+				}
+				if strings.Contains(state, "design") && !slices.Equal(advice[0], []string{"tasks", "update", "--task-id", f.task, "--status", "needs_design", "--agent-id", "planner"}) {
+					t.Fatal("design repair must use the caller's identity", advice)
+				}
+				if out, e := run(advice[0]...); e != nil {
+					t.Fatal(out)
+				}
+				advice = advice[1:]
+			}
+			if len(advice) != 1 || !slices.Equal(advice[0], []string{"tasks", "dispatch", f.task, "--placement", "adhoc"}) {
+				t.Fatal(refusal)
+			}
+			entry := "todo"
+			if strings.Contains(state, "design") {
+				entry = "needs_design"
+			}
+			task, e := f.store.GetTask(t.Context(), f.task)
+			if e != nil || string(task.Status) != entry {
+				t.Fatalf("entry=%+v %v", task, e)
+			}
+			// The fake fails after admission. Observe the new durable reservation.
+			out, _ := run(advice[0]...)
+			var actor string
+			e = f.store.DB().QueryRow(`SELECT json_extract(CAST(receipt AS TEXT),'$.actor_id') FROM adhoc_effect_consumptions WHERE effect_kind='reserve' AND outcome='receipt' AND effect_phase='reserved' AND binding_id<>?`, f.adapter.Binding.ID).Scan(&actor)
+			if e != nil || actor == "" || actor == f.adapter.Binding.ActorID || !strings.Contains(out, `state="`+entry+`"`) {
+				t.Fatalf("fresh reserve: %v %s", e, out)
+			}
+			if entry == "needs_design" {
+				ev, e := designapproval.EvaluateRequired(t.Context(), f.store, designapproval.PortsFromStore(f.store), f.task)
+				if !errors.Is(e, model.ErrInvalid) || ev.Rule != "approved_design_required" {
+					t.Fatalf("design requirement lost: %v", e)
+				}
+			}
+		})
+	}
+}
+
+func TestRecoveryReleaseRefusal(t *testing.T) {
+	for _, scenario := range []string{"live", "unsettled", "named", "live_design", "settled", "settled_design", "stale", "lock", "session", "reservation"} {
+		t.Run(scenario, func(t *testing.T) {
+			ctx := t.Context()
+			var f *coordFixture
+			switch scenario {
+			case "live", "unsettled", "named":
+				f = newCoordFixture(t)
+				switch scenario {
+				case "live":
+					f.reserve(t)
+				case "unsettled":
+					strandRetainedBinding(t, f)
+				case "named":
+					if _, err := newRootTaskService(f.store, f.root).Claim(ctx, f.task, "agent"); err != nil {
+						t.Fatal(err)
+					}
+				}
+			default:
+				state := "claimed"
+				if strings.HasSuffix(scenario, "_design") {
+					state = "needs_design"
+				}
+				f = prepareRecoveryClaim(t, state)
+				if scenario != "live_design" {
+					if !nativeIdentityAvailable() {
+						t.Skip("requires native dispatcher identity")
+					}
+					recoverClaim(t, f)
+				}
+				var err error
+				switch scenario {
+				case "stale":
+					_, err = f.store.DB().Exec("UPDATE tasks SET claimed_at=? WHERE id=?", timefmt.Format(time.Now().Add(time.Hour)), f.task)
+				case "lock":
+					_, err = f.store.DB().Exec("UPDATE tasks SET locked_by=? WHERE id=?", "other", f.task)
+				case "session":
+					_, err = f.store.BeginWorkSession(ctx, model.BeginWorkSession{AgentID: "other", TaskID: f.task, RepoRoot: f.root, ExecutionSource: "manual"})
+				case "reservation":
+					_, err = f.store.DB().Exec(`INSERT INTO dispatch_session_reservations(preparation_id,request_digest,request,provider_namespace,task_id,repo_root,session_id,ownership_token,state,created_at,updated_at) VALUES('fixture','digest',X'00','local',?,?,'session','token','reserved',?,?)`, f.task, f.root, timefmt.Format(time.Now()), timefmt.Format(time.Now()))
+				}
+				if err != nil {
+					t.Fatal(err)
+				}
+			}
+			before, err := f.store.GetTask(ctx, f.task)
+			if err != nil {
+				t.Fatal(err)
+			}
+			_, err = newRootTaskService(f.store, f.root).Release(ctx, f.task, "planner", "")
+			var mismatch *service.TaskOwnerMismatch
+			if before.Status == model.TaskStatusNeedsDesign {
+				if !errors.Is(err, model.ErrInvalid) {
+					t.Fatal(err)
+				}
+			} else if !errors.As(err, &mismatch) || !errors.Is(err, model.ErrForbidden) {
+				t.Fatal(err)
+			}
+			after, e := f.store.GetTask(ctx, f.task)
+			if e != nil || after.ClaimedBy != before.ClaimedBy || after.Status != before.Status || !after.UpdatedAt.Equal(before.UpdatedAt) {
+				t.Fatal("refusal changed task", e)
+			}
+			allowed := scenario == "settled" || scenario == "settled_design"
+			if strings.Contains(err.Error(), "weft tasks dispatch") != allowed || strings.Contains(err.Error(), "*coordinator*") != (scenario == "settled") {
+				t.Errorf("unexpected recovery advice: %v", err)
+			}
+			for _, bad := range []string{"design_cleared", "--force", "waiver", "--override-by"} {
+				if strings.Contains(err.Error(), bad) {
+					t.Errorf("unsafe advice: %v", err)
+				}
+			}
+			// Inspect the lock before finalization and exercise the actual work gate.
+			if scenario == "settled_design" {
+				b := f.adapter.Binding
+				next, e := acquireFixtureBinding(ctx, admissionstore.New(filepath.Join(f.root, ".weft", "daemon.db")), f.host, f.root, f.task, b.PluginOwner, b.StoreID, "successor")
+				if e != nil {
+					t.Fatal(e)
+				}
+				f.adapter.Grant, f.adapter.Binding = next.Grant, next.Binding
+				f.reserve(t)
+				task, e := f.store.GetTask(ctx, f.task)
+				if e != nil || task.ClaimedBy != "successor" || task.LockedBy != "successor" {
+					t.Fatal("new actor did not own the reservation", e)
+				}
+				if e = f.adapter.Activate(ctx); e != nil {
+					t.Fatal(e)
+				}
+				req, e := f.adapter.Request("state", service.AdhocTaskCommand{From: "claimed", State: "in_progress"})
+				if e != nil {
+					t.Fatal(e)
+				}
+				if _, e = f.adapter.Execute(ctx, req); e == nil || !strings.Contains(e.Error(), "approved_design_required") {
+					t.Fatalf("expected approval refusal, got %v", e)
+				}
+			}
+		})
+	}
 }

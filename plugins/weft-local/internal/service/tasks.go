@@ -2,14 +2,17 @@ package service
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"strings"
 	"time"
 
+	"wefthq.dev/weft/plugins/weft-local/internal/designapproval"
 	"wefthq.dev/weft/plugins/weft-local/internal/model"
 	"wefthq.dev/weft/plugins/weft-local/internal/service/batchupdate"
 	"wefthq.dev/weft/plugins/weft-local/internal/storage"
+	"wefthq.dev/weft/plugins/weft-local/internal/storage/sqlite"
 	"wefthq.dev/weft/plugins/weft-local/internal/taskaudit"
 	"wefthq.dev/weft/plugins/weft-local/internal/taskpolicy"
 )
@@ -413,6 +416,9 @@ func (s *TaskService) release(ctx context.Context, taskID, agentID, reason strin
 		return nil, err
 	}
 	if current.Status == model.TaskStatusNeedsDesign {
+		if strings.TrimSpace(current.ClaimedBy) != "" {
+			return nil, fmt.Errorf("task %s cannot be released in needs_design: %w%s", taskID, model.ErrInvalid, s.releaseAdvice(ctx, current, agentID))
+		}
 		return nil, fmt.Errorf("task %s is in needs_design and is not claimed; it cannot be released. To proceed without a design, clear it via tasks update with design_cleared_by and design_cleared_reason, or store and approve a design: %w",
 			taskID, model.ErrInvalid)
 	}
@@ -428,8 +434,8 @@ func (s *TaskService) release(ctx context.Context, taskID, agentID, reason strin
 	//     NORMAL unclaimed task and is not releasable by a non-coordinator.
 	if strings.TrimSpace(current.ClaimedBy) != "" {
 		if !taskpolicy.CanOverrideClaimOwner(current.ClaimedBy, agentID) {
-			return nil, fmt.Errorf("task %s is claimed by %q, not %q: %w",
-				taskID, current.ClaimedBy, agentID, &TaskOwnerMismatch{TaskID: taskID})
+			return nil, fmt.Errorf("task %s is claimed by %q, not %q: %w%s",
+				taskID, current.ClaimedBy, agentID, &TaskOwnerMismatch{TaskID: taskID}, s.releaseAdvice(ctx, current, agentID))
 		}
 	} else if !isRecoverableStaleClaim(current) && !taskpolicy.IsCoordinatorOverride(agentID) {
 		return nil, fmt.Errorf("cannot release task %s: task is not claimed: %w",
@@ -777,4 +783,53 @@ func validateCreateTaskFields(p model.CreateTask, historical bool) error {
 	}
 
 	return nil
+}
+
+// releaseAdvice never changes the refusal. Read the claim and its evidence
+// together, including when lifecycle admission already owns the transaction.
+func (s *TaskService) releaseAdvice(ctx context.Context, current *model.Task, agent string) string {
+	var advice string
+	read := func(tx storage.Store) error {
+		task, err := tx.GetTask(ctx, current.ID)
+		if err != nil || !task.UpdatedAt.Equal(current.UpdatedAt) || task.ClaimedBy != current.ClaimedBy {
+			return nil
+		}
+		if strings.TrimSpace(task.ClaimedBy) == "" || !sqlite.SettledAdhocClaim(ctx, tx, task) {
+			return nil
+		}
+		quote := func(value string) string { return "'" + strings.ReplaceAll(value, "'", "'\"'\"'") + "'" }
+		id := quote(task.ID)
+		repair := ""
+		switch task.Status {
+		case model.TaskStatusClaimed, model.TaskStatusInProgress:
+			evidence, err := designapproval.EvaluateRequired(ctx, tx, designapproval.PortsFromStore(tx), task.ID)
+			if err == nil {
+				repair = "release --task-id " + id + " --agent-id " + quote(taskpolicy.CoordinatorAgentID)
+				break
+			}
+			if task.Status != model.TaskStatusClaimed || !errors.Is(err, model.ErrInvalid) || evidence.Rule != "approved_design_required" {
+				return nil
+			}
+			fallthrough
+		case model.TaskStatusDesignReady:
+			repair = "update --task-id " + id + " --status needs_design --agent-id " + quote(agent)
+		case model.TaskStatusNeedsDesign:
+		default:
+			return nil
+		}
+		advice = ". The previous ad hoc binding is settled. Stop if ownership changes. Run "
+		if repair != "" {
+			advice += "`weft tasks " + repair + "`. If it succeeds, run "
+		}
+		advice += "`weft tasks dispatch " + id + " --placement adhoc`."
+		return nil
+	}
+	if s.inTransaction != nil {
+		if err := read(s.inTransaction); err != nil {
+			return ""
+		}
+	} else if store, ok := s.deps.CRUD.Store.(storage.TxStore); !ok || storage.ReadTx(ctx, store, read) != nil {
+		return ""
+	}
+	return advice
 }
