@@ -5,6 +5,7 @@ import (
 	"fmt"
 
 	coreresult "wefthq.dev/weft/core/result"
+	"wefthq.dev/weft/plugins/weft-local/internal/gates/remedy"
 )
 
 // ToCoreResult serializes a ReviewResult into the domain-neutral
@@ -38,10 +39,15 @@ func ToCoreResult(rr ReviewResult, gateName string) (coreresult.Result, error) {
 
 	violations := make([]coreresult.Violation, 0, len(rr.Findings))
 	for _, f := range rr.Findings {
+		rem := f.Remedy
+		if rem == nil || !rem.Valid() {
+			rem = remedy.DefaultForGate(gateName)
+		}
 		violations = append(violations, coreresult.Violation{
 			Type:        f.Category,
 			Description: f.Message,
 			Severity:    f.Severity,
+			Remedy:      rem,
 		})
 	}
 

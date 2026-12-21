@@ -8,6 +8,7 @@ import (
 
 	"wefthq.dev/weft/core/gate"
 	designgate "wefthq.dev/weft/plugins/weft-local/internal/gates/design"
+	"wefthq.dev/weft/plugins/weft-local/internal/gates/remedy"
 )
 
 // minSubstantiveLength is the minimum character count for a section to be
@@ -48,6 +49,7 @@ func (g *PlanStructureGate) Check(_ context.Context, output gate.StageOutput) (g
 				Type:        "completeness",
 				Description: fmt.Sprintf("missing required section %q", fact.Section),
 				Severity:    "critical",
+				Remedy:      remedy.DefaultForGate("design_review"),
 			})
 			continue
 		}
@@ -56,6 +58,7 @@ func (g *PlanStructureGate) Check(_ context.Context, output gate.StageOutput) (g
 				Type:        "completeness",
 				Description: fmt.Sprintf("section %q is present but empty", fact.Section),
 				Severity:    "high",
+				Remedy:      remedy.DefaultForGate("design_review"),
 			})
 		}
 	}
@@ -99,6 +102,7 @@ func (g *DesignCompletenessGate) Check(_ context.Context, output gate.StageOutpu
 				Type:        "completeness",
 				Description: fmt.Sprintf("missing required section %q", fact.Section),
 				Severity:    "critical",
+				Remedy:      remedy.DefaultForGate("design_review"),
 			})
 			continue
 		}
@@ -107,6 +111,7 @@ func (g *DesignCompletenessGate) Check(_ context.Context, output gate.StageOutpu
 				Type:        "depth",
 				Description: fmt.Sprintf("section %q has insufficient content (%d chars, minimum %d)", fact.Section, fact.FlatLength, minSubstantiveLength),
 				Severity:    "high",
+				Remedy:      remedy.DefaultForGate("design_review"),
 			})
 		}
 	}

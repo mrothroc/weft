@@ -14,6 +14,7 @@ import (
 	coreresult "wefthq.dev/weft/core/result"
 	"wefthq.dev/weft/internal/process"
 	plangate "wefthq.dev/weft/plugins/weft-local/gates/plan"
+	"wefthq.dev/weft/plugins/weft-local/internal/gates/remedy"
 	"wefthq.dev/weft/plugins/weft-local/internal/model"
 	"wefthq.dev/weft/plugins/weft-local/review"
 	plancontract "wefthq.dev/weft/sdlc-contract/plangate"
@@ -274,12 +275,15 @@ func assertPlanReviewNeedsRevisionForIncompleteTask(t *testing.T, rr review.Revi
 			Category:       "Task Definition",
 			Message:        `task "task-missing" has no acceptance criteria`,
 			Recommendation: new("Add acceptance criteria defining measurable completion conditions"),
+			TaskID:         "task-missing",
+			Remedy:         remedy.Agent("weft tasks update --task-id task-missing --acceptance-criteria '<measurable completion criteria>'"),
 		},
 		{
 			Severity:       "INFO",
 			Category:       "Work Breakdown",
 			Message:        "1 of 2 plannable tasks have no effort estimate",
 			Recommendation: new("Add estimated_hours to tasks for better planning and tracking"),
+			Remedy:         remedy.Agent("weft tasks update --task-id <task-id> --estimated-hours '<hours>'"),
 			Source:         "deterministic",
 			RuleID:         string(plancontract.RuleEffortEstimateMissing),
 		},

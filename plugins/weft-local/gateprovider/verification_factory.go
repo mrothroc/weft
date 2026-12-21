@@ -8,6 +8,7 @@ import (
 	"wefthq.dev/weft/core/result"
 	"wefthq.dev/weft/internal/process"
 	verifygate "wefthq.dev/weft/plugins/weft-local/gates/verification"
+	"wefthq.dev/weft/plugins/weft-local/internal/gates/remedy"
 	"wefthq.dev/weft/plugins/weft-local/review"
 )
 
@@ -81,6 +82,11 @@ func (g *verificationJSONGate) evaluate(ctx context.Context, input verifygate.Ve
 		rr.Summary = evaluation.DegradedSummary
 	} else if evaluation.Declared {
 		rr.Summary = "Declared verification commands passed"
+	}
+	for i := range rr.Findings {
+		if rr.Findings[i].Remedy == nil || !rr.Findings[i].Remedy.Valid() {
+			rr.Findings[i].Remedy = remedy.DefaultForGate("verification")
+		}
 	}
 	return rr, evaluation.DegradedSummary != "", err
 }

@@ -12,6 +12,8 @@ import (
 	"wefthq.dev/weft/plugins/weft-local/internal/releasecode"
 
 	"wefthq.dev/weft/core/gate"
+	coreresult "wefthq.dev/weft/core/result"
+	"wefthq.dev/weft/plugins/weft-local/internal/gates/remedy"
 	"wefthq.dev/weft/plugins/weft-local/internal/gitstate"
 	"wefthq.dev/weft/plugins/weft-local/internal/model"
 	internalreview "wefthq.dev/weft/plugins/weft-local/internal/review"
@@ -207,6 +209,7 @@ func (g *ReleaseShippedGate) Check(ctx context.Context, output gate.StageOutput)
 			Type:        "completeness",
 			Description: desc,
 			Severity:    "critical",
+			Remedy:      remedy.Agent(fmt.Sprintf("weft tasks list --release-id %s", input.ReleaseID)),
 		})
 		res.Annotations = append(res.Annotations, workflow.ViolationPolicy{ActionClass: workflow.ActionHumanDecision})
 	}
@@ -224,6 +227,7 @@ func (g *ReleaseShippedGate) Check(ctx context.Context, output gate.StageOutput)
 				Type:        "operability",
 				Description: fmt.Sprintf("worktree %s could not be inspected: %v", root, err),
 				Severity:    "critical",
+				Remedy:      remedy.Agent(fmt.Sprintf("git -C %s status --short", remedy.Quote(root))),
 			})
 			res.Annotations = append(res.Annotations, workflow.ViolationPolicy{ActionClass: workflow.ActionHumanDecision})
 			continue
@@ -236,6 +240,7 @@ func (g *ReleaseShippedGate) Check(ctx context.Context, output gate.StageOutput)
 					root, st.UncommittedFiles, displayBranch(st.Branch),
 				),
 				Severity: "critical",
+				Remedy:   remedy.Agent(fmt.Sprintf("git -C %s status --short", remedy.Quote(root))),
 			})
 			res.Annotations = append(res.Annotations, workflow.ViolationPolicy{ActionClass: workflow.ActionHumanDecision})
 			// Don't double-report ahead/behind on a dirty tree — fix the dirt first.
@@ -252,6 +257,7 @@ func (g *ReleaseShippedGate) Check(ctx context.Context, output gate.StageOutput)
 						root, displayBranch(st.Branch),
 					),
 					Severity: "high",
+					Remedy:   remedy.Agent(fmt.Sprintf("git -C %s push -u origin %s", remedy.Quote(root), remedy.Quote(displayBranch(st.Branch)))),
 				})
 				res.Annotations = append(res.Annotations, workflow.ViolationPolicy{ActionClass: workflow.ActionHumanDecision})
 			case st.Ahead > 0 && st.Behind == 0:
@@ -262,6 +268,7 @@ func (g *ReleaseShippedGate) Check(ctx context.Context, output gate.StageOutput)
 						root, st.Ahead, displayBranch(st.Branch), st.Upstream,
 					),
 					Severity: "critical",
+					Remedy:   remedy.Agent(fmt.Sprintf("git -C %s push", remedy.Quote(root))),
 				})
 				res.Annotations = append(res.Annotations, workflow.ViolationPolicy{ActionClass: workflow.ActionHumanDecision})
 			case st.Behind > 0 && st.Ahead == 0:
@@ -272,6 +279,7 @@ func (g *ReleaseShippedGate) Check(ctx context.Context, output gate.StageOutput)
 						root, st.Behind, st.Upstream,
 					),
 					Severity: "high",
+					Remedy:   remedy.Agent(fmt.Sprintf("git -C %s pull --ff-only", remedy.Quote(root))),
 				})
 				res.Annotations = append(res.Annotations, workflow.ViolationPolicy{ActionClass: workflow.ActionHumanDecision})
 			default:
@@ -282,6 +290,7 @@ func (g *ReleaseShippedGate) Check(ctx context.Context, output gate.StageOutput)
 						root, st.Upstream, st.Ahead, st.Behind,
 					),
 					Severity: "critical",
+					Remedy:   remedy.Agent(fmt.Sprintf("git -C %s status -sb", remedy.Quote(root))),
 				})
 				res.Annotations = append(res.Annotations, workflow.ViolationPolicy{ActionClass: workflow.ActionHumanDecision})
 			}
@@ -311,6 +320,7 @@ func (g *ReleaseShippedGate) Check(ctx context.Context, output gate.StageOutput)
 			Type:        "code_review_decision",
 			Severity:    "info",
 			Description: fmt.Sprintf("release %s recorded a release review decision (%s)", input.ReleaseID, decision.Outcome),
+			Remedy:      remedy.Agent(fmt.Sprintf("weft releases get --release-id %s", input.ReleaseID)),
 		})
 		res.Annotations = append(res.Annotations, *decision)
 	}
@@ -329,10 +339,12 @@ func (g *ReleaseShippedGate) Check(ctx context.Context, output gate.StageOutput)
 		switch approval.Source {
 		case model.DesignApprovalOperatorOverride:
 			advisory = gate.Violation{Type: "design_operator_override", Severity: "warning",
-				Description: fmt.Sprintf("task %s completed under audited design operator override %s", approval.TaskID, approval.ReceiptID)}
+				Description: fmt.Sprintf("task %s completed under audited design operator override %s", approval.TaskID, approval.ReceiptID),
+				Remedy:      remedy.Agent(fmt.Sprintf("weft tasks get --task-id %s", approval.TaskID))}
 		case taskaudit.DesignApprovalLegacyUnverified:
 			advisory = gate.Violation{Type: "design_approval_unverified", Severity: "warning",
-				Description: fmt.Sprintf("task %s has historical completion without verified design approval evidence", approval.TaskID)}
+				Description: fmt.Sprintf("task %s has historical completion without verified design approval evidence", approval.TaskID),
+				Remedy:      remedy.Agent(fmt.Sprintf("weft designs review --task-id %s", approval.TaskID))}
 		default:
 			continue
 		}
@@ -352,10 +364,12 @@ func resolvedRoots(resolution Resolution) []string {
 
 func targetResolutionViolation(releaseID string, resolution Resolution) gate.Violation {
 	invocation := fmt.Sprintf("`weft releases update --release-id %s --status deployed`", releaseID)
+	command := fmt.Sprintf("weft releases update --release-id %s --status deployed", releaseID)
 	return gate.Violation{
 		Type:        "operability",
 		Description: TargetResolutionRefusal(releaseID, invocation, "operator cwd", resolution),
 		Severity:    "critical",
+		Remedy:      remedy.Agent(command),
 	}
 }
 
@@ -372,6 +386,7 @@ func runReleaseDependencyCheck(input ReleaseDeployInput) []gate.Violation {
 			Type:        "release_dependencies",
 			Severity:    "critical",
 			Description: input.DependencyOrder.Reason,
+			Remedy:      remedy.Agent(fmt.Sprintf("weft releases get --release-id %s", input.ReleaseID)),
 		})
 	}
 	if len(input.DependencyOrder.ArchivedBlockers) > 0 {
@@ -381,6 +396,7 @@ func runReleaseDependencyCheck(input ReleaseDeployInput) []gate.Violation {
 			Description: fmt.Sprintf(
 				"release %s: dependency satisfied by archived release(s) that may not have deployed: %s",
 				input.ReleaseID, strings.Join(input.DependencyOrder.ArchivedBlockers, "; ")),
+			Remedy: remedy.Agent(fmt.Sprintf("weft releases get --release-id %s", input.ReleaseID)),
 		})
 	}
 	return out
@@ -389,6 +405,12 @@ func runReleaseDependencyCheck(input ReleaseDeployInput) []gate.Violation {
 // runCodeReviewEvidenceCheck returns deferral drafts aligned with the leading
 // INFO advisories when the review subcheck accepts a complete deferral set.
 func runCodeReviewEvidenceCheck(input ReleaseDeployInput) ([]gate.Violation, []releasecode.DeferralAuditDraft) {
+	violations, drafts := runCodeReviewEvidenceCheckRaw(input)
+	ensureCodeReviewRemedies(input, violations)
+	return violations, drafts
+}
+
+func runCodeReviewEvidenceCheckRaw(input ReleaseDeployInput) ([]gate.Violation, []releasecode.DeferralAuditDraft) {
 	ev := input.CodeReview
 	if !ev.Required {
 		return nil, nil
@@ -412,6 +434,7 @@ func runCodeReviewEvidenceCheck(input ReleaseDeployInput) ([]gate.Violation, []r
 				"release %s deployed without release-scoped code review via --allow-skip-code-review (operator=%s, reason=%s); audit-log entry required",
 				input.ReleaseID, who, why,
 			),
+			Remedy: codeReviewBypassRemedy(input, who, why),
 		}}, nil
 	}
 
@@ -459,9 +482,9 @@ func runCodeReviewEvidenceCheck(input ReleaseDeployInput) ([]gate.Violation, []r
 		return []gate.Violation{codeReviewRefusal("the latest review is approved; omit --code-review-deferrals and use the normal deploy command")}, nil
 	}
 
-	return appendSourceAdvisory(out, ev), drafts
+	return appendSourceAdvisory(out, input, ev), drafts
 }
-func appendSourceAdvisory(out []gate.Violation, ev CodeReviewEvidence) []gate.Violation {
+func appendSourceAdvisory(out []gate.Violation, input ReleaseDeployInput, ev CodeReviewEvidence) []gate.Violation {
 	// Q4 staleness: compare fingerprints on an approval or an accepted deferral set.
 	//
 	// Description includes a rollout-window operator hint: during the
@@ -481,6 +504,7 @@ func appendSourceAdvisory(out []gate.Violation, ev CodeReviewEvidence) []gate.Vi
 					"rebuild and reinstall the relevant plugin (e.g. `weft plugin install <path>`) to pick up the new SHA shape, then fully restart Claude/your MCP client and re-run the review before deploying.",
 				ev.LatestSourceSHA, ev.ReleaseSourceSHA,
 			),
+			Remedy: codeReviewRerunRemedy(input),
 		})
 	}
 	return out
@@ -557,4 +581,55 @@ func codeReviewRerun(input ReleaseDeployInput, e releasecode.Evidence) string {
 	}
 	quote := func(s string) string { return "'" + strings.ReplaceAll(s, "'", "'\"'\"'") + "'" }
 	return fmt.Sprintf("Code review does not certify deploy commit %s (reviewed %s). At that commit, re-run: weft code review --project-id %s --release-id %s --code-files %s --root %s --guidance %s. Include the complete related file set in one review.", deploy, reviewed, project, release, quote(roster), quote(root), quote(guidance))
+}
+
+func codeReviewBypassRemedy(input ReleaseDeployInput, operator, reason string) *coreresult.Remedy {
+	if operator == "" {
+		operator = "<operator>"
+	}
+	if reason == "" {
+		reason = "<why the review is bypassed>"
+	}
+	return remedy.Operator(fmt.Sprintf(
+		"weft releases update --release-id %s --status deployed --allow-skip-code-review --operator %s --bypass-reason %s",
+		input.ReleaseID, remedy.Quote(operator), remedy.Quote(reason),
+	))
+}
+
+func codeReviewRerunRemedy(input ReleaseDeployInput) *coreresult.Remedy {
+	ev := input.CodeReview
+	project := valueOrString(ev.ProjectID, "<project-id>")
+	release := valueOrString(input.ReleaseID, "<release-id>")
+	root := valueOrString(ev.DeployRoot, "<absolute-deploy-root>")
+	guidance := "<release-review-guidance>"
+	return remedy.Agent(fmt.Sprintf(
+		"weft code review --project-id %s --release-id %s --base-ref <base-ref> --root %s --code-files %s --guidance %s",
+		project, release, remedy.Quote(root), remedy.Quote("<complete-related-files-json>"), remedy.Quote(guidance),
+	))
+}
+
+func valueOrString(value, fallback string) string {
+	if value == "" {
+		return fallback
+	}
+	return value
+}
+
+func ensureCodeReviewRemedies(input ReleaseDeployInput, violations []gate.Violation) {
+	for i := range violations {
+		if violations[i].Remedy != nil && violations[i].Remedy.Valid() {
+			continue
+		}
+		switch violations[i].Type {
+		case "code_review_bypass":
+			violations[i].Remedy = codeReviewBypassRemedy(input, input.CodeReview.AllowSkipOperator, input.CodeReview.AllowSkipReason)
+		case "code_review_deferral":
+			violations[i].Remedy = remedy.Operator(fmt.Sprintf(
+				"weft releases update --release-id %s --status deployed --operator %s",
+				input.ReleaseID, remedy.Quote(valueOrString(input.CodeReview.DeferralOperator, "<operator>")),
+			))
+		default:
+			violations[i].Remedy = codeReviewRerunRemedy(input)
+		}
+	}
 }

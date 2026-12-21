@@ -7,6 +7,7 @@ import (
 
 	coregate "wefthq.dev/weft/core/gate"
 	coreresult "wefthq.dev/weft/core/result"
+	"wefthq.dev/weft/plugins/weft-local/internal/gates/remedy"
 	pluginreview "wefthq.dev/weft/plugins/weft-local/internal/review"
 	"wefthq.dev/weft/plugins/weft-local/workflow"
 )
@@ -81,10 +82,15 @@ func GateResultFromCoreResult(name string, cr *coreresult.Result) (coregate.Gate
 		DisputeAcknowledgements: acks,
 	}
 	for _, f := range rr.Findings {
+		rem := f.Remedy
+		if rem == nil || !rem.Valid() {
+			rem = remedy.DefaultForGate(name)
+		}
 		gr.Violations = append(gr.Violations, coregate.Violation{
 			Type:        f.Category,
 			Description: f.Message,
 			Severity:    f.Severity,
+			Remedy:      rem,
 		})
 		gr.Annotations = append(gr.Annotations, workflow.ViolationPolicy{ActionClass: f.ActionClass})
 	}

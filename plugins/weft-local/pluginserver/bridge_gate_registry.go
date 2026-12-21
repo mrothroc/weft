@@ -11,6 +11,7 @@ import (
 	"wefthq.dev/weft/plugins/weft-local/internal/docregions"
 	"wefthq.dev/weft/plugins/weft-local/internal/gatecache"
 	"wefthq.dev/weft/plugins/weft-local/internal/gatecatalog"
+	"wefthq.dev/weft/plugins/weft-local/internal/gates/remedy"
 	"wefthq.dev/weft/plugins/weft-local/internal/gates/runevidence"
 	"wefthq.dev/weft/plugins/weft-local/runtimegates"
 )
@@ -131,6 +132,10 @@ func (g *docsCurrentGate) Check(ctx context.Context, output gate.StageOutput) (g
 		}
 		violations = append(violations, gate.Violation{
 			Type: finding.Code, Description: description, Severity: finding.Severity,
+			Remedy: remedy.Agent(fmt.Sprintf(
+				"weft gate run docs_current --evidence %s",
+				remedy.Quote(fmt.Sprintf(`{"root":%q}`, root)),
+			)),
 		})
 	}
 	result := gate.GateResult{Passed: report.ExitCode == docregions.ExitCurrent, GateName: g.Name(), Violations: violations}

@@ -13,6 +13,7 @@ import (
 	verifygate "wefthq.dev/weft/plugins/weft-local/gates/verification"
 	"wefthq.dev/weft/plugins/weft-local/internal/gatecache"
 	"wefthq.dev/weft/plugins/weft-local/internal/gatecatalog"
+	"wefthq.dev/weft/plugins/weft-local/internal/gates/remedy"
 	"wefthq.dev/weft/plugins/weft-local/internal/gates/runevidence"
 	internalreview "wefthq.dev/weft/plugins/weft-local/internal/review"
 	"wefthq.dev/weft/plugins/weft-local/review"
@@ -104,10 +105,15 @@ func (r *VerificationGateRunner) RunLocal(ctx context.Context, gateName string, 
 	}
 
 	for _, f := range evaluation.Findings {
+		rem := f.Remedy
+		if rem == nil || !rem.Valid() {
+			rem = remedy.DefaultForGate(gateName)
+		}
 		gr.Violations = append(gr.Violations, coreGate.Violation{
 			Type:        f.Category,
 			Description: f.Message,
 			Severity:    f.Severity,
+			Remedy:      rem,
 		})
 		if f.ActionClass == "" {
 			gr.Annotations = append(gr.Annotations, nil)
@@ -137,6 +143,7 @@ func convertFindings(findings []internalreview.Finding) []review.Finding {
 			Category:    f.Category,
 			Message:     f.Message,
 			ActionClass: f.ActionClass,
+			Remedy:      f.Remedy,
 		})
 	}
 	return out
@@ -206,7 +213,7 @@ func (r *VerificationGateRunner) check(ctx context.Context, data any) (verifygat
 	}
 	if decision.Missing || decision.Contradicted {
 		v := runevidence.MissingViolation(decision)
-		return verifygate.Evaluation{Findings: []internalreview.Finding{{Category: v.Type, Message: v.Description, Severity: v.Severity, Recommendation: new(""), ActionClass: workflow.ActionAutoFix}}}, decision, nil
+		return verifygate.Evaluation{Findings: []internalreview.Finding{{Category: v.Type, Message: v.Description, Severity: v.Severity, Recommendation: new(""), ActionClass: workflow.ActionAutoFix, Remedy: v.Remedy}}}, decision, nil
 	}
 	root := r.projectRoot
 	if supplied, _, ok := extractGateInput(data); ok && supplied != "" {
@@ -225,6 +232,11 @@ func (r *VerificationGateRunner) check(ctx context.Context, data any) (verifygat
 			Category: "verification_policy_binding", Severity: "HIGH", Message: binding.Error(),
 			ActionClass: workflow.ActionEscalate,
 		}}}, decision, nil
+	}
+	for i := range evaluation.Findings {
+		if evaluation.Findings[i].Remedy == nil || !evaluation.Findings[i].Remedy.Valid() {
+			evaluation.Findings[i].Remedy = remedy.Agent(fmt.Sprintf("weft gate run verification --evidence %s", remedy.Quote(fmt.Sprintf(`{"root":%q}`, root))))
+		}
 	}
 	return evaluation, decision, err
 }

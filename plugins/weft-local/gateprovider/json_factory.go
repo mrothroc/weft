@@ -29,6 +29,7 @@ import (
 	coregate "wefthq.dev/weft/core/gate"
 	coreresult "wefthq.dev/weft/core/result"
 	"wefthq.dev/weft/internal/process"
+	"wefthq.dev/weft/plugins/weft-local/internal/gates/remedy"
 	"wefthq.dev/weft/plugins/weft-local/review"
 )
 
@@ -129,10 +130,15 @@ func coreGateResultFromReview(gateName string, rr *review.ReviewResult) coregate
 	violations := make([]coregate.Violation, 0, len(rr.Findings))
 	annotations := make([]any, 0, len(rr.Findings))
 	for _, f := range rr.Findings {
+		rem := f.Remedy
+		if rem == nil || !rem.Valid() {
+			rem = remedy.DefaultForGate(gateName)
+		}
 		violations = append(violations, coregate.Violation{
 			Type:        f.RecommendationText(),
 			Description: f.Message,
 			Severity:    f.Severity,
+			Remedy:      rem,
 		})
 		if ac := f.ActionClass; ac != "" {
 			annotations = append(annotations, map[string]any{"action_class": ac})

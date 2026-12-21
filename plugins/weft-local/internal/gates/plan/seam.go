@@ -2,7 +2,9 @@ package plan
 
 import (
 	"context"
+	"fmt"
 
+	"wefthq.dev/weft/plugins/weft-local/internal/gates/remedy"
 	"wefthq.dev/weft/plugins/weft-local/internal/review"
 	"wefthq.dev/weft/sdlc-contract/plangate"
 )
@@ -33,6 +35,11 @@ func (SeamGate) Check(_ context.Context, input PlanInput) ([]review.Finding, err
 			local.Category = "Release Membership"
 		case plangate.RuleAmbiguousRole:
 			local.Category = "Plan Annotations"
+		}
+		if local.TaskID != "" {
+			local.Remedy = remedy.Agent(fmt.Sprintf("weft tasks get --task-id %s", local.TaskID))
+		} else {
+			local.Remedy = remedy.Agent(fmt.Sprintf("weft releases get --release-id %s", releaseIDOr(input.Release.ID)))
 		}
 		findings = append(findings, local)
 	}

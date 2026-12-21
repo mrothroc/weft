@@ -276,6 +276,18 @@ components:
         target_anchor:
           type: string
           description: Stable identifier of the reviewed target, such as an acceptance criterion or a document section.
+        remedy:
+          type: object
+          description: Suggested executable remedy and the authority required to perform it.
+          required: [command, required_authority]
+          properties:
+            command:
+              type: string
+              description: Suggested shell command that addresses the finding.
+            required_authority:
+              type: string
+              enum: [agent, operator]
+              description: Who may perform the remedy.
 
     Severity:
       type: string

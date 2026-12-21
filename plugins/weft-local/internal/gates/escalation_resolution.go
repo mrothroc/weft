@@ -6,6 +6,8 @@ import (
 	"strings"
 
 	"wefthq.dev/weft/core/gate"
+	coreresult "wefthq.dev/weft/core/result"
+	"wefthq.dev/weft/plugins/weft-local/internal/gates/remedy"
 	"wefthq.dev/weft/plugins/weft-local/workflow"
 )
 
@@ -48,6 +50,7 @@ func (g *EscalationResolutionCompleteGate) Check(_ context.Context, output gate.
 				input.EscalationID,
 			),
 			Severity: "critical",
+			Remedy:   escalationResolveRemedy(input.EscalationID),
 		})
 		res.Annotations = append(res.Annotations, workflow.ViolationPolicy{ActionClass: workflow.ActionHumanDecision})
 	}
@@ -60,12 +63,23 @@ func (g *EscalationResolutionCompleteGate) Check(_ context.Context, output gate.
 				input.EscalationID,
 			),
 			Severity: "critical",
+			Remedy:   escalationResolveRemedy(input.EscalationID),
 		})
 		res.Annotations = append(res.Annotations, workflow.ViolationPolicy{ActionClass: workflow.ActionHumanDecision})
 	}
 
 	res.Passed = len(res.Violations) == 0
 	return res, nil
+}
+
+func escalationResolveRemedy(escalationID string) *coreresult.Remedy {
+	if strings.TrimSpace(escalationID) == "" {
+		escalationID = "<request-id>"
+	}
+	return remedy.Operator(fmt.Sprintf(
+		"weft decisions answer --request-id %s --option record --note %s --decided-by human",
+		escalationID, remedy.Quote("<answer>"),
+	))
 }
 
 var _ gate.Gate = (*EscalationResolutionCompleteGate)(nil)

@@ -7,6 +7,7 @@ import (
 
 	coregate "wefthq.dev/weft/core/gate"
 	coreresult "wefthq.dev/weft/core/result"
+	"wefthq.dev/weft/plugins/weft-local/internal/gates/remedy"
 )
 
 const StructuralPreconditionPassed = "STRUCTURAL_PRECONDITION_PASSED"
@@ -65,7 +66,7 @@ const AttestationRequiredViolation = "attestation_required"
 func (r StructuralDesignReviewResult) GateViolations() []coregate.Violation {
 	vs := make([]coregate.Violation, 0, len(r.Findings)+1)
 	for _, f := range r.Findings {
-		vs = append(vs, coregate.Violation{Type: f.Category, Description: f.Message, Severity: f.Severity})
+		vs = append(vs, coregate.Violation{Type: f.Category, Description: f.Message, Severity: f.Severity, Remedy: findingRemedy(f, "design_review")})
 	}
 	return append(vs, coregate.Violation{
 		Type:        AttestationRequiredViolation,
@@ -86,7 +87,7 @@ func (r StructuralDesignReviewResult) ToCoreResult(name string) (*coreresult.Res
 	}
 	cr := &coreresult.Result{GateName: name, Passed: false, Reason: r.Summary, Details: details}
 	for _, f := range r.Findings {
-		cr.Violations = append(cr.Violations, coreresult.Violation{Type: f.Category, Description: f.Message, Severity: f.Severity})
+		cr.Violations = append(cr.Violations, coreresult.Violation{Type: f.Category, Description: f.Message, Severity: f.Severity, Remedy: findingRemedy(f, "design_review")})
 	}
 	return cr, nil
 }
@@ -144,4 +145,11 @@ func validateStructuralDesignResult(result *StructuralDesignReviewResult, raw []
 func IsStructuralDesignEvidence(evidence string) bool {
 	kind, err := DecodeDesignEvidenceKind(evidence)
 	return err == nil && kind == "design_structural_review"
+}
+
+func findingRemedy(f Finding, gateName string) *coreresult.Remedy {
+	if f.Remedy != nil && f.Remedy.Valid() {
+		return f.Remedy
+	}
+	return remedy.DefaultForGate(gateName)
 }

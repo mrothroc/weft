@@ -91,6 +91,7 @@ func TestFinding_RoundTripJSON(t *testing.T) {
 		TaskID:         "task-7",
 		Source:         "context",
 		ActionClass:    "ESCALATE",
+		Remedy:         &coreresult.Remedy{Command: "weft designs review --task-id task-7", RequiredAuthority: coreresult.AuthorityAgent},
 	}
 
 	encoded, err := json.Marshal(original)
@@ -510,7 +511,7 @@ func TestReviewResult_FieldSet(t *testing.T) {
 func TestFinding_FieldSet(t *testing.T) {
 	expected := []string{
 		"ActionClass", "Category", "File", "Line", "Message",
-		"Recommendation", "RuleID", "Severity", "Source", "TargetAnchor", "TaskID",
+		"Recommendation", "Remedy", "RuleID", "Severity", "Source", "TargetAnchor", "TaskID",
 	}
 	got := fieldNames(reflect.TypeOf(review.Finding{}))
 	sort.Strings(got)

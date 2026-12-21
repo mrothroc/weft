@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"strings"
 
+	"wefthq.dev/weft/plugins/weft-local/internal/gates/remedy"
 	gate "wefthq.dev/weft/plugins/weft-local/internal/review"
 	"wefthq.dev/weft/sdlc-contract/plangate"
 )
@@ -106,8 +107,10 @@ func checkTaskDefinition(tasks []PlanTask) []gate.Finding {
 			findings = append(findings, gate.Finding{
 				Severity:       "HIGH",
 				Category:       "Task Definition",
+				TaskID:         t.ID,
 				Message:        fmt.Sprintf("task %q has no acceptance criteria", t.Title),
 				Recommendation: new("Add acceptance criteria defining measurable completion conditions"),
+				Remedy:         taskUpdateRemedy(t.ID, "--acceptance-criteria", "<measurable completion criteria>"),
 			})
 		}
 	}
@@ -141,6 +144,7 @@ func checkWorkBreakdown(tasks []PlanTask) ([]gate.Finding, error) {
 		Category:       "Work Breakdown",
 		Message:        fmt.Sprintf("%d of %d plannable tasks have no effort estimate", count, plannable),
 		Recommendation: new("Add estimated_hours to tasks for better planning and tracking"),
+		Remedy:         taskUpdateRemedy("<task-id>", "--estimated-hours", "<hours>"),
 	}}, nil
 }
 
@@ -207,6 +211,7 @@ func detectCycles(tasks []PlanTask) []gate.Finding {
 			Category:       "Dependencies",
 			Message:        fmt.Sprintf("circular dependency detected among %d tasks: %s", len(cycleMembers), strings.Join(cycleMembers, ", ")),
 			Recommendation: new("Remove or restructure dependencies to eliminate cycles"),
+			Remedy:         remedy.Agent("weft tasks remove_dep --dependency-id <dependency-id>"),
 		}}
 	}
 

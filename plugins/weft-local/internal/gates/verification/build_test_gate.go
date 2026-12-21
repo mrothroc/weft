@@ -15,6 +15,7 @@ import (
 	"wefthq.dev/weft/core/execproc"
 	"wefthq.dev/weft/core/executor"
 	"wefthq.dev/weft/plugins/weft-local/internal/gatecache"
+	"wefthq.dev/weft/plugins/weft-local/internal/gates/remedy"
 	gate "wefthq.dev/weft/plugins/weft-local/internal/review"
 	execcore "wefthq.dev/weft/plugins/weft-local/internal/verification"
 	"wefthq.dev/weft/plugins/weft-local/internal/verificationbudget"
@@ -77,6 +78,20 @@ func (g *BuildTestGate) Check(ctx context.Context, input VerificationInput) ([]g
 
 // Evaluate selects and executes the plan for the current workspace.
 func (g *BuildTestGate) Evaluate(ctx context.Context, input VerificationInput) (Evaluation, error) {
+	evaluation, err := g.evaluate(ctx, input)
+	for i := range evaluation.Findings {
+		if evaluation.Findings[i].Remedy == nil || !evaluation.Findings[i].Remedy.Valid() {
+			root := input.Root
+			if root == "" {
+				root = "<absolute-root>"
+			}
+			evaluation.Findings[i].Remedy = remedy.Agent(fmt.Sprintf("weft gate run verification --evidence %s", remedy.Quote(fmt.Sprintf(`{"root":%q}`, root))))
+		}
+	}
+	return evaluation, err
+}
+
+func (g *BuildTestGate) evaluate(ctx context.Context, input VerificationInput) (Evaluation, error) {
 	if input.Root == "" {
 		return Evaluation{}, fmt.Errorf("BuildTestGate: project root is required")
 	}

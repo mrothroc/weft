@@ -12,6 +12,7 @@ import (
 	"wefthq.dev/weft/internal/process"
 	"wefthq.dev/weft/plugins/weft-local/internal/gatecatalog"
 	acceptancegate "wefthq.dev/weft/plugins/weft-local/internal/gates/acceptance"
+	"wefthq.dev/weft/plugins/weft-local/internal/gates/remedy"
 	"wefthq.dev/weft/plugins/weft-local/internal/gates/runevidence"
 	internalreview "wefthq.dev/weft/plugins/weft-local/internal/review"
 	"wefthq.dev/weft/plugins/weft-local/review"
@@ -108,6 +109,7 @@ func (r *AcceptanceCheckGateRunner) AsLocalGateFunc() process.LocalGateFunc {
 				Message:     f.Message,
 				ActionClass: f.ActionClass,
 				Source:      f.Source,
+				Remedy:      f.Remedy,
 			})
 		}
 		emitTelemetry(taskID, evaluation.stochasticInvoked, evaluation.verdict, rr.Disposition, evaluation.latency)
@@ -143,10 +145,15 @@ func (r *AcceptanceCheckGateRunner) RunLocal(ctx context.Context, gateName strin
 		NoChangeValidated: passed && !evaluation.skipped && decision.Managed && decision.Unchanged && !decision.Dirty && decision.NoChange != nil,
 	}
 	for _, f := range evaluation.findings {
+		rem := f.Remedy
+		if rem == nil || !rem.Valid() {
+			rem = remedy.DefaultForGate(gateName)
+		}
 		gr.Violations = append(gr.Violations, coreGate.Violation{
 			Type:        f.Category,
 			Description: f.Message,
 			Severity:    f.Severity,
+			Remedy:      rem,
 		})
 		if f.ActionClass != "" {
 			gr.Annotations = append(gr.Annotations, workflow.ViolationPolicy{ActionClass: f.ActionClass})
@@ -385,7 +392,7 @@ func (r *AcceptanceCheckGateRunner) checkEvidence(ctx context.Context, data any,
 	}
 	if decision.Missing || decision.Contradicted {
 		v := runevidence.MissingViolation(decision)
-		return acceptanceEvaluation{findings: []review.Finding{{Category: v.Type, Message: v.Description, Severity: v.Severity, Recommendation: new(""), ActionClass: workflow.ActionAutoFix}}, verdict: "NEEDS_REVISION"}, decision, nil
+		return acceptanceEvaluation{findings: []review.Finding{{Category: v.Type, Message: v.Description, Severity: v.Severity, Recommendation: new(""), ActionClass: workflow.ActionAutoFix, Remedy: v.Remedy}}, verdict: "NEEDS_REVISION"}, decision, nil
 	}
 	if decision.Managed && decision.Unchanged {
 		return acceptanceEvaluation{findings: []review.Finding{{Category: "no_change_declared", Message: noChangeFindingMessage(decision.NoChange), Severity: "INFO", Recommendation: new("")}}, verdict: "APPROVED"}, decision, nil
