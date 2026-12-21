@@ -166,7 +166,7 @@ func (input *VerificationInput) prepareCache(ctx context.Context) error {
 		if ctx.Err() != nil {
 			return ctx.Err()
 		}
-		return &EnvironmentError{"verification_cache", err.Error()}
+		return &EnvironmentError{Kind: "verification_cache", Item: err.Error()}
 	}
 	input.cache = paths
 	return nil

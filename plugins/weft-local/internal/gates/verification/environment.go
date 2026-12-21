@@ -15,9 +15,18 @@ type Environment struct {
 	Image    string
 }
 
-type EnvironmentError struct{ Kind, Item string }
+// EnvironmentError reports an environment prerequisite refusal. Code is empty
+// for every kind except tool_unverifiable, where it names the exact check that
+// refused; it is appended to the message so the violation and any log line are
+// self-describing.
+type EnvironmentError struct{ Kind, Item, Code string }
 
-func (e *EnvironmentError) Error() string                        { return e.Kind + ": " + e.Item }
+func (e *EnvironmentError) Error() string {
+	if e.Code == "" {
+		return e.Kind + ": " + e.Item
+	}
+	return e.Kind + ": " + e.Item + " (" + e.Code + ")"
+}
 func (e *EnvironmentError) VerificationReason() (string, string) { return e.Kind, e.Item }
 
 var (
@@ -78,7 +87,7 @@ func parseEnvironment(path string, n *yaml.Node) (*Environment, error) {
 				}
 				probe, ok := toolProbes[name.Value]
 				if !ok {
-					return nil, &EnvironmentError{"unsupported_tool", name.Value}
+					return nil, &EnvironmentError{Kind: "unsupported_tool", Item: name.Value}
 				}
 				if pin.Tag != "!!map" || !singleYAMLField(pin, "exact") || !yamlString(pin.Content[1]) || !probe.validVersion(pin.Content[1].Value) {
 					return nil, invalid(".tools", j/2)
