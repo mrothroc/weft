@@ -17,6 +17,7 @@ import (
 	"wefthq.dev/weft/internal/cli/recoverbindingflags"
 	"wefthq.dev/weft/internal/config"
 	"wefthq.dev/weft/internal/daemon/adhoclease"
+	"wefthq.dev/weft/internal/daemon/dispatch"
 	"wefthq.dev/weft/internal/daemon/maintenance"
 	"wefthq.dev/weft/internal/daemon/taskcoord"
 	"wefthq.dev/weft/internal/plugin"
@@ -128,6 +129,7 @@ func runRecoverBinding(cmd *cobra.Command, args []string, inputs runtimepath.Pro
 		}
 		result = &value
 	}
+	result.NextPolicy += dispatch.RecoveredDispatchAdvice(ctx, source, state.StoreRoot, *result)
 	jsonMode, _ := cmd.Flags().GetBool("json")
 	if jsonMode {
 		err = json.NewEncoder(cmd.OutOrStdout()).Encode(result)

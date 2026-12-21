@@ -1459,7 +1459,11 @@ with no competing hold or active session, it prints the next commands.
   design requirement unmet and block workflow entry.
 - For `needs_design`, dispatch directly.
 
-After any required repair succeeds, run the printed ad hoc dispatch.
+After any required repair succeeds, run the ad hoc dispatch printed by
+`recover-binding` in the original checkout. The host uses the submitted run's
+executor, model and workflow selector. Stage settings still come from the
+workflow. If the host cannot establish the selections or the old run used
+a stage range, it asks you to supply the original selections manually.
 The new reservation takes the claim. An existing draft still belongs to
 its author and may stop the new run at artifact preparation.
 

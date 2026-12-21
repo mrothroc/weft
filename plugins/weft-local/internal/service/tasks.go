@@ -817,11 +817,11 @@ func (s *TaskService) releaseAdvice(ctx context.Context, current *model.Task, ag
 		default:
 			return nil
 		}
-		advice = ". The previous ad hoc binding is settled. Stop if ownership changes. Run "
+		advice = ". The previous ad hoc binding is settled. Stop if ownership changes. "
 		if repair != "" {
-			advice += "`weft tasks " + repair + "`. If it succeeds, run "
+			advice += "Run `weft tasks " + repair + "`. If it fails, stop. "
 		}
-		advice += "`weft tasks dispatch " + id + " --placement adhoc`."
+		advice += "Follow the rerun instructions from recover-binding for this claim."
 		return nil
 	}
 	if s.inTransaction != nil {

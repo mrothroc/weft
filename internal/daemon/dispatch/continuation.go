@@ -32,7 +32,7 @@ func continuing(ctx context.Context) *continuation {
 }
 
 func frozenExecution(r admissionstore.Record) (DispatchInput, *executor.WorkflowSpec, error) {
-	input, w, err := readFrozenRun(r)
+	input, w, _, err := readFrozenRun(r)
 	if err == nil && w == nil {
 		return input, nil, executor.ErrContinuityBindingMismatch
 	}
@@ -40,7 +40,7 @@ func frozenExecution(r admissionstore.Record) (DispatchInput, *executor.Workflow
 }
 
 // Workflow-free runs have an admission but cannot be continued.
-func readFrozenRun(r admissionstore.Record) (DispatchInput, *executor.WorkflowSpec, error) {
+func readFrozenRun(r admissionstore.Record) (DispatchInput, *executor.WorkflowSpec, executor.TaskContract, error) {
 	var frozen struct {
 		Input     DispatchInput
 		Workflow  *executor.WorkflowSpec
@@ -48,25 +48,30 @@ func readFrozenRun(r admissionstore.Record) (DispatchInput, *executor.WorkflowSp
 		Execution executor.TaskContract
 	}
 	if err := json.Unmarshal(r.FrozenRequest, &frozen); err != nil {
-		return DispatchInput{}, nil, err
+		return DispatchInput{}, nil, executor.TaskContract{}, err
 	}
 	input, w := frozen.Input, frozen.Workflow
-	version := frozen.Execution.ExecutionSettingsVersion
+	contract := frozen.Execution
 	if r.Run.Placement == "pool" {
 		q := frozen.Request
 		input = DispatchInput{Placement: "pool", EnqueueInput: EnqueueInput{TaskID: q.TaskID, Executor: q.RequiredEngine, Model: q.Contract.Model, ExecutorOptions: q.Contract.ExecutorOptions}}
 		w = q.Workflow
-		version = q.Contract.ExecutionSettingsVersion
+		contract = executor.TaskContract{
+			ExecutionSettingsVersion: q.Contract.ExecutionSettingsVersion,
+			ExecutorDefaults:         q.Contract.ExecutorDefaults,
+			ExecutorOptions:          q.Contract.ExecutorOptions,
+			Model:                    q.Contract.Model,
+		}
 	}
-	if w.HasStageOverrides() != (version == executor.StageOverridesVersion) || input.Executor == "" || input.TaskID == "" || input.Placement != r.Run.Placement {
-		return input, nil, executor.ErrContinuityBindingMismatch
+	if w.HasStageOverrides() != (contract.ExecutionSettingsVersion == executor.StageOverridesVersion) || input.Executor == "" || input.TaskID == "" || input.Placement != r.Run.Placement {
+		return input, nil, executor.TaskContract{}, executor.ErrContinuityBindingMismatch
 	}
 	if w.HasStageOverrides() {
 		if _, err := w.EffectiveDefinition(); err != nil {
-			return input, nil, executor.ErrContinuityBindingMismatch
+			return input, nil, executor.TaskContract{}, executor.ErrContinuityBindingMismatch
 		}
 	}
-	return input, w, nil
+	return input, w, contract, nil
 }
 
 // PlanContinuation is evaluated independently by the host and the provider.
@@ -301,7 +306,7 @@ func ContinuationActor(start executor.ParkedStart, target string) string {
 // CheckObservedRun compares the immutable source to an authorized expectation.
 // It does not plan a continuation or touch the retained workspace.
 func CheckObservedRun(r admissionstore.Record, subject string, v daemonproto.RunExpectation) (string, error) {
-	input, w, err := readFrozenRun(r)
+	input, w, _, err := readFrozenRun(r)
 	if err != nil || input.TaskID != subject || r.Run.Placement != v.Placement {
 		return "", executor.ErrContinuityBindingMismatch
 	}

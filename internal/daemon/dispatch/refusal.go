@@ -252,6 +252,10 @@ func DiagnoseAdhoc(out DispatchOutcome, err error) *AdhocDiagnostic {
 		row = guidance["adhoc_dispatch_prepare_failed"]
 	}
 	d.Cause, d.NextStep = row.Cause, row.NextStep
+	var missing *missingDispatchInputs
+	if errors.As(err, &missing) {
+		d.NextStep = missing.remedy
+	}
 	// A retained task binding names its exact recovery command in the refusal
 	// itself, so the operator does not have to re-run recovery-list to find it.
 	var retainedBinding *adhoclease.TaskBindingRetainedError

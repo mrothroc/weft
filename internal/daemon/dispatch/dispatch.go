@@ -297,9 +297,13 @@ func (s *Service) prepareDispatch(ctx context.Context, input DispatchInput, cfg 
 	if input.TaskID == "" && input.Prompt == "" {
 		return nil, errors.New("task_id or prompt is required")
 	}
+	// A fresh stored task can report workflow absence alongside executor
+	// ambiguity. Only defer that specific refusal through the selection reads.
+	collectInputs := input.TaskID != "" && p.parked == nil
+	var missingEngine *executor.ExecutorRequiredError
 	if s.deps.Registry != nil {
 		engine, err := ResolveRegistryEngine(s.deps.Registry, input.Executor, cfg.DefaultExecutor)
-		if err != nil {
+		if err != nil && (!collectInputs || !errors.As(err, &missingEngine)) {
 			return nil, err
 		}
 		p.input.Executor = engine
@@ -327,6 +331,9 @@ func (s *Service) prepareDispatch(ctx context.Context, input DispatchInput, cfg 
 			return nil, errors.New("task not found")
 		}
 		name, spec, processName, err := s.resolveRequiredTaskWorkflow(ctx, input.TaskID, input.Workflow)
+		if collectInputs && (missingEngine != nil || err != nil) {
+			return nil, p.missingInputs(missingEngine, spec, err)
+		}
 		if err != nil {
 			return nil, err
 		}
