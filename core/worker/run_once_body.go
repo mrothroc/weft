@@ -18,7 +18,16 @@ func (r *RunOnceExecutor) runBody(ctx context.Context, lease *executor.TaskLease
 	ctx = executor.WithWorkspaceActivityReconciliation(ctx, reconciler)
 
 	if d.locker != nil && lease.TaskID != "" {
-		if err := d.locker.LockTask(ctx, lease.TaskID, r.config.LockerID); err != nil {
+		err := d.locker.LockTask(ctx, lease.TaskID, r.config.LockerID)
+		if h != nil && h.hostAdhoc && executor.RunDeadlineExceeded(ctx) &&
+			(errors.Is(err, context.DeadlineExceeded) || errors.Is(err, context.Canceled)) {
+			// The host already holds the reservation. Recheck that binding
+			// under lease authority before settling an interrupted read.
+			check, cancel := context.WithTimeout(h.Context(), executor.TerminalDrainBudget)
+			err = d.locker.LockTask(check, lease.TaskID, r.config.LockerID)
+			cancel()
+		}
+		if err != nil {
 			if h == nil {
 				return err
 			} // Private unadmitted fixture compatibility.
@@ -38,6 +47,9 @@ func (r *RunOnceExecutor) runBody(ctx context.Context, lease *executor.TaskLease
 	// The private unadmitted fixture entry has no preflight.
 	if d.finalizer == nil {
 		d.finalizer = r.newFinalizer(ctx, lease, h, d)
+	}
+	if executor.RunDeadlineExceeded(ctx) {
+		return d.finalizer.FinishRun(ctx, context.DeadlineExceeded)
 	}
 	if lease.Workflow != nil {
 		return r.runWorkflow(ctx, lease, d)
@@ -100,6 +112,9 @@ func (r *RunOnceExecutor) runFlat(ctx context.Context, lease *executor.TaskLease
 		var refusal *executor.TerminalReportError
 		if errors.As(err, &refusal) {
 			return err
+		}
+		if executor.RunDeadlineExceeded(ctx) {
+			return d.finalizer.FinishRun(ctx, err)
 		}
 		if cancelled := workerCancellationError(ctx, err); cancelled != nil {
 			return cancelled

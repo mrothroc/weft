@@ -318,6 +318,13 @@ func ExecuteObserved(runCtx, attemptCtx context.Context, engine RuntimeEngine, l
 		return gate.StageOutput{}, err
 	}
 	output, engineErr := executeAttempt(runCtx, attemptCtx, engine, lease, engineWorkspace)
+	// A pending invocation must be accounted for even when the work clock
+	// expired during execution. Keep the lease fence and phase limit.
+	if b := budgetFrom(runCtx); b != nil {
+		var cancel context.CancelFunc
+		runCtx, cancel = context.WithTimeout(b.authority, options.Timeout)
+		defer cancel()
+	}
 	if err := CheckRunAuthority(runCtx, nil); err != nil {
 		return gate.StageOutput{}, err
 	}

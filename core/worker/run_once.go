@@ -74,6 +74,7 @@ type RunInput struct {
 	// HostAdhoc marks a standalone grant issued by the host for ad hoc dispatch.
 	// The zero value requires a pool reader for routed gates.
 	HostAdhoc      bool
+	RunTimeout     time.Duration // Optional host ad hoc wall-clock budget after admission.
 	RenewalCadence time.Duration
 	NextSequence   uint64
 	// ResultExpectation is workspace_result by default; observational describes
@@ -245,9 +246,15 @@ func (r *RunOnceExecutor) RunOnce(ctx context.Context, input RunInput) (observat
 		defer stopCadence()
 	}
 	deps.finalizer = r.newFinalizer(ctx, lease, h, deps)
-	err = r.runPreflight(ctx, h.Binding(), deps.finalizer, versions)
+	work := ctx
+	if input.HostAdhoc && input.RunTimeout > 0 {
+		var cancel context.CancelFunc
+		work, cancel = executor.WithRunTimeout(deps.finalizer.Context(ctx), input.RunTimeout)
+		defer cancel()
+	}
+	err = r.runPreflight(work, h.Binding(), deps.finalizer, versions)
 	if err == nil {
-		err = r.runWithProfile(ctx, lease, h, input.Authority, deps, input.ResultExpectation)
+		err = r.runWithProfile(work, lease, h, input.Authority, deps, input.ResultExpectation)
 	}
 	var profile *executor.ExternalEffectProfileError
 	if errors.As(err, &profile) {

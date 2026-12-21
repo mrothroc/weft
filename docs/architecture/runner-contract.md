@@ -1379,6 +1379,7 @@ outcome. The host supplies guidance from the validated reason.
 | `RANGE_SYNTAX_INVALID` | The range syntax is invalid. | Supply --stage-range ENTRY..END once with two exact state names. |
 | `RANGE_TASK_REQUIRED` | A workflow range requires a stored task. | Pass the task ID with --stage-range. |
 | `RANGE_WORKFLOW_REQUIRED` | A workflow range requires a resolved staged workflow. | Select a staged workflow for the task. |
+| `RUN_TIMEOUT` | The ad hoc run exhausted its wall-clock budget across stages, attempts and gates. | Inspect retained work with weft workspace recovery-list before redispatching with a longer --timeout. |
 | `STAGE_ENGINE_UNAVAILABLE` | The selected executor cannot run here. | Repair the named executor or select an available one. |
 | `STAGE_MODEL_REQUIRED` | The selected stage needs a model to open its session. | Supply --model or configure the model for this executor or stage. |
 | `TIMEOUT_INVALID` | The per-run --timeout was not a positive duration. | Pass a positive Go duration such as 45m, then retry. |

@@ -244,7 +244,7 @@ Supply the task argument or a prompt.
 | `--target` | string | — | Dispatch target. Omit to use the active queue, or use remote for push-based remote execution with workspace upload. |
 | `--target-root` | string | — | route to a worker bound to a different project directory (requires worker.allow_cross_directory) |
 | `--task-id` | string | — | task id to dispatch (alternative to the positional task-id) |
-| `--timeout` | string | — | per-run adhoc execution_timeout (e.g. 45m); overrides stage and executor timeouts for this run; non-positive or malformed values are refused |
+| `--timeout` | string | — | wall-clock deadline for the whole adhoc run across stages, attempts and gates (positive duration, e.g. 45m). Stage and executor limits still apply per attempt. Cleanup may finish later. |
 | `--workflow` | string | — | workflow process name; stored tasks require a resolved workflow |
 
 MCP tool call
@@ -391,7 +391,8 @@ weft tasks dispatch --placement adhoc --prompt "Write a short repository layout 
 provisioned checkout without a worker or running daemon. Weft retains the
 result branch locally without pushing it. Pass the prompt as a quoted string.
 The selected executor's `execution_timeout` in `daemon.yaml` applies, with the
-top-level `execution_timeout` as its fallback. There is no per-run timeout flag.
+top-level `execution_timeout` as its fallback. For ad hoc dispatch,
+`--timeout` adds one wall-clock limit across stages, attempts and gates.
 
 A taskless prompt attaches the project's active workflow and runs from its
 initial state. A project created by `weft init` normally has one

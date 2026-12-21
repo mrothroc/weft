@@ -214,6 +214,13 @@ func CheckExternalEffectsSettled(ctx context.Context, ws *Workspace, lease Lease
 	e := effectEvidence(TaskLease{Run: RunBinding{RunID: ws.RunID}}, ws, ExternalEffectInvocation{})
 	e.Reason = "unsettled_invocation"
 	unlock, err := lockWorkspaceRecord(ctx, ws)
+	if RunDeadlineExceeded(ctx) && (errors.Is(err, errRunDeadline) || errors.Is(err, context.DeadlineExceeded)) {
+		// A cancelled read says nothing about whether an invocation is pending.
+		// Recheck under the same lease before allowing terminal settlement.
+		check, cancel := context.WithTimeout(budgetFrom(ctx).authority, TerminalDrainBudget)
+		defer cancel()
+		unlock, err = lockWorkspaceRecord(check, ws)
+	}
 	if err == nil {
 		defer unlock()
 		var r *WorktreeRecord

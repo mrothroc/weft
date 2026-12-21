@@ -39,7 +39,7 @@ func TestAdhocRunTimeoutFrozenSource(t *testing.T) {
 		wantEffective   time.Duration
 		wantSource      string
 	}{
-		{"per-run-flag", durationPtr(5 * time.Minute), durationPtr(20 * time.Minute), 5 * time.Minute, "per_run_flag"},
+		{"per-run-flag", durationPtr(5 * time.Minute), durationPtr(20 * time.Minute), 20 * time.Minute, "executor"},
 		{"executor", nil, durationPtr(20 * time.Minute), 20 * time.Minute, "executor"},
 		{"daemon-default", nil, nil, dispatch.DefaultExecutionTimeout, "daemon_default"},
 	}
@@ -89,15 +89,17 @@ func TestAdhocRunTimeoutFrozenSource(t *testing.T) {
 	}
 }
 
-// TestAdhocRunTimeoutLeaseContract proves the per-run override reaches the lease
-// contract the runner consumes.
+// TestAdhocRunTimeoutLeaseContract proves the budget is independent of the lease attempt cap.
 func TestAdhocRunTimeoutLeaseContract(t *testing.T) {
 	_, _, _, adhoc, deps := adhocFixture(t, false)
 	runTimeout := 5 * time.Minute
-	var captured *time.Duration
+	var captured time.Duration
 	adhoc.WrapRunOnce = func(next dispatch.RunOnceFunc) dispatch.RunOnceFunc {
 		return func(ctx context.Context, in worker.RunInput) (worker.RunObservation, error) {
-			captured = in.Lease.Contract.RunExecutionTimeout
+			captured = in.RunTimeout
+			if in.Lease.Contract.RunExecutionTimeout != nil {
+				t.Error("run budget replaced attempt timeout")
+			}
 			return next(ctx, in)
 		}
 	}
@@ -107,8 +109,8 @@ func TestAdhocRunTimeoutLeaseContract(t *testing.T) {
 	if _, err := dispatch.NewService(deps).Dispatch(t.Context(), input); err != nil {
 		t.Fatal(err)
 	}
-	if captured == nil || *captured != runTimeout {
-		t.Fatalf("lease RunExecutionTimeout = %v, want %s", captured, runTimeout)
+	if captured != runTimeout {
+		t.Fatalf("RunInput.RunTimeout = %v, want %s", captured, runTimeout)
 	}
 }
 

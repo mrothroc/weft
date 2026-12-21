@@ -196,13 +196,7 @@ func (c ConfigSnapshot) timeoutFallback() time.Duration {
 	return c.ExecutionTimeout
 }
 
-// executorExecutionTimeout projects the legacy executor/daemon tier. run is the
-// optional per-run override. It returns the effective timeout (run wins), the
-// baseline scalar without the run override, and the tier that won; the
-// precedence order itself lives only in the core owner.
-func (c ConfigSnapshot) executorExecutionTimeout(run *time.Duration, engine string) (effective, baseline time.Duration, source coreexecutor.TimeoutSource) {
-	executorOverride := c.ExecutorDefaults[engine].ExecutionTimeout
-	baseline, _ = coreexecutor.ResolveExecutionTimeout(nil, nil, executorOverride, c.timeoutFallback())
-	effective, source = coreexecutor.ResolveExecutionTimeout(run, nil, executorOverride, c.timeoutFallback())
-	return effective, baseline, source
+// executorExecutionTimeout projects the legacy executor/daemon attempt limit.
+func (c ConfigSnapshot) executorExecutionTimeout(engine string) (time.Duration, coreexecutor.TimeoutSource) {
+	return coreexecutor.ResolveExecutionTimeout(nil, nil, c.ExecutorDefaults[engine].ExecutionTimeout, c.timeoutFallback())
 }

@@ -9,6 +9,7 @@ import (
 	"strings"
 	"testing"
 
+	"wefthq.dev/weft/core/execproc"
 	"wefthq.dev/weft/core/worker"
 	"wefthq.dev/weft/internal/daemon/dispatch"
 	"wefthq.dev/weft/internal/daemon/runcomposition"
@@ -93,7 +94,7 @@ func requireRefusalReason(t *testing.T, err error, want string) {
 // ad hoc prompt sources and the per-run timeout: a prompt file, a stdin prompt,
 // a conflicting --prompt/--prompt-file refusal, a non-positive or unparsable
 // timeout refusal, and a per-run timeout that expires and surfaces the terminal
-// execution_timeout outcome.
+// run_timeout outcome.
 func TestTasksDispatchAdhocPromptFileStdinAndTimeout(t *testing.T) {
 	const request = "Summarize the repository layout in layout-notes.md."
 
@@ -158,11 +159,12 @@ func TestTasksDispatchAdhocPromptFileStdinAndTimeout(t *testing.T) {
 
 	t.Run("timeout-expires", func(t *testing.T) {
 		root, _ := adhocPromptSourceFixture(t, promptSleepEngine)
-		tasksDispatchCmd.SetArgs([]string{"--placement", "adhoc", "--prompt", request, "--timeout", "400ms", "--executor", "fixture", "--root", root})
+		tasksDispatchCmd.SetContext(execproc.WithProcessIdentityProbe(t.Context(), deadlineProbe{}))
+		tasksDispatchCmd.SetArgs([]string{"--placement", "adhoc", "--prompt", request, "--timeout", "3s", "--executor", "fixture", "--root", root})
 		err := tasksDispatchCmd.Execute()
 		var exit *DispatchExitError
-		if !errors.As(err, &exit) || exit.Outcome != "execution_timeout" || exit.Code != 5 {
-			t.Fatalf("err = %v, want execution_timeout exit 5", err)
+		if !errors.As(err, &exit) || exit.Outcome != "run_timeout" || exit.Code != 5 {
+			t.Fatalf("err = %v, want run_timeout exit 5", err)
 		}
 	})
 }

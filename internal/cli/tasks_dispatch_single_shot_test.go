@@ -54,7 +54,7 @@ func TestSingleShotDispatchHelpContract(t *testing.T) {
 		"--placement", "pool", "adhoc", "foreground", "--executor", "--model",
 		"--prompt", "--workflow", "--root", "project for a pool prompt dispatch",
 		"outcome=", "completed", "gate_refused", "escalated", "interrupted",
-		"failed", "execution_timeout", "lease_lost", "recovery_required",
+		"failed", "execution_timeout", "run_timeout", "wall-clock", "lease_lost", "recovery_required",
 		"delivery_unconfirmed", "130", "unassigned",
 	} {
 		if !strings.Contains(help, required) {

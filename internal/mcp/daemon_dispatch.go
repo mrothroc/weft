@@ -55,9 +55,8 @@ type DispatchParams struct {
 	// ProviderOptions are opaque, per-dispatch options forwarded verbatim to
 	// the selected dispatch provider. The host does not interpret the keys.
 	ProviderOptions map[string]string
-	// RunTimeout is an ad hoc per-run execution_timeout override. It is a
-	// host-side field and is never serialized onto the MCP wire. Nil leaves the
-	// stage, executor and daemon timeouts in force.
+	// RunTimeout is the optional ad hoc wall-clock budget. It is a
+	// host-side field and is never serialized onto the MCP wire. Attempt limits apply independently.
 	RunTimeout     *time.Duration
 	CommitIdentity config.CommitIdentity
 }

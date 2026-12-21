@@ -121,7 +121,7 @@ repository, branch, base and head; integrating it is a separate operation.
 SIGINT cancels and joins the engine process tree, with recovery material retained
 when required. The primary script contract is the final `outcome=` token.
 Secondary codes are completed=0, gate_refused=1, refused/infrastructure_error=2,
-escalated=3, **4 unassigned**, failed/execution_timeout/engine_rate_limited/engine_unauthenticated=5, lease_lost=6,
+escalated=3, **4 unassigned**, failed/execution_timeout/run_timeout/engine_rate_limited/engine_unauthenticated=5, lease_lost=6,
 recovery_required=7, delivery_unconfirmed=8, interrupted=130. Delivery uncertainty
 precedes recovery and cancellation; a confirmed provider terminal report remains
 confirmed even if presentation fails. See

@@ -402,3 +402,35 @@ func TestWorkflowRunnerExecutionTimeoutIgnoresEngineInternalDeadline(t *testing.
 		})
 	}
 }
+
+func TestWorkflowRunDeadlineDuringGate(t *testing.T) {
+	backend := &executionTimeoutBackend{}
+	engine := &executionTimeoutSuccessEngine{}
+	ctx, cancel := executor.WithRunTimeout(t.Context(), 200*time.Millisecond)
+	defer cancel()
+	deadline, _ := ctx.Deadline()
+	calls := 0
+	gates := &wfMockGateRunner{fn: func(ctx context.Context, names []string, _ gate.StageOutput) (*gate.RunResult, error) {
+		calls++
+		if d, ok := ctx.Deadline(); !ok || !d.Equal(deadline) {
+			t.Fatalf("gate deadline %v want %v", d, deadline)
+		}
+		if calls == 1 {
+			return rejectResult(names[0], "revise"), nil
+		}
+		<-ctx.Done()
+		return approveResult(names[0]), nil
+	}}
+	runner := executionTimeoutRunner(backend, engine, &workerStubProvisioner{}, gates)
+	lease := executionTimeoutLease(executionTimeoutGatedProcessYAML, "execution-timeout-gated", "work", "done")
+	lease.Contract.ExecutionTimeout = time.Minute
+	err := runner.RunWorkflow(ctx, &lease)
+	var handled *executor.HandledRunError
+	if !errors.As(err, &handled) || handled.Reason != executor.RunTimeoutReason || len(backend.failReasons) != 1 || backend.failReasons[0] != executor.RunTimeoutReason || calls != 2 {
+		t.Fatalf("gate calls %d reports %v outcome %v", calls, backend.failReasons, err)
+	}
+	assertNoCompletion(t, backend)
+	if got := engine.recordedDeadlines(); len(got) != 2 || !got[0].Equal(deadline) || !got[1].Equal(deadline) {
+		t.Fatalf("engine deadlines %v want %v", got, deadline)
+	}
+}

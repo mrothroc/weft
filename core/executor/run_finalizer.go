@@ -195,10 +195,10 @@ func (f *RunFinalizer) finalize(ctx context.Context, request Finalization, progr
 
 // Prepare freezes readiness once, before any final notification or submission.
 func (f *RunFinalizer) Prepare(ctx context.Context, request Finalization) (context.Context, error) {
-	return f.prepareOnce(ctx, request, false)
+	return f.prepareOnce(ctx, request, false, true)
 }
 
-func (f *RunFinalizer) prepareOnce(ctx context.Context, request Finalization, progressRefused bool) (context.Context, error) {
+func (f *RunFinalizer) prepareOnce(ctx context.Context, request Finalization, progressRefused, notification bool) (context.Context, error) {
 	f.mu.Lock()
 	if f.preparation != nil {
 		ready := f.preparation
@@ -213,6 +213,19 @@ func (f *RunFinalizer) prepareOnce(ctx context.Context, request Finalization, pr
 			return nil, errors.New("terminal selection already prepared")
 		}
 		return f.reportCtx, nil
+	}
+	// Select once, before terminal entry notifications or a direct report.
+	// A late Complete must never enter the successful workflow state.
+	if b := budgetFrom(ctx); b != nil {
+		if RunDeadlineExceeded(ctx) {
+			if notification {
+				f.mu.Unlock()
+				return nil, errRunDeadline
+			}
+			request = f.deadlineFailure()
+			progressRefused = false
+		}
+		ctx = b.authority
 	}
 	f.preparation = make(chan struct{})
 	stop := f.stopOutput
@@ -259,6 +272,21 @@ func (f *RunFinalizer) prepare(ctx context.Context, request Finalization, stop f
 	if evidence := request.Payload.Result.ExecutionEvidence; evidence != nil {
 		if err := evidence.validateBinding(f.owner.Binding()); err != nil {
 			return nil, nil, nil, request, &RunStateRecoveryError{Err: err}
+		}
+	}
+	if request.Payload.Reason == RunTimeoutReason {
+		// Join the activity recorder before terminal admission closes ordinary
+		// writes. A pending renewal must not race inspection retention.
+		f.mu.Lock()
+		ws := f.workspace
+		f.mu.Unlock()
+		if ws != nil && ws.ManagedIdentity != nil {
+			bounded, stopJoin := context.WithDeadline(ctx, deadline)
+			err := ReconcileWorkspaceResult(bounded, f.config.Provisioner, ws, ProvisionOptsFromLease(f.config.Lease).Lease)
+			stopJoin()
+			if err != nil {
+				return nil, nil, nil, request, err
+			}
 		}
 	}
 	writer := f.timeoutSnapshotWriter(request)
@@ -424,7 +452,7 @@ func (f *RunFinalizer) deliver(ctx context.Context, request Finalization, progre
 	ready := f.preparation
 	f.mu.Unlock()
 	if ready == nil {
-		if _, err := f.prepareOnce(ctx, request, progressRefused); err != nil {
+		if _, err := f.prepareOnce(ctx, request, progressRefused, false); err != nil {
 			return err
 		}
 	} else {
@@ -807,7 +835,7 @@ func (f *RunFinalizer) hold(ctx context.Context, cause error) error {
 }
 func (f *RunFinalizer) FinishRun(ctx context.Context, cause error) error {
 	f.mu.Lock()
-	done := f.done
+	done, preparing := f.done, f.preparation != nil
 	f.mu.Unlock()
 	if done != nil {
 		<-done
@@ -815,6 +843,15 @@ func (f *RunFinalizer) FinishRun(ctx context.Context, cause error) error {
 		result := f.result
 		f.mu.Unlock()
 		return f.StopAfterDelivery(ctx, result)
+	}
+	var progress *ProgressReportError
+	if RunDeadlineExceeded(ctx) {
+		ctx = budgetFrom(ctx).authority
+		var state *RunStateRecoveryError
+		if !preparing && !recoveryOutcome(cause) && !errors.As(cause, &state) && !errors.As(cause, &progress) &&
+			f.owner.LossError() == nil && leaseLossCause(ctx, cause) == nil {
+			return f.Finalize(ctx, f.deadlineFailure())
+		}
 	}
 	if recovery := reportableEffectRecovery(cause); recovery != nil && f.effectRecoveryReportable(ctx, cause) {
 		return f.finalizeEffectRecovery(ctx, cause, recovery)
@@ -829,7 +866,6 @@ func (f *RunFinalizer) FinishRun(ctx context.Context, cause error) error {
 	if recoveryOutcome(cause) {
 		return f.Stop(ctx, cause)
 	}
-	var progress *ProgressReportError
 	if errors.As(cause, &progress) {
 		// A classified notification refusal already determined the outcome. Preserve
 		// its precedence over racing local cancellation, never over ownership loss.

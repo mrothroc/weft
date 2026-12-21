@@ -167,6 +167,9 @@ func WaitEngineDrains(ctx context.Context) {
 }
 
 func executeAttempt(runCtx, attemptCtx context.Context, engine RuntimeEngine, lease TaskLease, ws *Workspace) (gate.StageOutput, error) {
+	if RunDeadlineExceeded(runCtx) {
+		return gate.StageOutput{}, errRunDeadline
+	}
 	attemptCtx = withDrainBarrier(attemptCtx)
 	if s := AttemptDrainFromContext(runCtx); s != nil {
 		s.mu.Lock()
@@ -185,6 +188,10 @@ func executeAttempt(runCtx, attemptCtx context.Context, engine RuntimeEngine, le
 		classificationErr = attemptCtx.Err()
 	}
 	fact := AttemptTimeoutFact{TimedOut: IsExecutionTimeout(runCtx, attemptCtx, classificationErr), EffectiveTimeout: EffectiveExecutionTimeout(lease)}
+	if b := budgetFrom(runCtx); b != nil && context.Cause(attemptCtx) == context.DeadlineExceeded {
+		limit, ok := attemptCtx.Deadline()
+		fact.TimedOut = ok && limit.Before(b.deadline)
+	}
 	disarmExecutionAttempt(attemptCtx)
 	if s := AttemptDrainFromContext(runCtx); s != nil {
 		s.record(err, fact)

@@ -325,7 +325,7 @@ func (s *Service) prepareEnqueue(ctx context.Context, input EnqueueInput, dispat
 		if isPushTarget(target) {
 			labels[daemonproto.PlacementLabelDispatchMode] = daemonproto.DispatchModePush
 		}
-		executionTimeout, _, _ := dispatchCfg.executorExecutionTimeout(nil, execName)
+		executionTimeout, _ := dispatchCfg.executorExecutionTimeout(execName)
 		contract := withExecutionSettings(daemonproto.EnqueueContract{
 			ExecutionTimeout: ExecutionTimeoutContractStringFor(executionTimeout),
 			RevisionBudget:   10,

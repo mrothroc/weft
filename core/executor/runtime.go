@@ -116,9 +116,9 @@ type TaskContract struct {
 	ExecutorOptions          map[string]string         `json:"executor_options,omitempty"`
 	ExecutorDefaults         ExecutionSettingsSnapshot `json:"executor_defaults,omitempty"`
 	ExecutionTimeout         time.Duration             `json:"execution_timeout"`
-	// RunExecutionTimeout is an explicit per-run cap that wins over the stage's
-	// and the executor's execution_timeout for this invocation only. Nil means
-	// no per-run override. It is set only by ad hoc foreground dispatch.
+	// RunExecutionTimeout retains the legacy per-attempt override for existing
+	// contracts. Ad hoc dispatch now supplies a separate wall-clock budget
+	// through the worker and leaves this field nil.
 	RunExecutionTimeout *time.Duration `json:"run_execution_timeout,omitempty"`
 	RevisionBudget      int            `json:"revision_budget"`
 	GateNames           []string       `json:"gate_names"`

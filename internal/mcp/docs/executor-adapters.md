@@ -45,10 +45,10 @@ path with `--prompt-file PATH`, or read it from stdin with `--prompt-file -`
 (ad hoc only, mutually exclusive with `--prompt`). The
 selected executor's `execution_timeout` in `daemon.yaml` applies, falling back
 to the top-level `execution_timeout` when the executor has no override. A
-workflow stage can set its own timeout. For one ad hoc run, `--timeout` overrides
-both (see `weft tasks dispatch --help`). It caps each engine execution in the run. It
-is not a deadline for the whole run: gate evaluation and automatic revisions add to
-the wall time.
+workflow stage can set its own timeout. For ad hoc dispatch, `--timeout` sets a wall-clock
+deadline across all stages, attempts and gates. The configured attempt limits
+still apply. Expiry reports `run_timeout` after confirmed failure. Process
+drain and terminal reporting may take additional time.
 
 Before any admission effect, foreground dispatch runs an optional, bounded
 engine readiness preflight. An adapter that implements
@@ -205,7 +205,7 @@ failure cannot turn a confirmed provider report into another provider report.
 | `refused` with `error_kind="ENGINE_AUTH_UNAVAILABLE"` (readiness preflight) | 2 |
 | `escalated` | 3 |
 | Unassigned (unused by dispatch) | 4 |
-| `failed`, `execution_timeout`, `engine_rate_limited`, `engine_unauthenticated` | 5 |
+| `failed`, `execution_timeout`, `run_timeout`, `engine_rate_limited`, `engine_unauthenticated` | 5 |
 | `lease_lost` | 6 |
 | `recovery_required` | 7 |
 | `delivery_unconfirmed` | 8 |

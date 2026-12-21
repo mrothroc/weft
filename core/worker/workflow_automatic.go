@@ -65,6 +65,9 @@ func (w *WorkflowRunner) automaticEdge(ctx context.Context, lease *executor.Task
 		gc := w.dispute.gateContext(route, from, to, b.Gate)
 		out := gate.StageOutput{Data: input.forBinding(b)}
 		result, invocationID, evalErr := w.dispatchGate(gc, lease, ws, from, b.Gate, out, passed, 0, dispatchPlan)
+		if executor.RunDeadlineExceeded(ctx) {
+			return "", errors.Join(context.DeadlineExceeded, evalErr)
+		}
 		var blocked *executor.GateInvocationBlockedError
 		if errors.As(evalErr, &blocked) {
 			return "", w.handleBlockedGate(ctx, lease, ws, from, from, to, 0, blocked)

@@ -85,10 +85,9 @@ weft tasks dispatch --placement adhoc --prompt "Write a short repository layout 
 provisioned checkout and retains the local result branch, without pushing it.
 Use `--model` to select an available model. Pass the prompt as a quoted string,
 read it from a file with `--prompt-file PATH`, or pipe it through
-`--prompt-file -` (stdin). The executor's `execution_timeout` in `daemon.yaml`
-applies; `--timeout DURATION` (for example `--timeout 45m`) caps the run for that
-invocation only, taking precedence over the stage's and the executor's
-`execution_timeout`. For engine readiness
+`--prompt-file -` (stdin). The stage or executor's `execution_timeout` applies per
+attempt. Use `--timeout 45m` to add a wall-clock deadline across all stages,
+attempts and gates for this ad hoc run. For engine readiness
 and configuration details, read
 `{{invoke "docs" "get" "topic" "executor-adapters"}}`.
 
@@ -469,7 +468,7 @@ Supply the task argument or a prompt.
 | `--target` | string | — | Dispatch target. Omit to use the active queue, or use remote for push-based remote execution with workspace upload. |
 | `--target-root` | string | — | route to a worker bound to a different project directory (requires worker.allow_cross_directory) |
 | `--task-id` | string | — | task id to dispatch (alternative to the positional task-id) |
-| `--timeout` | string | — | per-run adhoc execution_timeout (e.g. 45m); overrides stage and executor timeouts for this run; non-positive or malformed values are refused |
+| `--timeout` | string | — | wall-clock deadline for the whole adhoc run across stages, attempts and gates (positive duration, e.g. 45m). Stage and executor limits still apply per attempt. Cleanup may finish later. |
 | `--workflow` | string | — | workflow process name; stored tasks require a resolved workflow |
 
 MCP tool call
