@@ -628,32 +628,22 @@ func TestCommittedLedgerBasesMatchSources(t *testing.T) {
 			t.Errorf("unexpected host class %q", e.HostClass)
 		}
 	}
-	// The initial calibration run has no entries. Once either package
-	// appears in the ledger, require measured CI rows for both.
-	familyCI := map[string]bool{}
-	seenInternalCLICI := false
+	ciPackages := map[string]bool{}
 	seenInternalCLIM4 := false
 	for _, e := range l.Entries {
-		for _, pkg := range cliFamilyPackages {
-			if e.Package == pkg {
-				familyCI[pkg] = familyCI[pkg] || e.HostClass == ciLabel
-			}
-		}
-		if e.Package == "internal/cli" && e.HostClass == ciLabel {
-			seenInternalCLICI = true
+		if e.HostClass == ciLabel {
+			ciPackages[e.Package] = true
 		}
 		if e.Package == "internal/cli" && e.HostClass == "m4" {
 			seenInternalCLIM4 = true
 		}
 	}
-	if len(familyCI) > 0 {
-		for _, pkg := range cliFamilyPackages {
-			if !familyCI[pkg] {
-				t.Errorf("%s must have a measured CI entry", pkg)
-			}
+	for _, pkg := range cliFamilyPackages {
+		if !ciPackages[pkg] {
+			t.Errorf("%s must have a measured CI entry", pkg)
 		}
 	}
-	if !seenInternalCLICI {
+	if !ciPackages["internal/cli"] {
 		t.Error("internal/cli must have a CI entry from the cited runs")
 	}
 	if !seenInternalCLIM4 {
