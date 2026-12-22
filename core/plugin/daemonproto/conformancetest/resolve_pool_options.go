@@ -49,8 +49,18 @@ func RunResolvePoolOptionsWire(t *testing.T) {
 		return b
 	}
 	params := daemonproto.ResolvePoolOptionsParams{Version: daemonproto.ResolvePoolOptionsVersion, Mode: daemonproto.DispatchModePoll, ProviderOptions: map[string]string{"a": "x"}}
+	// The pinned request frame is decoded rather than built: a production
+	// request always carries a fresh ID, so the fixture supplies this one.
+	var pinned transport.Request
+	if err := jsonstrict.Decode(frames[0], &pinned); err != nil || pinned.Type != transport.TypeRequest ||
+		pinned.Component != "daemon" || pinned.Method != daemonproto.MethodResolvePoolOptions || pinned.RequestID == "" {
+		t.Fatal("pool options request frame changed")
+	}
+	if !bytes.Equal(pinned.Params, marshal(params)) {
+		t.Fatal("pool options request params changed")
+	}
 	var req transport.Request
-	check(0, transport.Request{Type: transport.TypeRequest, Component: "daemon", Method: daemonproto.MethodResolvePoolOptions, Params: marshal(params), RequestID: "r1"}, &req)
+	check(0, pinned, &req)
 	p, err := daemonproto.DecodeResolvePoolOptionsParams(req.Params)
 	if err != nil || !reflect.DeepEqual(p, params) {
 		t.Fatal("pool options request changed")
