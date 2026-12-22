@@ -71,7 +71,8 @@ func assertHardeningStallDiagnostic(t *testing.T, log string) {
 	var rows []string
 	var providerTiming string
 	for _, line := range strings.Split(log, "\n") {
-		if timing, ok := strings.CutPrefix(line, "WH_RENEW_LEASE elapsed="); ok {
+		if timing, ok := strings.CutPrefix(line, "WH_RENEW_LEASE at="); ok {
+			_, timing, _ = strings.Cut(timing, " elapsed=")
 			elapsed, _, ok := strings.Cut(timing, ` ok=true worker="renewing-`)
 			if d, err := time.ParseDuration(elapsed); ok && err == nil && d > 0 {
 				providerTiming = line

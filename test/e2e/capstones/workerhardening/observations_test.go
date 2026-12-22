@@ -55,7 +55,7 @@ func hardeningAssertionLines(text string) string {
 	diagnostics := 0
 	continuation := false
 	for _, line := range strings.Split(text, "\n") {
-		kept := hardeningSlogError(line) || strings.HasPrefix(line, "WH_RENEW_LEASE ") || strings.Contains(line, "_test.go:") || strings.Contains(line, "WH_PHASE ") || strings.Contains(line, "FAIL") || strings.Contains(line, "WARNING: DATA RACE") || strings.Contains(line, "adapter conformance:") || strings.Contains(line, "BLOCKED")
+		kept := hardeningSlogError(line) || strings.HasPrefix(line, "WH_RENEW_LEASE ") || strings.HasPrefix(line, "WH_COMPLETE ") || strings.Contains(line, "_test.go:") || strings.Contains(line, "WH_PHASE ") || strings.Contains(line, "FAIL") || strings.Contains(line, "WARNING: DATA RACE") || strings.Contains(line, "adapter conformance:") || strings.Contains(line, "BLOCKED")
 		if !kept && diagnostics < 12 && (strings.Contains(line, " ERROR ") || strings.Contains(line, "lease poll error")) {
 			kept, diagnostics = true, diagnostics+1
 		}

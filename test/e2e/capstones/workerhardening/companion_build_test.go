@@ -182,6 +182,7 @@ func hardeningProviderSource(source fs.FS) ([]byte, error) {
 	const binding = hardeningProviderDir + "/bridge_daemon_worker_binding.go"
 	const liveness = hardeningProviderDir + "/bridge_daemon_liveness.go"
 	const renewal = hardeningProviderDir + "/bridge_daemon_renewal.go"
+	const terminal = hardeningProviderDir + "/bridge_daemon_worker_terminal.go"
 	generated := `package pluginserver
 
 import (
@@ -219,6 +220,7 @@ import (
 			{"return newDaemonWorkerBackend(p)\n", "return hardeningProviderBackend(p)\n", 1},
 			{"return b.handleRegister\n", "return hardeningProviderRegister(b, pulses)\n", 1},
 			{"return b.handleRenew\n", "return hardeningProviderRenew(b)\n", 1},
+			{"return b.handleComplete\n", "return hardeningProviderComplete(b)\n", 1},
 			{"return b.handleHeartbeat\n", "return func(ctx context.Context, params json.RawMessage) (json.RawMessage, error) {\n\treturn b.hardeningHandleHeartbeat(ctx, params, pulses)\n}\n", 1},
 		}},
 		{binding, "handleRegister", []hardeningProviderEdit{
@@ -260,7 +262,26 @@ import (
 		ack, err := leaser.RenewLease(ctx, *p.Lease)
 		elapsed := time.Since(started)
 		// Stderr is captured separately from the framed provider replies.
-		_, _ = fmt.Fprintf(os.Stderr, "WH_RENEW_LEASE elapsed=%s ok=%t worker=%q\n", elapsed, err == nil, fixed.workerID)`, 1,
+		_, _ = fmt.Fprintf(os.Stderr, "WH_RENEW_LEASE at=%s elapsed=%s ok=%t worker=%q\n", time.Now().UTC().Format(time.RFC3339Nano), elapsed, err == nil, fixed.workerID)`, 1,
+			},
+		}},
+		{terminal, "handleComplete", []hardeningProviderEdit{
+			{
+				"func (b *daemonWorkerBackend) handleComplete(ctx context.Context, params json.RawMessage) (json.RawMessage, error) {",
+				"func (b *daemonWorkerBackend) hardeningHandleComplete(ctx context.Context, params json.RawMessage) (json.RawMessage, error) {", 1,
+			},
+			{
+				"(*daemonWorkerBackend).handleComplete)",
+				"(*daemonWorkerBackend).hardeningHandleComplete)", 1,
+			},
+			{
+				"return fixed.reporter.Complete(ctx, taskID, p.Result)",
+				`started := time.Now()
+		err := fixed.reporter.Complete(ctx, taskID, p.Result)
+		elapsed := time.Since(started)
+		// Stderr is captured separately from the framed provider replies.
+		_, _ = fmt.Fprintf(os.Stderr, "WH_COMPLETE at=%s elapsed=%s ok=%t worker=%q\n", time.Now().UTC().Format(time.RFC3339Nano), elapsed, err == nil, fixed.workerID)
+		return err`, 1,
 			},
 		}},
 	} {
@@ -307,6 +328,12 @@ func hardeningProviderRenew(b *daemonWorkerBackend) func(context.Context, json.R
 		}
 		defer func() { _, _ = store.DB().ExecContext(context.WithoutCancel(ctx), "PRAGMA busy_timeout=5000") }()
 		return b.hardeningHandleRenew(ctx, params)
+	}
+}
+
+func hardeningProviderComplete(b *daemonWorkerBackend) func(context.Context, json.RawMessage) (json.RawMessage, error) {
+	return func(ctx context.Context, params json.RawMessage) (json.RawMessage, error) {
+		return b.hardeningHandleComplete(ctx, params)
 	}
 }
 
