@@ -22,7 +22,7 @@ func TestResult_RoundTripJSON_MinimalPassed(t *testing.T) {
 	}
 
 	got := string(encoded)
-	for _, field := range []string{`"reason"`, `"violations"`, `"details"`} {
+	for _, field := range []string{`"reason"`, `"diagnostic"`, `"violations"`, `"details"`} {
 		if strings.Contains(got, field) {
 			t.Errorf("expected %s to be omitted from JSON, got: %s", field, got)
 		}
@@ -45,9 +45,10 @@ func TestResult_RoundTripJSON_MinimalPassed(t *testing.T) {
 func TestResult_RoundTripJSON_FullyPopulated(t *testing.T) {
 	details := json.RawMessage(`{"plugin_field":"value","nested":{"x":1}}`)
 	original := result.Result{
-		Passed:   false,
-		GateName: "kb-constraint",
-		Reason:   "two constraints unaddressed",
+		Passed:     false,
+		GateName:   "kb-constraint",
+		Reason:     "two constraints unaddressed",
+		Diagnostic: "constraint A missing, constraint B inconsistent",
 		Violations: []result.Violation{
 			{
 				Type:        "completeness",
@@ -73,19 +74,7 @@ func TestResult_RoundTripJSON_FullyPopulated(t *testing.T) {
 		t.Fatalf("unmarshal: %v", err)
 	}
 
-	if roundTripped.Passed != original.Passed {
-		t.Errorf("Passed mismatch: got %v want %v", roundTripped.Passed, original.Passed)
-	}
-	if roundTripped.GateName != original.GateName {
-		t.Errorf("GateName mismatch: got %q want %q", roundTripped.GateName, original.GateName)
-	}
-	if roundTripped.Reason != original.Reason {
-		t.Errorf("Reason mismatch: got %q want %q", roundTripped.Reason, original.Reason)
-	}
-	if !reflect.DeepEqual(roundTripped.Violations, original.Violations) {
-		t.Errorf("Violations mismatch:\n got:  %#v\n want: %#v", roundTripped.Violations, original.Violations)
-	}
-	assertJSONEqual(t, roundTripped.Details, original.Details)
+	assertResultEnvelopeEqual(t, roundTripped, original)
 }
 
 type reviewResultFixture struct {
@@ -310,7 +299,7 @@ func TestViolation_RoundTripJSON(t *testing.T) {
 }
 
 func TestResult_FieldSet_Neutrality(t *testing.T) {
-	expected := []string{"Details", "DisputeAcknowledgements", "EvaluationSkipped", "Evidence", "GateName", "NoChangeValidated", "NotApplicable", "Passed", "Reason", "ViolationAnnotations", "Violations"}
+	expected := []string{"Details", "Diagnostic", "DisputeAcknowledgements", "EvaluationSkipped", "Evidence", "GateName", "NoChangeValidated", "NotApplicable", "Passed", "Reason", "ViolationAnnotations", "Violations"}
 
 	got := fieldNames(reflect.TypeOf(result.Result{}))
 	sort.Strings(got)
@@ -349,6 +338,9 @@ func assertResultEnvelopeEqual(t *testing.T, got, want result.Result) {
 	}
 	if got.Reason != want.Reason {
 		t.Errorf("Reason mismatch: got %q want %q", got.Reason, want.Reason)
+	}
+	if got.Diagnostic != want.Diagnostic {
+		t.Errorf("Diagnostic mismatch: got %q want %q", got.Diagnostic, want.Diagnostic)
 	}
 	if !reflect.DeepEqual(got.Violations, want.Violations) {
 		t.Errorf("Violations mismatch:\n got:  %#v\n want: %#v", got.Violations, want.Violations)
