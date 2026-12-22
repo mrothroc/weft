@@ -74,3 +74,18 @@ func (e *ProtocolEnqueuer) CheckPoolAdmission(ctx context.Context, p daemonproto
 }
 
 var _ dispatch.GuardedProvider = (*ProtocolEnqueuer)(nil)
+
+var _ dispatch.PoolOptionsResolver = (*ProtocolEnqueuer)(nil)
+
+// WithPoolOptionsResolver records the pinned daemon owner's declaration at construction.
+func (e *ProtocolEnqueuer) WithPoolOptionsResolver(enabled bool) *ProtocolEnqueuer {
+	e.resolvePoolOptions = enabled
+	return e
+}
+func (e *ProtocolEnqueuer) DeclaresPoolOptions() bool { return e != nil && e.resolvePoolOptions }
+func (e *ProtocolEnqueuer) ResolvePoolOptions(ctx context.Context, raw json.RawMessage) (json.RawMessage, error) {
+	if !e.DeclaresPoolOptions() || e.invoke == nil {
+		return nil, dispatch.NewProviderLifecycleUnavailable(e.ProviderName(), daemonproto.MethodResolvePoolOptions, nil)
+	}
+	return e.invoke(plugin.WithPrivateDiagnostics(ctx), daemonproto.MethodResolvePoolOptions, raw)
+}

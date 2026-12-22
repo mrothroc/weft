@@ -17,6 +17,7 @@ import (
 	"wefthq.dev/weft/core/plugin/transport"
 	hostproto "wefthq.dev/weft/internal/daemon/daemonproto"
 	"wefthq.dev/weft/internal/daemon/dispatch"
+	"wefthq.dev/weft/internal/daemon/dispatch/admissionstore"
 	"wefthq.dev/weft/internal/mcp"
 	"wefthq.dev/weft/internal/plugin"
 	"wefthq.dev/weft/internal/process"
@@ -28,7 +29,7 @@ func TestGuardedAdmissionRefusalRendersBoundReason(t *testing.T) {
 			t.Run(surface+"/"+refusal, func(t *testing.T) {
 				invoke := admissionPolicyFixture(t, refusal)
 				calls := 0
-				tool, _ := admissionPolicyTool(t, false, nil, func(ctx context.Context, next mcp.DaemonInvoke, method string, raw json.RawMessage) (json.RawMessage, error) {
+				tool, _ := admissionPolicyTool(t, false, false, nil, func(ctx context.Context, next mcp.DaemonInvoke, method string, raw json.RawMessage) (json.RawMessage, error) {
 					switch {
 					case method == daemonproto.MethodDispatchLifecycleContract && refusal == "capability_absent":
 						return invoke(ctx, method, raw)
@@ -89,7 +90,7 @@ func TestFreshPoolPreflightPrecedesPreparation(t *testing.T) {
 			invoke := admissionPolicyFixture(t, variant)
 			var calls []string
 			upload := &admissionPolicyUploader{}
-			tool, root := admissionPolicyTool(t, variant != "unadvertised", upload, func(ctx context.Context, next mcp.DaemonInvoke, method string, raw json.RawMessage) (json.RawMessage, error) {
+			tool, root := admissionPolicyTool(t, variant != "unadvertised", false, upload, func(ctx context.Context, next mcp.DaemonInvoke, method string, raw json.RawMessage) (json.RawMessage, error) {
 				switch method {
 				case daemonproto.MethodDispatchLifecycleContract:
 					result, err := next(ctx, method, raw)
@@ -189,7 +190,7 @@ func (u *admissionPolicyUploader) Upload(context.Context, string, string) (*daem
 	return &daemonproto.WorkspaceUploadResult{ArtifactURI: "fixture://workspace", SHA256: strings.Repeat("a", 64)}, nil
 }
 
-func admissionPolicyTool(t *testing.T, preflight bool, upload mcp.WorkspaceUploader, route func(context.Context, mcp.DaemonInvoke, string, json.RawMessage) (json.RawMessage, error)) (*mcp.DaemonTool, string) {
+func admissionPolicyTool(t *testing.T, preflight, declared bool, upload mcp.WorkspaceUploader, route func(context.Context, mcp.DaemonInvoke, string, json.RawMessage) (json.RawMessage, error)) (*mcp.DaemonTool, string) {
 	t.Helper()
 	root := t.TempDir()
 	if err := os.Mkdir(filepath.Join(root, ".weft"), 0700); err != nil {
@@ -206,6 +207,7 @@ func admissionPolicyTool(t *testing.T, preflight bool, upload mcp.WorkspaceUploa
 	protocol := mcp.NewProtocolEnqueuer(func(ctx context.Context, method string, raw json.RawMessage) (json.RawMessage, error) {
 		return route(ctx, queue.invoke, method, raw)
 	}, func() []string { return []string{"fixture"} }).WithPoolAdmissionCheck(preflight)
+	protocol.WithPoolOptionsResolver(declared)
 	return mcp.NewDaemonToolWithDeps(nil, mcp.DaemonToolDeps{
 		ProjectRoot: root, Enqueuer: protocol, WorkspaceUploader: upload,
 		DispatchDeps:    &mcp.DispatchDeps{Hydrator: dispatchTestHydrator{}},
@@ -294,7 +296,16 @@ func TestAdmissionPolicyFixtureChild(t *testing.T) {
 				result.TaskID = "foreign-task"
 			}
 			response.Result, err = json.Marshal(result)
+		case daemonproto.MethodResolvePoolOptions:
+			if variant == "crash" {
+				os.Exit(2)
+			}
+			response.Error, err = daemonproto.EncodeResolvePoolOptionsRefusal(variant)
 		case hostproto.MethodEnqueue:
+			if variant == "late" {
+				response.Error = daemonproto.ErrorWithKindAndReason("INVALID_PARAMS", "private-provider-canary", "dispatch_options_invalid", "patch_policy_missing")
+				break
+			}
 			p, decodeErr := hostproto.DecodeGuardedEnqueueParams(req.Params)
 			if decodeErr != nil {
 				os.Exit(2)
@@ -313,5 +324,120 @@ func TestAdmissionPolicyFixtureChild(t *testing.T) {
 		if err != nil || writer.WriteFrame(response) != nil {
 			os.Exit(2)
 		}
+	}
+}
+
+func TestGuardedDispatchOptionsInvalidAfterReserve(t *testing.T) {
+	testPoolOptionDiagnostic(t, "late", false)
+	t.Run("declared", func(t *testing.T) { testPoolOptionDiagnostic(t, "late", true) })
+}
+
+func TestPoolOptionsRefusalSurfaces(t *testing.T) {
+	for _, reason := range []string{"missing", "invalid", "incompatible", "config_unavailable", "shape", "size"} {
+		t.Run(reason, func(t *testing.T) { testPoolOptionDiagnostic(t, reason, true) })
+	}
+}
+
+func testPoolOptionDiagnostic(t *testing.T, variant string, declared bool) {
+	for _, surface := range []string{"cli", "mcp"} {
+		t.Run(surface, func(t *testing.T) {
+			invoke := admissionPolicyFixture(t, variant)
+			var calls []string
+			tool, root := admissionPolicyTool(t, false, declared, nil, func(ctx context.Context, next mcp.DaemonInvoke, method string, raw json.RawMessage) (json.RawMessage, error) {
+				calls = append(calls, method)
+				if method == daemonproto.MethodResolvePoolOptions && variant == "late" {
+					return json.RawMessage(`{"version":1,"provider_options":{}}`), nil
+				}
+				if method == hostproto.MethodEnqueue || method == daemonproto.MethodResolvePoolOptions {
+					return invoke(ctx, method, raw)
+				}
+				return next(ctx, method, raw)
+			})
+			var output string
+			if surface == "cli" {
+				singleShotCommandFixture(t)
+				setDispatchParityCLI(t, tool)
+				tasksDispatchCmd.SetArgs([]string{"fixture-task", "--executor", "fixture"})
+				err := tasksDispatchCmd.Execute()
+				if err == nil {
+					t.Fatalf("accepted refusal: %v", calls)
+				}
+				output = err.Error()
+			} else {
+				output = admissionPolicyMCP(t, tool, "", true)
+			}
+			t.Log(output, calls)
+			reason := variant
+			if variant == "late" {
+				reason = "patch_policy_missing"
+				if (calls[0] == "resolve_pool_options") != declared || !strings.Contains(output, "rejected") || !strings.Contains(output, "run_id") || strings.Contains(output, "not_submitted") {
+					t.Errorf("wrong submission state: %s", output)
+				}
+				for _, method := range []string{"work_session_reserve", "enqueue"} {
+					if strings.Count(strings.Join(calls, " "), method) != 1 {
+						t.Errorf("expected one %s: %v", method, calls)
+					}
+				}
+				db, err := sql.Open("sqlite", "file:"+filepath.Join(root, ".weft", "daemon.db")+"?mode=ro")
+				if err != nil {
+					t.Fatal(err)
+				}
+				defer func() { _ = db.Close() }()
+				var raw []byte
+				if err = db.QueryRowContext(t.Context(), "SELECT state FROM dispatch_enqueue_submissions").Scan(&raw); err != nil {
+					t.Fatal(err)
+				}
+				var sub admissionstore.Submission
+				if err = json.Unmarshal(raw, &sub); err != nil || !sub.Compensated() || !sub.Sealed || sub.Outcome != "rejected" || sub.Effects["abandon"].State != "ack" || sub.Effects["seal_rejected"].State != "ack" {
+					t.Fatalf("unsettled: %v %s", err, raw)
+				}
+			} else if !slices.Equal(calls, []string{"resolve_pool_options"}) || strings.Contains(output, "run_id") {
+				t.Errorf("early refusal crossed boundary: %v", calls)
+			}
+			if strings.Contains(output, "private-provider-canary") || strings.Contains(output, "provider lifecycle capability unavailable") {
+				t.Errorf("unsafe or generic refusal: %s", output)
+			}
+			if surface == "cli" {
+				if !strings.Contains(output, `code="INVALID_PARAMS"`) || !strings.Contains(output, `reason_code="`+reason+`"`) {
+					t.Errorf("missing fields: %s", output)
+				}
+			} else {
+				var d dispatch.AdhocDiagnostic
+				if err := json.Unmarshal([]byte(output), &d); err != nil || d.Code != "INVALID_PARAMS" || d.ReasonCode != reason {
+					t.Errorf("missing fields: %s", output)
+				}
+			}
+		})
+	}
+}
+
+func TestPoolOptionsStdioFailure(t *testing.T) {
+	for _, variant := range []string{"crash", "missing"} {
+		t.Run(variant, func(t *testing.T) {
+			invoke := admissionPolicyFixture(t, variant)
+			var calls []string
+			tool, root := admissionPolicyTool(t, false, true, nil, func(ctx context.Context, _ mcp.DaemonInvoke, method string, raw json.RawMessage) (json.RawMessage, error) {
+				calls = append(calls, method)
+				return invoke(ctx, method, raw)
+			})
+			path := filepath.Join(root, ".weft", "daemon.db")
+			if err := admissionstore.New(path).Initialize(t.Context()); err != nil {
+				t.Fatal(err)
+			}
+			out := admissionPolicyMCP(t, tool, "", true)
+			if !slices.Equal(calls, []string{"resolve_pool_options"}) || variant == "crash" && !strings.Contains(out, "pool option resolution failed") {
+				t.Fatalf("%s: %v", out, calls)
+			}
+			db, err := sql.Open("sqlite", "file:"+path+"?mode=ro")
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer func() { _ = db.Close() }()
+			var rows int
+			err = db.QueryRowContext(t.Context(), `SELECT (SELECT count(*) FROM dispatch_admissions)+(SELECT count(*) FROM dispatch_preparations)+(SELECT count(*) FROM dispatch_enqueue_submissions)+(SELECT count(*) FROM dispatch_enqueue_attempts)`).Scan(&rows)
+			if err != nil || rows != 0 {
+				t.Fatalf("rows=%d err=%v", rows, err)
+			}
+		})
 	}
 }

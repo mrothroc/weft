@@ -69,6 +69,7 @@ type ProtocolEnqueuer struct {
 	inventoryExecutors func() []string
 	providerName       func() string
 	poolAdmissionCheck bool
+	resolvePoolOptions bool
 }
 
 // NewProtocolEnqueuer creates a TaskEnqueuer backed by the daemon component.

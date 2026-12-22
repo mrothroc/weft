@@ -219,7 +219,7 @@ func ResolveDaemonBindings(projectRoot string, registry *executor.ExecutorRegist
 		pluginEnqueuer := mcp.NewProtocolEnqueuer(invoke, registry.RegisteredNames).
 			WithExecutorInventory(registry.InventoryNames).
 			WithProviderName(componentRouter.DaemonProviderName).
-			WithPoolAdmissionCheck(mode.PoolAdmissionCheck)
+			WithPoolAdmissionCheck(mode.PoolAdmissionCheck).WithPoolOptionsResolver(mode.ResolvePoolOptions)
 		if mode.RemoteEnqueue {
 			deps.Enqueuer = pluginEnqueuer
 		} else {

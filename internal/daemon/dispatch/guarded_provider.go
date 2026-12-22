@@ -48,7 +48,7 @@ func GuardedSubmissionFailure(cause error, params hostproto.EnqueueParams) error
 	if errors.As(cause, &pe) && pe.HasValidatedErrorEvidence() {
 		// A typed guarded-dispatch refusal is the provider's definite
 		// pre-admission rejection, decoded before the generic code switch.
-		if guarded := decodeGuardedRefusal(pe); guarded != nil {
+		if guarded := decodeGuardedRefusal(pe, enqueueRefusal); guarded != nil {
 			return rejectedSubmission(guarded)
 		}
 		switch pe.Code {

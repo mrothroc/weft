@@ -95,8 +95,13 @@ func (s *Service) prepareEnqueue(ctx context.Context, input EnqueueInput, dispat
 		}
 	}
 
-	if err := requireRunContract(ctx, enqueuer); err != nil {
-		return nil, err
+	// Only fresh ordinary remote requests may defer the first provider probe.
+	resolver, ok := enqueuer.(PoolOptionsResolver)
+	resolve := kind == "enqueue" && continuing(ctx) == nil && (queueName == "remote" || queueName == pushQueue) && ok && resolver.DeclaresPoolOptions()
+	if !resolve {
+		if err := requireRunContract(ctx, enqueuer); err != nil {
+			return nil, err
+		}
 	}
 	if taskID == "" && prompt == "" {
 		return nil, errors.New("invalid: task_id or prompt is required for enqueue")
@@ -123,6 +128,19 @@ func (s *Service) prepareEnqueue(ctx context.Context, input EnqueueInput, dispat
 	providerOptions := cloneOptions(input.ProviderOptions)
 	if err := dispatchoptions.ValidateCaller(providerOptions); err != nil {
 		return nil, err
+	}
+
+	if resolve {
+		providerOptions, err = resolvePoolOptions(ctx, resolver, target, providerOptions)
+		if err != nil {
+			return nil, err
+		}
+		if err = checkResolutionContext(ctx); err != nil {
+			return nil, err
+		}
+		if err = requireRunContract(ctx, enqueuer); err != nil {
+			return nil, err
+		}
 	}
 
 	resolvedModelName, err := s.resolveRequestModel(ctx, execName, modelName)

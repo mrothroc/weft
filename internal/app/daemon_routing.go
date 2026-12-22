@@ -80,6 +80,7 @@ type DaemonOwnerMode struct {
 	RemoteFleet           bool
 	RemoteEnqueue         bool
 	PoolAdmissionCheck    bool
+	ResolvePoolOptions    bool
 	RemoteLifecycle       bool
 	TrustedRemoteOperator bool
 }
@@ -101,6 +102,8 @@ func ResolveDaemonOwner(router *plugin.ComponentRouter, root string) (DaemonOwne
 	mode.TrustedRemoteOperator = RemoteDaemonOperatorDeclared(b.Capabilities) && TrustedDaemonOperatorSource(b.Source, b.Dir, b.TransportKind, root)
 	for _, c := range b.Capabilities {
 		switch c.Name {
+		case daemonproto.CapabilityResolvePoolOptions:
+			mode.ResolvePoolOptions = true
 		case daemonproto.CapabilityPoolAdmissionCheck:
 			mode.PoolAdmissionCheck = true
 		case "daemon:worker-lifecycle":
