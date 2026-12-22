@@ -298,6 +298,20 @@ func DiagnoseAdhoc(out DispatchOutcome, err error) *AdhocDiagnostic {
 			d.NextStep = "Inspect the original operation and its recovery state before redispatch."
 		}
 	}
+	if report := stateRefusal(out, err); report != nil {
+		// Keep delivery and cleanup errors visible if settlement also failed.
+		if out.Observation != nil && out.Observation.Terminal.Confirmed && out.Observation.Terminal.Kind == executor.TerminalReportFail && settledDispatchError(err) {
+			if protocol == nil && report.Err != nil {
+				d.Message = report.Err.Error()
+			}
+			if strings.TrimSpace(d.Message) == "" || d.Message == "report_refused" {
+				d.Message = "The provider refused workflow entry without a specific reason."
+			}
+		}
+		d.NextStep = "Run weft workspace recovery-list --root <checkout> in the original checkout. " +
+			"Follow “After an interrupted or failed ad hoc run” in weft docs get --topic multi-executor. " +
+			"Settle any retained binding, check the task and claim with weft tasks get, and follow provider rules to release any stale claim. Resolve the blocker before redispatch or cancel through the provider."
+	}
 	if out.Recovery != nil && out.Recovery.NextStep != "" {
 		d.NextStep += " " + out.Recovery.NextStep
 	}
