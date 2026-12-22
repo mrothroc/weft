@@ -146,3 +146,29 @@ func (w *issuerHandshakeDeadlineWriter) Close() error {
 	w.closed = true
 	return nil
 }
+
+func TestIssuerInspectionBundledColdCacheRemainsReadOnly(t *testing.T) {
+	root := t.TempDir()
+	cache := bundledCacheOverrideFixture(t)
+	selected, _, _, err := inspectionSelection(root, "", true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if selected.Source != SourceBundled {
+		t.Fatalf("expected bundled owner, got %v", selected.Source)
+	}
+	session, err := OpenAdhocIssuerInspection(t.Context(), root, selected.Manifest.Name, runtimepath.Capture(),
+		func(string, *config.Config, []DiscoveredPlugin) coreplugin.ConfigSnapshot {
+			return coreplugin.ConfigSnapshot{}
+		})
+	if session != nil {
+		t.Fatalf("unexpected issuer session, close: %v", session.Close())
+	}
+	var protocol *ProtocolError
+	if !errors.As(err, &protocol) || protocol.ErrorKind() != "adhoc_issuer_context_inspection_unavailable" {
+		t.Fatalf("expected cold cache refusal, got %v", err)
+	}
+	if _, err := os.Lstat(cache); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("issuer inspection touched the cache: %v", err)
+	}
+}
