@@ -1387,6 +1387,7 @@ outcome. The host supplies guidance from the validated reason.
 | `adhoc_dispatch_prepare_failed` | The host could not finish the reported preparation step. | Correct the reported source, task or executor problem before dispatch. |
 | `adhoc_dispatch_provider_refused` | The provider rejected or could not confirm the reported operation. | Give the provider owner the error kind, public message and operation. |
 | `adhoc_dispatch_run_failed` | The foreground run did not complete successfully. | Inspect the reported run error and any recovery evidence before redispatch. |
+| `adhoc_effect_root_mismatch` | The store's effect root differs from its pinned locator. | Run with `WEFT_RUNTIME_DIR` set to the pinned root. |
 | `adhoc_issuer_authority_absent` | The selected authority root has no enrolled issuer authority for this source. | Set `WEFT_ADHOC_AUTHORITY_ROOT` to an independent private persistent authority directory outside the source and runtime, then enroll or re-export. |
 | `adhoc_issuer_authority_unsafe` | The selected authority path is not a private owner-only directory or a regular file. | Repair ownership and permissions (directories 0700, files 0600), or point `WEFT_ADHOC_AUTHORITY_ROOT` at a private authority root. |
 | `adhoc_reference_bootstrap_required` | The host issuer or provider attachment is missing or unusable. | Use private authority storage; enroll or repair the attachment. |
