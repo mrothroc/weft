@@ -67,7 +67,7 @@ func hardeningNativeBackend(t *testing.T) *pluginWorkerBackend {
 		if strings.Contains(stderr, "DATA RACE") {
 			hardeningConformanceFailure(t, "native provider race diagnostic observed")
 		}
-		for _, timing := range hardeningProviderRenewalTimings(stderr) {
+		for _, timing := range hardeningProviderTimings(stderr) {
 			_, _ = fmt.Fprintln(os.Stderr, timing)
 		}
 	})
@@ -91,15 +91,23 @@ func hardeningNativeBackend(t *testing.T) *pluginWorkerBackend {
 }
 
 // The transport retains a stderr tail shared with ordinary provider logs. Only
-// forward complete timing records with an exact line-start tag and valid fields.
-func hardeningProviderRenewalTimings(stderr string) []string {
+// forward WH_RENEW_LEASE and WH_COMPLETE timing records with an exact line-start
+// tag and valid fields.
+func hardeningProviderTimings(stderr string) []string {
 	var timings []string
 	for line := range strings.SplitSeq(stderr, "\n") {
-		fields, tagged := strings.CutPrefix(line, "WH_RENEW_LEASE elapsed=")
+		fields, tagged := strings.CutPrefix(line, "WH_RENEW_LEASE at=")
+		if !tagged {
+			fields, tagged = strings.CutPrefix(line, "WH_COMPLETE at=")
+		}
 		if !tagged {
 			continue
 		}
-		elapsed, rest, _ := strings.Cut(fields, " ok=")
+		stamp, rest, stamped := strings.Cut(fields, " elapsed=")
+		if !stamped || stamp == "" {
+			continue
+		}
+		elapsed, rest, _ := strings.Cut(rest, " ok=")
 		ok, worker, _ := strings.Cut(rest, " worker=")
 		duration, durationErr := time.ParseDuration(elapsed)
 		workerID, workerErr := strconv.Unquote(worker)
@@ -112,21 +120,39 @@ func hardeningProviderRenewalTimings(stderr string) []string {
 
 func TestWorkerHardeningProviderRenewalTimings(t *testing.T) {
 	want := []string{
-		`WH_RENEW_LEASE elapsed=3.4s ok=false worker="renewing-3"`,
-		`WH_RENEW_LEASE elapsed=472µs ok=true worker="worker with spaces"`,
+		`WH_RENEW_LEASE at=2026-11-30T12:00:00.000000001Z elapsed=3.4s ok=false worker="renewing-3"`,
+		`WH_RENEW_LEASE at=2026-11-30T12:00:00.000000002Z elapsed=472µs ok=true worker="worker with spaces"`,
 	}
 	stderr := strings.Join([]string{
 		`elapsed=1s ok=true worker="first line truncated by the stderr ring"`,
 		`time=2026-11-30T12:00:00Z level=INFO msg="provider request"`,
 		want[0],
-		`time=2026-11-30T12:00:01Z level=WARN msg="WH_RENEW_LEASE elapsed=1s ok=true worker=ignored"`,
-		`WH_RENEW_LEASE elapsed=slow ok=true worker="renewing-4"`,
-		`WH_RENEW_LEASE elapsed=1s ok=true worker="renewing-2" trailing provider log`,
+		`time=2026-11-30T12:00:01Z level=WARN msg="WH_RENEW_LEASE at=2026-11-30T12:00:00.000000003Z elapsed=1s ok=true worker=ignored"`,
+		`WH_RENEW_LEASE at=2026-11-30T12:00:00.000000004Z elapsed=slow ok=true worker="renewing-4"`,
+		`WH_RENEW_LEASE at=2026-11-30T12:00:00.000000005Z elapsed=1s ok=true worker="renewing-2" trailing provider log`,
 		want[1],
-		`WH_RENEW_LEASE elapsed=25ms ok=true worker="truncated`,
+		`WH_RENEW_LEASE at=2026-11-30T12:00:00.000000006Z elapsed=25ms ok=true worker="truncated`,
 	}, "\n")
-	if got := hardeningProviderRenewalTimings(stderr); !slices.Equal(got, want) {
+	if got := hardeningProviderTimings(stderr); !slices.Equal(got, want) {
 		t.Fatalf("provider renewal timings = %q, want %q", got, want)
+	}
+}
+
+func TestWorkerHardeningProviderCompleteTimings(t *testing.T) {
+	want := []string{
+		`WH_COMPLETE at=2026-11-30T12:00:01.000000001Z elapsed=12.5ms ok=true worker="completing-1"`,
+		`WH_COMPLETE at=2026-11-30T12:00:02.000000002Z elapsed=1.2s ok=false worker="completing-2"`,
+	}
+	stderr := strings.Join([]string{
+		`time=2026-11-30T12:00:00Z level=INFO msg="provider request"`,
+		`WH_COMPLETE at=2026-11-30T12:00:00Z elapsed=1s ok=true worker=unquoted`,
+		want[0],
+		`WH_COMPLETE at=2026-11-30T12:00:00Z elapsed=0s ok=true worker="completing-3"`,
+		want[1],
+		`WH_COMPLETE at= elapsed=1s ok=true worker="completing-4"`,
+	}, "\n")
+	if got := hardeningProviderTimings(stderr); !slices.Equal(got, want) {
+		t.Fatalf("provider complete timings = %q, want %q", got, want)
 	}
 }
 

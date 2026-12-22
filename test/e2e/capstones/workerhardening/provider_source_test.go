@@ -21,7 +21,10 @@ func TestHardeningProviderSource(t *testing.T) {
 	for _, call := range []string{
 		"hardeningProviderRegister(b, pulses)",
 		"b.hardeningHandleRenew(ctx, params)",
-		"WH_RENEW_LEASE elapsed=",
+		"WH_RENEW_LEASE at=",
+		"hardeningProviderComplete(b)",
+		"b.hardeningHandleComplete(ctx, params)",
+		"WH_COMPLETE at=",
 		"b.hardeningRegistrationAdvisory(admitted, pulses, old)",
 		"b.hardeningRegistrationAdvisory(admitted, pulses, candidate)",
 		"b.hardeningHandleHeartbeat(ctx, params, pulses)",
@@ -39,9 +42,10 @@ func TestHardeningProviderSourceDrift(t *testing.T) {
 	const binding = hardeningProviderDir + "/bridge_daemon_worker_binding.go"
 	const liveness = hardeningProviderDir + "/bridge_daemon_liveness.go"
 	const renewal = hardeningProviderDir + "/bridge_daemon_renewal.go"
+	const terminal = hardeningProviderDir + "/bridge_daemon_worker_terminal.go"
 	files := fstest.MapFS{}
 	source := os.DirFS(e2eutil.FindRepoRoot())
-	for _, path := range []string{worker, binding, liveness, renewal} {
+	for _, path := range []string{worker, binding, liveness, renewal, terminal} {
 		data, err := fs.ReadFile(source, path)
 		if err != nil {
 			t.Fatal(err)
@@ -58,6 +62,8 @@ func TestHardeningProviderSourceDrift(t *testing.T) {
 		{"duplicate heartbeat selector", worker, "return b.handleHeartbeat\n", "if true {\nreturn b.handleHeartbeat\n}\nreturn b.handleHeartbeat\n", "return b.handleHeartbeat\\n\", found 2"},
 		{"missing registration advisory", binding, "b.registrationAdvisory(admitted, old)", "b.otherAdvisory(admitted, old)", "(handleRegister): expected 2 occurrence(s) of \"b.registrationAdvisory(admitted, \", found 1"},
 		{"moved pulse boundary", liveness, "err := b.recordPulse(ctx, projectRoot, workerID)", "err := b.otherPulse(ctx, projectRoot, workerID)", "(pulseIfRegistered): expected 1 occurrence(s) of \"b.recordPulse(ctx, projectRoot, workerID)\", found 0"},
+		{"missing complete declaration", terminal, "func (b *daemonWorkerBackend) handleComplete(", "func movedComplete(", "expected one handleComplete declaration, found 0"},
+		{"moved completion call", terminal, "return fixed.reporter.Complete(ctx, taskID, p.Result)", "return otherComplete(ctx, taskID, p.Result)", "(handleComplete): expected 1 occurrence(s) of \"return fixed.reporter.Complete(ctx, taskID, p.Result)\", found 0"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			original := files[tc.path]
