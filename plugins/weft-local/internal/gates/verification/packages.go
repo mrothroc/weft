@@ -40,6 +40,16 @@ func changedGoPackages(ctx context.Context, dir, baseCommit string) ([]string, e
 	packages := make(map[string]struct{})
 	// Cache directory admission when several changed files share a package.
 	dirOK := make(map[string]bool)
+	// A go.work that cannot be read or parsed leaves module selection unsafe.
+	modules := newSelectionModules(dir)
+	if !modules.loadWork() {
+		return []string{"./..."}, nil
+	}
+	// A change in a module outside the workspace refuses the whole selection:
+	// one go test from the checkout root cannot load it, and no other
+	// narrowing or widening result can repair that.
+	outside := make(map[string]struct{})
+	fullSuite := false
 	// Read the workspace member set only when a go.mod or go.sum is in the
 	// diff, and at most once per call.
 	var (
@@ -67,9 +77,30 @@ func changedGoPackages(ctx context.Context, dir, baseCommit string) ([]string, e
 		// other change still selects `./...`.
 		base := filepath.Base(file)
 		if base == "go.mod" || base == "go.sum" {
-			if !workspaceMemberPinOnly(ctx, dir, baseCommit, file, memberSet()) {
-				return []string{"./..."}, nil
+			owner, inTestdata := testdataOwner(file)
+			if !inTestdata {
+				// The checkout module's dependency graph cannot reach another
+				// module, so a go.mod or go.sum outside the workspace refuses.
+				if moduleDir, outsideWorkspace := modules.outside(filepath.ToSlash(filepath.Dir(file))); outsideWorkspace {
+					outside[moduleDir] = struct{}{}
+					continue
+				}
+				if !workspaceMemberPinOnly(ctx, dir, baseCommit, file, memberSet()) {
+					fullSuite = true
+				}
+				continue
 			}
+			// A testdata fixture module is not part of the checkout module
+			// graph; it selects its owner package like any testdata file.
+			if !modules.ownerHasGo(owner) {
+				fullSuite = true
+				continue
+			}
+			if moduleDir, outsideWorkspace := modules.outside(owner); outsideWorkspace {
+				outside[moduleDir] = struct{}{}
+				continue
+			}
+			packages[packageArg(owner)] = struct{}{}
 			continue
 		}
 
@@ -77,25 +108,51 @@ func changedGoPackages(ctx context.Context, dir, baseCommit string) ([]string, e
 			continue
 		}
 
-		absDir := filepath.Join(dir, filepath.FromSlash(filepath.Dir(file)))
-		ok, cached := dirOK[absDir]
-		if !cached {
-			info, statErr := os.Stat(absDir)
-			ok = statErr == nil && info.IsDir()
-			dirOK[absDir] = ok
-		}
-		if !ok {
-			// Deleted or unreadable package directories cannot yield a safe narrow set.
-			return []string{"./..."}, nil
+		candidate := filepath.ToSlash(filepath.Dir(file))
+		inTestdata := false
+		if owner, ownerIsTestdata := testdataOwner(file); ownerIsTestdata {
+			// Go never loads testdata as a package; the owner's tests run it.
+			inTestdata = true
+			candidate = owner
+			if !modules.ownerHasGo(candidate) {
+				fullSuite = true
+				continue
+			}
 		}
 
-		pkg := filepath.ToSlash(filepath.Dir(file))
-		if pkg == "." {
-			pkg = "."
-		} else {
-			pkg = "./" + strings.TrimPrefix(pkg, "./")
+		// Module membership is checked before directory admission so a deleted
+		// file in an outside module still refuses rather than widening.
+		if moduleDir, outsideWorkspace := modules.outside(candidate); outsideWorkspace {
+			outside[moduleDir] = struct{}{}
+			continue
 		}
-		packages[pkg] = struct{}{}
+		if !inTestdata {
+			absDir := filepath.Join(dir, filepath.FromSlash(filepath.Dir(file)))
+			ok, cached := dirOK[absDir]
+			if !cached {
+				info, statErr := os.Stat(absDir)
+				ok = statErr == nil && info.IsDir()
+				dirOK[absDir] = ok
+			}
+			if !ok {
+				// Deleted or unreadable package directories cannot yield a safe narrow set.
+				fullSuite = true
+				continue
+			}
+		}
+		packages[packageArg(candidate)] = struct{}{}
+	}
+
+	if len(outside) > 0 {
+		dirs := make([]string, 0, len(outside))
+		for moduleDir := range outside {
+			dirs = append(dirs, moduleDir)
+		}
+		sort.Strings(dirs)
+		return nil, &EnvironmentError{Kind: moduleOutsideWorkspaceKind, Item: strings.Join(dirs, ", ")}
+	}
+	if fullSuite {
+		return []string{"./..."}, nil
 	}
 
 	results := make([]string, 0, len(packages))
@@ -104,4 +161,13 @@ func changedGoPackages(ctx context.Context, dir, baseCommit string) ([]string, e
 	}
 	sort.Strings(results)
 	return results, nil
+}
+
+// packageArg renders a slash-separated candidate directory as a go test
+// package argument relative to the checkout root.
+func packageArg(candidate string) string {
+	if candidate == "." {
+		return "."
+	}
+	return "./" + strings.TrimPrefix(candidate, "./")
 }

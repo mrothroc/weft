@@ -158,6 +158,14 @@ or `-test.count` instead, with one or two dashes and a separate or
 equals-delimited value. Complete `verification.commands` keep their declared
 arguments and caching behavior.
 
+A changed file under a `testdata` directory selects the package that owns it,
+because Go never loads a testdata directory as a package. A change in a module
+that is neither the root module nor a `go.work` member makes the gate refuse
+with the reason `module_outside_workspace` and the module directory, because one
+`go test` run from the checkout root cannot load that module and a pass would
+claim tests that never ran; a human decides. Running such a module's tests from
+its own root is future work.
+
 A positive Go duration in
 `verification.test_timeout` replaces the adaptive budget for the candidate test
 phase and the base rerun. This setting is available with either Go test prefix

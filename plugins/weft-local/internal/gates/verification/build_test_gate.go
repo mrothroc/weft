@@ -312,16 +312,21 @@ func (g *BuildTestGate) evaluateDeclared(ctx, load context.Context, input Verifi
 }
 
 // selectTests keeps the candidate and prepared tree on the same package
-// selection and timeout rules. An unavailable diff requires the full suite.
-func selectTests(ctx context.Context, input VerificationInput, policy Policy) ([]string, time.Duration) {
+// selection and timeout rules. An unavailable diff requires the full suite; a
+// module outside the workspace refuses before any test process starts.
+func selectTests(ctx context.Context, input VerificationInput, policy Policy) ([]string, time.Duration, error) {
 	pkgs, err := changedGoPackages(ctx, input.Root, input.BaseCommit)
+	var failure *EnvironmentError
+	if errors.As(err, &failure) {
+		return nil, 0, failure
+	}
 	if err != nil || isFullSuiteSentinel(pkgs) || len(pkgs) >= largeDiffThreshold {
 		pkgs = []string{"./..."}
 	}
 	if len(pkgs) == 0 {
-		return nil, 0
+		return nil, 0, nil
 	}
-	return pkgs, testBudget(policy, isFullSuiteSentinel(pkgs), len(pkgs))
+	return pkgs, testBudget(policy, isFullSuiteSentinel(pkgs), len(pkgs)), nil
 }
 
 // A qualified prefix shares one checked environment across both phases.
@@ -346,7 +351,11 @@ func (g *BuildTestGate) evaluateGo(ctx context.Context, input VerificationInput,
 	if err := reserve(ctx, "package selection", 4, 2); err != nil {
 		return Evaluation{}, nil, err
 	}
-	pkgs, timeout := selectTests(ctx, input, policy)
+	pkgs, timeout, selErr := selectTests(ctx, input, policy)
+	if selErr != nil {
+		evaluation, failure := environmentFailure(selErr)
+		return evaluation, nil, failure
+	}
 	if err := ctx.Err(); err != nil {
 		return Evaluation{}, nil, err
 	}
@@ -450,7 +459,10 @@ func (g *BuildTestGate) evaluateLanding(ctx context.Context, input VerificationI
 	if err != nil || !built.CheckSucceeded {
 		return built, err
 	}
-	pkgs, timeout := selectTests(ctx, input, policy)
+	pkgs, timeout, selErr := selectTests(ctx, input, policy)
+	if selErr != nil {
+		return environmentFailure(selErr)
+	}
 	if err := ctx.Err(); err != nil {
 		return Evaluation{}, err
 	}
