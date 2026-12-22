@@ -243,7 +243,7 @@ func (s *Server) admitRequest(session *serveSession, frame []byte) error {
 	return s.queueRequest(session, ctx, cancel, req)
 }
 
-func (s *Server) respond(session *serveSession, ctx context.Context, req transport.Request) {
+func (s *Server) respond(session *serveSession, ctx context.Context, req transport.Request, handlerFinished func()) {
 	var progressMu sync.Mutex
 	finished := false
 	progressCtx := coreplugin.WithProgress(ctx, func(message string) {
@@ -257,6 +257,9 @@ func (s *Server) respond(session *serveSession, ctx context.Context, req transpo
 	progressMu.Lock()
 	finished = true
 	progressMu.Unlock()
+	// The handler no longer reserves capacity once it returns, even though its
+	// reply and completion report still have to finish.
+	handlerFinished()
 	// A completed result is still eligible for delivery if its request expires.
 	_ = session.send(session.output, response)
 }
