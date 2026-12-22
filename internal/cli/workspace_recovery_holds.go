@@ -3,6 +3,7 @@ package cli
 import (
 	"context"
 	"errors"
+	"io"
 	"log/slog"
 	"path/filepath"
 
@@ -35,6 +36,9 @@ var readWorkspaceRecoveryHolds = func(ctx context.Context, source string, inputs
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
+	previous := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(io.Discard, nil)))
+	defer slog.SetDefault(previous)
 	session, err := plugin.OpenWorkspaceRecoveryInspection(ctx, source, inputs, func(source string, cfg *config.Config, inventory []plugin.DiscoveredPlugin) coreplugin.ConfigSnapshot {
 		return authconfig.BuildPluginConfigSnapshot(source, "", cfg, inventory)
 	})

@@ -401,7 +401,8 @@ func runWorkspaceRecoveryReclaim(cmd *cobra.Command, args []string, inputs runti
 		fingerprint := workspaceRecoveryFingerprint(entry.Record)
 		for _, hold := range holdScan.Rows {
 			if hold.matchesRecord(entry.Record, fingerprint) {
-				return fmt.Errorf("workspace recovery refused: provider external-effect hold (%s)", hold.Reason)
+				return fmt.Errorf("workspace recovery refused: provider external-effect hold (%s). "+
+					"Run weft workspace recovery-list from the original source checkout to inspect held_executions and coordinate resolution with the grant owner before retrying", hold.Reason)
 			}
 		}
 		authority, err := openWorkspaceRecoveryAttachment(ctx, source, layout, inputs.Paths)

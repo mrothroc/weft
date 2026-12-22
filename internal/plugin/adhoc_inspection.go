@@ -232,7 +232,13 @@ func openReadOnlyAdhocInspection(ctx context.Context, root, storeRoot, dbPath, s
 		return nil, IssuerContextFailure("adhoc_issuer_context_inspection_unavailable")
 	}
 	original := selected
-	selected, err := existingInspectionRuntime(selected)
+	// Recovery can prepare the selected executable on a cold cache. Issuer
+	// export must leave the cache untouched, even when the runtime is absent.
+	resolveRuntime := existingInspectionRuntime
+	if surface == workspaceHoldInspectionSurface {
+		resolveRuntime = bindingRecoveryRuntime
+	}
+	selected, err := resolveRuntime(selected)
 	if err != nil {
 		return nil, err
 	}
