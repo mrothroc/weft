@@ -58,19 +58,6 @@ func isAlive(pid int) bool {
 	return p.Signal(syscall.Signal(0)) == nil
 }
 
-// waitExit reaps c and confirms it terminates within d (SIGTERM makes sleep exit
-// with an error, which is expected).
-func waitExit(t *testing.T, c *exec.Cmd, d time.Duration) {
-	t.Helper()
-	done := make(chan struct{})
-	go func() { _, _ = c.Process.Wait(); close(done) }()
-	select {
-	case <-done:
-	case <-time.After(d):
-		t.Fatalf("child pid %d did not exit within %v", c.Process.Pid, d)
-	}
-}
-
 func registerChild(t *testing.T, reg *runtimeregistry.Registry, id string, pid int) {
 	t.Helper()
 	// Stamp the entry from the SAME probe `weft worker stop` verifies against, so a
@@ -157,10 +144,32 @@ func TestWorkerStop_AllReapsPool(t *testing.T) {
 		children = append(children, c)
 	}
 
+	// Stop may prune an entry, so keep what was registered for the failure report.
+	registered, err := reg.List()
+	if err != nil {
+		t.Fatalf("List: %v", err)
+	}
+
 	out := runStop(t, nil, true)
 
 	for _, c := range children {
-		waitExit(t, c, 5*time.Second)
+		done := make(chan struct{})
+		go func() { _, _ = c.Process.Wait(); close(done) }()
+		select {
+		case <-done:
+		case <-time.After(5 * time.Second):
+			// Report what stop decided and what the probe sees now: the verdict,
+			// not the timeout, says why a live pool member was not reaped.
+			live, probeErr := procidentity.Probe(c.Process.Pid)
+			var want runtimeregistry.Entry
+			for _, e := range registered {
+				if e.PID == c.Process.Pid {
+					want = e
+				}
+			}
+			t.Fatalf("child pid %d did not exit within 5s; stop output %q; live identity started_at=%s exe=%q (probe error %v); registered started_at=%s exe=%q",
+				c.Process.Pid, out, live.StartedAt, live.Exe, probeErr, want.StartedAt, want.Exe)
+		}
 	}
 	if got := strings.Count(out, "stopping worker"); got != 3 {
 		t.Fatalf("expected 3 workers stopped, output: %q", out)
