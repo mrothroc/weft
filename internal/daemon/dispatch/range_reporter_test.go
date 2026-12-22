@@ -67,6 +67,20 @@ func TestAdhocEntryRefusalRecordsDispositionAndReleasesGrant(t *testing.T) {
 		len(engine.roots) != 0 || !reflect.DeepEqual(policy.calls, []string{"reserve", "activate", "state", "fail", "release"}) || !witness.recorded {
 		t.Fatalf("entry refusal settlement: launches=%d calls=%v disposition=%t observation=%+v err=%v", len(engine.roots), policy.calls, witness.recorded, out.Observation, err)
 	}
+	if name, code := dispatch.ClassifyOutcome(out, err); name != "refused" || code != 2 {
+		t.Fatalf("entry refusal = %s/%d", name, code)
+	}
+	layout, err := deps.Adhoc.RuntimeInputs.Layout()
+	if err != nil {
+		t.Fatal(err)
+	}
+	terminal, err := dispatch.ReadRunOutcome(layout, policy.root, policy.root, out.RunID, func(*os.File) (bool, error) {
+		t.Fatal("settled run unexpectedly busy")
+		return false, nil
+	})
+	if err != nil || terminal == nil || terminal.Outcome != "refused" || terminal.Code != 2 || terminal.Kind != executor.TerminalReportFail || terminal.Provider != "confirmed" || terminal.Diagnostic == nil || terminal.Diagnostic.Message != policy.stateErr.Error() {
+		t.Fatalf("stored state refusal = %+v, %v", terminal, err)
+	}
 	raw, err := json.Marshal(out)
 	ref := fixtureGit(t, policy.root, "for-each-ref", "--format=%(refname)", "refs/heads/weft/lease")
 	if err != nil || ref == "" || !strings.Contains(string(raw), `"reason":"unmoved_branch_no_engine_launch"`) {

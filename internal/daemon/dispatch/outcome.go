@@ -111,6 +111,9 @@ func ClassifyOutcome(out DispatchOutcome, err error) (string, int) {
 			if errors.As(err, &timeout) {
 				return "execution_timeout", 5
 			}
+			if stateRefusal(out, err) != nil {
+				return "refused", 2
+			}
 			// A final acknowledged fail-policy gate caused the failure. A rejection
 			// from an earlier revision never changes a later accepted outcome.
 			var last *executor.GateEvaluationRecord
@@ -149,6 +152,21 @@ func ClassifyOutcome(out DispatchOutcome, err error) (string, int) {
 		return "refused", 2
 	}
 	return "infrastructure_error", 2
+}
+
+// State entry and ordinary progress share a reporting error. Match the
+// rejection inside the failed state delivery, never a sibling in a joined error.
+func stateRefusal(out DispatchOutcome, err error) *executor.ProgressReportError {
+	if out.Placement != "adhoc" || out.TaskID == "" {
+		return nil
+	}
+	var delivery *executor.SinkDeliveryError
+	var report *executor.ProgressReportError
+	if errors.As(err, &delivery) && delivery != nil && delivery.Kind == "state_ack" &&
+		errors.As(delivery.Err, &report) && report != nil && report.Outcome == executor.ProgressReportRefused {
+		return report
+	}
+	return nil
 }
 
 // Treat only the settled run's known classification and later cancellation/loss
