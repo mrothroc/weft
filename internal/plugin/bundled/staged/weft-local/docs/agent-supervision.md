@@ -28,6 +28,11 @@ requires Python 3.8+ with `fcntl` and provider support for workspace
 summaries. Project scope uses `.claude/settings.local.json` unless the
 managed group is already in `.claude/settings.json`.
 
+File a decision request before asking in chat. If the operator answers
+another way, settle your own request by ID using their exact words.
+The Stop watcher wakes the idle asking session when a request is answered
+or cancelled. Check the request on return if watching stopped.
+
 The header counts all pending decisions across the workspace. Runs waiting
 on answers appear first and count as blocking. Only new rows appear in
 each session. Ask the operator now or finish your current work first.

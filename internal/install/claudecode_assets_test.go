@@ -1,7 +1,9 @@
 package install
 
 import (
+	"encoding/json"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -648,7 +650,7 @@ func TestClaudeAskHelper(t *testing.T) {
 				t.Fatal(err)
 			}
 			raw, err := os.ReadFile(settings)
-			if err != nil || strings.Contains(string(raw), "weft-ask") {
+			if err != nil || (tc != "conflict" && strings.Count(string(raw), "weft-ask.py") != 1) {
 				t.Fatalf("unexpected settings %s: %v", raw, err)
 			}
 			switch tc {
@@ -681,6 +683,121 @@ func TestClaudeAskHelper(t *testing.T) {
 				} else if !os.IsNotExist(err) {
 					t.Fatal("unchanged helper left behind")
 				}
+			}
+		})
+	}
+}
+
+func TestClaudeStopWatcher(t *testing.T) {
+	for _, tc := range []string{"user", "project", "upgrade", "modified", "conflict", "unmanagedHelper"} {
+		t.Run(tc, func(t *testing.T) {
+			home := t.TempDir()
+			t.Setenv("HOME", home)
+			ins := &claudeCodeInstaller{}
+			ctx := AssetContext{Server: MCPServer{Command: "/bin/weft"}, Scope: ScopeUser, Merged: makeMerged(nil, nil)}
+			file := "settings.json"
+			if tc == "project" {
+				ctx.Scope = ScopeProject
+				ctx.ProjectRoot = t.TempDir()
+				home = ctx.ProjectRoot
+				file = "settings.local.json"
+			}
+			root := filepath.Join(home, ".claude")
+			settings := filepath.Join(root, file)
+			helper := filepath.Join(root, "hooks", "weft-ask.py")
+			py, err := exec.LookPath("python3")
+			if err != nil {
+				t.Fatal(err)
+			}
+			first := map[string]any{"type": "command", "command": "/bin/sh", "args": []string{filepath.Join(root, "hooks", "weft-stop.sh"), py, ctx.Server.Command}, "asyncRewake": true, "timeout": 6}
+			second := map[string]any{"type": "command", "command": py, "args": []string{"-I", helper, "check", "--stop"}, "asyncRewake": true, "timeout": 43200}
+			group := func(entries ...any) map[string]any { return map[string]any{"hooks": entries} }
+			write := func(g any) {
+				t.Helper()
+				raw, err := json.Marshal(map[string]any{"hooks": map[string]any{"Stop": []any{g}}})
+				if err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(settings, raw, 0600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			check := func(groups ...any) {
+				t.Helper()
+				raw, err := os.ReadFile(settings)
+				if err != nil {
+					t.Fatal(err)
+				}
+				var doc struct{ Hooks struct{ Stop []any } }
+				if json.Unmarshal(raw, &doc) != nil || len(doc.Hooks.Stop) != len(groups) || len(groups) > 0 && groupID(doc.Hooks.Stop) != groupID(groups) {
+					t.Fatalf("unexpected Stop groups: %s", raw)
+				}
+			}
+			plan := func() *AssetPlan {
+				t.Helper()
+				p, err := ins.PlanAssets(ctx, newFakeReader())
+				if err != nil {
+					t.Fatal(err)
+				}
+				return p
+			}
+			apply := func(p *AssetPlan) {
+				t.Helper()
+				if err := ins.ApplyAssets(p); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if tc == "upgrade" {
+				p := plan()
+				p.stop.group = group(first)
+				for i, e := range p.NewIndex.Entries {
+					if e.AssetType == "stop_hook" {
+						p.NewIndex.Entries[i].StopGroupHash = groupID(p.stop.group)
+					}
+				}
+				apply(p)
+				check(group(first))
+			}
+			if tc == "unmanagedHelper" {
+				if err := os.MkdirAll(filepath.Dir(helper), 0700); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(helper, []byte("local"), 0600); err != nil {
+					t.Fatal(err)
+				}
+				apply(plan())
+				if _, err := os.Stat(settings); !os.IsNotExist(err) {
+					t.Fatal("registered a group with an unmanaged helper")
+				}
+				return
+			}
+			if tc == "conflict" {
+				if err := os.MkdirAll(root, 0700); err != nil {
+					t.Fatal(err)
+				}
+				write(group(second))
+				apply(plan())
+				check(group(second))
+				if _, err := os.Stat(helper); err != nil {
+					t.Fatal(err)
+				}
+				return
+			}
+			apply(plan())
+			check(group(first, second))
+			if tc == "modified" {
+				second["timeout"] = 10
+				write(group(first, second))
+			}
+			removal, err := ins.PlanUninstall(ctx)
+			if err != nil {
+				t.Fatal(err)
+			}
+			apply(removal)
+			if tc == "modified" {
+				check(group(first, second))
+			} else {
+				check()
 			}
 		})
 	}

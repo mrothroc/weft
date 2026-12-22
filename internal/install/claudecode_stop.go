@@ -59,14 +59,22 @@ func (p *AssetPlan) planStop(root string, server MCPServer, prev map[string]Inde
 		p.Skipped = append(p.Skipped, AssetSkipped{SourcePlugin: "weft-sdlc", SourceID: "weft-ask", AssetType: "helper", Reason: "Install Python 3.8+ with fcntl and rerun weft install --client claude-code"})
 		return nil
 	}
-	// Only the reminder owns settings. The helper survives a refused Stop group.
+	// Keep the helper independently managed even when settings conflict.
 	script, err := plugin.ClaudeAskScript()
 	if err != nil {
 		return err
 	}
 	ask := IndexEntry{Path: helper, AssetType: "helper", SourcePlugin: "weft-sdlc", SourceID: "weft-ask", ContentHash: hashContent(script)}
+	before := len(p.Drift)
 	if err := claudeCodePlanWrite(p, prev, ask, script, false); err != nil {
 		return err
+	}
+	if len(p.Drift) != before {
+		// Never register a locally supplied script for automatic execution.
+		if old, ok := prev[path]; ok {
+			p.NewIndex.Entries = append(p.NewIndex.Entries, old)
+		}
+		return nil
 	}
 	data, err := plugin.ClaudeStopScript()
 	if err != nil {
@@ -76,9 +84,11 @@ func (p *AssetPlan) planStop(root string, server MCPServer, prev map[string]Inde
 	if len(server.Args) == 3 && server.Args[0] == "--db" {
 		args = append(args, server.Args[:2]...)
 	}
-	group := map[string]any{"hooks": []any{map[string]any{"type": "command", "command": "/bin/sh", "args": args, "asyncRewake": true, "timeout": 6}}}
+	group := map[string]any{"hooks": []any{
+		map[string]any{"type": "command", "command": "/bin/sh", "args": args, "asyncRewake": true, "timeout": 6},
+		map[string]any{"type": "command", "command": py, "args": []string{"-I", helper, "check", "--stop"}, "asyncRewake": true, "timeout": 43200},
+	}}
 	entry := IndexEntry{Path: path, AssetType: "stop_hook", SourcePlugin: "weft-sdlc", SourceID: "weft-stop", StopGroupHash: groupID(group), ContentHash: hashContent(data)}
-	before := len(p.Drift)
 	if err := claudeCodePlanWrite(p, prev, entry, data, false); err != nil {
 		return err
 	}
@@ -202,7 +212,8 @@ func writeStopSettings(file string, cfg *jsonConfig) error {
 func (h *stopHook) usesScript(group any) bool {
 	raw, _ := json.Marshal(group)
 	script, _ := json.Marshal(h.path)
-	return strings.Contains(string(raw), string(script))
+	helper, _ := json.Marshal(filepath.Join(filepath.Dir(h.path), "weft-ask.py"))
+	return strings.Contains(string(raw), string(script)) || strings.Contains(string(raw), string(helper))
 }
 
 func (h *stopHook) referencesScript(cfg *jsonConfig) bool {
