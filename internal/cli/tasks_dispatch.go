@@ -83,7 +83,7 @@ work is excluded; successful bounded execution reports outcome=range_completed.
 
 The primary script contract is outcome=<typed-name>; exit codes are secondary:
  completed=0; range_completed=0; gate_refused=1; refused/infrastructure_error=2; escalated=3;
- 4=unassigned; failed/environment_problem/execution_timeout/engine_rate_limited/engine_unauthenticated=5; lease_lost=6; recovery_required=7;
+ 4=unassigned; failed/environment_problem/execution_timeout/run_timeout/engine_rate_limited/engine_unauthenticated=5; lease_lost=6; recovery_required=7;
  delivery_unconfirmed=8; automatic enqueue failure=9 (run_exit_code retains the run status); interrupted=130.
 Pool returns queue acceptance; adhoc waits for the run's terminal observation.`,
 		Args:          cobra.MaximumNArgs(1),
@@ -103,7 +103,7 @@ Pool returns queue acceptance; adhoc waits for the run's terminal observation.`,
 	cmd.Flags().String("prompt", "", "freeform input instead of task-id; adhoc stays taskless, pool requires --project-id")
 	cmd.Flags().String("prompt-file", "", "read the prompt from PATH, or from stdin with -; adhoc only, mutually exclusive with --prompt")
 	cmd.Flags().String("commit-identity", "", "ad hoc Git author and committer as Name <email>, overriding managed.commit_identity for this run")
-	cmd.Flags().String("timeout", "", "per-run adhoc execution_timeout (e.g. 45m); overrides stage and executor timeouts for this run; non-positive or malformed values are refused")
+	cmd.Flags().String("timeout", "", "wall-clock deadline for the whole adhoc run across stages, attempts and gates (positive duration, e.g. 45m). Stage and executor limits still apply per attempt. Cleanup may finish later.")
 	cmd.Flags().String("project-id", "", "project for a pool prompt dispatch")
 	cmd.Flags().String("executor", "", "executor selected for the run. Required for push-based remote execution. "+dispatch.LocalExecutorSelectionHelp)
 	cmd.Flags().String("model", "", "model override; omitted uses the selected engine default")

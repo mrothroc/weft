@@ -235,3 +235,104 @@ func TestReportExecutionTimeoutCancelsContextOnPanic(t *testing.T) {
 		t.Fatal("panicking timeout reporter leaked its timer context")
 	}
 }
+
+func TestRunDeadlineAndAttemptLimit(t *testing.T) {
+	for _, tc := range []struct {
+		name         string
+		run, attempt time.Duration
+		want         string
+	}{
+		{"attempt first", time.Second, 20 * time.Millisecond, ExecutionTimeoutReason},
+		{"run first", 20 * time.Millisecond, time.Second, RunTimeoutReason},
+		{"no attempt limit", 20 * time.Millisecond, 0, RunTimeoutReason},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx, cancel := WithRunTimeout(t.Context(), tc.run)
+			defer cancel()
+			lease := newTestLease()
+			lease.Contract.ExecutionTimeout = tc.attempt
+			source := &stubTaskSource{}
+			runner := NewRunnerRuntime(lease, &stubProvisioner{}, &blockingEngine{}, &stubGateRunner{}, source)
+			err := runner.Run(ctx)
+			if source.failReason != tc.want || source.completed || source.escalated {
+				t.Fatalf("terminal %+v, err=%v", source, err)
+			}
+			if tc.want == ExecutionTimeoutReason {
+				if !errors.Is(err, ErrExecutionTimeout) {
+					t.Fatalf("attempt error %v", err)
+				}
+			} else {
+				var handled *HandledRunError
+				if !errors.As(err, &handled) || handled.Reason != tc.want || errors.Is(err, ErrExecutionTimeout) {
+					t.Fatalf("run error %v", err)
+				}
+			}
+		})
+	}
+}
+
+func TestRunDeadlineRefusedReport(t *testing.T) {
+	ctx, cancel := WithRunTimeout(t.Context(), time.Nanosecond)
+	defer cancel()
+	<-ctx.Done()
+	source := &stubTaskSource{failErr: errors.New("refused")}
+	runner := NewRunnerRuntime(newTestLease(), &stubProvisioner{}, &blockingEngine{}, &stubGateRunner{}, source)
+	var report *TerminalReportError
+	if err := runner.Run(ctx); !errors.As(err, &report) || report.Report != TerminalReportFail || source.completed || source.escalated {
+		t.Fatalf("terminal %+v err=%v", source, err)
+	}
+}
+
+func TestRunDeadlineDuringAttemptDrain(t *testing.T) {
+	ctx, cancel := WithRunTimeout(t.Context(), 200*time.Millisecond)
+	defer cancel()
+	lease := newTestLease()
+	lease.Contract.ExecutionTimeout = 20 * time.Millisecond
+	source := &stubTaskSource{}
+	engine := attemptEffectEngine(func(attempt context.Context, _ *Workspace) (gate.StageOutput, error) {
+		<-attempt.Done()
+		if ctx.Err() != nil {
+			t.Fatal("attempt cap did not fire first")
+		}
+		<-ctx.Done() // Simulate teardown crossing the run deadline.
+		return gate.StageOutput{}, attempt.Err()
+	})
+	runner := NewRunnerRuntime(lease, &stubProvisioner{}, engine, &stubGateRunner{}, source)
+	err := runner.Run(ctx)
+	if !errors.Is(err, ErrExecutionTimeout) || source.failReason != ExecutionTimeoutReason {
+		t.Fatalf("terminal %+v, err=%v", source, err)
+	}
+}
+
+func TestRunDeadlineTerminalSelection(t *testing.T) {
+	for _, early := range []bool{true, false} {
+		t.Run(fmt.Sprintf("prepared_in_time=%t", early), func(t *testing.T) {
+			source := &stubTaskSource{}
+			f := NewRunFinalizer(t.Context(), RunFinalizerConfig{Lease: newTestLease(), Source: source, Provisioner: &stubProvisioner{}})
+			ctx, cancel := WithRunTimeout(f.Context(t.Context()), 100*time.Millisecond)
+			defer cancel()
+			request := Finalization{Payload: TerminalPayload{Kind: TerminalReportComplete}}
+			if !early {
+				<-ctx.Done()
+			}
+			report, err := f.Prepare(ctx, request)
+			if early {
+				if err != nil {
+					t.Fatal(err)
+				}
+				<-ctx.Done()
+				if err := f.Finalize(report, request); err != nil || !source.completed || source.failReason != "" {
+					t.Fatalf("prepared completion lost: %+v err=%v", source, err)
+				}
+				return
+			}
+			if !errors.Is(err, errRunDeadline) || report != nil {
+				t.Fatalf("late notification admitted: %v %v", report, err)
+			}
+			err = f.FinishRun(ctx, err)
+			if source.completed || source.failReason != RunTimeoutReason {
+				t.Fatalf("late selection: %+v err=%v", source, err)
+			}
+		})
+	}
+}

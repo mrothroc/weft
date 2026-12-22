@@ -416,7 +416,7 @@ func (v RunTerminal) valid(attempt uint64) bool {
 		return v.Code == 2
 	case "escalated":
 		return v.Code == 3 && v.Provider == "confirmed" && v.Kind == executor.TerminalReportEscalate
-	case "failed", "environment_problem", "execution_timeout", "engine_rate_limited", "engine_unauthenticated":
+	case "failed", "environment_problem", "execution_timeout", "run_timeout", "engine_rate_limited", "engine_unauthenticated":
 		return v.Code == 5 && v.Provider == "confirmed" && v.Kind == executor.TerminalReportFail
 	case "lease_lost":
 		return v.Code == 6

@@ -444,6 +444,9 @@ func (w *WorkflowRunner) evaluateGateSequence(
 		routeCtx := observeGateRoute(ctx, gn)
 		gateCtx := w.dispute.gateContext(routeCtx, gateFrom, gateTo, gn)
 		result, gateErr := w.retryWorkflowGate(gateCtx, workState, gn, gateOutput, lease, workspace, passedGateResults, attempt, progressPct, plan)
+		if executor.RunDeadlineExceeded(ctx) {
+			return gateSequenceResult{}, errors.Join(context.DeadlineExceeded, gateErr)
+		}
 		var blocked *executor.GateInvocationBlockedError
 		if errors.As(gateErr, &blocked) {
 			return gateSequenceResult{}, w.handleBlockedGate(ctx, lease, workspace, workState, gateFrom, gateTo, attempt, blocked)

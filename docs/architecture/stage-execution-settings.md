@@ -518,10 +518,18 @@ composition and the lease-wide count could overstate what remains.
 
 - Context transfer to a new engine within an affinity and capacity fallback across
   models belong to the stage-execution release (ADR 0022 sections 8–9).
-- A configured execution deadline reports `execution_timeout` (exit 5) after a
-  confirmed timeout failure report. Forcibly stopping an engine that ignores
-  cancellation remains separate work; the resolved attempt context supplies that
-  enforcement deadline. Parent cancellation and lease loss retain their own outcomes.
+- For `weft tasks dispatch --placement adhoc`, `--timeout 45m` sets one wall-clock
+  deadline for the whole admitted run. It starts at execution preflight, before
+  provisioning, and covers all stages, engine attempts, revisions, retry waits
+  and gates through terminal selection. Dispatch preparation has a separate
+  budget. Omit the flag for no additional run deadline.
+  Each configured `execution_timeout` still applies per attempt. For example,
+  after 35 minutes of a 45-minute run, a stage with a 30-minute attempt limit
+  has at most 10 minutes left. A confirmed run expiry reports `run_timeout`
+  (exit 5). A shorter attempt limit reports `execution_timeout` (exit 5).
+  Process group termination, drain checks, terminal delivery and cleanup can
+  extend command latency. Inspect retained work with `weft workspace recovery-list`.
+  Parent cancellation and lease loss retain their own outcomes.
 - A task that ended `escalated` cannot be moved back to `needs_design` by a status
   update. Its legal next states come from the workflow (`weft workflow show`); to rerun
   a design stage from scratch, use a fresh task.

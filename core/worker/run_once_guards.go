@@ -134,6 +134,9 @@ type guardedRunGates struct {
 }
 
 func (g guardedRunGates) RunGates(ctx context.Context, names []string, output gate.StageOutput) (*gate.RunResult, error) {
+	if executor.RunDeadlineExceeded(ctx) {
+		return nil, context.DeadlineExceeded
+	}
 	if err := g.session.CheckWorkflowEffects(); err != nil {
 		return nil, err
 	}

@@ -181,7 +181,7 @@ func (s *Service) prepareRedispatch(ctx context.Context, input RedispatchInput, 
 		}
 
 		labels := map[string]string{}
-		executionTimeout, _, _ := dispatchCfg.executorExecutionTimeout(nil, execName)
+		executionTimeout, _ := dispatchCfg.executorExecutionTimeout(execName)
 		contract := withExecutionSettings(daemonproto.EnqueueContract{
 			ExecutionTimeout: ExecutionTimeoutContractStringFor(executionTimeout),
 			RevisionBudget:   10,

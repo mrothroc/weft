@@ -38,8 +38,8 @@ type DispatchInput struct {
 	Placement      string
 	StageRange     *worker.WorkflowRange `json:",omitempty"`
 	ImageSelection string                `json:",omitempty"`
-	// RunTimeout is an ad hoc per-run execution_timeout override. Nil means no
-	// override. It is host-only and never enqueued to a pool provider.
+	// RunTimeout is the wall-clock budget for one ad hoc execution. Nil adds no
+	// deadline. It is host-only and never enqueued to a pool provider.
 	RunTimeout *time.Duration `json:",omitempty"`
 	// CommitIdentity is an explicit ad hoc override. Config defaults stay out of admission digests.
 	CommitIdentity config.CommitIdentity `json:",omitzero"`
@@ -143,7 +143,6 @@ type PreparedDispatch struct {
 	leaseTiming           AdhocLeaseTiming
 	commitIdentity        config.CommitIdentity
 	dispatchTimeout       time.Duration
-	dispatchBaseline      time.Duration
 	dispatchTimeoutSource executor.TimeoutSource
 	rangePlan             *worker.WorkflowRangePlan
 	rangePosition         *daemonproto.TaskRangePosition
@@ -191,6 +190,16 @@ func (s *Service) Dispatch(ctx context.Context, input DispatchInput) (DispatchOu
 	return p.Submit(ctx)
 }
 func (s *Service) PrepareDispatch(ctx context.Context, input DispatchInput, cfg ConfigSnapshot) (*PreparedDispatch, error) {
+	if input.RunTimeout != nil {
+		if input.Placement != "adhoc" {
+			return nil, RefuseInput(ReasonFlagUnsupported, errors.New("--timeout requires --placement adhoc"))
+		}
+		duration := *input.RunTimeout
+		if duration <= 0 {
+			return nil, RefuseInput(ReasonTimeoutInvalid, errors.New("--timeout must be positive"))
+		}
+		input.RunTimeout = &duration
+	}
 	if input.CommitIdentity != (config.CommitIdentity{}) && input.Placement != "adhoc" {
 		return nil, RefuseInput(ReasonFlagUnsupported, errors.New("commit_identity requires placement adhoc"))
 	}
@@ -410,7 +419,7 @@ func (s *Service) prepareDispatch(ctx context.Context, input DispatchInput, cfg 
 	if err != nil {
 		return nil, err
 	}
-	p.dispatchTimeout, p.dispatchBaseline, p.dispatchTimeoutSource = resolveDispatchTimeout(p.input, p.config, executionContract)
+	p.dispatchTimeout, p.dispatchTimeoutSource = resolveDispatchTimeout(p.input, p.config, executionContract)
 	if p.workflow != nil {
 		staged := executionContract
 		staged.Model = p.input.Model
@@ -508,21 +517,13 @@ func (s *Service) prepareDispatch(ctx context.Context, input DispatchInput, cfg 
 	return p, nil
 }
 
-// resolveDispatchTimeout computes the dispatch-level effective execution_timeout
-// reported in the frozen admission, the baseline scalar frozen onto the lease
-// contract, and the tier that supplied the effective value. A per-run flag is
-// reported as the effective value (and the runner applies it through
-// TaskContract.RunExecutionTimeout); the baseline stays the executor/daemon tier
-// so an unflagged run is unaffected. When the run is staged, the stage settings
-// are resolved per attempt in the runner, so the dispatch-level baseline is
-// labelled daemon_default rather than claiming a stage winner it cannot know.
-func resolveDispatchTimeout(input DispatchInput, cfg ConfigSnapshot, execution executor.TaskContract) (effective, baseline time.Duration, source executor.TimeoutSource) {
+// Freeze the attempt baseline independently of the invocation budget.
+// Staged runs resolve their selected executor and stage at each launch.
+func resolveDispatchTimeout(input DispatchInput, cfg ConfigSnapshot, execution executor.TaskContract) (time.Duration, executor.TimeoutSource) {
 	if execution.ExecutionSettingsVersion == 0 {
-		return cfg.executorExecutionTimeout(input.RunTimeout, input.Executor)
+		return cfg.executorExecutionTimeout(input.Executor)
 	}
-	baseline = cfg.timeoutFallback()
-	effective, source = executor.ResolveExecutionTimeoutSource(input.RunTimeout, nil, nil, baseline)
-	return effective, baseline, source
+	return executor.ResolveExecutionTimeoutSource(nil, nil, nil, cfg.timeoutFallback())
 }
 
 func (p *PreparedDispatch) resolveAdhocWorkflow() error {
@@ -805,10 +806,7 @@ func (p *PreparedDispatch) Submit(ctx context.Context) (out DispatchOutcome, err
 		config.Locker = coordination
 		config.LockerID = coordination.Binding.ActorID
 	}
-	// The baseline scalar is frozen onto the contract; a per-run override is
-	// applied by the runner through Contract.RunExecutionTimeout. Both were
-	// computed during preparation so admission evidence cannot drift.
-	timeout := p.dispatchBaseline
+	timeout := p.dispatchTimeout
 	execution, executionErr := p.executionContract()
 	if executionErr != nil {
 		return out, executionErr
@@ -854,7 +852,7 @@ func (p *PreparedDispatch) Submit(ctx context.Context) (out DispatchOutcome, err
 		}
 		config.Artifacts = hooks
 	}
-	lease := executor.TaskLease{CapturePark: a.Continuation && p.input.TaskID != "" && p.rangePlan == nil, Run: grant.Run, LeaseToken: grant.Run.Lease.Token, LeaseGeneration: grant.Run.Lease.Generation, ExecutionID: grant.OwnerID, TaskID: p.input.TaskID, TaskSpec: p.spec, RequiredEngine: p.input.Executor, LeaseTimeout: ttl, Workflow: p.workflow, Contract: executor.TaskContract{ExecutionSettingsVersion: execution.ExecutionSettingsVersion, ExecutorOptions: execution.ExecutorOptions, ExecutorDefaults: execution.ExecutorDefaults, ExecutionTimeout: timeout, RunExecutionTimeout: p.input.RunTimeout, RevisionBudget: adhocRevisionBudget, GateNames: append([]string(nil), a.GateNames...), WorkspaceMode: "worktree", Model: p.input.Model}}
+	lease := executor.TaskLease{CapturePark: a.Continuation && p.input.TaskID != "" && p.rangePlan == nil, Run: grant.Run, LeaseToken: grant.Run.Lease.Token, LeaseGeneration: grant.Run.Lease.Generation, ExecutionID: grant.OwnerID, TaskID: p.input.TaskID, TaskSpec: p.spec, RequiredEngine: p.input.Executor, LeaseTimeout: ttl, Workflow: p.workflow, Contract: executor.TaskContract{ExecutionSettingsVersion: execution.ExecutionSettingsVersion, ExecutorOptions: execution.ExecutorOptions, ExecutorDefaults: execution.ExecutorDefaults, ExecutionTimeout: timeout, RevisionBudget: adhocRevisionBudget, GateNames: append([]string(nil), a.GateNames...), WorkspaceMode: "worktree", Model: p.input.Model}}
 	if p.parked != nil {
 		lease.ParkedStart = &p.parked.start
 		lease.ResumeDecisions = []executor.ResumeDecision{p.parked.decision}
@@ -874,7 +872,11 @@ func (p *PreparedDispatch) Submit(ctx context.Context) (out DispatchOutcome, err
 		return redaction.SanitizeDiagnosticForPublication(original, []string{p.input.Root})
 	})
 	ctx, checkDetached = observeDetached(ctx)
-	observation, err := runOnce(ctx, worker.RunInput{Lease: lease, Authority: authority.Authority(grant), HostAdhoc: true, RenewalCadence: cadence, NextSequence: 1, ResultExpectation: "workspace_result"})
+	var budget time.Duration
+	if p.input.RunTimeout != nil {
+		budget = *p.input.RunTimeout
+	}
+	observation, err := runOnce(ctx, worker.RunInput{RunTimeout: budget, Lease: lease, Authority: authority.Authority(grant), HostAdhoc: true, RenewalCadence: cadence, NextSequence: 1, ResultExpectation: "workspace_result"})
 	out.Observation = &observation
 	for _, receipt := range observation.Events {
 		if receipt.Event != nil && receipt.Event.Kind == "terminal_outcome" {

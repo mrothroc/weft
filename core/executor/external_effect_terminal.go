@@ -29,6 +29,12 @@ func FinalizeExternalEffect(ctx context.Context, f *RunFinalizer, lease TaskLeas
 	} else {
 		return false, cause
 	}
+	if b := budgetFrom(ctx); b != nil {
+		if unavailable != nil && RunDeadlineExceeded(ctx) && (errors.Is(cause, context.DeadlineExceeded) || errors.Is(cause, errRunDeadline)) {
+			return true, errRunDeadline
+		}
+		ctx = b.authority
+	}
 	if err := f.Check(ctx, nil); err != nil {
 		return true, err
 	}

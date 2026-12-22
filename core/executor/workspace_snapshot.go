@@ -107,7 +107,7 @@ func PreserveWorkspaceSnapshotWriter(base Provisioner, writer WorkspaceSnapshotW
 }
 
 func (f *RunFinalizer) timeoutSnapshotWriter(request Finalization) WorkspaceSnapshotWriter {
-	if request.Payload.Kind != TerminalReportFail || request.Payload.Reason != ExecutionTimeoutReason ||
+	if request.Payload.Kind != TerminalReportFail || (request.Payload.Reason != ExecutionTimeoutReason && request.Payload.Reason != RunTimeoutReason) ||
 		f.owner.Binding().Run.Placement != "adhoc" {
 		return nil
 	}
