@@ -230,7 +230,10 @@ func TestWatchActiveTurnDelivery(t *testing.T) {
 func TestWatchRearmOnce(t *testing.T) {
 	s := scratch(t)
 	id := s.ask()
-	w := startWatch(t, s, "60", "60", false, "", "WEFT_ASK_TEST_RUN_LIMIT=1")
+	// The run reserves a quarter of its limit for the last lookup. A real CLI
+	// lookup needs more than the 0.25 seconds a one-second limit leaves on a
+	// loaded Linux host, and a lookup cut off there ends the run silently.
+	w := startWatch(t, s, "60", "60", false, "", "WEFT_ASK_TEST_RUN_LIMIT=8")
 	w.expect(t, 2, "1 question is still waiting for the operator", "Nothing needs doing", "Watching continues")
 	if strings.Count(w.stderr.String(), "Watching continues") != 1 || strings.Contains(w.stderr.String(), "Watch ended") {
 		t.Fatal(w.stderr.String())
