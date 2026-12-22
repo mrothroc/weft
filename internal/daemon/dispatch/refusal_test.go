@@ -8,6 +8,7 @@ import (
 	"wefthq.dev/weft/core/executor"
 	"wefthq.dev/weft/core/plugin/daemonproto"
 	"wefthq.dev/weft/core/worker"
+	"wefthq.dev/weft/internal/daemon/adhoclease"
 )
 
 func TestAdhocRefusalCatalog(t *testing.T) {
@@ -62,5 +63,32 @@ func TestExecutionTimeoutDiagnosticNamesRetainedWork(t *testing.T) {
 	d = DiagnoseAdhoc(unchanged, timeout)
 	if d == nil || strings.Contains(d.NextStep, "c0ffee") || !strings.Contains(d.NextStep, "no commit") || !strings.Contains(d.NextStep, "execution_timeout") {
 		t.Fatalf("uncommitted next step: %+v", d)
+	}
+}
+
+// TestEffectRootMismatchDiagnosticNamesRootsAndRemedy pins that dispatch keeps
+// the typed runtime-root mismatch and replaces the generic preparation advice
+// with both physical effect roots and the pinned runtime root.
+func TestEffectRootMismatchDiagnosticNamesRootsAndRemedy(t *testing.T) {
+	err := &adhoclease.EffectRootMismatchError{
+		Pinned:  "/private/runtime-a/adhoc-effect-locks",
+		Current: "/private/runtime-b/adhoc-effect-locks",
+	}
+	d := DiagnoseAdhoc(DispatchOutcome{Placement: "adhoc"}, err)
+	if d.ErrorKind != adhoclease.ErrorKindEffectRootMismatch {
+		t.Fatalf("error kind = %q", d.ErrorKind)
+	}
+	if d.NextStep == guidance["adhoc_dispatch_prepare_failed"].NextStep {
+		t.Fatalf("kept generic next step: %q", d.NextStep)
+	}
+	for _, want := range []string{
+		"/private/runtime-a/adhoc-effect-locks",
+		"/private/runtime-b/adhoc-effect-locks",
+		"/private/runtime-a",
+		"WEFT_RUNTIME_DIR",
+	} {
+		if !strings.Contains(d.Cause+" "+d.NextStep+" "+d.Message, want) {
+			t.Errorf("diagnostic %+v does not name %q", d, want)
+		}
 	}
 }
