@@ -27,7 +27,7 @@ func (s *Store) checkInspectionDiscardReady(ctx context.Context, q rowReader, g 
 	if active != 0 {
 		return ErrConflict
 	}
-	if err := recoveryReadyExcept(ctx, q, g, op, ""); err != nil {
+	if err := recoveryReadyExcept(ctx, q, g, op, nil); err != nil {
 		return err
 	}
 	if err := s.unresolvedReferences(ctx, q, g.Run.Lease.Token); err != nil {

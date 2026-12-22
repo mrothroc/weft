@@ -20,6 +20,7 @@ import (
 
 	"github.com/google/shlex"
 	"github.com/google/uuid"
+	"wefthq.dev/weft/core/execproc"
 	"wefthq.dev/weft/core/executor"
 	"wefthq.dev/weft/core/plugin/daemonproto"
 	"wefthq.dev/weft/core/testutil/gitfixture"
@@ -463,9 +464,8 @@ func dispatchRecoveredFixtureTask(t *testing.T, f *coordFixture) {
 
 // Exercise the real provider and recovery journal with an exited fixture
 // dispatcher. Model its absence independently of unrelated host processes.
-func recoverClaim(t *testing.T, f *coordFixture) []string {
+func modernRecoveryFixture(t *testing.T, f *coordFixture) legacyBindingFixture {
 	t.Helper()
-	ctx := t.Context()
 	l := openFencedFixture(t, f, f.adapter.Call, func(*coordFixture, string) {})
 	host := daemonproto.ProcessHostIdentity{ScopeID: strings.Repeat("a", 64), BootID: strings.Repeat("b", 64)}
 	op, err := adhoclease.NewOperation("dispatcher_identity", map[string]any{"binding_id": f.adapter.Binding.ID, "pid": 42, "birth": timefmt.Format(time.Now().Add(-time.Minute).UTC()), "uid": os.Geteuid(), "host": host})
@@ -476,8 +476,102 @@ func recoverClaim(t *testing.T, f *coordFixture) []string {
 	if err != nil {
 		t.Fatal(err)
 	}
-	census := legacyCensus{table: procidentity.IndependentTable{Host: host, OperatorUID: int64(os.Geteuid())}}
+	census := &legacyCensus{table: procidentity.IndependentTable{Host: host, OperatorUID: int64(os.Geteuid())}}
 	l.attachment.SetRecoveryCensusForTest(time.Unix(1, 0), census.capture)
+	l.census = census
+	return l
+}
+
+func TestInterruptedLaunchRechecksBeforeRelease(t *testing.T) {
+	ctx := t.Context()
+	f := prepareRecoveryClaim(t, "in_progress")
+	l := modernRecoveryFixture(t, f)
+	db := l.openHostDB(t)
+	token := f.adapter.Grant.Run.Lease.Token
+	leader := execproc.ProcessIdentity{PID: 81, ParentPID: 42, Group: 81, Birth: timefmt.Format(time.Now()), Nonce: uuid.NewString()}
+	raw, err := json.Marshal([]execproc.ProcessIdentity{leader})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = db.Exec(`INSERT INTO adhoc_execution_drains(execution_id,lease_token,runner_pid,runner_start_identity,phase,owned_processes,updated_at)
+ SELECT ?,lease_token,42,json_extract(CAST(payload AS TEXT),'$.value.birth'),'running',?,?
+ FROM adhoc_operations WHERE kind='dispatcher_identity' AND lease_token=?`, leader.Nonce, raw, leader.Birth, token); err != nil {
+		t.Fatal(err)
+	}
+	row := l.retained(t)
+	req := adhoclease.BindingRecoveryRequest{BindingID: row.ID, Source: f.root, ExpectedRecord: row.Digest, Reason: "recover interrupted engine"}
+	// A change to the roster alone must invalidate the listed digest.
+	replaceRoster := func(roster []byte) {
+		t.Helper()
+		if _, err := db.Exec("UPDATE adhoc_execution_drains SET owned_processes=? WHERE execution_id=?", roster, leader.Nonce); err != nil {
+			t.Fatal(err)
+		}
+	}
+	changed := leader
+	changed.Group, changed.PID = 91, 91
+	changedRaw, err := json.Marshal([]execproc.ProcessIdentity{changed})
+	if err != nil {
+		t.Fatal(err)
+	}
+	replaceRoster(changedRaw)
+	if _, _, err := l.attachment.BeginBindingRecovery(ctx, req); !errors.Is(err, adhoclease.ErrBindingRecoveryConflict) {
+		t.Fatalf("stale listing: %v", err)
+	}
+	replaceRoster(raw)
+	survivor := procidentity.NativeProcess{Process: execproc.ProcessIdentity{PID: 82, Group: 81, ParentPID: 1, Birth: leader.Birth}}
+	l.census.table.Processes = []procidentity.NativeProcess{survivor}
+	if _, _, err := l.attachment.BeginBindingRecovery(ctx, req); !errors.Is(err, adhoclease.ErrBindingDrainUnproven) || !strings.Contains(err.Error(), "PID 82") || !strings.Contains(err.Error(), "recovery-list") || l.retained(t).Digest != row.Digest {
+		t.Fatalf("survivor admission: %v", err)
+	}
+	l.census.table.Processes = nil
+	begin := func() *adhoclease.BindingRecovery {
+		h, _, err := l.attachment.BeginBindingRecovery(ctx, req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return h
+	}
+	h := begin()
+	l.census.table.Processes = []procidentity.NativeProcess{survivor}
+	if _, err := taskcoord.SettleBinding(ctx, h, l.settleOpen(f.adapter.Call)); !errors.Is(err, adhoclease.ErrBindingDrainUnproven) || f.count(t, "adhoc_task_guards") != 1 {
+		t.Fatalf("signing with survivor: %v", err)
+	}
+	var n int
+	if err := db.QueryRow(`SELECT count(*) FROM adhoc_operations WHERE lease_token=? AND kind='release'`, token).Scan(&n); err != nil || n != 0 {
+		t.Fatalf("issued %d releases: %v", n, err)
+	}
+	l.census.table.Processes = nil
+	replaceRoster(changedRaw)
+	if _, _, err := l.attachment.BeginBindingRecovery(ctx, req); !errors.Is(err, adhoclease.ErrBindingRecoveryConflict) {
+		t.Fatalf("retry exchanged launch identity: %v", err)
+	}
+	replaceRoster(raw)
+	// An earlier confirmed observation must not substitute for the one
+	// admitted by this handle.
+	h = begin()
+	if _, err := db.Exec(`UPDATE adhoc_operations SET state='refused',receipt=NULL WHERE lease_token=? AND kind='recovery_observation' AND json_extract(CAST(payload AS TEXT),'$.value.attempt')=2`, token); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := taskcoord.SettleBinding(ctx, h, l.settleOpen(f.adapter.Call)); err == nil || f.count(t, "adhoc_task_guards") != 1 {
+		t.Fatalf("released without this attempt's observation: %v", err)
+	}
+	result, err := taskcoord.SettleBinding(ctx, begin(), l.settleOpen(f.adapter.Call))
+	if err != nil || !result.GuardAbsent || result.State != "confirmed" {
+		t.Fatalf("retry: %v", err)
+	}
+	_, replayed, err := l.attachment.BeginBindingRecovery(ctx, req)
+	if err != nil || replayed == nil || !replayed.Replayed || replayed.Receipt != result.Receipt {
+		t.Fatalf("replay: %v", err)
+	}
+	if err := db.QueryRow(`SELECT count(*) FROM adhoc_execution_drains WHERE lease_token=? AND phase='running' AND drain_receipt IS NULL`, token).Scan(&n); err != nil || n != 1 {
+		t.Fatalf("changed launch: %d %v", n, err)
+	}
+}
+
+func recoverClaim(t *testing.T, f *coordFixture) []string {
+	t.Helper()
+	ctx := t.Context()
+	l := modernRecoveryFixture(t, f)
 	row := l.retained(t)
 	req := adhoclease.BindingRecoveryRequest{BindingID: row.ID, Source: f.root, ExpectedRecord: row.Digest, Reason: "fixture recovery"}
 	h, _, err := l.attachment.BeginBindingRecovery(ctx, req)

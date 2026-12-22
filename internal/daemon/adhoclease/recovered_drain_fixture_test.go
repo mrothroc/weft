@@ -25,7 +25,9 @@ func SettleFencedDrainForTest(t *testing.T, s *Store, g Grant, binding TaskBindi
 		t.Fatal(err)
 	}
 	census := recoveryCensus{table: procidentity.IndependentTable{Host: legacyHost}}
-	recovered, err := recoverFencedDrains(ctx, s.db, g, census, false)
+	var obs RecoveryObservation
+	err := inspectBindingDrains(ctx, s.db, g, census, &obs)
+	recovered := obs.Recovered
 	if err != nil || len(recovered) != 1 || recovered[0] != drain.execution {
 		t.Fatalf("fixture census recovered %v, want %s: %v", recovered, drain.execution, err)
 	}
@@ -48,7 +50,8 @@ func SettleFencedDrainForTest(t *testing.T, s *Store, g Grant, binding TaskBindi
 	observation := RecoveryObservation{Proof: proofDispatcherIdentity, CensusHost: census.table.Host,
 		ObservedAt: timefmt.Format(s.now().UTC()), Recovered: recovered}
 	if err := s.write(ctx, func(q *sql.Conn) error {
-		return s.recordRecoveryObservation(ctx, q, g, binding.ID, audit.ID, observation)
+		_, e := s.recordRecoveryObservation(ctx, q, g, binding.ID, audit.ID, observation)
+		return e
 	}); err != nil {
 		t.Fatal(err)
 	}

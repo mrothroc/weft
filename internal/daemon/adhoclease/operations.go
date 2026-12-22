@@ -414,14 +414,34 @@ func (s *Store) ApplyLocal(ctx context.Context, g Grant, op Operation) error {
 // Recovery never treats an expired lease as proof of process or operation drain.
 // No execution row means this grant never entered the launch-record boundary.
 func (s *Store) recoveryReady(ctx context.Context, g Grant, op Operation) error {
-	return recoveryReadyExcept(ctx, s.db, g, op, "")
+	return recoveryReadyExcept(ctx, s.db, g, op, nil)
 }
 
-func recoveryReadyExcept(ctx context.Context, q rowReader, g Grant, op Operation, auditID string) error {
+func recoveryReadyExcept(ctx context.Context, q rowReader, g Grant, op Operation, recovery *BindingRecovery) error {
+	var auditID string
+	var allowedIDs []string
+	if recovery != nil {
+		auditID = recovery.audit.ID
+		// Only the recovery issuer calls with a handle, after matching the
+		// fresh census to this attempt. Never publish these IDs as recovered.
+		if len(recovery.intent.BindingOnly) > 0 {
+			for _, l := range recovery.intent.BindingOnly {
+				allowedIDs = append(allowedIDs, l.Leader.Nonce)
+			}
+			if _, err := recovery.store.readReceipt(ctx, q, g, recovery.observation); err != nil {
+				return err
+			}
+		}
+	}
+	allowed, err := json.Marshal(allowedIDs)
+	if err != nil {
+		return err
+	}
 	var holds int
-	err := q.QueryRowContext(ctx, `SELECT
- (SELECT count(*) FROM adhoc_execution_drains d WHERE d.lease_token=? AND `+unresolvedDrainWhere(false)+`) +
- (SELECT count(*) FROM adhoc_operations WHERE lease_token=? AND state IN ('pending','uncertain') AND operation_id<>? AND (?='' OR operation_id<>?))`, g.Run.Lease.Token, g.Run.Lease.Token, op.ID, auditID, auditID).Scan(&holds)
+	err = q.QueryRowContext(ctx, `SELECT
+ (SELECT count(*) FROM adhoc_execution_drains d WHERE d.lease_token=? AND `+unresolvedDrainWhere(false)+`
+ AND NOT EXISTS (SELECT 1 FROM json_each(?) j WHERE d.phase='running' AND d.drain_receipt IS NULL AND j.value=d.execution_id)) +
+ (SELECT count(*) FROM adhoc_operations WHERE lease_token=? AND state IN ('pending','uncertain') AND operation_id<>? AND (?='' OR operation_id<>?))`, g.Run.Lease.Token, string(allowed), g.Run.Lease.Token, op.ID, auditID, auditID).Scan(&holds)
 	if err != nil {
 		return err
 	}

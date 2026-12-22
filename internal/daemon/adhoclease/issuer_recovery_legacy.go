@@ -70,6 +70,8 @@ type recoveryCensus struct {
 // own append-only operation, never in the audit intent, so a retry after a reboot
 // still matches the original request.
 type RecoveryObservation struct {
+	dispatcher    dispatcherIdentity
+	BindingOnly   []interruptedLaunch             `json:"binding_only_drains,omitempty"`
 	Proof         string                          `json:"proof"`
 	Sequence      int                             `json:"attempt"`
 	AuditID       string                          `json:"audit_operation_id"`
@@ -110,7 +112,7 @@ func captureRecoveryCensus(ctx context.Context, fixture *recoveryCensusProbe) (r
 func (s *Store) proveBindingSettleable(ctx context.Context, g Grant, binding string, req BindingRecoveryRequest, admitted []string) (RecoveryObservation, error) {
 	census, err := captureRecoveryCensus(ctx, s.testRecoveryCensus)
 	if err != nil {
-		return RecoveryObservation{}, ErrBindingOwnerUnproven
+		return RecoveryObservation{}, fmt.Errorf("%w: retry on the original host with full process visibility", ErrBindingOwnerUnproven)
 	}
 	obs, err := s.checkBindingOwner(ctx, g, binding, req, census)
 	if err != nil {
@@ -136,7 +138,10 @@ func (s *Store) proveBindingSettleable(ctx context.Context, g Grant, binding str
 		}
 		return obs, err
 	}
-	obs.Recovered, err = recoverFencedDrains(ctx, s.db, g, census, obs.Rebooted)
+	err = inspectBindingDrains(ctx, s.db, g, census, &obs)
+	if err == nil && len(obs.BindingOnly) > 0 {
+		_, err = s.reserveVersion(ctx, binding, g.Run.Lease.Token)
+	}
 	return obs, err
 }
 
@@ -436,38 +441,18 @@ func legacyForkRelated(row procidentity.NativeProcess, byPID map[int]procidentit
 	return true // A cycle is unresolved ancestry.
 }
 
-// recoverFencedDrains accepts a drain left unknown only by a fenced sampler, through
-// the existing positive-proof owner execproc.RecoverProcessEvidence. Every other
-// unknown reason, and a running or draining row without a receipt, stays unproven.
-func recoverFencedDrains(ctx context.Context, q bindingRecoveryReader, g Grant, census recoveryCensus, rebooted bool) ([]string, error) {
-	rows, err := q.QueryContext(ctx, `SELECT execution_id,phase,drain_receipt FROM adhoc_execution_drains WHERE lease_token=?`, g.Run.Lease.Token)
-	if err != nil {
-		return nil, err
-	}
-	defer func() { _ = rows.Close() }()
-	var recovered []string
-	for rows.Next() {
-		var nonce, phase string
-		var raw []byte
-		if err := rows.Scan(&nonce, &phase, &raw); err != nil {
-			return nil, err
-		}
-		recoveredNow, err := recoverFencedDrain(nonce, phase, raw, census, rebooted)
-		if err != nil {
-			return nil, err
-		}
-		if recoveredNow {
-			recovered = append(recovered, nonce)
-		}
-	}
-	return recovered, rows.Err()
-}
-
 // recoverFencedDrain reports whether a drain row is already proven (false, nil) or
 // recovered by this census (true, nil); anything else is unproven.
 func recoverFencedDrain(nonce, phase string, raw []byte, census recoveryCensus, rebooted bool) (bool, error) {
 	var proof execproc.ProcessEvidence
-	if nonce == "" || len(raw) == 0 || daemonproto.DecodeClosed(raw, &proof) != nil || proof.Nonce != nonce {
+	if daemonproto.DecodeClosed(raw, &proof) != nil {
+		return false, ErrBindingDrainUnproven
+	}
+	return recoverDecodedDrain(nonce, phase, proof, census, rebooted)
+}
+
+func recoverDecodedDrain(nonce, phase string, proof execproc.ProcessEvidence, census recoveryCensus, rebooted bool) (bool, error) {
+	if nonce == "" || proof.Nonce != nonce {
 		return false, ErrBindingDrainUnproven
 	}
 	if processDrainConfirmed(proof) && (phase == "drained" || phase == "not_started" && proof.NotStarted) {
@@ -541,17 +526,17 @@ func onlySamplingOutage(reason string) bool {
 	return fenced && complete
 }
 
-func (s *Store) recordRecoveryObservation(ctx context.Context, q *sql.Conn, g Grant, binding, audit string, obs RecoveryObservation) error {
+func (s *Store) recordRecoveryObservation(ctx context.Context, q *sql.Conn, g Grant, binding, audit string, obs RecoveryObservation) (Operation, error) {
 	var attempts int
 	prefix := recoveryObservationKind + ":" + audit + ":"
 	if err := q.QueryRowContext(ctx, `SELECT count(*) FROM adhoc_operations WHERE lease_token=? AND kind=?`, g.Run.Lease.Token, recoveryObservationKind).Scan(&attempts); err != nil {
-		return err
+		return Operation{}, err
 	}
 	obs.Sequence, obs.AuditID = attempts+1, audit
 	op, err := NewOperation(recoveryObservationKind, obs)
 	if err != nil {
-		return err
+		return Operation{}, err
 	}
 	op.ID = bindingOperationID(s.authorityID, binding, prefix+strconv.Itoa(obs.Sequence))
-	return s.insertConfirmedBindingOperation(ctx, q, g, op)
+	return op, s.insertConfirmedBindingOperation(ctx, q, g, op)
 }
