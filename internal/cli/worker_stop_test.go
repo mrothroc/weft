@@ -58,19 +58,6 @@ func isAlive(pid int) bool {
 	return p.Signal(syscall.Signal(0)) == nil
 }
 
-// waitExit reaps c and confirms it terminates within d (SIGTERM makes sleep exit
-// with an error, which is expected).
-func waitExit(t *testing.T, c *exec.Cmd, d time.Duration) {
-	t.Helper()
-	done := make(chan struct{})
-	go func() { _, _ = c.Process.Wait(); close(done) }()
-	select {
-	case <-done:
-	case <-time.After(d):
-		t.Fatalf("child pid %d did not exit within %v", c.Process.Pid, d)
-	}
-}
-
 func registerChild(t *testing.T, reg *runtimeregistry.Registry, id string, pid int) {
 	t.Helper()
 	// Stamp the entry from the SAME probe `weft worker stop` verifies against, so a
