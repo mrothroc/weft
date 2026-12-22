@@ -9,12 +9,14 @@ import (
 
 	"wefthq.dev/weft/core/executor"
 	"wefthq.dev/weft/core/jsonstrict"
+	"wefthq.dev/weft/core/plugin"
 	"wefthq.dev/weft/core/plugin/daemonproto"
 	"wefthq.dev/weft/core/plugin/transport"
 	"wefthq.dev/weft/core/result"
 )
 
 const (
+	manifest = "plugin.json"
 	command  = "TaskAdhocCommand"
 	worker   = "worker_gate_evaluation"
 	response = "result.Result"
@@ -35,6 +37,20 @@ func decode(name string, raw []byte) error {
 	var dst any
 	var err error
 	switch name {
+	case manifest:
+		m, err := plugin.ParsePackageManifest(raw)
+		if err != nil {
+			return err
+		}
+		daemon := m.Components.Get("daemon")
+		if daemon == nil || !daemon.Enabled || len(daemon.Capabilities) != 2 || daemon.Capabilities[0].Name != "daemon:pool-admission-check" {
+			return errors.New("missing daemon or existing capability")
+		}
+		cap := daemon.Capabilities[1]
+		if cap.Name != "daemon:resolve-pool-options-v1" || cap.Category != "worker" || cap.Trust != "cloud" || cap.Composable {
+			return errors.New("pool options capability changed")
+		}
+		return nil
 	case command:
 		_, err = daemonproto.DecodeTaskAdhocCommand(raw)
 		dst = &daemonproto.TaskAdhocCommand{}

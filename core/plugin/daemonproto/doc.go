@@ -5,6 +5,10 @@
 // The worker subset covers lease acquisition, renewal, decline, loss, run state
 // and terminal reports. Host queue/frontier machinery and credentials stay internal.
 //
+// Optional pool options resolution uses DecodeResolvePoolOptionsParams,
+// DecodeResolvePoolOptionsResult and DecodeResolvePoolOptionsRefusal.
+// Providers can exercise the wire with conformancetest.RunResolvePoolOptionsWire.
+//
 // # Canonical JSON and receipt digests
 //
 // DispatchRequestDigest accepts one strictly validated, non-null JSON object.

@@ -1,6 +1,7 @@
 package wirecompat
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"os"
@@ -108,14 +109,22 @@ func TestWireCompatibility(t *testing.T) {
 	if err := jsonstrict.Decode(data, &cases); err != nil {
 		t.Fatal(err)
 	}
-	if len(cases) != 3 {
-		t.Fatal("expected exactly three wire cases")
+	if len(cases) != 4 {
+		t.Fatal("expected exactly four wire cases")
 	}
-	for _, name := range []string{command, worker, response} {
+	for _, name := range []string{command, worker, response, manifest} {
 		t.Run(name, func(t *testing.T) {
 			raw := cases[name]
 			if len(raw) == 0 || raw[0] != '{' {
 				t.Fatal("missing wire object")
+			}
+			if name == manifest {
+				for _, replacement := range []string{`"name":"daemon:other"`, `"name":"daemon:resolve-pool-options-v1","composable":"yes"`} {
+					bad := bytes.Replace(raw, []byte(`"name":"daemon:resolve-pool-options-v1"`), []byte(replacement), 1)
+					if bytes.Equal(raw, bad) || decode(name, bad) == nil {
+						t.Fatal("bad capability declaration escaped the reader check")
+					}
+				}
 			}
 			if err := rows.check(name, raw, func(d declaration) {
 				t.Logf("declared break %s %s %s: %s, %s", decoder, name, d.Path, d.Reason, d.Upgrade)

@@ -88,6 +88,15 @@ func TestPublicWireLiterals(t *testing.T) {
 		{AdmissionReasonTaskMissing, "task_missing"},
 		{AdmissionReasonTaskStateUnavailable, "task_state_unavailable"},
 		{AdmissionReasonTaskHoldConflict, "task_hold_conflict"},
+		{MethodResolvePoolOptions, "resolve_pool_options"},
+		{CapabilityResolvePoolOptions, "daemon:resolve-pool-options-v1"},
+		{ErrorKindProviderOptionsInvalid, "provider_options_invalid"},
+		{PoolOptionsMissing, "missing"},
+		{PoolOptionsInvalid, "invalid"},
+		{PoolOptionsIncompatible, "incompatible"},
+		{PoolOptionsConfigUnavailable, "config_unavailable"},
+		{PoolOptionsShape, "shape"},
+		{PoolOptionsSize, "size"},
 		{MethodPoolAdmissionCheck, "pool_admission_check"},
 		{CapabilityPoolAdmissionCheck, "daemon:pool-admission-check"},
 		{MethodTaskReleaseClaim, "task_release_claim"},
@@ -141,6 +150,12 @@ func TestPublicWireLiterals(t *testing.T) {
 	}
 }
 func TestPublicWireKeys(t *testing.T) {
+	if ResolvePoolOptionsVersion != 1 {
+		t.Fatal("pool options version changed")
+	}
+	assertKeys(t, ResolvePoolOptionsParams{}, []string{"version", "mode", "provider_options"})
+	assertKeys(t, ResolvePoolOptionsResult{}, []string{"version", "provider_options"})
+	assertKeys(t, ResolvePoolOptionsRefusal{}, []string{"error_kind", "reason"})
 	now := time.Now().UTC()
 	count := uint64(0)
 	identity := ProcessHostIdentity{ScopeID: "scope", BootID: "boot", DerivationVersion: ProcessHostDerivationDarwinBootSessionUUID}

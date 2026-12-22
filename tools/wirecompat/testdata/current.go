@@ -11,6 +11,7 @@ import (
 
 	"wefthq.dev/weft/core/executor"
 	"wefthq.dev/weft/core/gate"
+	coreplugin "wefthq.dev/weft/core/plugin"
 	"wefthq.dev/weft/core/plugin/daemonproto"
 	"wefthq.dev/weft/core/result"
 	host "wefthq.dev/weft/internal/daemon/daemonproto"
@@ -69,7 +70,19 @@ func main() {
 	response := marshal(result.Result{Passed: true, GateName: name, Reason: "approved", Evidence: json.RawMessage(`{"checked":true}`)})
 	_, err = plugin.DecodeGateResult(name, "review", response)
 	must(err)
+	manifest := marshal(coreplugin.PackageManifest{
+		Name: "fixture", Version: "1.0.0", Transport: "stdio", EntryPoint: "fixture",
+		Components: coreplugin.NewComponentMap(map[string]*coreplugin.Component{
+			"daemon": {Enabled: true, Capabilities: []coreplugin.CapabilityDecl{
+				{Name: daemonproto.CapabilityPoolAdmissionCheck, Category: "worker", Trust: "cloud"},
+				{Name: daemonproto.CapabilityResolvePoolOptions, Category: "worker", Trust: "cloud", Label: "Resolve pool options"},
+			}},
+		}),
+	})
+	_, err = coreplugin.ParsePackageManifest(manifest)
+	must(err)
 	must(json.NewEncoder(os.Stdout).Encode(map[string]json.RawMessage{
+		"plugin.json":      manifest,
 		"TaskAdhocCommand": command, host.MethodWorkerGateEvaluation: worker, "result.Result": response,
 	}))
 }

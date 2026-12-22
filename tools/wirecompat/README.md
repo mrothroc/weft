@@ -11,6 +11,8 @@ It runs `testdata/current.go` by filename from the root with the checkout's
 workspace enabled. The producer marshals fresh typed values and checks them
 with the current decoders. Only JSON crosses between the builds.
 
+- `plugin.json` exercises the published package manifest reader with the optional
+  pool options capability beside an existing daemon declaration.
 - `TaskAdhocCommand` exercises the public command decoder with a managed pass.
 - `worker_gate_evaluation` exercises `DecodeParams` on the bound request.
   The host owns the envelope, so the reader composes the old public binding
