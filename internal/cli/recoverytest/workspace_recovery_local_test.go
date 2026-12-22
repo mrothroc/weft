@@ -19,10 +19,6 @@ func localRecoveryProject(t *testing.T) *recoveryCommandFixture {
 	t.Helper()
 	t.Setenv("WEFT_ADHOC_AUTHORITY_ROOT", filepath.Join(t.TempDir(), "authority"))
 	f := newRecoveryCommandFixture(t)
-	config := []byte(`{"plugins_disabled":["weft-sdlc-cloud"]}`)
-	if err := os.WriteFile(filepath.Join(f.source, ".weft", "config.json"), config, 0600); err != nil {
-		t.Fatal(err)
-	}
 	// Initialize the real provider store without warming recovery's cache.
 	t.Setenv("WEFT_BUNDLED_PLUGIN_CACHE", filepath.Join(t.TempDir(), "bootstrap"))
 	cmd := exec.CommandContext(t.Context(), cliartifact.RequiredCLIExecutable(t),
