@@ -111,6 +111,9 @@ gate_bindings:
 `
 	config := strings.ReplaceAll(e2eutil.WorkerConfigYAML(), "codex", "claude")
 	f := e2eutil.NewPublicationWorkspaceWithConfig(t, true, workflow, "", config)
+	f.Git("config", "user.useConfigOnly", "true")
+	f.Git("config", "user.name", "Fixture")
+	f.Git("config", "user.email", "fixture@example.invalid")
 	script := fmt.Sprintf(`#!/bin/sh
 set -eu
 obs=%q
@@ -457,7 +460,7 @@ func createLandingTarget(t *testing.T, f *e2eutil.PublicationFixture, base strin
 		t.Fatal(err)
 	}
 	wf = append(wf, []byte("\nverification: {commands: [[test, -s, answer.txt]]}\n")...)
-	if err := os.WriteFile(workflowPath, wf, 0o600); err != nil {
+	if err := os.WriteFile(workflowPath, wf, 0o600); err != nil { // #nosec G703 -- workflow beneath the test-owned temporary project.
 		t.Fatal(err)
 	}
 	fixtureGit(t, f, work, "add", "target-only", ".weft/process.yaml")
