@@ -331,10 +331,18 @@ through the normal review path.
 
 #### After an interrupted or failed ad hoc run
 
+For a stored task, `outcome=refused exit_code=2` with `PROGRESS_REPORT_REFUSED`
+means the provider rejected entry into a workflow state. Check the provider's
+reason, if supplied, and resolve the blocker before redispatch. If you see
+`PROGRESS_REPORT_UNAVAILABLE`, the host could not confirm the state change.
+Check the task before assuming the provider rejected it.
+
 1. **List retained material.** Run `weft workspace recovery-list --root <checkout>`.
    This proves what the host can inventory: retained workspaces and any unresolved
    task binding, including its binding ID, record digest and recovery commands. An
-   unavailable scan proves only that the inventory could not be read.
+   unavailable scan proves only that the inventory could not be read. If a
+   successful scan shows no unresolved binding for this task, skip step 2 and
+   use `weft tasks get` with the original task ID in step 3.
 2. **Settle the binding.** Run `weft adhoc recover-binding <binding-id> --root
    <checkout> --expected-record <digest> --reason '<reason>'` using the digest
    the list reported. The digest pins the exact recorded binding and the reason is
@@ -347,7 +355,8 @@ through the normal review path.
    the [retained ad hoc task binding procedure](https://github.com/mrothroc/weft/blob/main/docs/architecture/runner-contract.md#retained-ad-hoc-task-bindings).
    Stop if ownership changes.
 4. **Redispatch or cancel.** With the binding settled and the claim released, run
-   the ad hoc dispatch printed by `recover-binding`, or cancel the task through its
+   the ad hoc dispatch printed by `recover-binding` (or the original dispatch
+   if no binding needed settlement), or cancel the task through its
    provider. A fresh dispatch proves a new reservation; it does not adopt an
    existing draft.
 

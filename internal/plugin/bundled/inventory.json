@@ -62,8 +62,8 @@
     },
     {
       "path": "staged/weft-local/docs/multi-executor.md",
-      "size_bytes": 32103,
-      "sha256": "a751d54a23f6ef0c1e48cb4df49008336661cafe8ff8c1a827a4b36c725e6bf2"
+      "size_bytes": 32676,
+      "sha256": "4c7da99276a6a5cc91854933e7c0feaab22fdfae1c2019ffa8d74d080b712feb"
     },
     {
       "path": "staged/weft-local/docs/planning-workflow.md",
@@ -196,5 +196,5 @@
       "sha256": "7200862fc78bf4199a6a190e47e4f3ca7fc40d79aab1ca3a1728528ec8076a18"
     }
   ],
-  "aggregate_size_bytes": 468762
+  "aggregate_size_bytes": 469335
 }
