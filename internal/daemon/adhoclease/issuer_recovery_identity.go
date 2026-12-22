@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"runtime"
 	"unicode/utf8"
@@ -99,7 +100,14 @@ func (s *Store) checkBindingOwner(ctx context.Context, g Grant, binding string, 
 	if err != nil || identity.Binding != binding || identity.PID <= 1 || identity.UID != os.Geteuid() {
 		return obs, ErrBindingOwnerUnproven
 	}
-	return obs, admitDispatcherAbsence(identity, census.table)
+	if err := admitDispatcherAbsence(identity, census.table); err != nil {
+		if errors.Is(err, ErrBindingOwnerLive) {
+			return obs, fmt.Errorf("%w (PID %d). Wait for dispatch to finish and run weft workspace recovery-list again", err, identity.PID)
+		}
+		return obs, err
+	}
+	obs.dispatcher = identity
+	return obs, nil
 }
 
 func admitDispatcherAbsence(identity dispatcherIdentity, table procidentity.IndependentTable) error {

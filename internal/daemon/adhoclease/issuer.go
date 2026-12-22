@@ -348,7 +348,11 @@ func (s *Store) issueTaskEffect(ctx context.Context, g Grant, b TaskBinding, req
 	}
 	err = s.withGate(ctx, g.Run.RunID, false, func() error {
 		if recovery != nil {
-			if _, err := s.proveBindingSettleable(ctx, g, b.ID, recovery.request, recovery.intent.Waived); err != nil {
+			obs, err := s.proveBindingSettleable(ctx, g, b.ID, recovery.request, recovery.intent.Waived)
+			if err != nil {
+				return err
+			}
+			if err := recovery.matchLaunches(obs); err != nil {
 				return err
 			}
 		}
@@ -412,7 +416,7 @@ func (s *Store) issueTaskEffect(ctx context.Context, g Grant, b TaskBinding, req
 					if row.Newer || row.Token != g.Run.Lease.Token || !GrantReleased(row.GrantState) || revision != recovery.intent.Revision || row.GuardAbsent {
 						return ErrBindingRecoveryConflict
 					}
-				} else if e := recoveryReadyExcept(ctx, s.db, g, Operation{ID: req.OperationID}, auditID); e != nil {
+				} else if e := recoveryReadyExcept(ctx, c, g, Operation{ID: req.OperationID}, recovery); e != nil {
 					return e
 				}
 				op.DrainID, e = boundedContinuityDigest(struct{ Domain, Binding, Execution, Fingerprint string }{"weft/adhoc-drain/v1", b.ID, g.OwnerID, fingerprint})

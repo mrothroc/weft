@@ -190,7 +190,7 @@ WHERE o.lease_token=? ORDER BY o.operation_id`, record.Token)
 	if err := rows.Err(); err != nil {
 		return "", err
 	}
-	drains, err := q.QueryContext(ctx, `SELECT execution_id,phase,drain_receipt FROM adhoc_execution_drains WHERE lease_token=? ORDER BY execution_id`, record.Token)
+	drains, err := q.QueryContext(ctx, bindingDrainQuery, record.Token)
 	if err != nil {
 		return "", err
 	}
@@ -198,10 +198,18 @@ WHERE o.lease_token=? ORDER BY o.operation_id`, record.Token)
 	for drains.Next() {
 		var id, phase string
 		var proof []byte
-		if err := drains.Scan(&id, &phase, &proof); err != nil {
+		var runner int
+		var birth string
+		var owned []byte
+		var missing bool
+		if err := drains.Scan(&id, &phase, &proof, &runner, &birth, &owned, &missing); err != nil {
 			return "", err
 		}
-		if err := encoder.Encode([]any{id, phase, proof}); err != nil {
+		fields := []any{id, phase, proof}
+		if phase == "running" && missing {
+			fields = append(fields, runner, birth, owned, missing)
+		}
+		if err := encoder.Encode(fields); err != nil {
 			return "", err
 		}
 	}

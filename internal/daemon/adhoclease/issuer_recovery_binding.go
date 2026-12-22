@@ -8,6 +8,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"unicode/utf8"
@@ -60,7 +61,8 @@ func validRecoveryReason(reason string) bool {
 }
 
 type bindingRecoveryIntent struct {
-	Waived []string `json:"waived_drains,omitempty"`
+	BindingOnly []interruptedLaunch `json:"binding_only_drains,omitempty"`
+	Waived      []string            `json:"waived_drains,omitempty"`
 	BindingRecoveryRequest
 	Action     string   `json:"action"`
 	Actor      string   `json:"actor"`
@@ -90,6 +92,7 @@ type BindingRecovery struct {
 	binding      TaskBinding
 	epoch, keyID string
 	audit        Operation
+	observation  Operation
 	intent       bindingRecoveryIntent
 	request      BindingRecoveryRequest
 }
@@ -182,7 +185,7 @@ func (a *EffectAttachment) BeginBindingRecovery(ctx context.Context, req Binding
 			return err
 		}
 		if state == "" {
-			intent = bindingRecoveryIntent{Waived: obs.Waived, BindingRecoveryRequest: req, Action: bindingRecoveryAction, Actor: actor, Epoch: row.Epoch, Generation: row.Generation, Revision: row.Revision, Unresolved: row.Unresolved}
+			intent = bindingRecoveryIntent{BindingOnly: obs.BindingOnly, Waived: obs.Waived, BindingRecoveryRequest: req, Action: bindingRecoveryAction, Actor: actor, Epoch: row.Epoch, Generation: row.Generation, Revision: row.Revision, Unresolved: row.Unresolved}
 			audit, err = NewOperation("reconcile", intent)
 			if err != nil {
 				return err
@@ -192,15 +195,21 @@ func (a *EffectAttachment) BeginBindingRecovery(ctx context.Context, req Binding
 				return err
 			}
 		}
-		if obs.Proof == proofLegacyAttested || len(obs.Recovered) != 0 || len(obs.Waived) != 0 {
+		if !slices.Equal(obs.BindingOnly, intent.BindingOnly) {
+			return ErrBindingRecoveryConflict
+		}
+		var observation Operation
+		if len(obs.BindingOnly) > 0 || obs.Proof == proofLegacyAttested || len(obs.Recovered) != 0 || len(obs.Waived) != 0 {
 			if err := s.write(ctx, func(q *sql.Conn) error {
-				return s.recordRecoveryObservation(ctx, q, g, row.ID, audit.ID, obs)
+				var e error
+				observation, e = s.recordRecoveryObservation(ctx, q, g, row.ID, audit.ID, obs)
+				return e
 			}); err != nil {
 				return err
 			}
 		}
 		recovery = &BindingRecovery{store: s, grant: g, binding: TaskBinding{ID: row.ID, ReservationID: row.ReservationID, PluginOwner: row.Owner, StoreID: row.StoreID, ActorID: row.Actor},
-			epoch: row.Epoch, keyID: row.KeyID, audit: audit, intent: intent, request: req}
+			epoch: row.Epoch, keyID: row.KeyID, observation: observation, audit: audit, intent: intent, request: req}
 		return nil
 	})
 	return recovery, replay, err
