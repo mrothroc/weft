@@ -562,6 +562,26 @@ invalidates it. The host renders the closed reason with its own message and next
 step on the CLI and in the MCP result. Provider text and binding details stay
 private.
 
+#### Optional pool options resolution
+
+A daemon component may advertise `daemon:resolve-pool-options-v1` to serve
+`resolve_pool_options`. The exchange is read-only. Only the provider interprets
+option names. The declaration leaves the existing contract probes unchanged.
+
+Decode the request with `DecodeResolvePoolOptionsParams`. It requires version 1,
+mode `poll` or `push` and a `provider_options` string object (empty is valid).
+Retain an immutable request snapshot for `DecodeResolvePoolOptionsResult`.
+The result carries version 1 and the complete `provider_options` object.
+Every original key and value must survive exactly, including empty values.
+Both maps reject folded aliases and permit up to 64 nonempty keys of 128
+bytes each, values of 16 KiB each and 64 KiB per raw and re-encoded object.
+
+For a refusal, select a closed reason via `EncodeResolvePoolOptionsRefusal`.
+Never forward parser errors, options or provider prose. Use
+`DecodeResolvePoolOptionsRefusal` after strict error-envelope validation.
+A failed call or invalid reply supplies no usable defaults.
+Providers can run `conformancetest.RunResolvePoolOptionsWire` independently.
+
 #### Optional pool admission preflight
 
 The selected daemon component can advertise `daemon:pool-admission-check` in its

@@ -145,6 +145,9 @@ func TestExternalProvider(t *testing.T) {
 	if !strings.Contains(string(output), "--- PASS: TestOutsideDecisionPublicContract/outside_decision_selection_read") {
 		t.Fatalf("outside decision public suite not executed: %s", output)
 	}
+	if !strings.Contains(string(output), "--- PASS: TestResolvePoolOptionsWire") {
+		t.Fatal("external pool options vectors did not run")
+	}
 	if !strings.Contains(string(output), "--- PASS: TestWorkflowStartStatePublicErrors") {
 		t.Fatalf("public workflow-start failure codecs were not exercised: %s", output)
 	}
@@ -197,4 +200,8 @@ func TestFaultyExternalSchedulerProvider(t *testing.T) {
 			t.Logf("ERROR: expected faulty-scheduler refusal:\n%s", output)
 		})
 	}
+}
+
+func TestResolvePoolOptionsWire(t *testing.T) {
+	RunResolvePoolOptionsWire(t)
 }

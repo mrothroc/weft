@@ -1,0 +1,5 @@
+[
+{"type":"request","component":"daemon","method":"resolve_pool_options","params":{"version":1,"mode":"poll","provider_options":{"a":"x"}},"request_id":"r1"},
+{"type":"response","result":{"version":1,"provider_options":{"a":"x","b":"y"}},"request_id":"r1"},
+{"type":"response","error":{"code":"INVALID_PARAMS","message":"pool options refused","details":{"error_kind":"provider_options_invalid","reason":"missing"}},"request_id":"r1"}
+]

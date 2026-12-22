@@ -290,3 +290,7 @@ func TestConformance(t *testing.T) {
 	p := newProvider()
 	conformancetest.RunArtifactHooks(t, p.invoke)
 }
+
+func TestResolvePoolOptionsWire(t *testing.T) {
+	conformancetest.RunResolvePoolOptionsWire(t)
+}
