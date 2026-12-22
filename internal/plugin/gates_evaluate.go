@@ -297,6 +297,11 @@ func DecodeGateResult(name, component string, raw json.RawMessage) (*coreresult.
 			return nil, badGateResult("violation_annotations must be an array aligned with violations")
 		}
 	}
+	if _, ok := fields["diagnostic"]; ok {
+		if r.Passed || r.NotApplicable || !coreresult.ValidRejectionDiagnostic(r.Diagnostic) {
+			return nil, badGateResult("diagnostic requires a bounded single-line explanation of a rejection")
+		}
+	}
 	if field, ok := fields["evidence"]; ok {
 		if !r.Passed || r.NotApplicable || r.EvaluationSkipped ||
 			!strings.HasPrefix(strings.TrimSpace(string(field)), "{") {

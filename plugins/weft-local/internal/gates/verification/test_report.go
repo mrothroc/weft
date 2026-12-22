@@ -15,9 +15,10 @@ type testFailure struct {
 }
 
 type testReport struct {
-	packages   map[string]struct{}
-	failures   map[testFailure]int
-	incomplete bool
+	packageFailures []failureLabel
+	packages        map[string]struct{}
+	failures        map[testFailure]int
+	incomplete      bool
 }
 
 // Each stream has its own package boundaries. Only a completed FAIL summary
@@ -41,6 +42,13 @@ func goTestReport(stdout, stderr string) testReport {
 				continue
 			}
 			fields := strings.Fields(summary)
+			if status == "FAIL" && len(fields) == 3 {
+				kind := strings.Join(fields[1:], " ")
+				if kind == "[setup failed]" || kind == "[build failed]" {
+					// Keep relative selectors for display only, never for base reruns.
+					r.packageFailures = append(r.packageFailures, failureLabel{pkg: fields[0], kind: kind[1 : len(kind)-1]})
+				}
+			}
 			if len(fields) < 2 || !isTestImportPath(fields[0]) {
 				continue
 			}
@@ -137,7 +145,8 @@ func (r *testReport) addFailures(pkg string, lines []string, summary string) {
 
 // A matching occurrence consumes one base failure. Empty diagnostics and
 // package failures cannot establish that the same assertion failed.
-func (candidate testReport) compare(base testReport, command string) ([]string, []gate.Finding) {
+func (candidate testReport) compare(base testReport, command string) ([]string, []gate.Finding, []failureLabel) {
+	labels := candidate.packageFailures
 	var unmatched []gate.Finding
 	var shared []string
 	for f, count := range candidate.failures {
@@ -148,11 +157,15 @@ func (candidate testReport) compare(base testReport, command string) ([]string, 
 		for range matches {
 			shared = append(shared, f.pkg+" "+f.test)
 		}
+		if count > matches && f.test != "" {
+			name, _, _ := strings.Cut(f.test, "/")
+			labels = append(labels, failureLabel{pkg: f.pkg, test: name, kind: "test failed"})
+		}
 		for range count - matches {
 			unmatched = append(unmatched, f.finding(command))
 		}
 	}
-	return shared, unmatched
+	return shared, unmatched, labels
 }
 
 func (f testFailure) finding(command string) gate.Finding {

@@ -9,6 +9,9 @@ type RunResult struct {
 	// Reason comes from the first rejecting result, or the first result if all allow advancement.
 	Reason string `json:"reason,omitempty"`
 
+	// Diagnostic is an optional, bounded, provider-sanitized explanation of a rejection.
+	Diagnostic string `json:"diagnostic,omitempty"`
+
 	// Results holds the per-gate results in execution order.
 	Results []GateResult
 
@@ -55,6 +58,10 @@ type RunResult struct {
 func (r *RunResult) Merge(gr GateResult) {
 	if len(r.Results) == 0 || (r.Accepted && !gr.PermitsAdvance()) {
 		r.Reason = gr.Reason
+		r.Diagnostic = ""
+		if !gr.PermitsAdvance() {
+			r.Diagnostic = gr.Diagnostic
+		}
 	}
 	r.Results = append(r.Results, gr)
 	if !gr.PermitsAdvance() {

@@ -22,6 +22,7 @@ type gateEvaluateResponse struct {
 	Passed               bool            `json:"passed"`
 	GateName             string          `json:"gate_name"`
 	GateType             string          `json:"gate_type"`
+	Diagnostic           string          `json:"diagnostic,omitempty"`
 	Reason               string          `json:"reason,omitempty"`
 	Violations           json.RawMessage `json:"violations"`
 }

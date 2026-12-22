@@ -99,6 +99,9 @@ type GateResult struct {
 	// Reason is the gate’s optional explanation of its verdict.
 	Reason string `json:"reason,omitempty"`
 
+	// Diagnostic is an optional, bounded, provider-sanitized explanation of a rejection.
+	Diagnostic string `json:"diagnostic,omitempty"`
+
 	// Violations lists the typed violations found during the check.
 	// An empty slice with Passed == true means no violations.
 	Violations []Violation

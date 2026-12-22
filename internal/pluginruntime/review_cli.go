@@ -62,6 +62,7 @@ func GateResultFromNeutralResult(name string, cr *coreresult.Result) (coregate.G
 		NoChangeValidated:       cr.NoChangeValidated,
 		Evidence:                cr.Evidence,
 		Reason:                  cr.Reason,
+		Diagnostic:              cr.Diagnostic,
 		DisputeAcknowledgements: append([]coreresult.DisputeAcknowledgement(nil), cr.DisputeAcknowledgements...),
 	}
 	// coregate.Violation is an alias for coreresult.Violation, so the neutral

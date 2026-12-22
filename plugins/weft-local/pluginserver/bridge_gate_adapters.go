@@ -168,7 +168,7 @@ func (g *runtimeGateAdapter) Check(ctx context.Context, output gate.StageOutput)
 	}
 	if managed && ctx.Err() == nil && run.Err() == context.DeadlineExceeded {
 		message := fmt.Sprintf("Verification evaluation timed out after %s", verificationbudget.Maximum)
-		result = &gate.GateResult{Reason: message, Violations: []gate.Violation{{Type: "environment", Severity: "INFO", Description: message, Remedy: remedy.DefaultForGate(g.Name())}}, Annotations: []any{workflow.ViolationPolicy{ActionClass: workflow.ActionHumanDecision}}}
+		result = &gate.GateResult{Diagnostic: "verification timed out", Reason: message, Violations: []gate.Violation{{Type: "environment", Severity: "INFO", Description: message, Remedy: remedy.DefaultForGate(g.Name())}}, Annotations: []any{workflow.ViolationPolicy{ActionClass: workflow.ActionHumanDecision}}}
 		err = nil
 	}
 	if err != nil {

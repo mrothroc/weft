@@ -271,5 +271,12 @@ verification: {go_test: [go, test], environment: {required: [GOCACHE]}}
 		if err != nil || !handled || local.Passed == fail || neutral.Passed != local.Passed || neutral.Reason != local.Reason || len(local.Evidence)+len(neutral.Evidence) != 0 || strings.Contains(local.Reason, "cache-sentinel") || (!fail && !strings.Contains(local.Reason, "tested")) {
 			t.Fatalf("runtime verdict %+v %+v %v", local, neutral, err)
 		}
+		want := ""
+		if fail {
+			want = "build failed"
+		}
+		if local.Diagnostic != want || neutral.Diagnostic != want {
+			t.Errorf("qualified diagnostics local=%q neutral=%q, want %q", local.Diagnostic, neutral.Diagnostic, want)
+		}
 	}
 }

@@ -129,3 +129,28 @@ func TestDecodeNoChangeRequiresEvaluatedPass(t *testing.T) {
 		}
 	}
 }
+
+func TestDecodeRejectionDiagnostic(t *testing.T) {
+	for _, tc := range []struct {
+		fields string
+		valid  bool
+	}{
+		{`"passed":false`, true},
+		{`"passed":false,"diagnostic":"detail"`, true},
+		{`"passed":true,"diagnostic":"detail"`, false},
+		{`"passed":false,"not_applicable":true,"reason":"absent","diagnostic":"detail"`, false},
+		{`"passed":false,"diagnostic":null`, false},
+		{`"passed":false,"diagnostic":42`, false},
+		{`"passed":false,"diagnostic":"  "`, false},
+		{`"passed":false,"diagnostic":"a\nb"`, false},
+		{`"passed":false,"diagnostic":"a","Diagnostic":"b"`, false},
+		{`"passed":false,"diagnostic":"a","diagnostic":"b"`, false},
+		{fmt.Sprintf(`"passed":false,"diagnostic":"%0512d"`, 1), true},
+		{fmt.Sprintf(`"passed":false,"diagnostic":"%0513d"`, 1), false},
+	} {
+		_, err := DecodeGateResult("fixture", "gates", []byte(`{"gate_name":"fixture","violations":[],`+tc.fields+`}`))
+		if (err == nil) != tc.valid {
+			t.Errorf("%s: %v", tc.fields, err)
+		}
+	}
+}

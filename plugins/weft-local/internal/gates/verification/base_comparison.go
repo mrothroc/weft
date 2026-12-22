@@ -37,7 +37,7 @@ func isObservationError(err error) bool {
 	return ok
 }
 
-func (g *BuildTestGate) compareBaseTestFailures(ctx context.Context, input VerificationInput, policy Policy, fullSuite bool, raw execproc.Result, command string, failure Evaluation) (Evaluation, error) {
+func (g *BuildTestGate) compareBaseTestFailures(ctx context.Context, input VerificationInput, policy Policy, pkgs, env []string, raw execproc.Result, command string, failure Evaluation) (Evaluation, error) {
 	if !slices.ContainsFunc(failure.Findings, isCorrectnessFailure) {
 		return failure, nil
 	}
@@ -47,7 +47,7 @@ func (g *BuildTestGate) compareBaseTestFailures(ctx context.Context, input Verif
 	var argv string
 	var comparisonErr error
 	if err == nil && (len(object) == 20 || len(object) == 32) && comparableExit(raw) && !candidate.incomplete {
-		base, argv, comparisonErr = g.rerunBaseTests(ctx, input, policy, fullSuite, candidate)
+		base, argv, comparisonErr = g.rerunBaseTests(ctx, input, policy, isFullSuiteSentinel(pkgs), candidate)
 		if isObservationError(comparisonErr) || errors.As(comparisonErr, new(*phaseTimeout)) {
 			return Evaluation{}, comparisonErr
 		}
@@ -59,12 +59,16 @@ func (g *BuildTestGate) compareBaseTestFailures(ctx context.Context, input Verif
 	// Keep compiler and setup diagnostics from the command when there
 	// are no named tests to render. Package errors are never shared.
 	var shared []string
+	labels := candidate.packageFailures
 	var unmatched []gate.Finding
 	for f := range candidate.failures {
 		if f.test != "" {
-			shared, unmatched = candidate.compare(base, command)
+			shared, unmatched, labels = candidate.compare(base, command)
 			break
 		}
+	}
+	if !policy.qualifiedPrefix() && len(labels) > 0 {
+		failure.diagnostic = reportDiagnostic(ctx, input.Root, pkgs, env, labels)
 	}
 	switch {
 	case len(unmatched) > 0 && !policy.qualifiedPrefix():

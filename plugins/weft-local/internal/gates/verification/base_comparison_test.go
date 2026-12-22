@@ -126,6 +126,9 @@ func TestNew(t *testing.T) { t.Fatal("candidate diagnostic") }
 	if len(got.Findings) != 1 || strings.Contains(got.Findings[0].Message, "shared failure") || strings.Contains(got.Findings[0].Message, "TestShared") {
 		t.Fatalf("want only the new failure, got %+v", got)
 	}
+	if d := got.RejectionDiagnostic(); d != "test failed in "+baseComparisonModule+"/changed TestNew" {
+		t.Fatalf("want only the new failure in diagnostic, got %q", d)
+	}
 	requireComparisonFinding(t, got.Findings[0], "CRITICAL", "correctness", "AUTO_FIX", "TestNew", "candidate diagnostic")
 }
 
@@ -355,6 +358,9 @@ func TestPrefixBaseRecheck(t *testing.T) {
 			}
 		}
 		if drift {
+			if d := ev.RejectionDiagnostic(); d != "test failed" {
+				t.Fatalf("qualified diagnostic exposed output: %q", d)
+			}
 			if calls != 1 || !isCorrectnessFailure(ev.Findings[0]) || len(ev.Findings) != 2 || !strings.Contains(ev.Findings[1].Message, "tool_version_mismatch: go") {
 				t.Fatalf("lost candidate failure %+v", ev)
 			}

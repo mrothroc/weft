@@ -80,6 +80,7 @@ func (r *VerificationGateRunner) AsLocalGateFunc() process.LocalGateFunc {
 		}
 		cr.EvaluationSkipped = passed && !evaluation.CheckSucceeded
 		cr.Evidence = evaluation.Evidence
+		cr.Diagnostic = verificationDiagnostic(evaluation, decision, passed)
 		return &cr, true, nil
 	}
 }
@@ -100,6 +101,7 @@ func (r *VerificationGateRunner) RunLocal(ctx context.Context, gateName string, 
 		GateName:          gateName,
 		Passed:            passed,
 		Reason:            summary,
+		Diagnostic:        verificationDiagnostic(evaluation, decision, passed),
 		EvaluationSkipped: passed && !evaluation.CheckSucceeded,
 		Evidence:          evaluation.Evidence,
 	}
@@ -147,6 +149,19 @@ func convertFindings(findings []internalreview.Finding) []review.Finding {
 		})
 	}
 	return out
+}
+
+func verificationDiagnostic(e verifygate.Evaluation, decision runevidence.Decision, passed bool) string {
+	switch {
+	case passed:
+		return ""
+	case decision.Missing || decision.Contradicted:
+		return "verification work evidence missing or contradicted"
+	case len(e.Findings) > 0 && e.Findings[0].Category == "verification_policy_binding":
+		return "verification policy binding failed"
+	default:
+		return e.RejectionDiagnostic()
+	}
 }
 
 func evaluatedVerificationOutcome(evaluation verifygate.Evaluation) (string, string, bool) {
