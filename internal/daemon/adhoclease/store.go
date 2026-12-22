@@ -26,6 +26,27 @@ var (
 	ErrUnavailable = errors.New("ad hoc authority unavailable")
 )
 
+// ErrorKindEffectRootMismatch is the typed refusal for opening a store whose
+// pinned effect-lock root differs from the selected runtime root's physical
+// effect-lock root.
+const ErrorKindEffectRootMismatch = "adhoc_effect_root_mismatch"
+
+// EffectRootMismatchError names both physical effect roots and the pinned
+// runtime root the operator must select. It never suggests moving the pin.
+type EffectRootMismatchError struct {
+	Pinned  string
+	Current string
+}
+
+func (e *EffectRootMismatchError) Error() string {
+	return fmt.Sprintf("authority effect root differs from pinned locator: store is pinned to %s but opened with %s; run with WEFT_RUNTIME_DIR set to %s", e.Pinned, e.Current, e.PinnedRuntimeRoot())
+}
+
+func (e *EffectRootMismatchError) ReasonCode() string { return ErrorKindEffectRootMismatch }
+
+// PinnedRuntimeRoot is the runtime root whose effect-lock directory is pinned.
+func (e *EffectRootMismatchError) PinnedRuntimeRoot() string { return filepath.Dir(e.Pinned) }
+
 // Config pins one host database and its native effect gate. Clock is instance
 // local and immutable after Open; callbacks must be safe for concurrent use.
 type Config struct {
@@ -200,7 +221,7 @@ func openStore(ctx context.Context, cfg Config, administrative bool) (*Store, er
 			}
 		}
 		if pinned != physical {
-			return errors.New("authority effect root differs from pinned locator")
+			return &EffectRootMismatchError{Pinned: pinned, Current: physical}
 		}
 		return nil
 	}); err != nil {

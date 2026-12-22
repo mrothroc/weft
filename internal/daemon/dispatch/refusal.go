@@ -63,6 +63,7 @@ var guidance = map[string]RefusalGuidance{
 	"PROMPT_TOO_LARGE":                         {Cause: "The supplied prompt exceeded the supported size.", NextStep: "Shorten the prompt or split the work, then retry."},
 	"TIMEOUT_INVALID":                          {Cause: "The per-run --timeout was not a positive duration.", NextStep: "Pass a positive Go duration such as 45m, then retry."},
 	"DISPATCH_FLAG_UNSUPPORTED":                {Cause: "The flag is not supported by the selected placement.", NextStep: "Use --placement adhoc or remove the flag."},
+	adhoclease.ErrorKindEffectRootMismatch:     {Cause: "The store's effect root differs from its pinned locator.", NextStep: "Run with `WEFT_RUNTIME_DIR` set to the pinned root."},
 	"adhoc_dispatch_prepare_failed":            {Cause: "The host could not finish the reported preparation step.", NextStep: "Correct the reported source, task or executor problem before dispatch."},
 	"adhoc_task_binding_retained":              {Cause: "The task still has an unresolved ad hoc binding left by an earlier run.", NextStep: "Run the reported recover-binding command and follow its instructions for checking the claim."},
 	"adhoc_dispatch_provider_refused":          {Cause: "The provider rejected or could not confirm the reported operation.", NextStep: "Give the provider owner the error kind, public message and operation."},
@@ -262,6 +263,13 @@ func DiagnoseAdhoc(out DispatchOutcome, err error) *AdhocDiagnostic {
 	var retainedBinding *adhoclease.TaskBindingRetainedError
 	if errors.As(err, &retainedBinding) {
 		d.NextStep = retainedBindingNextStep(retainedBinding)
+	}
+	// A runtime-root change names both physical effect roots and the pinned
+	// runtime root instead of leaving the operator to infer either path.
+	var effectRoot *adhoclease.EffectRootMismatchError
+	if errors.As(err, &effectRoot) {
+		d.Cause = fmt.Sprintf("The store is pinned to effect root %s but was opened with %s.", effectRoot.Pinned, effectRoot.Current)
+		d.NextStep = fmt.Sprintf("Run with WEFT_RUNTIME_DIR set to %s and redispatch.", shellWord(effectRoot.PinnedRuntimeRoot()))
 	}
 	if protocol == nil {
 		d.Message = err.Error()
