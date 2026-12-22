@@ -210,6 +210,15 @@ func TestAgentSupervisionDoc_OmitsObsoleteDeferralSentence(t *testing.T) {
 	}
 	const obsolete = "Until the deploy gate supports audited deferral"
 	body := strings.Join(strings.Fields(string(data)), " ")
+	for _, sentence := range []string{
+		"File a decision request before asking in chat.",
+		"If the operator answers another way, settle your own request by ID using their exact words.",
+		"The Stop watcher wakes the idle asking session when a request is answered or cancelled.",
+	} {
+		if !strings.Contains(body, sentence) {
+			t.Errorf("missing guidance %q", sentence)
+		}
+	}
 	if strings.Contains(body, obsolete) {
 		t.Errorf("agent-supervision.md contains obsolete deploy guidance %q", obsolete)
 	}

@@ -24,12 +24,13 @@ type watcher struct {
 	log            string
 }
 
-func startWatch(t *testing.T, s *session, interval, window string, active bool, fault string) *watcher {
+func startWatch(t *testing.T, s *session, interval, window string, active bool, fault string, overrides ...string) *watcher {
 	t.Helper()
 	dir := t.TempDir()
 	w := &watcher{done: make(chan struct{}), log: filepath.Join(dir, "calls")}
 	// Signal only after the real provider has taken its snapshot.
 	shim := `#!/bin/sh
+if [ "$FAULT" = slow ]; then exec sleep 6; fi
 if [ "$FAULT" = malformed ]; then
  echo invalid
  echo diagnostic >&2
@@ -71,6 +72,7 @@ runpy.run_path(sys.argv[0],run_name="__main__")`)
 		"REAL="+e2eutil.HeadBinary(t, "watch"), "CALLS="+w.log, "FAULT="+fault,
 		"CLAUDE_CODE_SESSION_ID=not-the-hook-session", "WEFT_ASK_TEST=1",
 		"WEFT_ASK_TEST_INTERVAL="+interval, "WEFT_ASK_TEST_WINDOW="+window)
+	w.cmd.Env = append(w.cmd.Env, overrides...)
 	event, err := json.Marshal(map[string]any{"session_id": s.id, "cwd": dir, "stop_hook_active": active})
 	if err != nil {
 		t.Fatal(err)
@@ -177,7 +179,7 @@ func TestWatchExpiryOnce(t *testing.T) {
 	}
 	first.expect(t, 0)
 	// A fresh 60-second window would outlast the fixture. Keep the original deadline.
-	startWatch(t, s, "60", "60", false, "").expect(t, 2, id, "check", "chat", "record")
+	startWatch(t, s, "60", "60", false, "").expect(t, 2, id, "Watch ended", "check", "chat", "record")
 	containsAll(t, s.list("requests", 1), id)
 	w := startWatch(t, s, "60", "60", true, "")
 	w.expect(t, 0)
@@ -223,4 +225,42 @@ func TestWatchActiveTurnDelivery(t *testing.T) {
 		t.Fatal("expected both receipts once")
 	}
 	startWatch(t, s, "300", "600", true, "").expect(t, 0)
+}
+
+func TestWatchRearmOnce(t *testing.T) {
+	s := scratch(t)
+	id := s.ask()
+	w := startWatch(t, s, "60", "60", false, "", "WEFT_ASK_TEST_RUN_LIMIT=1")
+	w.expect(t, 2, "1 question is still waiting for the operator", "Nothing needs doing", "Watching continues")
+	if strings.Count(w.stderr.String(), "Watching continues") != 1 || strings.Contains(w.stderr.String(), "Watch ended") {
+		t.Fatal(w.stderr.String())
+	}
+	containsAll(t, s.list("requests", 1), id)
+	next := startWatch(t, s, "0.2", "60", true, "")
+	next.firstRead(t)
+	s.answer(id)
+	next.expect(t, 2, id, "Monday")
+}
+
+func TestWatchRunLimitBoundsLookup(t *testing.T) {
+	s := scratch(t)
+	id := s.ask()
+	w := startWatch(t, s, "60", "60", false, "slow", "WEFT_ASK_TEST_RUN_LIMIT=1")
+	select {
+	case <-w.done:
+		w.expect(t, 0)
+	case <-time.After(4 * time.Second):
+		t.Fatal("provider lookup outlived run limit")
+	}
+	containsAll(t, s.run(true, "check"), id)
+}
+
+func TestWatchRunLimitSilentWhenNothingLive(t *testing.T) {
+	s := scratch(t)
+	id := s.ask()
+	w := startWatch(t, s, "60", "60", false, "", "WEFT_ASK_TEST_RUN_LIMIT=5")
+	w.firstRead(t)
+	s.answer(id)
+	containsAll(t, s.run(true, "check"), id, "Monday")
+	w.expect(t, 0)
 }

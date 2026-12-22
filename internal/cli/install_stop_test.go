@@ -126,7 +126,7 @@ func TestInstallStopRoundTrip(t *testing.T) {
 				t.Fatal("dry-run wrote settings")
 			}
 			run("install", "--scope", scope)
-			if strings.Count(read(), "asyncRewake") != 1 {
+			if strings.Count(read(), "asyncRewake") != 2 {
 				t.Fatal("missing Stop group", read())
 			}
 			if scope == "project" {
@@ -162,7 +162,7 @@ func TestInstallStopRoundTrip(t *testing.T) {
 			if err := os.WriteFile(file, []byte(saved), 0600); err != nil {
 				t.Fatal(err)
 			}
-			if strings.Count(read(), "asyncRewake") != 1 || !strings.Contains(read(), "keep") {
+			if strings.Count(read(), "asyncRewake") != 2 || !strings.Contains(read(), "keep") {
 				t.Fatal(read())
 			}
 			run("uninstall", "--scope", scope)

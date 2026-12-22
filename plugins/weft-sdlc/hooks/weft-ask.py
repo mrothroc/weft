@@ -16,6 +16,8 @@ import time
 
 
 INTERVAL = 300
+TIMEOUT_MARGIN = 300
+RUN_LIMIT = 43200 - TIMEOUT_MARGIN
 WINDOW = 24 * 60 * 60
 STOP = sys.argv[1:] == ["check", "--stop"]
 
@@ -24,7 +26,7 @@ def encode(value):
     return json.dumps(value, ensure_ascii=False)
 
 
-def invoke(*args, entry=None):
+def invoke(*args, entry=None, timeout=9):
     env = os.environ.copy()
     cwd = None
     if entry is not None:
@@ -34,14 +36,14 @@ def invoke(*args, entry=None):
         else:
             env["WEFT_DB"] = entry["db"]
     result = subprocess.run(["weft", *args], cwd=cwd, env=env, stdout=subprocess.PIPE,
-                            stderr=subprocess.DEVNULL if STOP else None, timeout=9, check=True)
+                            stderr=subprocess.DEVNULL if STOP else None, timeout=timeout, check=True)
     return json.loads(result.stdout)
 
 
-def decision(action, project, *, entry=None, **fields):
+def decision(action, project, *, entry=None, timeout=9, **fields):
     args = ["decisions", action, "--contract-version=1"]
     args.extend("--" + k.replace("_", "-") + "=" + v for k, v in fields.items())
-    data = invoke(*args, entry=entry)
+    data = invoke(*args, entry=entry, timeout=timeout)
     plugin = data["_meta"]["serving_plugin"]
     identity = [plugin["id"], plugin["origin"]]
     row = data["request"] if action == "await" else data
@@ -183,7 +185,7 @@ def locked(path):
         yield json.loads(path.read_bytes()) if path.exists() else {}
 
 
-def poll(path, parent, window, immediate):
+def poll(path, parent, window, immediate, end):
     # Snapshot under the manual command lock, then release it during provider I/O.
     with locked(path) as projects:
         now = time.time()
@@ -203,14 +205,13 @@ def poll(path, parent, window, immediate):
                 continue
             if os.getppid() != parent:
                 return None
-            row, _ = decision("await", project, entry=entry, request_id=rid, timeout_seconds="0")
+            row, _ = decision("await", project, entry=entry, request_id=rid, timeout_seconds="0",
+                              timeout=min(9, end - time.monotonic()))
             message = None if row["state"] == "pending" else receipt(row)
             results.append((project, rid, entry, message))
 
     # A failed lookup above leaves the entire batch unclaimed.
-    messages = []
-    expired = []
-    deadline = None
+    messages, expired, deadlines = [], [], []
     with locked(path) as current:
         if os.getppid() != parent:
             return None
@@ -228,7 +229,7 @@ def poll(path, parent, window, immediate):
                 expired.append(f"{rid} — Run check {project} or ask in chat "
                                f"and use record {project} to settle by ID.")
             else:
-                deadline = min(deadline or entry["deadline"], entry["deadline"])
+                deadlines.append(entry["deadline"])
         if expired:
             messages.append(f"Watch ended for {len(expired)} pending decisions, 0 blocking")
             messages.extend(expired)
@@ -236,10 +237,11 @@ def poll(path, parent, window, immediate):
             save(path, current)
             print("\n".join(messages), file=sys.stderr)
             sys.exit(2)
-    return deadline
+    return deadlines
 
 
 def watch():
+    started = time.monotonic()
     parent = os.getppid()
     event = json.load(sys.stdin)
     session = event["session_id"]
@@ -249,12 +251,13 @@ def watch():
     path = session_path(Path.home() / ".weft" / "ask", session.strip())
     if not path.exists():
         return
-    interval, window = INTERVAL, WINDOW
+    interval, window, limit = INTERVAL, WINDOW, RUN_LIMIT
     # Only isolated tests can opt into short waits instead of five minutes per poll.
     if os.getenv("WEFT_ASK_TEST") == "1":
         interval = float(os.getenv("WEFT_ASK_TEST_INTERVAL", interval))
         window = float(os.getenv("WEFT_ASK_TEST_WINDOW", window))
-        if not (0 < interval <= INTERVAL and 0 < window <= WINDOW):
+        limit = float(os.getenv("WEFT_ASK_TEST_RUN_LIMIT", limit))
+        if not (0 < interval <= INTERVAL and 0 < window <= WINDOW and 0 < limit <= RUN_LIMIT):
             return
     flag = path.with_suffix(".refresh")
     with path.with_suffix(".watch").open("a") as lock:
@@ -265,6 +268,7 @@ def watch():
             # Stop, even when a prior Stop still owns the sleeping watcher.
             flag.touch()
             return
+        end = started + limit
         immediate = True
         while os.getppid() == parent:
             try:
@@ -272,14 +276,21 @@ def watch():
                 immediate = True
             except FileNotFoundError:
                 pass
-            deadline = poll(path, parent, window, immediate)
-            if deadline is None:
+            live = poll(path, parent, window, immediate, end)
+            if not live:
                 return
-            wake = min(time.time() + interval, deadline)
-            while time.time() < wake and not flag.exists():
+            # Allow one bounded lookup per live ID before the run ends.
+            remaining = end - time.monotonic() - min(9 * len(live), limit / 4)
+            if remaining <= 0:
+                noun = "question is" if len(live) == 1 else "questions are"
+                print(f"{len(live)} {noun} still waiting for the operator. "
+                      "Nothing needs doing. Watching continues.", file=sys.stderr)
+                sys.exit(2)
+            wake = time.monotonic() + min(interval, remaining, min(live) - time.time())
+            while time.monotonic() < wake and not flag.exists():
                 if os.getppid() != parent:
                     return
-                time.sleep(min(1, max(0, wake - time.time())))
+                time.sleep(min(1, max(0, wake - time.monotonic())))
             immediate = False
 
 
