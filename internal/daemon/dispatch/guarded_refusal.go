@@ -17,6 +17,7 @@ const SubmissionNotSubmitted SubmissionDisposition = "not_submitted"
 // guardedRefusalDiagnostic is the host's typed rendering of a provider's
 // pre-admission guarded-dispatch refusal. It carries no provider message.
 type guardedRefusalDiagnostic struct {
+	reason         string
 	kind           string
 	engine         string
 	mode           string
@@ -47,6 +48,9 @@ func unsupportedGuardedPush(q TaskEnqueuer, modes []string) error {
 }
 
 func (e *guardedRefusalDiagnostic) Error() string {
+	if e.reason != "" {
+		return fmt.Sprintf("pool options refused (code=%q reason_code=%q)", daemonproto.CodeInvalidParams, e.reason)
+	}
 	if e.kind == daemonproto.ErrorKindCompletionEvidenceUnsupported {
 		return fmt.Sprintf("the selected engine %s lacks completion-evidence support", e.engine)
 	}
@@ -79,16 +83,32 @@ func (e *guardedRefusalDiagnostic) modeNextStep() string {
 func guardedRefusalFromError(err error) *guardedRefusalDiagnostic {
 	var pe *transport.ProtocolError
 	if errors.As(err, &pe) {
-		return decodeGuardedRefusal(pe)
+		return decodeGuardedRefusal(pe, lifecycleRefusal)
 	}
 	return nil
 }
 
+type refusalSource int
+
+const (
+	lifecycleRefusal refusalSource = iota
+	enqueueRefusal
+)
+const dispatchOptionsInvalid = "dispatch_options_invalid"
+
 // decodeGuardedRefusal recognizes one of the provider's closed typed refusals,
 // returning nil for any other protocol error.
-func decodeGuardedRefusal(pe *transport.ProtocolError) *guardedRefusalDiagnostic {
+func decodeGuardedRefusal(pe *transport.ProtocolError, source refusalSource) *guardedRefusalDiagnostic {
 	if pe == nil {
 		return nil
+	}
+	// The legacy enqueue reason is a bounded display token, never policy.
+	if source == enqueueRefusal && pe.Code == daemonproto.CodeInvalidParams && len(pe.Details) == 2 && pe.HasValidatedErrorEvidence() {
+		kind, _ := pe.Details[daemonproto.ErrorKindDetailKey].(string)
+		reason, _ := pe.Details[daemonproto.DeclineReasonDetailKey].(string)
+		if kind == dispatchOptionsInvalid && uploadReasonPattern.MatchString(reason) {
+			return &guardedRefusalDiagnostic{kind: kind, reason: reason}
+		}
 	}
 	if p, err := daemonproto.DecodeDispatchCompletionEvidenceRefusal(pe); err == nil {
 		return &guardedRefusalDiagnostic{kind: daemonproto.ErrorKindCompletionEvidenceUnsupported, engine: p.Engine}
@@ -109,6 +129,13 @@ func DiagnoseGuardedRefusal(err error) *AdhocDiagnostic {
 	}
 	d := &AdhocDiagnostic{ErrorKind: g.kind, Details: map[string]any{"error_kind": g.kind, "submission_outcome": string(SubmissionNotSubmitted)}}
 	switch g.kind {
+	case daemonproto.ErrorKindProviderOptionsInvalid, dispatchOptionsInvalid:
+		d.Code = daemonproto.CodeInvalidParams
+		d.ReasonCode = g.reason
+		d.Cause = "Provider refused pool options."
+		if g.kind == dispatchOptionsInvalid {
+			delete(d.Details, "submission_outcome")
+		}
 	case daemonproto.ErrorKindCompletionEvidenceUnsupported:
 		d.Code = daemonproto.CodeCompletionEvidenceUnsupported
 		d.Cause = fmt.Sprintf("the selected engine %s lacks completion-evidence support", g.engine)

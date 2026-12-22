@@ -129,6 +129,10 @@ func newLifecycleDiagnostic(cause error, lead string) error {
 	if errors.As(cause, &restart) && restart.DaemonRestartRequired() {
 		return cause
 	}
+	var options *guardedRefusalDiagnostic
+	if errors.As(cause, &options) && options.reason != "" {
+		return options
+	}
 	var policy *admissionPolicyDiagnostic
 	if errors.As(cause, &policy) {
 		return policy

@@ -101,7 +101,7 @@ func TestDaemonBindingWrapperConformance(t *testing.T) {
 		}
 	}
 	add(prefix+"internal/daemon/dispatch.TaskEnqueuer", "guardedDaemonEnqueuer")
-	for _, port := range []string{"RunContractProvider", "ExecutionContractProvider", "LifecycleContractProvider", "SubmissionDedupProvider", "GuardedProvider", "PoolAdmissionChecker", "SchedulerDispatchTransferer", "SchedulerBackend"} {
+	for _, port := range []string{"RunContractProvider", "ExecutionContractProvider", "LifecycleContractProvider", "SubmissionDedupProvider", "GuardedProvider", "PoolAdmissionChecker", "PoolOptionsResolver", "SchedulerDispatchTransferer", "SchedulerBackend"} {
 		add(prefix+"internal/daemon/dispatch."+port, "guardedDaemonEnqueuer")
 	}
 	add(prefix+"internal/daemon/dispatch.RemoteSettlementProvider", "guardedRemoteEscalations")

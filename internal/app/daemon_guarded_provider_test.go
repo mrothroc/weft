@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"testing"
+	coreplugin "wefthq.dev/weft/core/plugin"
 
 	"wefthq.dev/weft/core/plugin/daemonproto"
 	hostproto "wefthq.dev/weft/internal/daemon/daemonproto"
@@ -99,5 +100,31 @@ func TestResolveDaemonBindingsPoolAdmissionCheck(t *testing.T) {
 				t.Fatalf("pool admission check: reason=%q calls=%d err=%v", reason, calls, err)
 			}
 		})
+	}
+}
+
+func TestPoolOptionsRestartLatch(t *testing.T) {
+	root := characterizationAppIsolation(t)
+	pm, router, provider := bindingFixture(t, root, true)
+	owner, _ := pm.GetPlugin(provider.tag)
+	component := owner.Discovered.Manifest.Components.Get("daemon")
+	component.Capabilities = append(component.Capabilities, plugin.CapabilityDecl{Name: daemonproto.CapabilityResolvePoolOptions, Category: "execution", Trust: "cloud"})
+	snapshot := coreplugin.NewConfigSnapshot(nil, nil)
+	if _, err := pm.Reconcile(snapshot); err != nil {
+		t.Fatal(err)
+	}
+	b := resolveBindingFixture(t, root, router)
+	port, ok := b.Deps.Enqueuer.(dispatch.PoolOptionsResolver)
+	if !ok || !port.DeclaresPoolOptions() {
+		t.Fatal("lost selected declaration")
+	}
+	next := &characterizationAppTransport{tag: "replacement"}
+	characterizationInsertAppPlugin(pm, next.tag, plugin.SourceUser, next, "daemon")
+	setCharacterizationDaemonFleet(pm, next.tag, true)
+	if _, err := pm.Reconcile(snapshot); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := port.ResolvePoolOptions(t.Context(), nil); !plugin.IsDaemonRestartRequired(err) || provider.count("resolve_pool_options")+next.count("resolve_pool_options") != 0 {
+		t.Fatalf("resolution crossed owner change: %v", err)
 	}
 }

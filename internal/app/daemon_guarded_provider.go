@@ -2,6 +2,7 @@ package app
 
 import (
 	"context"
+	"encoding/json"
 
 	"wefthq.dev/weft/core/plugin/daemonproto"
 	hostproto "wefthq.dev/weft/internal/daemon/daemonproto"
@@ -125,4 +126,21 @@ func (e *guardedDaemonEnqueuer) ExtendSchedulerAcquisition(ctx context.Context, 
 		return daemonproto.SchedulerExtendResult{}, dispatch.NewProviderLifecycleUnavailable(e.ProviderName(), "scheduler ExtendSchedulerAcquisition", nil)
 	}
 	return port.ExtendSchedulerAcquisition(ctx, params)
+}
+
+var _ dispatch.PoolOptionsResolver = (*guardedDaemonEnqueuer)(nil)
+
+func (e *guardedDaemonEnqueuer) DeclaresPoolOptions() bool {
+	port, ok := e.enqueuer.(dispatch.PoolOptionsResolver)
+	return ok && port.DeclaresPoolOptions()
+}
+func (e *guardedDaemonEnqueuer) ResolvePoolOptions(ctx context.Context, raw json.RawMessage) (json.RawMessage, error) {
+	if err := e.check("resolve pool options"); err != nil {
+		return nil, err
+	}
+	port, ok := e.enqueuer.(dispatch.PoolOptionsResolver)
+	if !ok {
+		return nil, dispatch.NewProviderLifecycleUnavailable(e.ProviderName(), "resolve pool options", nil)
+	}
+	return port.ResolvePoolOptions(ctx, raw)
 }
