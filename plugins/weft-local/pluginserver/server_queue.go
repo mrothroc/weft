@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"log/slog"
 	"slices"
+	"sync/atomic"
 
 	"wefthq.dev/weft/core/plugin/transport"
 	"wefthq.dev/weft/plugins/weft-local/internal/gatecatalog"
@@ -14,6 +15,7 @@ const maxWaitingRequests = 8
 
 type queuedRequest struct {
 	longGate bool
+	finished atomic.Bool
 	ctx      context.Context
 	cancel   context.CancelFunc
 	id       string
@@ -132,11 +134,16 @@ func (q *requestQueue) startReady(s *serveSession, pending []*queuedRequest, act
 	observers, longGates := 0, 0
 	blocked := make(map[orderingKey]bool)
 	for r := range active {
-		if r.longGate {
-			longGates++
-		}
-		if r.order.observer {
-			observers++
+		// A returned handler no longer reserves capacity, but it stays in
+		// active until its reply and completion report are done so ordering,
+		// the global barrier and the hard limit are unchanged.
+		if !r.finished.Load() {
+			if r.longGate {
+				longGates++
+			}
+			if r.order.observer {
+				observers++
+			}
 		}
 		if r.order.global {
 			for _, waiting := range pending {
@@ -243,8 +250,8 @@ func (s *Server) queueRequest(session *serveSession, ctx context.Context, cancel
 		longGate: longGate,
 		ctx:      ctx, cancel: cancel, id: req.RequestID,
 		order: s.requestOrder(req),
-		run:   func() { s.respond(session, ctx, req) },
 	}
+	request.run = func() { s.respond(session, ctx, req, func() { request.finished.Store(true) }) }
 	select {
 	case session.queue.incoming <- request:
 		return nil

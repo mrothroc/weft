@@ -1,9 +1,12 @@
 package pluginserver
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"testing/synctest"
@@ -334,6 +337,101 @@ func TestVerificationReservesRenewalCapacity(t *testing.T) {
 		}
 		if len(entered) != 0 {
 			t.Fatal("refused gate ran")
+		}
+	})
+}
+
+// holdShortReplyWriter forwards every frame write and, after forwarding the
+// reply for request "short", blocks until the test releases it. Holding the
+// write keeps the finished request's completion report pending, exposing any
+// capacity that is only released when completion is reported rather than when
+// the handler returns.
+type holdShortReplyWriter struct {
+	inner   io.Writer
+	release <-chan struct{}
+	frame   []byte
+	held    bool
+}
+
+func (w *holdShortReplyWriter) Write(p []byte) (int, error) {
+	n, err := w.inner.Write(p)
+	if err != nil {
+		return n, err
+	}
+	w.frame = append(w.frame, p...)
+	for {
+		newline := bytes.IndexByte(w.frame, '\n')
+		if newline < 0 {
+			break
+		}
+		line := w.frame[:newline]
+		w.frame = w.frame[newline+1:]
+		if !w.held && isShortReply(line) {
+			w.held = true
+			<-w.release
+		}
+	}
+	return n, nil
+}
+
+func isShortReply(line []byte) bool {
+	var envelope struct {
+		Type      string `json:"type"`
+		RequestID string `json:"request_id"`
+	}
+	if err := json.Unmarshal(line, &envelope); err != nil {
+		return false
+	}
+	return envelope.Type == transport.TypeResponse && envelope.RequestID == "short"
+}
+
+func TestFinishedVerificationReleasesReservedCapacity(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		registry := NewRegistry()
+		hold, release := framedBarrier(t)
+		entered := make(chan struct{}, maxConcurrentRequests)
+		registry.Register("gates", "evaluate", func(ctx context.Context, _ json.RawMessage) (json.RawMessage, error) {
+			if err := checkGateAdmission(ctx, 75*time.Minute); err != nil {
+				return nil, err
+			}
+			entered <- struct{}{}
+			select {
+			case <-hold:
+				return json.RawMessage("true"), nil
+			case <-ctx.Done():
+				return nil, ctx.Err()
+			}
+		})
+		writerHeld := make(chan struct{})
+		releaseWriter := sync.OnceFunc(func() { close(writerHeld) })
+		wrap := func(out io.Writer) io.Writer {
+			return &holdShortReplyWriter{inner: out, release: writerHeld}
+		}
+		session := startFramedTestSession(t, registry, wrap)
+		// Registered after the session so this releases before its cleanup waits
+		// for the writer goroutine to drain.
+		t.Cleanup(releaseWriter)
+		send := func(id string, limit time.Duration) {
+			req := framedRequest("gates", "evaluate", id, map[string]string{"gate_name": "verification", "evidence_json": "{}"})
+			req.Deadline = timefmt.Format(time.Now().Add(limit))
+			session.send(req)
+		}
+		send("short", 75*time.Minute)
+		short := session.response()
+		if short.RequestID != "short" || short.Error == nil || short.Error.Code != "RESOURCE_EXHAUSTED" || short.Error.ErrorKind() != transport.GateAdmissionBusy {
+			t.Fatalf("expected prelaunch refusal for short: %+v", short)
+		}
+		// The short reply is on the wire now, but its completion report is held.
+		for i := range maxConcurrentRequests - 1 {
+			send(fmt.Sprint(i), 77*time.Minute)
+			requireFramedEvent(t, entered, "gate entered")
+		}
+		releaseWriter()
+		release()
+		for i := range maxConcurrentRequests - 1 {
+			if reply := session.response(); reply.Error != nil {
+				t.Fatalf("handler %d refused: %+v", i, reply)
+			}
 		}
 	})
 }
