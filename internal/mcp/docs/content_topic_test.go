@@ -225,6 +225,48 @@ func TestMultiExecutorTopicDocumentsAdapterBinaryFlags(t *testing.T) {
 	}
 }
 
+// TestMultiExecutorDocDescribesAdhocRecoverySequence pins the served topic's
+// operator sequence after an interrupted or failed ad hoc run. An operator who
+// loses a run must be able to find the order: list retained material, settle
+// the binding with its record digest and reason, check and release the claim,
+// then redispatch or cancel.
+func TestMultiExecutorDocDescribesAdhocRecoverySequence(t *testing.T) {
+	const path = "../../../plugins/weft-local/docs/multi-executor.md"
+	body, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatalf("read %s: %v", path, err)
+	}
+	content := string(body)
+	steps := []string{
+		"After an interrupted or failed ad hoc run",
+		"weft workspace recovery-list",
+		"weft adhoc recover-binding",
+		"weft tasks release",
+		"Redispatch or cancel",
+	}
+	last := -1
+	for _, step := range steps {
+		index := strings.Index(content, step)
+		if index < 0 {
+			t.Fatalf("multi-executor topic does not describe recovery step %q", step)
+		}
+		if index <= last {
+			t.Errorf("recovery step %q appears before the preceding step", step)
+		}
+		last = index
+	}
+	for _, want := range []string{
+		"--expected-record",
+		"--reason",
+		"Runtime authority files are never edited by hand",
+		"runner-contract.md#retained-ad-hoc-task-bindings",
+	} {
+		if !strings.Contains(content, want) {
+			t.Errorf("multi-executor recovery subsection does not include %q", want)
+		}
+	}
+}
+
 // TestDocsParityContract_SDLCTopicsViaContentRegistry verifies the SDLC process
 // docs parity contract: when SDLC topics use snapshot-only content registration,
 // they are accessible via GetExcluding (CLI path) AND appear in TopicsExcluding

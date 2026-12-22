@@ -327,10 +327,32 @@ before dispatch; see that provider's documentation.
 
 The result lands on a local branch `weft/lease/<id>` in the source repository.
 Runs never push. Inspect the branch, run the gates, then merge or cherry-pick it
-through the normal review path. When a run escalates,
-`weft workspace recovery-list --root <checkout>` lists retained workspaces and
-read-only recovery guidance; `weft adhoc recover-binding` audits and settles one
-retained task binding. Never edit runtime authority files by hand.
+through the normal review path.
+
+#### After an interrupted or failed ad hoc run
+
+1. **List retained material.** Run `weft workspace recovery-list --root <checkout>`.
+   This proves what the host can inventory: retained workspaces and any unresolved
+   task binding, including its binding ID, record digest and recovery commands. An
+   unavailable scan proves only that the inventory could not be read.
+2. **Settle the binding.** Run `weft adhoc recover-binding <binding-id> --root
+   <checkout> --expected-record <digest> --reason '<reason>'` using the digest
+   the list reported. The digest pins the exact recorded binding and the reason is
+   recorded in the audit. Successful settlement proves the retained binding is
+   resolved; it does not by itself free a claim held by the provider.
+3. **Check and release the claim.** Run the printed `weft tasks get` command in
+   the original checkout. This proves whether the task is still claimed. If a
+   claim remains, run the printed `weft tasks release` command with your own agent
+   ID; release proves the stale claim is gone. Follow the provider's claim rules in
+   the [retained ad hoc task binding procedure](https://github.com/mrothroc/weft/blob/main/docs/architecture/runner-contract.md#retained-ad-hoc-task-bindings).
+   Stop if ownership changes.
+4. **Redispatch or cancel.** With the binding settled and the claim released, run
+   the ad hoc dispatch printed by `recover-binding`, or cancel the task through its
+   provider. A fresh dispatch proves a new reservation; it does not adopt an
+   existing draft.
+
+Runtime authority files are never edited by hand. Recovery commands are the only
+supported way to settle retained authority state.
 
 #### The quiet-mirror interim rule
 

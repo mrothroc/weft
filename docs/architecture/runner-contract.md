@@ -1367,7 +1367,7 @@ outcome. The host supplies guidance from the validated reason.
 | `PROMPT_FILE_UNREADABLE` | The prompt file could not be read. | Correct the path or permissions, then retry. |
 | `PROMPT_SOURCE_CONFLICT` | More than one prompt source was supplied. | Supply exactly one of --prompt, --prompt-file PATH, or --prompt-file - and retry. |
 | `PROMPT_TOO_LARGE` | The supplied prompt exceeded the supported size. | Shorten the prompt or split the work, then retry. |
-| `RANGE_AMBIGUOUS` | More than one forward path connects the requested states. | Select endpoints with a unique forward path. |
+| `RANGE_AMBIGUOUS` | More than one forward path connects the requested states. | Select endpoints with a unique forward path. In the stock workflow, needs_design..claimed is ambiguous because both the direct needs_design -> claimed edge and needs_design -> design_ready -> ready_for_implementation -> claimed connect them. Pass needs_design..ready_for_implementation for the ordinary design approval path (then claim from ready_for_implementation), or needs_design..implement_design for the author route through design_ready, design_resume and design_claimed. |
 | `RANGE_ENDPOINT_UNKNOWN` | An endpoint is not a state in the active workflow. | Choose a state from the reported valid states. |
 | `RANGE_INVERTED` | The requested end precedes the entry in the workflow. | Choose an end reachable after the entry. |
 | `RANGE_NOT_CONTIGUOUS` | The endpoints do not delimit one contiguous forward path. | Choose endpoints on a single forward path. |
