@@ -497,4 +497,4 @@ params:
   claim_timeout: 30m
   max_attempts: 3
   poison_task_escalation: true
-verification: {go_test: [go, run, ./tools/verification-go-test, --, test], test_timeout: 15m}
+verification: {go_test: [go, run, -tags=weft_repo_lint, ./tools/verification-go-test, --, test], test_timeout: 15m}

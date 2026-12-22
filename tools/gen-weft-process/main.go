@@ -75,10 +75,11 @@ func generate(source []byte) ([]byte, error) {
 			return nil, errors.New("canonical workflow unexpectedly declares verification policy")
 		}
 	}
-	// Weft's CLI tests need the staged plugin binary and the Go build-context handoff.
+	// Opt in on the wrapper build alone. Older base wrappers accept this
+	// prefix, and the gate retains package selection and failure comparison.
 	verification := mapping(scalar("go_test"), &yaml.Node{
 		Kind: yaml.SequenceNode, Style: yaml.FlowStyle,
-		Content: []*yaml.Node{scalar("go"), scalar("run"), scalar("./tools/verification-go-test"), scalar("--"), scalar("test")},
+		Content: []*yaml.Node{scalar("go"), scalar("run"), scalar("-tags=weft_repo_lint"), scalar("./tools/verification-go-test"), scalar("--"), scalar("test")},
 	},
 		// Match SERIAL_TEST_TIMEOUT for internal/cli, including the build its tests require.
 		scalar("test_timeout"), scalar("15m"),

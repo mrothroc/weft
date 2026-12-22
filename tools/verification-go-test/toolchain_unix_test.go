@@ -174,10 +174,10 @@ case "$*" in
     test "$FIXTURE_SENTINEL" = parent
     "$real" "$@"
     echo build >> events ;;
-  'run ./tools/verification-go-test -- test -timeout=14m0s -count=1 -v ./changed')
+  'run -tags=weft_repo_lint ./tools/verification-go-test -- test -timeout=14m0s -count=1 -v ./changed')
     test "$TZ" = UTC && test -z "${FIXTURE_SENTINEL-}${GOPROXY-}${GOTOOLCHAIN-}" || exit 2
     echo wrapper >> events
-    shift 2
+    shift 3
     rc=0
     GOPROXY=off GOENV=off VERIFICATION_WRAPPER_FIXTURE=1 "$(cat "$bin/wrapper")" "$@" || rc=$?
     echo exit "$rc" >> events
@@ -305,7 +305,7 @@ func TestVerificationRestoresEnvironment(t *testing.T) {
 			}
 			original, wasSet := os.LookupEnv("GOTOOLCHAIN")
 			path := os.Getenv("PATH")
-			status := run("verification-go-test", []string{"test"}, io.Discard, func(io.Writer) error {
+			status := run("verification-go-test", []string{"test"}, io.Discard, nil, func(io.Writer) error {
 				if err := os.Setenv("PATH", "changed"); err != nil {
 					t.Fatal(err)
 				}
