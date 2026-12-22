@@ -7,6 +7,9 @@ import (
 	"unicode"
 )
 
+// MaxDiagnosticBytes bounds the decoded rejection diagnostic, including any truncation marker.
+const MaxDiagnosticBytes = 512
+
 // Result is the domain-neutral outcome of a single gate evaluation.
 // Any plugin's gate can produce a Result; core code may inspect Passed,
 // GateName, Reason, and Violations for orchestration but must treat
@@ -30,6 +33,9 @@ type Result struct {
 	// or failed. Optional; intended for logs and operator-facing
 	// surfaces.
 	Reason string `json:"reason,omitempty"`
+
+	// Diagnostic is an optional, bounded, provider-sanitized explanation of a rejection.
+	Diagnostic string `json:"diagnostic,omitempty"`
 
 	// Violations lists the typed violations the gate observed.
 	// Empty when Passed is true; may be empty when Passed is false
@@ -105,6 +111,11 @@ func ValidateDisputeAcknowledgements(acks []DisputeAcknowledgement) error {
 
 func disputeAckText(value string, maxBytes int) bool {
 	return len(value) <= maxBytes && strings.TrimSpace(value) != "" && !strings.ContainsRune(value, 0)
+}
+
+// ValidRejectionDiagnostic checks a supplied diagnostic. Providers own disclosure safety.
+func ValidRejectionDiagnostic(s string) bool {
+	return len(s) <= MaxDiagnosticBytes && strings.TrimSpace(s) != "" && strings.IndexFunc(s, unicode.IsControl) < 0 && !strings.ContainsAny(s, "\u2028\u2029")
 }
 
 // ValidNotApplicable checks the invariant for a result claiming no applicable criteria.

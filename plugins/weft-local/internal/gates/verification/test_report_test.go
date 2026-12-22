@@ -26,7 +26,7 @@ FAIL	example.org/pkg	0.03s
 `
 	base := goTestReport(strings.ReplaceAll(log, "\n", "\r\n"), "")
 	head := goTestReport(strings.Replace(log, "later assertion", "different assertion", 1), "")
-	shared, newFailures := head.compare(base, "test")
+	shared, newFailures, _ := head.compare(base, "test")
 	if head.incomplete || base.incomplete || len(shared) != 2 || len(newFailures) != 1 {
 		t.Fatalf("reports: %+v %+v", head, base)
 	}
@@ -47,7 +47,7 @@ func TestFailureComparisonRequiresCompleteDiagnostic(t *testing.T) {
 		{"setup", "FAIL\texample.org/pkg [setup failed]\n", "FAIL\texample.org/pkg [setup failed]\n"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			_, unmatched := goTestReport(tc.head, "").compare(goTestReport(tc.base, ""), "test")
+			_, unmatched, _ := goTestReport(tc.head, "").compare(goTestReport(tc.base, ""), "test")
 			if len(unmatched) != 1 {
 				t.Fatalf("want one unmatched failure, got %+v", unmatched)
 			}
@@ -57,7 +57,7 @@ func TestFailureComparisonRequiresCompleteDiagnostic(t *testing.T) {
 		t.Fatal("missing package summary went undetected")
 	}
 	panicReport := goTestReport(prefix+"--- FAIL: TestOne (0.00s)\npanic: real error\nFAIL\texample.org/pkg\t0.01s\n", "")
-	_, unmatched := panicReport.compare(testReport{}, "test")
+	_, unmatched, _ := panicReport.compare(testReport{}, "test")
 	if !panicReport.incomplete || len(unmatched) != 1 || !strings.Contains(unmatched[0].Message, "panic: real error") {
 		t.Fatalf("lost panic: %+v", panicReport)
 	}
@@ -66,7 +66,7 @@ func TestFailureComparisonRequiresCompleteDiagnostic(t *testing.T) {
 func TestIncompleteReportKeepsAssertionAfterNoisyPreamble(t *testing.T) {
 	output := strings.Repeat("passing chatter\n", 500) + "=== RUN   TestLate\n    late_test.go:12: actual error\n--- FAIL: TestLate (0.01s)\n"
 	report := goTestReport(output, strings.Repeat("build notice\n", 500))
-	shared, unmatched := report.compare(report, "test")
+	shared, unmatched, _ := report.compare(report, "test")
 	if !report.incomplete || len(shared) != 0 || len(unmatched) != 1 {
 		t.Fatalf("unexpected comparison %+v", report)
 	}
@@ -76,7 +76,7 @@ func TestIncompleteReportKeepsAssertionAfterNoisyPreamble(t *testing.T) {
 func TestFailureFindingKeepsAssertionBeforeCleanupLog(t *testing.T) {
 	output := "=== RUN   TestOne\n    one_test.go:3: " + strings.Repeat("setup ", 500) +
 		"\n    one_test.go:4: wanted one\n    one_test.go:5: cleanup finished\n--- FAIL: TestOne (0.00s)\nFAIL\texample.org/pkg\t0.01s\n"
-	_, unmatched := goTestReport(output, "").compare(testReport{}, "test")
+	_, unmatched, _ := goTestReport(output, "").compare(testReport{}, "test")
 	if len(unmatched) != 1 {
 		t.Fatalf("want one unmatched failure, got %+v", unmatched)
 	}

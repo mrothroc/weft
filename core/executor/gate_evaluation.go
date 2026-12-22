@@ -181,6 +181,7 @@ func (r *GateEvaluationRecord) ApplyVerdict(result *gate.RunResult) {
 		r.DisputeAcknowledgements = append(r.DisputeAcknowledgements, gr.DisputeAcknowledgements...)
 	}
 	r.GateReason = result.Reason
+	r.Diagnostic = ""
 	r.Passed = result.Accepted
 	r.Violations = result.Violations
 	r.Provider = commonGateProvider(result.Results)
@@ -196,6 +197,8 @@ func (r *GateEvaluationRecord) ApplyVerdict(result *gate.RunResult) {
 	case result.Accepted:
 		r.Outcome = GateEvaluationOutcomePassed
 		r.EvaluatedPass = new(result.HasEvaluatedPass())
+	default:
+		r.Diagnostic = result.Diagnostic
 	}
 	if r.Outcome != GateEvaluationOutcomeNotApplicable {
 		r.NotApplicableGates = result.NotApplicableGateNames()

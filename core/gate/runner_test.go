@@ -176,3 +176,19 @@ func TestMergeSelectsGateReason(t *testing.T) {
 		t.Fatalf("first rejection lost: %+v", rejected)
 	}
 }
+
+func TestMergeKeepsFirstRejectionDiagnostic(t *testing.T) {
+	for _, first := range []string{"first detail", ""} {
+		r := RunResult{Accepted: true}
+		r.Merge(GateResult{Passed: true, Reason: "approved", Diagnostic: "stale"})
+		if r.Diagnostic != "" {
+			t.Fatal("diagnostic on approval")
+		}
+		r.Merge(GateResult{Reason: "first", Diagnostic: first})
+		r.Merge(GateResult{Reason: "second", Diagnostic: "second detail"})
+		r.Merge(GateResult{Passed: true})
+		if r.Accepted || r.Reason != "first" || r.Diagnostic != first {
+			t.Fatalf("mixed verdicts: %+v", r)
+		}
+	}
+}

@@ -101,6 +101,7 @@ func evaluateGate(ctx context.Context, registry map[string]gate.Gate, params jso
 		Passed:               result.Passed,
 		GateName:             g.Name(),
 		GateType:             string(g.Type()),
+		Diagnostic:           result.Diagnostic,
 		Reason:               result.Reason,
 		Violations:           violations,
 	})

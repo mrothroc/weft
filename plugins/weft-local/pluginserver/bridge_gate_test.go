@@ -63,7 +63,7 @@ func TestVerificationTimeoutSurvivesCatalog(t *testing.T) {
 		t.Fatal(err)
 	}
 	result, err := plugin.DecodeGateResult("verification", "gates", raw)
-	if err != nil || result.Passed || result.EvaluationSkipped || attempts != 1 || !strings.Contains(result.Reason, "test command timed out after 20m0s") || !strings.Contains(result.Reason, "go test -timeout=19m0s -count=1 -v ./...") || len(result.Violations) == 0 || len(result.ViolationAnnotations) != len(result.Violations) {
+	if err != nil || result.Passed || result.EvaluationSkipped || result.Diagnostic != "verification timed out" || attempts != 1 || !strings.Contains(result.Reason, "test command timed out after 20m0s") || !strings.Contains(result.Reason, "go test -timeout=19m0s -count=1 -v ./...") || len(result.Violations) == 0 || len(result.ViolationAnnotations) != len(result.Violations) {
 		t.Fatalf("lost timeout (%d attempts) %s %v", attempts, raw, err)
 	}
 	annotations, err := json.Marshal(result.ViolationAnnotations[0])

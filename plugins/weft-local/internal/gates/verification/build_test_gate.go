@@ -55,6 +55,7 @@ var ErrNotApplicable = errors.New("no verification commands declared and no go.m
 
 // Evaluation carries findings and whether the command plan completed.
 type Evaluation struct {
+	diagnostic         string
 	TimeoutSummary     string
 	Findings           []gate.Finding
 	NotApplicable      bool
@@ -200,7 +201,7 @@ func environmentFailure(err error) (Evaluation, error) {
 		return Evaluation{}, err
 	}
 	finding := gate.Finding{Severity: "HIGH", Category: failure.Kind, Message: failure.Error(), ActionClass: "HUMAN_DECISION", Recommendation: new("")}
-	return Evaluation{Blocked: true, Declared: true, Findings: []gate.Finding{finding}}, nil
+	return Evaluation{diagnostic: environmentDiagnostic(failure.Kind), Blocked: true, Declared: true, Findings: []gate.Finding{finding}}, nil
 }
 
 func (g *BuildTestGate) evaluateDeclared(ctx, load context.Context, input VerificationInput, policy Policy) (Evaluation, error) {
@@ -262,7 +263,7 @@ func (g *BuildTestGate) evaluateDeclared(ctx, load context.Context, input Verifi
 					findings[0].Message += " (" + status + ")"
 				}
 			}
-			return Evaluation{Findings: findings, Declared: true, Blocked: true}, nil
+			return Evaluation{diagnostic: "declared command failed", Findings: findings, Declared: true, Blocked: true}, nil
 		}
 		if eligible {
 			commands = append(commands, ReceiptCommand{Argv: argv, RC: new(rc)})
@@ -383,7 +384,7 @@ func (g *BuildTestGate) evaluateGo(ctx context.Context, input VerificationInput,
 	findings, blocked = commandFindings(ctx, result, timeout, name, args)
 	if result.RunErr != nil || len(findings) > 0 || raw.Class != execproc.Success || raw.ExitCode != 0 {
 		failure := prefixFailure(policy, "test", result, findings, blocked)
-		failure, err := g.compareBaseTestFailures(ctx, input, policy, isFullSuiteSentinel(pkgs), raw, renderVerificationCommand(name, args), failure)
+		failure, err := g.compareBaseTestFailures(ctx, input, policy, pkgs, env, raw, renderVerificationCommand(name, args), failure)
 		if err != nil {
 			return Evaluation{}, nil, err
 		}
@@ -397,8 +398,12 @@ func (g *BuildTestGate) evaluateGo(ctx context.Context, input VerificationInput,
 // Classify the output in memory. Keep only phase and status in a
 // qualified result, even when a command echoes its environment.
 func prefixFailure(policy Policy, phase string, result execcore.ExecResult, findings []gate.Finding, blocked bool) Evaluation {
+	diagnostic := phase + " failed"
+	if result.StartErr != nil {
+		diagnostic = phase + " could not start"
+	}
 	if !policy.qualifiedPrefix() {
-		return Evaluation{Findings: findings, Blocked: blocked}
+		return Evaluation{diagnostic: diagnostic, Findings: findings, Blocked: blocked}
 	}
 	if len(findings) == 0 {
 		findings = []gate.Finding{{Severity: "HIGH", Category: "environment", ActionClass: "HUMAN_DECISION", Recommendation: new("")}}
@@ -415,7 +420,7 @@ func prefixFailure(policy Policy, phase string, result execcore.ExecResult, find
 	for i := range findings {
 		findings[i].Message = "Declared " + phase + " " + status
 	}
-	return Evaluation{Declared: true, Findings: findings, Blocked: true}
+	return Evaluation{diagnostic: diagnostic, Declared: true, Findings: findings, Blocked: true}
 }
 
 // evaluateLanding uses the same declared plan and Go package selection, but
