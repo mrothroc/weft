@@ -51,6 +51,7 @@ var (
 	planReviewTemplate = regexp.MustCompile(`(?s)\{\{-?\s*invoke\s+"releases"\s+"review"\s*(.*?)\}\}`)
 	commandRoot        = regexp.MustCompile(`(?:^|\s)root="<absolute-checkout-path>"(?:\s|$)`)
 	templateRoot       = regexp.MustCompile(`(?:^|\s)"root"\s+"\\"<absolute-checkout-path>\\""(?:\s|-?$)`)
+	releaseIDArg       = regexp.MustCompile(`(?:^|\s)release_id=`)
 )
 
 func checkPlanReviewRoots(t *testing.T, file, body string) {
@@ -63,9 +64,13 @@ func checkPlanReviewRoots(t *testing.T, file, body string) {
 		{planReviewTemplate, templateRoot},
 	} {
 		for _, match := range matcher.call.FindAllStringSubmatchIndex(body, -1) {
-			if !matcher.root.MatchString(body[match[2]:match[3]]) {
-				line := 1 + strings.Count(body[:match[0]], "\n")
+			args := body[match[2]:match[3]]
+			line := 1 + strings.Count(body[:match[0]], "\n")
+			if !matcher.root.MatchString(args) {
 				t.Errorf("%s:%d: releases review example needs root=%q", file, line, "<absolute-checkout-path>")
+			}
+			if releaseIDArg.MatchString(args) {
+				t.Errorf("%s:%d: releases review example uses release_id=; use id= instead", file, line)
 			}
 		}
 	}
