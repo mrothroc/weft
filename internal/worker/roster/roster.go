@@ -97,23 +97,26 @@ func Build(entries []runtimeregistry.Entry) []Row {
 }
 
 // state computes identity-verified liveness for one entry:
-//   - PID not alive (Signal(0) fails)            -> dead
-//   - alive but platform can't probe identity    -> unknown (never assume alive)
-//   - alive but identity read fails / mismatches  -> dead (PID reuse / vanished)
-//   - alive and identity matches                  -> alive
+//   - PID not alive (Signal(0) fails)               -> dead (proven absent)
+//   - probe reports definitively gone               -> dead (proven absent)
+//   - alive but identity does not match             -> dead (PID reuse)
+//   - alive and identity matches                    -> alive
+//   - every other probe error                       -> unknown (never dead)
+//
+// Only proven absence renders dead. Exiting, exited-but-unreaped, not-yet-exec,
+// unavailable arguments, unreadable/unverifiable identity, an unsupported
+// platform, and unclassified probe errors leave a possibly-live process in
+// unknown rather than falsely claiming it is dead.
 func state(e runtimeregistry.Entry) string {
 	if !isProcessAliveFn(e.PID) {
 		return StateDead
 	}
 	live, err := probeFn(e.PID)
-	if errors.Is(err, procidentity.ErrUnsupported) {
-		// We cannot rule out PID reuse on this platform; do not claim "alive".
-		return StateUnknown
-	}
 	if err != nil {
-		// Process vanished between the Signal(0) check and the probe, or its
-		// identity is unreadable — treat as not-our-worker.
-		return StateDead
+		if errors.Is(err, procidentity.ErrProcessGone) {
+			return StateDead
+		}
+		return StateUnknown
 	}
 	want := procidentity.Identity{StartedAt: e.StartedAt, Exe: e.Exe}
 	if !want.Matches(live) {
