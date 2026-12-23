@@ -369,6 +369,10 @@ Every spawned agent prompt MUST include:
   whose author was never recorded: that case reports UNDETERMINED and is
   admitted on its own terms, without a handoff record being written.
 
+  The waiver's actor is recorded as the caller typed it; nothing verifies
+  it. An agent must not name the operator in `--design-cleared-by` unless
+  the operator approved that exact waiver.
+
   What happens WITHOUT a waiver depends on one operator setting. By
   default the mismatch is classified and ADMITTED, and the claim response
   carries `authorship.outcome=MISMATCH` with the reason — visible at the
