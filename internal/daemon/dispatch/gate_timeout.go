@@ -68,18 +68,23 @@ type gateContextDeclarationsValidator interface {
 	ObserveGateContextDeclarations(context.Context, *process.ProcessDefinition, process.GateContextScope) (map[string]process.GateContextDeclaration, func(context.Context) error, error)
 }
 
-// gateContextCapture retains the scope and selected declarations from the same
+// gateDeclarationsObserver is the route-selecting declaration capture the
+// worker gate context reads. Dispatch admission asks it for every bound gate
+// because the preflight path walk stops at an artifact hook and cannot see
+// gates behind it.
+type gateDeclarationsObserver interface {
+	ObserveGateContexts(context.Context, []string) (map[string]process.GateContextDeclaration, func(context.Context) error, error)
+}
+
+// gateContextCapture retains the selected declarations from the same
 // validation the worker performs, without making declaration reporting a new
 // mandatory validator capability.
 type gateContextCapture struct {
 	inner        worker.GateContextValidator
-	def          *process.ProcessDefinition
-	scope        process.GateContextScope
 	declarations map[string]process.GateContextDeclaration
 }
 
 func (c *gateContextCapture) ObserveGateContext(ctx context.Context, def *process.ProcessDefinition, scope process.GateContextScope) (func(context.Context) error, error) {
-	c.def, c.scope = def, scope
 	if validator, ok := c.inner.(gateContextDeclarationsValidator); ok {
 		declarations, validate, err := validator.ObserveGateContextDeclarations(ctx, def, scope)
 		c.declarations = declarations
@@ -122,7 +127,10 @@ func (s *Service) validateAdhocWorkflowGateContext(ctx context.Context, p *Prepa
 }
 
 // observeAdhocGateLimit returns the gate with the largest derived request limit
-// among only the gates the selected run path evaluates.
+// among the gates the selected workflow may evaluate. An ad hoc run budget
+// bounds the whole run across stages, attempts and gates, and a preflight path
+// walk stops at an artifact hook, so every bound gate in the effective
+// definition participates in the derivation.
 func (s *Service) observeAdhocGateLimit(ctx context.Context, wf *executor.WorkflowSpec, placement string, contract executor.TaskContract, plan *worker.WorkflowRangePlan) (string, time.Duration, error) {
 	if wf == nil || s.deps.GateContextValidator == nil {
 		return "", 0, nil
@@ -139,26 +147,47 @@ func (s *Service) observeAdhocGateLimit(ctx context.Context, wf *executor.Workfl
 	if err := worker.ValidateWorkerGateContext(ctx, def, wf.StartState, wf.TargetState, mode, plan, capture); err != nil {
 		return "", 0, err
 	}
-	gate, required := largestGateRequestLimit(capture.def, capture.scope, capture.declarations)
+	names := adhocBoundGateNames(def)
+	declarations := capture.declarations
+	if observer, ok := s.deps.GateContextValidator.(gateDeclarationsObserver); ok {
+		observed, validate, err := observer.ObserveGateContexts(ctx, names)
+		if err != nil {
+			return "", 0, err
+		}
+		if validate != nil {
+			if err := validate(ctx); err != nil {
+				return "", 0, err
+			}
+		}
+		declarations = observed
+	}
+	gate, required := largestGateRequestLimit(names, declarations)
 	return gate, required, nil
 }
 
-func largestGateRequestLimit(def *process.ProcessDefinition, scope process.GateContextScope, declarations map[string]process.GateContextDeclaration) (string, time.Duration) {
-	if def == nil || declarations == nil {
+func adhocBoundGateNames(def *process.ProcessDefinition) []string {
+	if def == nil {
+		return nil
+	}
+	names := make([]string, 0, len(def.GateBindings))
+	seen := map[string]bool{}
+	for _, binding := range def.GateBindings {
+		if binding.Gate == "" || seen[binding.Gate] {
+			continue
+		}
+		seen[binding.Gate] = true
+		names = append(names, binding.Gate)
+	}
+	return names
+}
+
+func largestGateRequestLimit(names []string, declarations map[string]process.GateContextDeclaration) (string, time.Duration) {
+	if declarations == nil {
 		return "", 0
 	}
 	var gate string
 	var required time.Duration
-	seen := map[string]bool{}
-	for _, index := range scope.Bindings {
-		if index < 0 || index >= len(def.GateBindings) {
-			continue
-		}
-		name := def.GateBindings[index].Gate
-		if seen[name] {
-			continue
-		}
-		seen[name] = true
+	for _, name := range names {
 		declaration := declarations[name]
 		if declaration.EvaluationTimeout <= 0 {
 			continue
