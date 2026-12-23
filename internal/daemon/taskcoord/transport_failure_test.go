@@ -314,6 +314,29 @@ func (c *countedRecoveryCycle) Unwrap() error {
 	}
 	return c.next
 }
+func TestSafeDiagnosticProviderUnavailableNotConflict(t *testing.T) {
+	unavailable := sanitizeDiagnostic(daemonproto.AdhocReferenceFailure("adhoc_reference_provider_unavailable"))
+	if unavailable == nil || !strings.Contains(unavailable.Error(), "adhoc_reference_provider_unavailable") {
+		t.Fatalf("diagnostic does not name provider unavailability: %v", unavailable)
+	}
+	if strings.Contains(unavailable.Error(), "protocol_conflict") {
+		t.Fatalf("provider unavailability mislabeled as conflict: %v", unavailable)
+	}
+	var refusal *transport.ProtocolError
+	if !errors.As(unavailable, &refusal) || refusal.ErrorKind() != "adhoc_reference_provider_unavailable" {
+		t.Fatalf("typed provider unavailability lost: %v", refusal)
+	}
+
+	reused := sanitizeDiagnostic(daemonproto.AdhocReferenceFailure("adhoc_reference_reused"))
+	if reused == nil || !strings.Contains(reused.Error(), "protocol_conflict") || !strings.Contains(reused.Error(), "adhoc_reference_reused") {
+		t.Fatalf("genuine conflict lost its classification: %v", reused)
+	}
+	refusal = nil
+	if !errors.As(reused, &refusal) || refusal.ErrorKind() != "adhoc_reference_reused" {
+		t.Fatalf("typed conflict refusal lost: %v", refusal)
+	}
+}
+
 func TestAdhocReferenceCyclicRecoveryCauseIsBounded(t *testing.T) {
 	visits := 0
 	cycle := &TaskBindingRecoveryError{BindingID: "binding", OperationID: "operation"}

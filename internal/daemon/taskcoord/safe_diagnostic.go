@@ -83,13 +83,18 @@ func sanitizeDiagnostic(cause error) error {
 			categories["deadline_exceeded"] = true
 		}
 		if p, ok := e.(*transport.ProtocolError); ok && p != nil {
-			if sanitized, ok := daemonproto.RedactAdhocProviderError(p).(*transport.ProtocolError); ok && sanitized.ErrorKind() == p.ErrorKind() && result.protocolKind == "" {
-				result.protocolKind = sanitized.ErrorKind()
+			kind := ""
+			if sanitized, ok := daemonproto.RedactAdhocProviderError(p).(*transport.ProtocolError); ok && sanitized.ErrorKind() == p.ErrorKind() {
+				kind = sanitized.ErrorKind()
+				if result.protocolKind == "" {
+					result.protocolKind = kind
+				}
 			}
-			switch p.Code {
-			case transport.ProtocolCodeConflict:
+			// Ad hoc refusals share CONFLICT, but provider unavailability is a
+			// protocol failure rather than a conflict with another operation.
+			if p.Code == transport.ProtocolCodeConflict && kind != "adhoc_reference_provider_unavailable" {
 				categories["protocol_conflict"] = true
-			default:
+			} else {
 				categories["protocol_failure"] = true
 			}
 		}
@@ -109,6 +114,9 @@ func sanitizeDiagnostic(cause error) error {
 		if categories[label] {
 			labels = append(labels, label)
 		}
+	}
+	if result.protocolKind != "" {
+		labels = append(labels, result.protocolKind)
 	}
 	if len(labels) > 0 {
 		result.message += ": " + strings.Join(labels, ",")
