@@ -47,8 +47,8 @@
     },
     {
       "path": "staged/weft-local/docs/first-use.md",
-      "size_bytes": 14066,
-      "sha256": "2b0c1866326740689095025d20184615e4f87884b378983dbafa1f01b174fbf9"
+      "size_bytes": 14714,
+      "sha256": "3189e530978516a367aa95b7b16b63ab0539ec1d1597ca322f0cca5d089a2ae9"
     },
     {
       "path": "staged/weft-local/docs/first-workflow.md",
@@ -77,8 +77,8 @@
     },
     {
       "path": "staged/weft-local/docs/release-planning.md",
-      "size_bytes": 28753,
-      "sha256": "0cdfc5233e6fe9b1f515a796eb20c72dc5002d652184e1682df6ae0bb2a5efc3"
+      "size_bytes": 35495,
+      "sha256": "19d6f34122ab855d3856668ca203901c36a1701e92db61ff30ad09fdfb2ccb14"
     },
     {
       "path": "staged/weft-local/docs/task-lifecycle.md",
@@ -196,5 +196,5 @@
       "sha256": "7200862fc78bf4199a6a190e47e4f3ca7fc40d79aab1ca3a1728528ec8076a18"
     }
   ],
-  "aggregate_size_bytes": 471181
+  "aggregate_size_bytes": 478571
 }

@@ -16,10 +16,15 @@ Weft sits below a team tracker. Tickets in GitHub Issues, Linear, or Jira carry
 the feature, its benefit, and team triage; one ticket becomes one weft release
 (or epic), and that release is the implementation plan. Its tasks, ordering,
 acceptance criteria, gates, and evidence stay with the people and agents doing
-the work. Size the ticket first: one release, a release train, or a single ad hoc
-job (`weft tasks dispatch --placement adhoc`). Weft does not import tickets as
-tasks or export tasks as tickets, and there is no tracker sync. Link the work
-back to its ticket with a `ticket:<system>:<id>` release label — for example
+the work. Size the ticket first: one release, a release train, or a one-off job.
+Plan size and execution are separate choices; a one-off job or a release task
+can run through foreground ad hoc dispatch (`weft tasks dispatch --placement
+adhoc`), a pool worker, or your own agent. Choose the engine from what you have
+installed and logged in (`weft docs get --topic release-planning` § "Choose An
+Engine For Ad Hoc Dispatch") and run the § "Before Your First Ad Hoc Run"
+checklist before the first run. Weft does not import tickets as tasks or export
+tasks as tickets, and there is no tracker sync. Link the work back to its ticket
+with a `ticket:<system>:<id>` release label — for example
 `ticket:github:owner/repo#123` or `ticket:linear:ABC-123` — and find a ticket's
 releases with `weft releases list --label`.
 

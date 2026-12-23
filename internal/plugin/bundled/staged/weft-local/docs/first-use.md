@@ -19,12 +19,18 @@ Weft sits below a team tracker. Tickets in GitHub Issues, Linear, or Jira carry
 the feature, its benefit, and team triage; one ticket becomes one weft release
 (or epic), and that release is the implementation plan. Its tasks, ordering,
 acceptance criteria, gates, and evidence stay with the people and agents doing
-the work. Size the ticket first: one release, a release train, or a single ad hoc
-job (`weft tasks dispatch --placement adhoc`). Weft does not import tickets as
-tasks or export tasks as tickets, and there is no tracker sync. Link the work
-back to its ticket with a `ticket:<system>:<id>` release label — for example
-`ticket:github:owner/repo#123` or `ticket:linear:ABC-123` — and find a ticket's
-releases with `weft releases list --label`.
+the work. Size the ticket first: one release, a release train, or a one-off job.
+Plan size and execution are separate choices: a one-off job or a release task
+can run through foreground ad hoc dispatch (`weft tasks dispatch --placement
+adhoc`), a pool worker, or you/another agent. Judge ad hoc's value by what the
+user has installed and logged in; apply `{{invoke "docs" "get" "topic"
+"release-planning"}}` § "Choose An Engine For Ad Hoc Dispatch" and run the
+§ "Before Your First Ad Hoc Run" checklist before the first run. Weft does not
+import tickets as tasks or export tasks as tickets, and there is no tracker
+sync. Link the work back to its ticket with a `ticket:<system>:<id>` release
+label — for example `ticket:github:owner/repo#123` or
+`ticket:linear:ABC-123` — and find a ticket's releases with
+`weft releases list --label`.
 
 Already assigned a task in an initialized project? Read
 `{{invoke "docs" "get" "topic" "agent-onboarding"}}` instead.
@@ -214,7 +220,10 @@ or running daemon, and retains the result on a local branch. Choose pool
 placement when many queued tasks are drained by long-lived workers, or for
 push-based remote execution. Use a manual lane — you or another agent does the
 work directly and records completion — for work no engine should run, or an
-operator-only step.
+operator-only step. Before recommending ad hoc, check what engines the user has
+installed and logged in with
+`{{invoke "docs" "get" "topic" "release-planning"}}` § "Choose An Engine For Ad
+Hoc Dispatch", and run the prerequisites in § "Before Your First Ad Hoc Run".
 
 **Known limitation: dispatch does not confine the engine.** Weft does not
 restrict which files the engine can read or write outside its run workspace.

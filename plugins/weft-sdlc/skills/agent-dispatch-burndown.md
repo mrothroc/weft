@@ -49,7 +49,7 @@ delegation pattern, the doc wins.
 ## Size The Work Before You Dispatch
 
 When the demand arrives as an external ticket (GitHub Issues, Linear, or Jira),
-size it before dispatching anything. One ticket is one of:
+size it before dispatching anything. One ticket is one of three plan sizes:
 
 - **One release:** a single independently deployable increment; dispatch its
   tasks from that release. Example: a bound bug ticket becomes one release with
@@ -58,20 +58,29 @@ size it before dispatching anything. One ticket is one of:
   increment, deploying from the same checkout. Dispatch each release after the
   previous one, or fan out independent releases in the train. Example: a
   multi-provider feature becomes one release per provider.
-- **One ad hoc job:** work too small or too exploratory to review as a release; run
-  it once in the foreground with `weft tasks dispatch --placement adhoc` when you
-  can wait for the result. A one-off probe or backfill is a good fit.
+- **A one-off job:** work with no release plan: a one-off probe, backfill, or
+  small change that is not reviewed and deployed as a release. Example: a
+  one-off probe or backfill.
+
+Plan size and execution are separate choices. A one-off job or a release task
+can run through foreground ad hoc dispatch (`weft tasks dispatch --placement
+adhoc`), pool placement, or the user's own agent. Do not choose ad hoc merely
+because the plan is small; choose execution after sizing. For an ad hoc run,
+apply the engine decision in `weft docs get --topic release-planning` § "Choose
+An Engine For Ad Hoc Dispatch" and run the checklist in § "Before Your First Ad
+Hoc Run".
 
 Whichever size you choose, link the weft work back to the ticket with a release
 label, `ticket:<system>:<id>` — for example `ticket:github:owner/repo#123` or
-`ticket:linear:ABC-123` — on every release in the plan. For a taskless ad hoc
+`ticket:linear:ABC-123` — on every release in the plan. For a taskless one-off
 job, include the ticket reference in the prompt. Find a ticket's releases with:
 
 ```text
 weft releases list --label "ticket:github:owner/repo#123"
 ```
 
-The rules are in `weft docs get --topic release-planning` § "Where Weft Fits".
+The rules are in `weft docs get --topic release-planning` § "Where Weft Fits"
+and § "Plan Size And Execution Are Separate".
 
 ## Dispatch Ad Hoc by Default
 
@@ -85,6 +94,11 @@ setup. Use a manual lane — you or another agent does the work directly and
 records completion — for work no engine should run, or an operator-only step.
 Keep the release burndown steps below for release work. Ad hoc dispatch has no
 detached mode: it always runs in the foreground.
+
+Before recommending ad hoc, check the engines the user actually has installed
+and logged in, then apply `weft docs get --topic release-planning` § "Choose An
+Engine For Ad Hoc Dispatch". Before the first ad hoc run, run the prerequisites
+checklist in § "Before Your First Ad Hoc Run".
 
 Enroll authority once for the checkout, then dispatch a stored task from a Git
 checkout with a committed baseline and an installed, authenticated engine CLI:
