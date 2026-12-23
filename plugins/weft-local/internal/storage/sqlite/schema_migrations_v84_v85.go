@@ -1,6 +1,7 @@
 package sqlite
 
 import (
+	"context"
 	"database/sql"
 	"fmt"
 )
@@ -47,6 +48,24 @@ func migrateEnvironmentProblems(tx *sql.Tx) error {
 	if !exists {
 		if _, err := tx.Exec(environmentProblemDDL); err != nil {
 			return err
+		}
+	} else {
+		// A restamped legacy store may have rebuilt tasks and lost both
+		// table-bound triggers. Restore only that pair, never a partial set.
+		from, err := storedSchemaVersion(context.Background(), tx)
+		if err != nil {
+			return err
+		}
+		if needsLegacyLifecycle(from) {
+			var count int
+			if err = tx.QueryRow("SELECT count(*) FROM sqlite_schema WHERE name IN ('environment_problems_close','environment_problems_delete')").Scan(&count); err != nil {
+				return err
+			}
+			if count == 0 {
+				if _, err = tx.Exec(environmentClose + ";" + environmentDelete + ";"); err != nil {
+					return err
+				}
+			}
 		}
 	}
 	if err := verifyEnvironmentProblems(tx); err != nil {
