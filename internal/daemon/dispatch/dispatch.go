@@ -427,7 +427,7 @@ func (s *Service) prepareDispatch(ctx context.Context, input DispatchInput, cfg 
 			return nil, err
 		}
 	}
-	if err := s.validateWorkflowGateContext(ctx, p.workflow, "adhoc", executionContract, p.rangePlan); err != nil {
+	if err := s.validateAdhocWorkflowGateContext(ctx, p, executionContract); err != nil {
 		return nil, err
 	}
 	if err := p.selectRangeSource(ctx); err != nil {

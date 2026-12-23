@@ -95,15 +95,24 @@ func (a *PluginGateRunnerAdapter) ObserveGateContexts(ctx context.Context, names
 
 // ObserveGateContext implements the explicitly injected worker validation port.
 func (a *PluginGateRunnerAdapter) ObserveGateContext(ctx context.Context, def *process.ProcessDefinition, scope process.GateContextScope) (func(context.Context) error, error) {
+	_, validate, err := a.ObserveGateContextDeclarations(ctx, def, scope)
+	return validate, err
+}
+
+// ObserveGateContextDeclarations is the declaration-carrying form of
+// ObserveGateContext. Dispatch admission reads the selected evaluators'
+// derived request limits from the same capture that validates the run, so the
+// refusal and the runtime deadline check can never disagree about the gates.
+func (a *PluginGateRunnerAdapter) ObserveGateContextDeclarations(ctx context.Context, def *process.ProcessDefinition, scope process.GateContextScope) (map[string]process.GateContextDeclaration, func(context.Context) error, error) {
 	names := []string{}
 	for _, i := range scope.Bindings {
 		if def == nil || i < 0 || i >= len(def.GateBindings) {
-			return nil, fmt.Errorf("invalid gate binding occurrence %d", i)
+			return nil, nil, fmt.Errorf("invalid gate binding occurrence %d", i)
 		}
 		names = append(names, def.GateBindings[i].Gate)
 	}
 	if !scope.Worker {
-		return nil, process.ValidateGateContext(def, nil, scope)
+		return nil, nil, process.ValidateGateContext(def, nil, scope)
 	}
 	if scope.LoadPolicy && def != nil {
 		// A successful path walk can stop at an artifact hook before it
@@ -122,20 +131,25 @@ func (a *PluginGateRunnerAdapter) ObserveGateContext(ctx context.Context, def *p
 			}
 		}
 	}
-	return a.checkBindings(ctx, names, scope, func(decls map[string]process.GateContextDeclaration, call process.BindingValidator) error {
+	return a.checkBindingsWithDeclarations(ctx, names, scope, func(decls map[string]process.GateContextDeclaration, call process.BindingValidator) error {
 		return process.ValidateGateBindings(def, decls, scope, call)
 	})
 }
 
+func (a *PluginGateRunnerAdapter) checkBindings(ctx context.Context, names []string, scope process.GateContextScope, check func(map[string]process.GateContextDeclaration, process.BindingValidator) error) (func(context.Context) error, error) {
+	_, validate, err := a.checkBindingsWithDeclarations(ctx, names, scope, check)
+	return validate, err
+}
+
 // Recheck the captured selection even when validation failed. A restart,
 // lease loss or parent cancellation takes precedence over a configuration error.
-func (a *PluginGateRunnerAdapter) checkBindings(ctx context.Context, names []string, scope process.GateContextScope, check func(map[string]process.GateContextDeclaration, process.BindingValidator) error) (func(context.Context) error, error) {
+func (a *PluginGateRunnerAdapter) checkBindingsWithDeclarations(ctx context.Context, names []string, scope process.GateContextScope, check func(map[string]process.GateContextDeclaration, process.BindingValidator) error) (map[string]process.GateContextDeclaration, func(context.Context) error, error) {
 	declarations, validate, err := a.ObserveGateContexts(ctx, names)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	if err := validate(ctx); err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	// Option checks and policy preflight use the same owner and lease fences.
 	var fatal error
@@ -165,7 +179,7 @@ func (a *PluginGateRunnerAdapter) checkBindings(ctx context.Context, names []str
 		if !scope.RunDeadline.IsZero() {
 			available, required := time.Until(scope.RunDeadline), transport.GateRequestLimit(d.EvaluationTimeout)
 			if available < required {
-				return nil, fmt.Errorf("gate %q requires %s, worker run has %s remaining", name, required, available)
+				return nil, nil, fmt.Errorf("gate %q requires %s, worker run has %s remaining", name, required, available)
 			}
 		}
 		if scope.LoadPolicy && d.ValidateEvaluationPolicy {
@@ -173,7 +187,7 @@ func (a *PluginGateRunnerAdapter) checkBindings(ctx context.Context, names []str
 				return plugin.ValidateGatePolicy(ctx, a.router.ComponentRouter(), name, d.EvaluationTimeout)
 			})
 			if err != nil {
-				return nil, fmt.Errorf("gate %q evaluation policy: %w", name, err)
+				return nil, nil, fmt.Errorf("gate %q evaluation policy: %w", name, err)
 			}
 		}
 	}
@@ -181,12 +195,12 @@ func (a *PluginGateRunnerAdapter) checkBindings(ctx context.Context, names []str
 		return guarded(func() error { return plugin.ValidateGateBinding(ctx, a.router.ComponentRouter(), b.Gate, b.Options) })
 	})
 	if fatal != nil {
-		return nil, fatal
+		return nil, nil, fatal
 	}
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
-	return validate, nil
+	return declarations, validate, nil
 }
 
 func (a *PluginGateRunnerAdapter) ValidateGateContext(ctx context.Context, def *process.ProcessDefinition, scope process.GateContextScope) error {
