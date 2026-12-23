@@ -16,6 +16,9 @@ import (
 //   - the release diff is measured against the review provider's own capacity
 //     before the first deploy review call, and the scope decision goes to the
 //     operator up front;
+//   - the generic deploy and review-burndown skills defer release-range,
+//     attribution and deploy-evidence semantics to the active provider's
+//     ceremony skill instead of restating provider rules;
 //   - planning rechecks task premises, hand-back checks shared-contract
 //     consumers, coordination tracks review capacity after each merge, and
 //     deployment starts with a merge freeze.
@@ -24,9 +27,10 @@ import (
 // say nothing about what a runtime enforces.
 func TestReleaseAdmissionPinnedInSkills(t *testing.T) {
 	cases := []struct {
-		file     string
-		heading  string
-		required []string
+		file      string
+		heading   string
+		required  []string
+		forbidden []string
 	}{
 		{
 			file:    "agent-dispatch-burndown.md",
@@ -121,20 +125,37 @@ func TestReleaseAdmissionPinnedInSkills(t *testing.T) {
 				"the checks: 1. **choose the deploy commit and freeze merges.**",
 				"freeze merges into the default branch until the deploy transition finishes",
 				"a review provider may refuse a root that is behind or diverged from the live default branch, or has a detached head",
-				"release_range",
+				"release-range semantics, commit attribution",
+				"belong to the active review and storage provider",
+				"active provider's shipped ceremony skill",
+				"including deletions, tests and staged copies",
 				"git diff <base> <deploy head> | wc -c",
 			},
+			forbidden: []string{
+				"release_range",
+				"--release-range",
+				"commit attribution lines are then optional",
+				"first-parent commit",
+				"every path in `git diff --name-only",
+			},
 		},
-		// The release review may be scoped by an explicit range instead of the
-		// release's commit attribution lines, but only where the code tool's
-		// schema offers release_range. The two review-burndown skills must say
-		// so; the range form is one request, so an oversized diff still comes
-		// back INCOMPLETE rather than being split by the provider.
+		// The generic review-burndown skill defers provider range, attribution
+		// and deploy-evidence semantics to the active provider's ceremony skill
+		// instead of restating them.
 		{
 			file:    "code-review-burndown.md",
 			heading: "## Run The Review",
 			required: []string{
+				"release-range semantics, commit attribution",
+				"belong to that provider",
+				"active provider's shipped ceremony skill",
+				"for weft-local",
+			},
+			forbidden: []string{
 				"release_range",
+				"--release-range",
+				"commit attribution lines are then optional",
+				"every path touched in that range",
 			},
 		},
 		{
@@ -169,6 +190,11 @@ func TestReleaseAdmissionPinnedInSkills(t *testing.T) {
 			for _, phrase := range tc.required {
 				if !requiredPhraseAppears(collapsed, phrase) {
 					t.Errorf("%s %q is missing the anchor %q", tc.file, tc.heading, phrase)
+				}
+			}
+			for _, phrase := range tc.forbidden {
+				if forbiddenPhraseAppears(collapsed, phrase) {
+					t.Errorf("%s %q still contains provider-specific range wording %q", tc.file, tc.heading, phrase)
 				}
 			}
 		})

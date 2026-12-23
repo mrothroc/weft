@@ -80,16 +80,11 @@ being deployed, and name the release's complete related file set:
 code action=review project_id="<project_id>" release_id="<release_id>" base_ref="<commit before the first release PR>" root="<absolute checkout>" code_files="<complete related file set>" guidance="<what shipped>"
 ```
 
-When the schema offers `release_range` (`weft code review --help` shows
-`--release-range`; an installed review provider may offer it, weft-local does
-not), scope by range instead of commit
-attribution lines: pass `review_kind="release" release_range="<base>..<deploy HEAD>"`
-and make `code_files` every path touched in that range. Commit attribution
-lines are then optional:
-
-```text
-code action=review review_kind="release" project_id="<project_id>" release_id="<release_id>" release_range="<base>..<deploy HEAD>" root="<absolute checkout>" code_files="<every path in the range>" guidance="<what shipped>"
-```
+Release-range semantics, commit attribution, and the deploy evidence the
+active review and storage provider requires belong to that provider, not this
+generic skill. Follow the active provider's shipped ceremony skill when it
+provides one; that provider skill supersedes this procedure wherever they
+differ. For weft-local, use the scoped review above with `base_ref`.
 
 Measure first: `git diff <base> <deploy HEAD> | wc -c`. A release review is one
 request unless the provider documents server-side splitting; a diff beyond the
