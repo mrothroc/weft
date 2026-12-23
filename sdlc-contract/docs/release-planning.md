@@ -15,8 +15,8 @@ different things.
 
 ### Size The Ticket First
 
-Before planning, size the ticket. One ticket is one of three sizes, and the size
-decides the plan:
+Before planning, size the ticket. One ticket is one of three plan sizes, and the
+size decides whether the work has a release record:
 
 - **One release:** a single independently deployable increment. Create one
   release and split the ticket's acceptance criteria into ordered tasks. Example:
@@ -26,9 +26,14 @@ decides the plan:
   share a `train:` label. Every release in the train carries the ticket label.
   Example: a ticket for "support OAuth providers" becomes one release per
   provider.
-- **One ad hoc job:** work too small or too exploratory to review and deploy as
-  a release. Run it once with `weft tasks dispatch --placement adhoc`, and carry
-  the ticket string in the task description. Example: a one-off data backfill.
+- **A one-off job:** work with no release plan: a one-off probe, backfill, or
+  small change that is not reviewed and deployed as a release. Carry the ticket
+  string in the task description or prompt. Example: a one-off data backfill.
+
+Plan size and execution are separate choices. A one-off job can run through ad
+hoc dispatch, a pool worker, or the user's own agent; a release task can also be
+dispatched ad hoc. Choose the plan size here and the execution path separately,
+as "Plan Size And Execution Are Separate" below describes.
 
 ### Link The Work Back To Its Ticket
 
@@ -68,6 +73,88 @@ weft releases list --label "ticket:linear:ABC-123"
 `label` is exact-match on a single label; a `has_more=true` listing is
 incomplete, so narrow by label rather than paging. See "Finding a release by
 label" below.
+
+## Plan Size And Execution Are Separate
+
+Plan size decides whether the work has a release record and a release
+review/deploy path: one release, a release train, or a one-off job. Execution
+decides who runs the work and how its result is recorded. The two choices are
+independent:
+
+- **Foreground ad hoc dispatch** (`weft tasks dispatch --placement adhoc`) runs
+  a stored task or taskless prompt once through Weft's runner, gates, and
+  finalizer, needs no worker or running daemon, and retains the result on a local
+  branch. Use it when the result can wait in the foreground and you want Weft's
+  gates and evidence.
+- **Pool placement** (`--placement pool`) queues work to long-lived workers,
+  for many queued tasks or push-based remote execution.
+- **The user's own agent or a manual lane** does the work directly and records
+  completion; use it for work no engine should run, an operator-only step, or
+  when the user already has a capable agent session and wants no separate
+  execution.
+
+A one-off job can use ad hoc dispatch, pool placement, or the user's own agent.
+A release task can also be dispatched ad hoc. Plan size alone never selects the
+execution path.
+
+### Choose An Engine For Ad Hoc Dispatch
+
+When the user's agent is deciding whether to recommend ad hoc dispatch, judge its
+value by the engines the user actually has, not by plan size. The built-in
+adapters are `claude`, `codex`, `pi`, and `opencode`. Before recommending an
+engine, check what the user has installed and logged in:
+
+```sh
+for engine in claude codex pi opencode; do command -v "$engine"; done
+claude auth status      # exit 0 with "loggedIn": true
+codex login status      # exit 0
+```
+
+`pi` and `opencode` have no login-status command; confirm their provider login
+with the engine's own configuration or CLI. Do not recommend an engine the user
+has not installed and authenticated, and do not choose a model for them. See
+`weft docs get --topic executor-adapters` for readiness probes and adapter
+details.
+
+Three engine cases, with their value and cost:
+
+- **The orchestrating agent's own engine is the only one installed.** Value:
+  Weft runs the work through its runner, gates, and evidence and retains a local
+  result branch, without manual subagent claim/complete bookkeeping. Cost: it
+  saves no orchestrator tokens over doing the work in session, and the user's
+  subscription terms may forbid headless or programmatic use; tell the user to
+  check their plan and terms before using it this way.
+- **A different headless engine is installed and logged in.** Value: it saves
+  the orchestrator's tokens and context while Weft supplies the workflow, gates,
+  and evidence. Cost: the engine CLI and a supported model must be set up and
+  authenticated, and its result still needs review and verification; confirm
+  the user's plan permits that use.
+- **A multi-provider engine (`pi` or `opencode`) with low-cost models is
+  installed.** Value: the strongest cost case, because a cheap model handles the
+  bounded work while the orchestrator keeps its context. Cost: provider and
+  model setup is on the user, `pi` and `opencode` are built-in adapters that are
+  not all live-verified (see `executor-adapters`), and a cheaper executor buys a
+  heavier review. Pair it with `agent-supervision` § "Verification burden
+  follows executor strength": the reviewer must re-derive the executor's
+  negative claims and rerun the acceptance checks.
+
+### Before Your First Ad Hoc Run
+
+Run each check that applies before the first ad hoc dispatch. The ad hoc trial
+friction logs observed each item here as a prerequisite or friction point.
+
+| Prerequisite | Check |
+| --- | --- |
+| Weft binary and intended provider | `weft --version`, `weft plugin list`, `weft auth status`. If an installed plugin supersedes bundled `weft-local`, disable it per project with `weft config set plugins_disabled '["<plugin>"]'`, then confirm with `weft auth status`. |
+| Initialized project and a resolved workflow | `weft workflow show >/dev/null && echo workflow-ok` (run `weft init` first if needed). A stored task requires a resolved workflow; a taskless prompt uses the active workflow when one exists. |
+| Engine CLI installed and registered | `command -v <engine>` for a built-in adapter (`claude`, `codex`, `pi`, `opencode`). If the executable name differs from the adapter, register it with `weft init add-executor <name> --adapter <adapter> --binary <absolute-path>`, then check `.weft/daemon.yaml` with `grep -nE 'adapter:\|binary_path:' .weft/daemon.yaml`. |
+| Engine logged in and authenticated | `claude auth status` or `codex login status`; for `pi` and `opencode`, check the engine's own provider login or config because they have no login-status command. |
+| A model selected for a native-session adapter (`codex` or `pi`) | `weft tasks dispatch --help` (for `--model`); check configured defaults with `grep -n 'model:' .weft/daemon.yaml` and `weft workflow show \| grep -n 'model:'`; pass `--model <model>` supported by the user's account. |
+| A committed, clean baseline in the source checkout | `git rev-parse HEAD` and `git status --porcelain` (empty output). For an active repository, also follow the quiet-mirror interim rule in `executor-adapters` or `first-use`. |
+| Repository Git hooks installed and caches writable inside the engine sandbox | `test -x "$(git rev-parse --git-path hooks/pre-commit)"` (or the repository's hook-install command, such as `make hooks`); check `go env GOCACHE` and `printf '%s\n' "${GOCACHE:-}" "${GOLANGCI_LINT_CACHE:-}"`, pointing caches at `TMPDIR` or an allowlisted path if the engine's sandbox denies the default. |
+| Task prerequisites and acceptance commands | `command -v <tool>` for every tool the task names, and run each acceptance command (`<acceptance-command>`) before dispatch. |
+| Ad hoc issuer authority enrolled | `weft adhoc enroll --root <absolute-existing-checkout>` and verify with `weft adhoc enroll --root <checkout> --json`. A storage provider may require its own issuer enrollment; `weft auth status` names the active provider. |
+| A stored task ready for a managed run | `weft tasks get --task-id <task-id>`, `weft releases get --release-id <release-id>` (the parent release must be `in_progress`), and `weft workflow show >/dev/null`; the task should be unclaimed `todo` and the active storage provider must serve ad hoc task references (`weft auth status`). |
 
 ## Walking Skeleton First
 

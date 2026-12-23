@@ -47,7 +47,8 @@ ordering, acceptance criteria, gates and evidence stay inside that plan — not 
 the tracker. Do not import tickets as tasks and do not export weft tasks as
 tickets; there is no tracker sync.
 
-Size the ticket before you break it down. One ticket is one of:
+Size the ticket before you break it down. One ticket is one of three plan
+sizes, and the size decides whether the work has a release record:
 
 - **One release:** a single independently deployable increment. Example: a bug
   ticket for a login redirect becomes one release whose tasks are reproduce,
@@ -56,22 +57,30 @@ Size the ticket before you break it down. One ticket is one of:
   increment, deploying from the same checkout. Example: a ticket for "support
   OAuth providers" becomes one release per provider. Every release in the train
   carries the ticket label.
-- **One ad hoc job:** work too small or too exploratory to review and deploy.
-  Example: a one-off data backfill runs once with
-  `weft tasks dispatch --placement adhoc`.
+- **A one-off job:** work with no release plan: a one-off probe, backfill, or
+  small change that is not reviewed and deployed as a release. Example: a
+  one-off data backfill.
+
+Plan size and execution are separate choices. A one-off job can run through
+foreground ad hoc dispatch (`weft tasks dispatch --placement adhoc`), a pool
+worker, or the user's own agent; a release task can also be dispatched ad hoc.
+Choose execution after sizing, using the engine decision in
+`weft docs get --topic release-planning` § "Choose An Engine For Ad Hoc
+Dispatch" and the checklist in § "Before Your First Ad Hoc Run".
 
 Plan at the size you chose. Link the weft work back to its ticket with a release
 label, `ticket:<system>:<id>` — for example `ticket:github:owner/repo#123` or
-`ticket:linear:ABC-123` — on every release, and on every release in a train. An
-ad hoc job carries the same string in its task description. Find the work a
-ticket produced with:
+`ticket:linear:ABC-123` — on every release, and on every release in a train. A
+one-off job carries the same string in its task description or prompt. Find the
+work a ticket produced with:
 
 ```text
 weft releases list --label "ticket:linear:ABC-123"
 ```
 
 The label convention and the sizing rule are in
-`weft docs get --topic release-planning` § "Where Weft Fits".
+`weft docs get --topic release-planning` § "Where Weft Fits"; the execution
+choice is in § "Plan Size And Execution Are Separate".
 
 ## Locate The Release By Label
 

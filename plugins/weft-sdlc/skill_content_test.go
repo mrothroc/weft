@@ -1,6 +1,8 @@
 package weftsdlc
 
 import (
+	"io/fs"
+	"os"
 	"slices"
 	"strings"
 	"testing"
@@ -530,6 +532,127 @@ func TestAgentDispatchBurndown_ModelChoicePointsAtReviewBurden(t *testing.T) {
 	} {
 		if !strings.Contains(lower, phrase) {
 			t.Errorf("agent-dispatch-burndown.md missing model-choice pointer %q", phrase)
+		}
+	}
+}
+
+// TestAdHocPlanSizeAndExecutionGuidance pins the ad hoc guidance added after
+// the two ad hoc trials: plan size and execution are separate choices, the
+// engine decision depends on what the user has installed and logged in, and the
+// first-run checklist carries a check command for every observed prerequisite.
+// A literal-phrase guard (ADR 0017): it pins wordings, not runtime behaviour.
+func TestAdHocPlanSizeAndExecutionGuidance(t *testing.T) {
+	skills := []struct {
+		file     string
+		required []string
+	}{
+		{"plan-breakdown.md", []string{
+			"plan size and execution are separate choices",
+			"**a one-off job:** work with no release plan",
+			`§ "choose an engine for ad hoc dispatch"`,
+			`§ "before your first ad hoc run"`,
+			`§ "plan size and execution are separate"`,
+		}},
+		{"agent-dispatch-burndown.md", []string{
+			"plan size and execution are separate choices",
+			"**a one-off job:** work with no release plan",
+			`§ "choose an engine for ad hoc dispatch"`,
+			`§ "before your first ad hoc run"`,
+			"the engines the user actually has installed and logged in",
+			`§ "plan size and execution are separate"`,
+		}},
+		{"first-use.md", []string{
+			"plan size and execution are separate choices",
+			"judge ad hoc's value by what the user has installed and logged in",
+			`§ "choose an engine for ad hoc dispatch"`,
+			`§ "before your first ad hoc run"`,
+		}},
+	}
+	for _, tc := range skills {
+		t.Run("skill/"+tc.file, func(t *testing.T) {
+			body, err := SkillsFS.ReadFile("skills/" + tc.file)
+			if err != nil {
+				t.Fatalf("read embedded %s: %v", tc.file, err)
+			}
+			collapsed := collapseForPhraseMatch(string(body))
+			for _, phrase := range append([]string{"plan size and execution are separate choices"}, tc.required...) {
+				if !strings.Contains(collapsed, collapseForPhraseMatch(phrase)) {
+					t.Errorf("%s missing ad hoc guidance anchor %q", tc.file, phrase)
+				}
+			}
+			if strings.Contains(collapsed, "too small or too exploratory") {
+				t.Errorf("%s still defines ad hoc only by plan size", tc.file)
+			}
+		})
+	}
+
+	repo := os.DirFS("../..")
+	// The release-planning doc owns the one engine decision and the checklist.
+	data, err := fs.ReadFile(repo, "sdlc-contract/docs/release-planning.md")
+	if err != nil {
+		t.Fatalf("read release-planning.md: %v", err)
+	}
+	text := collapseForPhraseMatch(string(data))
+	for _, phrase := range []string{
+		"## plan size and execution are separate",
+		"plan size and execution are separate choices",
+		"### choose an engine for ad hoc dispatch",
+		"built-in adapters are `claude`, `codex`, `pi`, and `opencode`",
+		"check what the user has installed and logged in",
+		"orchestrating agent's own engine is the only one installed",
+		"subscription terms may forbid headless",
+		"a different headless engine is installed and logged in",
+		"saves the orchestrator's tokens",
+		"multi-provider engine (`pi` or `opencode`) with low-cost models",
+		"verification burden follows executor strength",
+		"### before your first ad hoc run",
+		"`weft --version`",
+		"`weft plugin list`",
+		"`weft auth status`",
+		"`weft workflow show >/dev/null && echo workflow-ok`",
+		"`weft config set plugins_disabled '[\"<plugin>\"]'`",
+		"`command -v <engine>`",
+		"`weft init add-executor <name> --adapter <adapter> --binary <absolute-path>`",
+		"`claude auth status`",
+		"`codex login status`",
+		"`weft tasks dispatch --help`",
+		"`git rev-parse head`",
+		"`git status --porcelain`",
+		"`test -x \"$(git rev-parse --git-path hooks/pre-commit)\"`",
+		"`go env gocache`",
+		"`command -v <tool>`",
+		"`weft adhoc enroll --root <absolute-existing-checkout>`",
+		"`weft tasks get --task-id <task-id>`",
+		"`weft releases get --release-id <release-id>`",
+	} {
+		if !strings.Contains(text, collapseForPhraseMatch(phrase)) {
+			t.Errorf("release-planning.md missing ad hoc guidance anchor %q", phrase)
+		}
+	}
+	if strings.Contains(text, "too small or too exploratory") {
+		t.Error("release-planning.md still defines ad hoc only by plan size")
+	}
+
+	// The served first-use guide points at the owning sections.
+	for _, path := range []string{
+		"plugins/weft-local/docs/first-use.md",
+	} {
+		data, err := fs.ReadFile(repo, path)
+		if err != nil {
+			t.Fatalf("read %s: %v", path, err)
+		}
+		flat := collapseForPhraseMatch(string(data))
+		for _, phrase := range []string{
+			"plan size and execution are separate choices",
+			`§ "choose an engine for ad hoc dispatch"`,
+			`§ "before your first ad hoc run"`,
+		} {
+			if !strings.Contains(flat, collapseForPhraseMatch(phrase)) {
+				t.Errorf("%s missing ad hoc guidance anchor %q", path, phrase)
+			}
+		}
+		if strings.Contains(flat, "too small or too exploratory") {
+			t.Errorf("%s still defines ad hoc only by plan size", path)
 		}
 	}
 }
