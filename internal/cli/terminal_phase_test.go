@@ -19,8 +19,8 @@ import (
 	"wefthq.dev/weft/internal/daemon/adhoclease"
 	"wefthq.dev/weft/internal/daemon/dispatch"
 	iexecutor "wefthq.dev/weft/internal/executor"
-	"wefthq.dev/weft/internal/mcp"
 	"wefthq.dev/weft/internal/testutil/adhocpolicy"
+	"wefthq.dev/weft/internal/testutil/clifixture"
 )
 
 func TestTerminalPhaseRoundTripsDelayedCompleteWithoutRetainedBinding(t *testing.T) {
@@ -32,7 +32,10 @@ func TestTerminalPhaseBoundedByLeaseAndParentDeadline(t *testing.T) {
 }
 
 func testTerminalProvider(t *testing.T, stall bool) {
-	root, _, _, a, deps := cliWorkflowFixture(t)
+	// Cobra forwards Execute to the root when the shared command has a parent.
+	cmd := newTasksDispatchCommand()
+	out := clifixture.PrepareCommand(t, cmd)
+	root, a, deps := clifixture.SetupWorkflow(t, &cliFixtureEngine{}, &cliFixtureGate{})
 	scope := daemonproto.AdhocAttachmentScope{Audience: "fixture", ProviderNamespace: "ns", StoreID: "store", ProviderPartition: "partition", SourceRoot: root}
 	provider := adhocpolicy.New(scope, func(_ context.Context, p daemonproto.AdhocEffectParams) (string, error) {
 		switch p.Operation.Kind {
@@ -90,11 +93,9 @@ func testTerminalProvider(t *testing.T, stall bool) {
 		return dispatch.PrerequisiteResult{MayBegin: true}, nil
 	}
 	deps.WorkflowStartStateResolver = policy
-	setDispatchParityCLI(t, mcp.NewDaemonToolWithDeps(nil, deps))
-	var out bytes.Buffer
-	tasksDispatchCmd.SetContext(execproc.WithProcessIdentityProbe(t.Context(), dirtyResultProbe{}))
-	tasksDispatchCmd.SetOut(&out)
-	tasksDispatchCmd.SetArgs([]string{"task", "--placement", "adhoc", "--executor", "fixture", "--workflow", "cli-fixture", "--root", root, "--output-format", "json"})
+	installCLIFixtureTool(t, deps)
+	cmd.SetContext(execproc.WithProcessIdentityProbe(t.Context(), dirtyResultProbe{}))
+	cmd.SetArgs([]string{"task", "--placement", "adhoc", "--executor", "fixture", "--workflow", "cli-fixture", "--root", root, "--output-format", "json"})
 	t.Setenv("WEFT_LOG_LEVEL", "")
 	logfile, err := os.CreateTemp(t.TempDir(), "stderr")
 	if err != nil {
@@ -108,14 +109,14 @@ func testTerminalProvider(t *testing.T, stall bool) {
 			t.Errorf("close captured stderr: %v", closeErr)
 		}
 	}()
-	err = tasksDispatchCmd.Execute()
+	err = cmd.Execute()
 	os.Stderr = previous
 	logs, readErr := os.ReadFile(logfile.Name())
 	if readErr != nil || bytes.Count(logs, []byte("terminal write")) != 3 || bytes.Count(logs, []byte("gap_us=")) != 2 || bytes.Count(logs, []byte("transport_us=")) != 3 || !bytes.Contains(logs, []byte("elapsed_us=")) {
 		t.Errorf("terminal timing logs=%s err=%v", logs, readErr)
 	}
 	if strings.Join(calls, ",") != "state,progress,complete" || !json.Valid(out.Bytes()) {
-		t.Fatalf("calls=%v err=%v output=%s", calls, err, &out)
+		t.Fatalf("calls=%v err=%v output=%s", calls, err, out)
 	}
 	db, e := sql.Open("sqlite", filepath.Join(root, ".weft", "daemon.db"))
 	if e != nil {
@@ -134,9 +135,9 @@ func testTerminalProvider(t *testing.T, stall bool) {
 	if stall {
 		var exit *DispatchExitError
 		if !errors.As(err, &exit) || exit.Code != 8 || phase == "closed" || absent || !strings.Contains(out.String(), "recover-binding "+id) || !strings.Contains(out.String(), "--expected-record") {
-			t.Fatalf("missing recovery: %v %s", err, &out)
+			t.Fatalf("missing recovery: %v %s", err, out)
 		}
 	} else if err != nil || phase != "closed" || !absent || time.Since(start) < 6*time.Second || strings.Contains(out.String(), "recover-binding") || !strings.Contains(out.String(), `"completed"`) {
-		t.Fatalf("phase=%s absent=%v err=%v output=%s", phase, absent, err, &out)
+		t.Fatalf("phase=%s absent=%v err=%v output=%s", phase, absent, err, out)
 	}
 }
