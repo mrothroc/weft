@@ -105,7 +105,14 @@ func TestTerminalPhaseDeadlines(t *testing.T) {
 				}
 				time.Sleep(tc.gap * time.Second)
 				err = f.Finalize(prepared, r)
-				if !(errors.Is(err, context.DeadlineExceeded) || tc.gap == 15 && TerminalReportWasUnsubmitted(err)) || time.Since(start) != tc.want*time.Second || f.Receipt().Confirmed || f.Receipt().Attempted != (tc.gap < 15) {
+				wantAttempt := tc.gap < 15
+				if wantAttempt && !errors.Is(err, context.DeadlineExceeded) {
+					t.Fatalf("stalled completion returned %v, want deadline exceeded", err)
+				}
+				if !wantAttempt && !TerminalReportWasUnsubmitted(err) {
+					t.Fatalf("expired phase returned %v, want unsubmitted report", err)
+				}
+				if time.Since(start) != tc.want*time.Second || f.Receipt().Confirmed || f.Receipt().Attempted != wantAttempt {
 					t.Fatalf("elapsed=%v receipt=%+v", time.Since(start), f.Receipt())
 				}
 			})

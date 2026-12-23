@@ -102,7 +102,12 @@ func testTerminalProvider(t *testing.T, stall bool) {
 	}
 	previous := os.Stderr
 	os.Stderr = logfile
-	defer func() { os.Stderr = previous; logfile.Close() }()
+	defer func() {
+		os.Stderr = previous
+		if closeErr := logfile.Close(); closeErr != nil {
+			t.Errorf("close captured stderr: %v", closeErr)
+		}
+	}()
 	err = tasksDispatchCmd.Execute()
 	os.Stderr = previous
 	logs, readErr := os.ReadFile(logfile.Name())
@@ -116,7 +121,11 @@ func testTerminalProvider(t *testing.T, stall bool) {
 	if e != nil {
 		t.Fatal(e)
 	}
-	defer db.Close()
+	defer func() {
+		if closeErr := db.Close(); closeErr != nil {
+			t.Errorf("close binding database: %v", closeErr)
+		}
+	}()
 	var id, phase string
 	var absent bool
 	if e = db.QueryRow("SELECT binding_id,phase,guard_absent FROM adhoc_task_bindings JOIN adhoc_binding_epochs USING(binding_id)").Scan(&id, &phase, &absent); e != nil {
