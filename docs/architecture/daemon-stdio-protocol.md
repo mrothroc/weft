@@ -353,11 +353,13 @@ diagnostic and wrapped cause. Existing state/process agreement checks still appl
 before accepting a recovered answer. Retry logs contain operation metadata and
 attempts, without provider diagnostics or request payloads.
 
-Weft-local still replies with bare NOT_FOUND for a missing task. The host treats
-that reply as unclassified: it fails closed with its detail and does not retry.
-Adopting the new kind in weft-local is a separate follow-up. Providers must emit
-the matching public code/kind pairs to obtain the new host outcomes; generic
-INTERNAL errors and unresolved-workflow declines do not become temporary outages.
+Weft-local emits the missing-task pair when the requested task is absent.
+It emits the unavailable pair for operational task or project read failures
+and temporary workflow I/O errors. A missing project still selects the default
+process. Invalid definitions and unknown workflow names still decline with
+`workflow_unresolved`. Temporary load errors are excluded from the definition
+cache so the next attempt can reload the workflow. A bare legacy `NOT_FOUND`
+remains unclassified and fails closed without retry.
 Old hosts fail closed on the additive kinds without retry; new hosts retain
 old-provider behavior for unclassified errors.
 
