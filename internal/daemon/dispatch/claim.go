@@ -15,12 +15,13 @@ type ClaimReport struct {
 	AuthorshipStatus string                       `json:"authorship_status,omitempty"`
 }
 
-const handoffUsage = "Supply both --design-cleared-by and --design-cleared-reason with nonblank values for a stored task and --placement adhoc."
+const handoffRequirements = "both --design-cleared-by and --design-cleared-reason with nonblank values for a stored task and --placement adhoc"
+const handoffUsage = "Supply " + handoffRequirements + "."
 
 // ValidateClaimHandoff validates an explicitly requested handoff, even if both flags were blank.
 func ValidateClaimHandoff(placement, taskID string, h daemonproto.ClaimHandoff) (daemonproto.ClaimHandoff, error) {
 	if placement != "adhoc" || strings.TrimSpace(taskID) == "" || !h.Valid() {
-		return daemonproto.ClaimHandoff{}, RefuseInput("CLAIM_HANDOFF_INVALID", errors.New(handoffUsage))
+		return daemonproto.ClaimHandoff{}, RefuseInput("CLAIM_HANDOFF_INVALID", errors.New("claim handoff requires "+handoffRequirements))
 	}
 	return daemonproto.ClaimHandoff{Actor: strings.TrimSpace(h.Actor), Reason: strings.TrimSpace(h.Reason)}, nil
 }
