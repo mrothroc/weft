@@ -22,7 +22,7 @@ import (
 func TestMain(m *testing.M) {
 	// The gate fixture re-execs this binary as the wrapper and its copied Go shim.
 	if os.Getenv("VERIFICATION_WRAPPER_FIXTURE") == "1" {
-		main()
+		entry(nil) // The miniature toolchain fixture has no repository lint inputs.
 	}
 	os.Exit(runtimeenv.Run(m.Run))
 }
@@ -33,7 +33,7 @@ func TestRunStagesBeforeDelegatingTestArguments(t *testing.T) {
 		args := append(separator, want...)
 		var stderr bytes.Buffer
 		staged := false
-		status := run("verification-go-test", args, &stderr, func(io.Writer) error { return nil }, func() error {
+		status := run("verification-go-test", args, &stderr, nil, func(io.Writer) error { return nil }, func() error {
 			staged = true
 			return nil
 		}, func(got []string) int {
@@ -52,7 +52,7 @@ func TestRunDelegatesShimInvocationsWithoutStaging(t *testing.T) {
 	for _, name := range []string{"go", "go.exe"} {
 		args := []string{"build", "-o", "fixture binary", "./cmd/weft"}
 		var stderr bytes.Buffer
-		status := run(filepath.Join("shim", name), args, &stderr, func(io.Writer) error {
+		status := run(filepath.Join("shim", name), args, &stderr, nil, func(io.Writer) error {
 			t.Fatal("a nested Go shim must not run the build-toolchain preflight")
 			return nil
 		}, func() error {
@@ -73,7 +73,7 @@ func TestRunDelegatesShimInvocationsWithoutStaging(t *testing.T) {
 func TestRunRejectsInvalidArgumentsBeforeStaging(t *testing.T) {
 	for _, args := range [][]string{nil, {"--"}, {"--", "build"}} {
 		var stderr bytes.Buffer
-		status := run("verification-go-test", args, &stderr, func(io.Writer) error {
+		status := run("verification-go-test", args, &stderr, nil, func(io.Writer) error {
 			t.Fatal("ran the preflight for invalid arguments")
 			return nil
 		}, func() error {
@@ -91,7 +91,7 @@ func TestRunRejectsInvalidArgumentsBeforeStaging(t *testing.T) {
 
 func TestRunReportsStagingFailure(t *testing.T) {
 	var stderr bytes.Buffer
-	status := run("verification-go-test", []string{"--", "test"}, &stderr, func(io.Writer) error { return nil }, func() error {
+	status := run("verification-go-test", []string{"--", "test"}, &stderr, nil, func(io.Writer) error { return nil }, func() error {
 		return errors.New("fixture staging error")
 	}, func([]string) int {
 		t.Fatal("delegated after staging failed")
@@ -117,7 +117,7 @@ func TestRunRefusesToolchainMismatchBeforeStaging(t *testing.T) {
 
 	var stderr bytes.Buffer
 	staged := false
-	status := run("verification-go-test", []string{"--", "test", "./..."}, &stderr, prepareBuildToolchain,
+	status := run("verification-go-test", []string{"--", "test", "./..."}, &stderr, nil, prepareBuildToolchain,
 		func() error {
 			staged = true
 			return nil
@@ -152,7 +152,7 @@ func TestRunProceedsWithPinnedToolchain(t *testing.T) {
 
 	var stderr bytes.Buffer
 	staged := false
-	status := run("verification-go-test", []string{"--", "test"}, &stderr, prepareBuildToolchain,
+	status := run("verification-go-test", []string{"--", "test"}, &stderr, nil, prepareBuildToolchain,
 		func() error {
 			staged = true
 			return nil

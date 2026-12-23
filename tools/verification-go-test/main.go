@@ -11,16 +11,18 @@ import (
 	"wefthq.dev/weft/internal/testutil/cliartifact"
 )
 
-func main() {
+func main() { entry(repositoryLint) }
+
+func entry(lint func([]string) error) {
 	executable, err := os.Executable()
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "verification-go-test: resolve executable: %v\n", err)
 		os.Exit(2)
 	}
-	os.Exit(run(executable, os.Args[1:], os.Stderr, prepareBuildToolchain, buildTestBinaries, cliartifact.RunGoCommand))
+	os.Exit(run(executable, os.Args[1:], os.Stderr, lint, prepareBuildToolchain, buildTestBinaries, cliartifact.RunGoCommand))
 }
 
-func run(executable string, args []string, stderr io.Writer, preflight func(io.Writer) error, stage func() error, runGo func([]string) int) int {
+func run(executable string, args []string, stderr io.Writer, lint func([]string) error, preflight func(io.Writer) error, stage func() error, runGo func([]string) int) int {
 	// RunGoCommand copies its caller as the invocation-local go shim for nested builds.
 	if name := filepath.Base(executable); name == "go" || name == "go.exe" {
 		return runGo(args)
@@ -40,6 +42,12 @@ func run(executable string, args []string, stderr io.Writer, preflight func(io.W
 	if err := stage(); err != nil {
 		_, _ = fmt.Fprintf(stderr, "verification-go-test: build test binaries with make: %v\n", err)
 		return 1
+	}
+	if lint != nil {
+		if err := lint(args[1:]); err != nil {
+			_, _ = fmt.Fprintf(stderr, "verification-go-test: lint: %v\n", err)
+			return 1
+		}
 	}
 	return runGo(args)
 }

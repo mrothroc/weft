@@ -110,15 +110,17 @@ func TestGenerateDeclaresVerificationGoTest(t *testing.T) {
 	}
 	var got struct {
 		Verification struct {
-			GoTest      []string `yaml:"go_test"`
-			TestTimeout string   `yaml:"test_timeout"`
+			Commands    *yaml.Node `yaml:"commands"`
+			Environment *yaml.Node `yaml:"environment"`
+			GoTest      []string   `yaml:"go_test"`
+			TestTimeout string     `yaml:"test_timeout"`
 		} `yaml:"verification"`
 	}
 	if err := yaml.Unmarshal(data, &got); err != nil {
 		t.Fatal(err)
 	}
-	want := []string{"go", "run", "./tools/verification-go-test", "--", "test"}
-	if !reflect.DeepEqual(got.Verification.GoTest, want) || got.Verification.TestTimeout != "15m" {
+	want := []string{"go", "run", "-tags=weft_repo_lint", "./tools/verification-go-test", "--", "test"}
+	if got.Verification.Commands != nil || got.Verification.Environment != nil || !reflect.DeepEqual(got.Verification.GoTest, want) || got.Verification.TestTimeout != "15m" {
 		t.Fatalf("verification = %+v, want go_test %v and test_timeout 15m", got.Verification, want)
 	}
 }
