@@ -271,21 +271,30 @@ func TestWorkerStartupUndeliveredReportReturnsError(t *testing.T) {
 
 type notificationRefusalBackend struct {
 	*deliveryBackend
-	stop             context.CancelFunc
-	progressDeadline time.Time
-	failDeadline     time.Time
+	stop                     context.CancelFunc
+	delivery                 *preparedDelivery
+	phaseDeadline            time.Time
+	progressBound, failBound time.Duration
+	sameDelivery             bool
 }
 
 func (b *notificationRefusalBackend) Progress(ctx context.Context, _ string, _ int, message string) error {
 	if strings.Contains(message, `"workflow_state":"checked"`) {
-		b.progressDeadline, _ = ctx.Deadline()
+		b.delivery, _ = ctx.Value(deliveryCapabilityKey{}).(*preparedDelivery)
+		deadline, _ := ctx.Deadline()
+		if b.delivery != nil && !deadline.After(b.delivery.deadline) {
+			b.phaseDeadline = b.delivery.deadline
+			b.progressBound = time.Until(deadline)
+		}
 		b.stop()
 		return errors.New("final progress refused")
 	}
 	return nil
 }
 func (b *notificationRefusalBackend) Fail(ctx context.Context, token, reason string) error {
-	b.failDeadline, _ = ctx.Deadline()
+	deadline, _ := ctx.Deadline()
+	b.sameDelivery = b.delivery != nil && ctx.Value(deliveryCapabilityKey{}) == b.delivery && b.delivery.deadline.Equal(b.phaseDeadline) && !deadline.After(b.phaseDeadline)
+	b.failBound = time.Until(deadline)
 	return b.deliveryBackend.Fail(ctx, token, reason)
 }
 func TestTerminalDeliveryFinalProgressRefusalReportsOnce(t *testing.T) {
@@ -301,8 +310,8 @@ func TestTerminalDeliveryFinalProgressRefusalReportsOnce(t *testing.T) {
 	if b.reports.Load() != 1 || b.complete.Load() != 0 {
 		t.Errorf("final progress refusal must report exactly one Fail: reports=%d complete=%d", b.reports.Load(), b.complete.Load())
 	}
-	if reporter.progressDeadline.IsZero() || reporter.failDeadline != reporter.progressDeadline {
-		t.Error("final progress fallback lacked original delivery deadline")
+	if !reporter.sameDelivery || reporter.progressBound <= 0 || reporter.progressBound > executor.TerminalDrainBudget || reporter.failBound <= 0 || reporter.failBound > executor.TerminalDrainBudget {
+		t.Errorf("fallback changed delivery or exceeded budget: progress=%s fail=%s", reporter.progressBound, reporter.failBound)
 	}
 }
 
