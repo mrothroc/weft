@@ -9,7 +9,6 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
-	"runtime"
 	"slices"
 	"strings"
 	"sync"
@@ -30,7 +29,6 @@ import (
 	"wefthq.dev/weft/internal/executor"
 	"wefthq.dev/weft/internal/mcp"
 	"wefthq.dev/weft/internal/plugin"
-	"wefthq.dev/weft/internal/pluginruntime"
 	"wefthq.dev/weft/internal/process"
 	"wefthq.dev/weft/internal/worker/runtimepath"
 )
@@ -496,29 +494,13 @@ func TestDaemonDependencyResolutionCharacterization_DispatchCollaborators(t *tes
 				router = nil
 			}
 			var services serviceBundle
-			if present {
-				var err error
-				services, err = initServices(root, &config.Config{Process: "characterization-missing"}, pm, router, process.NewProcessProviderFromMap(nil), nil)
-				if err != nil {
-					t.Fatal(err)
-				}
-			} else {
-				// The protocol constructors are nil-safe, but today's composition
-				// function is not: ResourceRouterAdapter.HasProvider dereferences
-				// its nil router. Characterize that actual baseline separately.
-				var panicValue any
-				func() {
-					defer func() { panicValue = recover() }()
-					_, _ = initServices(root, &config.Config{Process: "characterization-missing"}, pm, nil, process.NewProcessProviderFromMap(nil), nil)
-				}()
-				if _, ok := panicValue.(runtime.Error); !ok {
-					t.Fatalf("nil-router initServices panic=%v (%T), want runtime.Error", panicValue, panicValue)
-				}
-				services = serviceBundle{
-					dispatchDeps:    mcp.DispatchDeps{Lifecycle: pluginruntime.NewProtocolDispatchLifecycle(nil), Hydrator: pluginruntime.NewProtocolHydrator(nil)},
-					sessionBeginner: pluginruntime.NewProtocolWorkSessionBeginner(nil),
-					prereqPolicy:    pluginruntime.NewProtocolPrerequisitePolicy(nil),
-				}
+			// A nil router now follows the router's nil-receiver contract: the
+			// composition function succeeds and leaves every provider-dependent
+			// collaborator nil instead of panicking in ResourceRouterAdapter.
+			var err error
+			services, err = initServices(root, &config.Config{Process: "characterization-missing"}, pm, router, process.NewProcessProviderFromMap(nil), nil)
+			if err != nil {
+				t.Fatal(err)
 			}
 			deps, _ := characterizationBuildAppDeps(t, root, router, services)
 			ports := []bool{services.dispatchDeps.Lifecycle != nil, services.dispatchDeps.Hydrator != nil, services.prereqPolicy != nil, services.sessionBeginner != nil, deps.TaskCreator != nil, deps.WorkflowStartStateResolver != nil}

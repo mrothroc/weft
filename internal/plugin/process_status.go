@@ -20,7 +20,7 @@ type ProcessStatusReporter interface {
 // is snapshotted under the router lock; the report itself runs outside it, so a
 // transport's own lock is never nested under the router lock.
 func (r *ComponentRouter) StorageProviderProcess() (name string, status ProcessStatus) {
-	if r == nil {
+	if r == nil || r.manager == nil {
 		return "", ProcessStatus{}
 	}
 	r.mu.RLock()
