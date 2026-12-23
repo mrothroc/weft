@@ -244,7 +244,7 @@ func (b *daemonWorkerBackend) mutateExecution(ctx context.Context, raw json.RawM
 				return retainMutationCause(admissionErr, err)
 			}
 			var protocol *transport.ProtocolError
-			if errors.As(err, &protocol) && (protocol.Code == daemonproto.CodeReportRefused || protocol.Code == daemonproto.CodeReportUnavailable) {
+			if errors.As(err, &protocol) && protocol != nil && (protocol.Code == daemonproto.CodeReportRefused || protocol.Code == daemonproto.CodeReportUnavailable) {
 				reportErr = err
 				return nil
 			}
