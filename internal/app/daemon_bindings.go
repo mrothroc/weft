@@ -99,6 +99,9 @@ func ResolveDaemonBindings(projectRoot string, registry *executor.ExecutorRegist
 	}
 	if componentRouter != nil {
 		for _, capability := range componentRouter.Binding("daemon").Capabilities {
+			if capability.Name == daemonproto.CapabilityAdhocClaim {
+				deps.Adhoc.ClaimReporting = true
+			}
 			if capability.Name == daemonproto.CapabilityRunContinuation {
 				deps.Adhoc.Continuation = true
 			}

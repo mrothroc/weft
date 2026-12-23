@@ -294,6 +294,15 @@ func renderDispatchOutcome(out io.Writer, result dispatch.DispatchOutcome, err e
 		}
 		writeErr = errors.Join(writeErr, renderUnattributedEffectObservations(out, observation.Events))
 	}
+	if a := result.Authorship; a != nil {
+		outcomeToken := a.Outcome
+		if strings.IndexFunc(outcomeToken, func(r rune) bool { return (r < 'A' || r > 'Z') && r != '_' }) >= 0 {
+			outcomeToken = fmt.Sprintf("%q", outcomeToken)
+		}
+		writeErr = errors.Join(writeErr, dispatchWriteText(out, fmt.Sprintf("authorship.outcome=%s authorship.reason=%q\n", outcomeToken, a.Reason)))
+	} else if result.AuthorshipStatus != "" {
+		writeErr = errors.Join(writeErr, dispatchWriteText(out, "authorship_status="+result.AuthorshipStatus+"\n"))
+	}
 	for _, diagnostic := range dispatchDisputeDiagnostics(result) {
 		writeErr = errors.Join(writeErr, dispatchWriteText(out, formatDisputeDiagnostic(diagnostic)))
 	}

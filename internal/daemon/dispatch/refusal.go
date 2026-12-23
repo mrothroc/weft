@@ -31,6 +31,10 @@ type RefusalGuidance struct {
 }
 
 var guidance = map[string]RefusalGuidance{
+	"CLAIM_HANDOFF_INVALID":                         {Cause: "Invalid claim handoff.", NextStep: handoffUsage},
+	"CLAIM_HANDOFF_UNSUPPORTED":                     {Cause: "The daemon cannot acknowledge a claim handoff.", NextStep: "Upgrade the active provider to support daemon:adhoc-claim-v1 and restart."},
+	"claim_authorship_mismatch":                     {Cause: "The claimant differs from the approved design author.", NextStep: "Use the original author or retry an authorised handoff with a fresh admission key. " + handoffUsage},
+	"claim_already_held":                            {Cause: "This actor already holds the claim.", NextStep: "Omit the handoff flags when continuing the same claim."},
 	executor.EnvironmentProblemCode:                 {Cause: "The engine reported an environment problem that prevented progress.", NextStep: "Inspect the run for the kind and redacted detail. Repair the environment before retrying or leave the task blocked."},
 	daemonproto.ErrorKindAdmissionPolicyRefused:     {Cause: "Provider admission policy refused the pool submission.", NextStep: "Follow the guidance for the reported reason code."},
 	daemonproto.AdmissionReasonTaskMissing:          {Cause: "The task does not exist in the selected provider.", NextStep: "Verify the task ID and selected provider before dispatching again."},

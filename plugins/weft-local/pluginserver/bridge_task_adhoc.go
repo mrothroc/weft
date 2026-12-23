@@ -48,7 +48,12 @@ func registerTaskAdhocLaunchHandlers(r *Registry, p *weftlocal.Plugin, launch da
 		}
 		attached := state.Bootstrap()
 		mu.Unlock()
-		return &service.AdhocTaskCoordinator{Attachment: attachment, Bootstrap: attached, RangeStart: taskRangeStart(root), Store: p.Store(), Root: physical, StoreID: id, TaskService: func(tx storage.Store) *service.TaskService { return newArtifactTaskService(tx, physical) }}, nil
+		return &service.AdhocTaskCoordinator{Attachment: attachment, Bootstrap: attached, RangeStart: taskRangeStart(root), Store: p.Store(), Root: physical, StoreID: id, TaskService: func(tx storage.Store) *service.TaskService {
+			if p.ClaimAuthorshipEnforced() {
+				return newArtifactTaskService(tx, physical, service.WithClaimAuthorshipEnforcement())
+			}
+			return newArtifactTaskService(tx, physical)
+		}}, nil
 	}
 	contract := func(ctx context.Context, raw json.RawMessage) (json.RawMessage, error) {
 		if _, err := daemonproto.DecodeAdhocContractParams(raw); err != nil {

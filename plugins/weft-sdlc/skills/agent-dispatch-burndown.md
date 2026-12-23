@@ -344,6 +344,17 @@ Every spawned agent prompt MUST include:
   ADR 0001 anticipates exactly that. The sanctioned route is an AUDITED
   WAIVER supplied at claim time, with BOTH halves together:
 
+  For a stored task with a provider supporting `daemon:adhoc-claim-v1`,
+  let the run claim it. Check `authorship.outcome` in the dispatch result.
+  An older provider reports `authorship_status=unavailable` on ordinary
+  dispatch and requires an upgrade for a handoff.
+
+      weft tasks dispatch --task-id <id> --placement adhoc \
+        --design-cleared-by <who-authorised> \
+        --design-cleared-reason "<why the author cannot continue>"
+
+  For an executor claiming directly outside dispatch:
+
       weft tasks claim --task-id <id> --agent-id <new-agent> \
         --design-cleared-by <who-authorised> \
         --design-cleared-reason "<why the author cannot continue>"
@@ -552,6 +563,8 @@ Supply the task argument or a prompt.
 | --- | --- | --- | --- |
 | `--admission-key` | string | — | producer admission key (generated when omitted; returned with run identity) |
 | `--commit-identity` | string | — | ad hoc Git author and committer as Name <email>, overriding managed.commit_identity for this run |
+| `--design-cleared-by` | string | — | who authorised this stored task handoff (adhoc only, requires --design-cleared-reason) |
+| `--design-cleared-reason` | string | — | why the design author cannot continue (adhoc only, requires --design-cleared-by) |
 | `--executor` | string | — | executor selected for the run. Required for push-based remote execution. For local pool and ad hoc dispatch, an explicit executor wins; otherwise daemon.yaml default_executor selects a registered executor (refusing if unavailable), or, without a default, exactly one automatic inventory executor is selected and zero or several require an executor. |
 | `--force` | bool | `false` | apply force to stored-task prerequisite policy after workflow resolution; skip automatic selection for taskless ad hoc prompts |
 | `--id` | string | — | alias for --task-id |

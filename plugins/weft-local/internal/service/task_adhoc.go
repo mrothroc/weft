@@ -16,6 +16,8 @@ import (
 	"wefthq.dev/weft/plugins/weft-local/internal/storage/sqlite"
 	"wefthq.dev/weft/plugins/weft-local/internal/taskaudit"
 	"wefthq.dev/weft/plugins/weft-local/internal/taskpolicy"
+	shared "wefthq.dev/weft/plugins/weft-local/sharedhandlers/tasks"
+	"wefthq.dev/weft/sdlc-contract/authorship"
 )
 
 type AdhocTaskCommand = daemonproto.TaskAdhocCommand
@@ -73,7 +75,7 @@ func (c *AdhocTaskCoordinator) Apply(ctx context.Context, p daemonproto.AdhocEff
 
 // applyWithStep keeps opt-in publication inside the existing signed effect owner.
 // The historical callback may only reconcile original evidence, never mutate.
-func (c *AdhocTaskCoordinator) applyWithStep(ctx context.Context, p daemonproto.AdhocEffectParams, step func(context.Context, storage.Store, daemonproto.AdhocEffectParams, AdhocTaskCommand) (string, error), historical func(context.Context, storage.Store, daemonproto.AdhocEffectResult) error) (result daemonproto.AdhocEffectResult, err error) {
+func (c *AdhocTaskCoordinator) applyWithStep(ctx context.Context, p daemonproto.AdhocEffectParams, step func(context.Context, storage.Store, daemonproto.AdhocEffectParams, AdhocTaskCommand, *ClaimReceipt) (string, error), historical func(context.Context, storage.Store, daemonproto.AdhocEffectResult) error) (result daemonproto.AdhocEffectResult, err error) {
 	if _, err = c.authenticate(p); err != nil {
 		return result, err
 	}
@@ -124,7 +126,8 @@ func (c *AdhocTaskCoordinator) applyWithStep(ctx context.Context, p daemonproto.
 		if e = sqlite.AdhocSavepoint(scoped, tx, true); e != nil {
 			return e
 		}
-		phase, effectErr := step(scoped, tx, p, command)
+		var claim ClaimReceipt
+		phase, effectErr := step(scoped, tx, p, command, &claim)
 		var ack *executor.ArtifactAck
 		if effectErr == nil && p.Operation.Kind == "artifact" {
 			if command.Artifact == nil || command.Artifact.Binding.TaskRef != p.Operation.Scope.TaskRef {
@@ -140,6 +143,13 @@ func (c *AdhocTaskCoordinator) applyWithStep(ctx context.Context, p daemonproto.
 			}
 			phase = "refused"
 			refusal = effectErr.Error()
+			var denied *shared.ClaimAuthorshipDenied
+			if errors.As(effectErr, &denied) && denied.Outcome == string(authorship.OutcomeMismatch) {
+				refusalKind = "claim_authorship_mismatch"
+			}
+			if errors.Is(effectErr, errClaimAlreadyHeld) {
+				refusalKind = "claim_already_held"
+			}
 			var unchecked *taskpolicy.ReleaseCheckRequiredError
 			if errors.As(effectErr, &unchecked) {
 				refusal = unchecked.Error()
@@ -166,6 +176,12 @@ func (c *AdhocTaskCoordinator) applyWithStep(ctx context.Context, p daemonproto.
 		receipt.RefusalKind = refusalKind
 		receipt.ArtifactReason = artifactReason
 		if effectErr == nil {
+			if command.ClaimPolicy != nil {
+				receipt.ClaimResult = &daemonproto.AdhocClaimResult{Version: command.ClaimPolicy.Version, Performed: claim.Authorship != nil}
+				if a := claim.Authorship; a != nil {
+					receipt.ClaimResult.Assessment = &daemonproto.ClaimAssessment{Outcome: a.Outcome, Reason: a.Reason}
+				}
+			}
 			receipt.Artifact = ack
 			if p.Operation.Kind == "escalate" {
 				receipt.Event = command.Event
@@ -217,7 +233,10 @@ func (c *AdhocTaskCoordinator) Cancel(ctx context.Context, p daemonproto.AdhocCa
 	})
 	return result, err
 }
-func (c *AdhocTaskCoordinator) step(ctx context.Context, tx storage.Store, p daemonproto.AdhocEffectParams, cmd AdhocTaskCommand) (string, error) {
+
+var errClaimAlreadyHeld = errors.New("claim handoff requires a new claim")
+
+func (c *AdhocTaskCoordinator) step(ctx context.Context, tx storage.Store, p daemonproto.AdhocEffectParams, cmd AdhocTaskCommand, claim *ClaimReceipt) (string, error) {
 	i := p.Operation
 	taskID := i.Scope.TaskRef
 	svc := c.TaskService(tx).InTransaction(tx)
@@ -244,9 +263,19 @@ func (c *AdhocTaskCoordinator) step(ctx context.Context, tx storage.Store, p dae
 		if err != nil {
 			return "", err
 		}
+		var waiver ClaimWaiver
+		if policy := cmd.ClaimPolicy; policy != nil && policy.Handoff != nil {
+			if task.ClaimedBy == i.ActorID {
+				return "", errClaimAlreadyHeld
+			}
+			waiver = ClaimWaiver{Actor: policy.Handoff.Actor, Reason: policy.Handoff.Reason}
+		}
 		if task.ClaimedBy != i.ActorID {
-			if _, err := svc.ClaimForCompletionLock(ctx, taskID, i.ActorID); err != nil {
+			if _, err := svc.ClaimForCompletionLock(ctx, taskID, i.ActorID, WithClaimWaiver(waiver), WithClaimReceipt(claim)); err != nil {
 				return "", err
+			}
+			if cmd.ClaimPolicy != nil && claim.Authorship == nil {
+				return "", errors.New("claim assessment unavailable")
 			}
 		}
 		task, err = tx.GetTask(ctx, taskID)

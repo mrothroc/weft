@@ -1,0 +1,58 @@
+package dispatch
+
+import (
+	"context"
+	"errors"
+	"strings"
+
+	"wefthq.dev/weft/core/plugin/daemonproto"
+	"wefthq.dev/weft/internal/daemon/taskcoord"
+)
+
+// ClaimReport is independent of the eventual execution outcome.
+type ClaimReport struct {
+	Authorship       *daemonproto.ClaimAssessment `json:"authorship,omitempty"`
+	AuthorshipStatus string                       `json:"authorship_status,omitempty"`
+}
+
+const handoffUsage = "Supply both --design-cleared-by and --design-cleared-reason with nonblank values for a stored task and --placement adhoc."
+
+// ValidateClaimHandoff validates an explicitly requested handoff, even if both flags were blank.
+func ValidateClaimHandoff(placement, taskID string, h daemonproto.ClaimHandoff) (daemonproto.ClaimHandoff, error) {
+	if placement != "adhoc" || strings.TrimSpace(taskID) == "" || !h.Valid() {
+		return daemonproto.ClaimHandoff{}, RefuseInput("CLAIM_HANDOFF_INVALID", errors.New(handoffUsage))
+	}
+	return daemonproto.ClaimHandoff{Actor: strings.TrimSpace(h.Actor), Reason: strings.TrimSpace(h.Reason)}, nil
+}
+
+// reserveTask binds the one-claim handoff to the same signed request as the
+// range precondition. Return only acknowledged evidence, before activation.
+func (p *PreparedDispatch) reserveTask(ctx context.Context, coordination *taskcoord.Adapter) (ClaimReport, error) {
+	command := daemonproto.TaskAdhocCommand{}
+	if p.service.deps.Adhoc.ClaimReporting {
+		command.ClaimPolicy = &daemonproto.AdhocClaimPolicy{Version: 1}
+		if handoff := p.input.ClaimHandoff; handoff.Valid() {
+			command.ClaimPolicy.Handoff = &handoff
+		}
+	}
+	if p.rangePosition != nil {
+		command.ExpectedUpdatedAt = &p.rangePosition.UpdatedAt
+		command.RangePrecondition = &daemonproto.TaskRangePrecondition{Entry: p.rangePlan.Range.Entry, Position: *p.rangePosition}
+	}
+	reserve, e := coordination.Request("reserve", command)
+	if e != nil {
+		return ClaimReport{}, e
+	}
+	receipt, e := coordination.Execute(ctx, reserve)
+	if e != nil {
+		return ClaimReport{}, e
+	}
+	switch {
+	case receipt.ClaimResult == nil:
+		return ClaimReport{AuthorshipStatus: "unavailable"}, nil
+	case !receipt.ClaimResult.Performed:
+		return ClaimReport{AuthorshipStatus: "not_claimed"}, nil
+	default:
+		return ClaimReport{Authorship: receipt.ClaimResult.Assessment}, nil
+	}
+}

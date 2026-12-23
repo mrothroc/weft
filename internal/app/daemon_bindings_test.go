@@ -528,3 +528,24 @@ func TestPinnedLocalInboxRecoveryLookup(t *testing.T) {
 		t.Fatalf("unexpected provider lookups=%+v", inbox.requests)
 	}
 }
+
+func TestAdhocClaimReportingFollowsDaemonCapability(t *testing.T) {
+	for _, tc := range []struct {
+		name            string
+		remote, reports bool
+	}{{"local", false, true}, {"hosted", true, true}, {"older", true, false}} {
+		t.Run(tc.name, func(t *testing.T) {
+			root := characterizationAppIsolation(t)
+			pm, router, tr := bindingFixture(t, root, tc.remote)
+			if tc.reports {
+				owner, _ := pm.GetPlugin(tr.tag)
+				daemon := owner.Discovered.Manifest.Components.Get("daemon")
+				daemon.Capabilities = append(daemon.Capabilities, plugin.CapabilityDecl{Name: public.CapabilityAdhocClaim, Trust: daemon.Capabilities[0].Trust})
+			}
+			b := resolveBindingFixture(t, root, router)
+			if b.Deps.Adhoc.ClaimReporting != tc.reports {
+				t.Fatalf("claim reporting=%t, want %t", b.Deps.Adhoc.ClaimReporting, tc.reports)
+			}
+		})
+	}
+}

@@ -118,12 +118,16 @@ func TestTasksDispatchRangeReachesForegroundService(t *testing.T) {
 			policy := cliRangePolicy{current: tc.current}
 			gates := &cliRangeGates{}
 			calls := 0
-			provider := adhocpolicy.New(daemonproto.AdhocAttachmentScope{Audience: "fixture", ProviderNamespace: "namespace", StoreID: "store", ProviderPartition: "partition", SourceRoot: root}, func(context.Context, daemonproto.AdhocEffectParams) (string, error) {
+			provider := adhocpolicy.New(daemonproto.AdhocAttachmentScope{Audience: "fixture", ProviderNamespace: "namespace", StoreID: "store", ProviderPartition: "partition", SourceRoot: root}, func(_ context.Context, p daemonproto.AdhocEffectParams) (string, error) {
+				cmd, err := daemonproto.DecodeAdhocOperationCommand(p.Operation)
+				if err != nil || cmd.RangePrecondition == nil || cmd.ClaimPolicy == nil || cmd.ClaimPolicy.Handoff == nil || *cmd.ClaimPolicy.Handoff != (daemonproto.ClaimHandoff{Actor: "X", Reason: "Y"}) {
+					t.Errorf("range reserve lost handoff or precondition: %+v %v", cmd, err)
+				}
 				return "", fmt.Errorf("fixture reserve boundary")
 			})
 			svc := dispatch.NewService(dispatch.Deps{ProjectRoot: root, ProcessResolver: resolver, Hydration: &dispatch.DispatchDeps{Lifecycle: policy, Hydrator: iexecutor.NewMapHydrator()}, WorkflowStartStateResolver: policy, PrerequisitePolicy: func(context.Context, dispatch.DispatchTask, bool) (dispatch.PrerequisiteResult, error) {
 				return dispatch.PrerequisiteResult{MayBegin: true}, nil
-			}, Adhoc: &dispatch.AdhocDeps{RuntimeInputs: runtimepath.Capture(), Capabilities: runcomposition.Capabilities{Gates: gates, Prompts: worker.DefaultPromptContextExtractor()}, TaskOwner: "fixture", ReferenceBootstrap: func(ctx context.Context, authority *adhoclease.Store) (daemonproto.AdhocIssuerBootstrap, error) {
+			}, Adhoc: &dispatch.AdhocDeps{ClaimReporting: true, RuntimeInputs: runtimepath.Capture(), Capabilities: runcomposition.Capabilities{Gates: gates, Prompts: worker.DefaultPromptContextExtractor()}, TaskOwner: "fixture", ReferenceBootstrap: func(ctx context.Context, authority *adhoclease.Store) (daemonproto.AdhocIssuerBootstrap, error) {
 				return authority.ReferenceBootstrap(ctx, "fixture")
 			}, EngineFactory: func(string) (executor.RuntimeEngine, error) {
 				t.Fatal("range admission invoked engine")
@@ -142,7 +146,7 @@ func TestTasksDispatchRangeReachesForegroundService(t *testing.T) {
 			previous := tasksDispatchInvokerFactory
 			tasksDispatchInvokerFactory = func() (dispatchInvoker, error) { return &cliRangeInvoker{service: svc}, nil }
 			t.Cleanup(func() { tasksDispatchInvokerFactory = previous })
-			tasksDispatchCmd.SetArgs([]string{"task", "--placement", "adhoc", "--executor", "fixture", "--workflow", "opaque", "--root", root, "--stage-range", tc.token})
+			tasksDispatchCmd.SetArgs([]string{"task", "--placement", "adhoc", "--executor", "fixture", "--workflow", "opaque", "--root", root, "--stage-range", tc.token, "--design-cleared-by", " X ", "--design-cleared-reason", " Y "})
 			err = tasksDispatchCmd.Execute()
 			if err == nil || !strings.Contains(err.Error(), tc.reason) {
 				t.Fatalf("range did not reach foreground Service: %v", err)
