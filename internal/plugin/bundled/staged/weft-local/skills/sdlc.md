@@ -148,7 +148,7 @@ Break work into releases with WSJF prioritization:
    § "Release Trains"). Then create release:
    `releases action=create project_id=<id> name="v1.0" labels="train:feature,phase:1"`
 2. Create tasks assigned to the release
-3. Review the plan: `releases action=review release_id=<rid> root="<absolute-checkout-path>"`.
+3. Review the plan: `releases action=review id="<release_id>" root="<absolute-checkout-path>"`.
    For a full review with a provider that requires a checkout, use an absolute
    path within its configured `review_roots` and keep it current with its
    upstream. When weft-local serves the review, omit the `root` argument.
