@@ -57,7 +57,7 @@ var guidance = map[string]RefusalGuidance{
 	"PROGRESS_REPORT_REFUSED":                   {Cause: "The provider acknowledged and rejected the write.", NextStep: "Correct the reported precondition before redispatch."},
 	"PROGRESS_REPORT_UNAVAILABLE":               {Cause: "The host could not confirm the write.", NextStep: "Inspect the run and recovery state before redispatch."},
 	"adhoc_dispatch_invalid_input":              {Cause: "The command arguments failed validation.", NextStep: "Correct the reported flag or argument with `weft tasks dispatch --help`."},
-	ErrorKindAdhocDispatchTimeoutBelowGateLimit: {Cause: "The effective ad hoc run timeout is shorter than a gate the run will evaluate requires.", NextStep: "Pass a --timeout at or above the named minimum (the required gate limit), then retry."},
+	ErrorKindAdhocDispatchTimeoutBelowGateLimit: {Cause: "The explicit ad hoc run timeout is shorter than a gate the run will evaluate requires.", NextStep: "Pass a --timeout at or above the named minimum (the required gate limit), or omit --timeout so the run derives its default from the gate, then retry."},
 	"PROMPT_SOURCE_CONFLICT":                    {Cause: "More than one prompt source was supplied.", NextStep: "Supply exactly one of --prompt, --prompt-file PATH, or --prompt-file - and retry."},
 	"PROMPT_FILE_UNREADABLE":                    {Cause: "The prompt file could not be read.", NextStep: "Correct the path or permissions, then retry."},
 	"PROMPT_EMPTY":                              {Cause: "The supplied prompt was empty.", NextStep: "Supply non-empty prompt text, then retry."},
