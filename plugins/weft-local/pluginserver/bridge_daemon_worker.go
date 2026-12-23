@@ -197,6 +197,16 @@ const defaultPlaceholderWorkerID = "weft-local-worker"
 // lifetime — the same defect, one layer up. A foreign DB therefore still yields
 // the same clear STORAGE_INIT_FAILED error (carrying the underlying
 // IncompatibleDatabaseError) on every worker_* call.
+//
+// The success latch is deliberate: delegating every resolve through the inner
+// LazyHandle would cache the opened store but reconstruct the worker backend
+// (discarding its registration/binding and request state) on each request.
+// Pinned by TestLazyDaemonWorkerBackend_LatchesSuccessAndDoesNotRebuild
+// (success reuse), TestLazyDaemonWorkerBackend_RetriesTransientError (transient
+// retry), TestLazyDaemonWorkerBackend_DoesNotLatchFailure and
+// TestLazyDaemonWorkerBackend_IncompatibleDBStaysFatalThroughHandler (fatal not
+// re-latched here), and TestLazyDaemonWorkerBackend_CloseBeforeOpen (terminal
+// closure).
 type lazyDaemonWorkerBackend struct {
 	plugin  *weftlocal.Plugin
 	mu      sync.Mutex
