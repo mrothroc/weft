@@ -689,6 +689,27 @@ An ambiguous submission must be reconciled before any retry using the request li
 
 **Important:** The knowledge base is exclusively for human/oracle decisions -- answers to questions that only the human can resolve (requirements, priorities, trade-off preferences, scope boundaries). Agents must never write their own conclusions to the KB. Agent decisions go in `.md` files in the repository (see "Recording Agent Decisions" below).
 
+### Only decisions that outlive the release belong in the knowledge base
+
+Record a human decision only if someone would need it after the release ships.
+Decisions that belong are lasting: policies, contracts, scope boundaries, and
+lasting design choices. One-off approvals do not belong: allow one more review
+or run, merge this commit, add this task to a release, cancel this task. They
+answer the moment, expire with the release, and would later read as standing
+policy.
+
+Put one-off approvals in the audited approver and reason fields of the action,
+or in a progress note on the task or release. Leave one-off terms out of an
+entry that records a lasting decision: record the lasting decision on its own,
+not the temporary exception granted under it.
+
+Use a decision request for an unresolved decision that outlives the release.
+When the operator answers a request, weft-local records the choice in knowledge
+automatically, so the answer becomes the project's standing record. Do not use a
+decision request for a one-off approval; answering it would place an expiring
+permission in knowledge. Record a one-off approval in the audited approver and
+reason fields of the action, or in a progress note on the task or release.
+
 ## Recording Agent Decisions
 
 Agents make many technical decisions during implementation (library choices, algorithm selection, error handling strategy, API design). These are **not** oracle decisions -- they are implementation artifacts.
