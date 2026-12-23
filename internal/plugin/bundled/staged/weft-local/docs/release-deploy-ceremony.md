@@ -325,7 +325,9 @@ and a recommendation in the question. Continue unblocked work. Use
 `{{invoke "decisions" "await"}}` or `{{invoke "decisions" "list" "view" "requests" "state" "all" "project_id" "\"<project_id>\""}}`
 to check the request. When the operator uses `{{invoke "decisions" "answer"}}`,
 weft-local records the choice in knowledge automatically. Never write agent conclusions to
-the KB. See `{{invoke "docs" "get" "topic" "agent-supervision"}}` for the full example.
+the KB. See `{{invoke "docs" "get" "topic" "agent-supervision"}}` § "Only decisions
+that outlive the release belong in the knowledge base" for the record test, when
+to use a request, and where one-off approvals go instead.
 A project answer does not waive deploy gates or submit an audited deferral.
 
 ### With an agentic provider, a review draw may not converge

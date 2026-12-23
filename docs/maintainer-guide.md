@@ -688,8 +688,12 @@ recommendation in the question. Save the ID for
 `weft decisions await --request-id <id> --timeout-seconds 0`.
 Only the operator decides. A cancelled or pending request grants no approval.
 See [agent supervision](../sdlc-contract/docs/agent-supervision.md#processing-escalations)
-for the receipt and the separate parked run procedure. Architectural decisions
-become [ADRs](adr/). Keep agent conclusions in repository docs and designs.
+for the receipt and the separate parked run procedure. For the test that
+separates a lasting decision from a one-off approval, and where one-off approvals
+go instead, see [agent supervision § Only decisions that outlive the release
+belong in the knowledge base](../sdlc-contract/docs/agent-supervision.md#only-decisions-that-outlive-the-release-belong-in-the-knowledge-base).
+Architectural decisions become [ADRs](adr/). Keep agent conclusions in repository
+docs and designs.
 
 ## The weft repository is the exception
 

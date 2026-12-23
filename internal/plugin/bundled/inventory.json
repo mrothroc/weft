@@ -12,13 +12,13 @@
     },
     {
       "path": "staged/weft-local/docs/agent-onboarding.md",
-      "size_bytes": 20300,
-      "sha256": "60288a2a122bd339c346a85e4c58a70ab741d4ba13c3cf067e18c84a300ba3f1"
+      "size_bytes": 20512,
+      "sha256": "5b09bae4d73f3407b53ceb90c3f7d670ad66a2632c78726a3b5c81b09b82f8b5"
     },
     {
       "path": "staged/weft-local/docs/agent-supervision.md",
-      "size_bytes": 62209,
-      "sha256": "12d8d169792964161940a73ec145ab1253a93cdeb41dd22dc4a2cda12065115e"
+      "size_bytes": 63435,
+      "sha256": "cbc5dfcfd86d2da9c3511c35e52a1eb81d55a7af77d8b67a60a0f0b4df03935a"
     },
     {
       "path": "staged/weft-local/docs/dependency-management.md",
@@ -67,18 +67,18 @@
     },
     {
       "path": "staged/weft-local/docs/planning-workflow.md",
-      "size_bytes": 7621,
-      "sha256": "c0116e801dd53302132e62d79e8bcb26b7333d769c92397452879ff3d8c6c642"
+      "size_bytes": 7757,
+      "sha256": "6c697201aafbb9f98007b3212e979a072e6b6b29ee5548275283cf4df44f27d8"
     },
     {
       "path": "staged/weft-local/docs/release-deploy-ceremony.md",
-      "size_bytes": 29406,
-      "sha256": "7f14190ee1405d5c04bd2c2627940404dbff2b34af46de14ae997b1107b674fc"
+      "size_bytes": 29542,
+      "sha256": "c8375fea8389bc9240b6efa64a89ebc94e71b0857cf29677c7e2ce59e515dcb2"
     },
     {
       "path": "staged/weft-local/docs/release-planning.md",
-      "size_bytes": 28617,
-      "sha256": "7bfd87ab7a35b0b2c6d08b10b8bb2bcb8212ad6f5e6884bcbc2632f7e1ffea2a"
+      "size_bytes": 28753,
+      "sha256": "0cdfc5233e6fe9b1f515a796eb20c72dc5002d652184e1682df6ae0bb2a5efc3"
     },
     {
       "path": "staged/weft-local/docs/task-lifecycle.md",
@@ -196,5 +196,5 @@
       "sha256": "7200862fc78bf4199a6a190e47e4f3ca7fc40d79aab1ca3a1728528ec8076a18"
     }
   ],
-  "aggregate_size_bytes": 469335
+  "aggregate_size_bytes": 471181
 }

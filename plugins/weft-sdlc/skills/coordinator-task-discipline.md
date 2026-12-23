@@ -132,7 +132,7 @@ For manual checks, keep the `request_id` and use
 `weft decisions list --view requests --project-id <pid> --state all`.
 A timeout leaves the request `pending`. A `cancelled` request grants no approval.
 The operator answers with `weft decisions answer --request-id <id> --option <key> --decided-by human`.
-Never write agent conclusions to the KB.
+Never write agent conclusions to the KB. See `weft docs get --topic agent-supervision` § "Only decisions that outlive the release belong in the knowledge base" for the record test, when to use a request, and where one-off approvals go instead.
 
 When `answered`, weft-local automatically records the human decision in knowledge.
 Read it back with `knowledge action=get decision_id="<answer.knowledge_decision_id>"`
