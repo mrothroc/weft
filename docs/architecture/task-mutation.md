@@ -126,9 +126,9 @@ write happens any more.
   add its rows to the conflict table.
 - Characterize before changing behaviour: the existing
   `TestB4Characterization*` and `TestB5Characterization*` tests are the pattern.
-- The tool schema for `tasks update` is checked against the handler's decoded
-  fields by `TestTaskUpdateSchemaMatchesHandlerParams`; change both together,
-  then regenerate and restage the schemas.
+- Every `tasks` action schema is checked against the fields its handler reads by
+  `TestTasksSchemaMatchesHandlerParams`; change both together, then regenerate
+  and restage the schemas.
 
 ## Release admission and completion evidence
 
