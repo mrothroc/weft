@@ -61,6 +61,7 @@ var sdlcContextAllowlist = []string{
 	"work_logs",
 	"human_decision_requests",
 	"run_continuations",
+	"run_environment_problems",
 	"worktree_clearance_holds",
 	"work_sessions",
 	"workspace_assignments",

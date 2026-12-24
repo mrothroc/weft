@@ -56,10 +56,9 @@ func TestV74NeutralEnvelope_CodeReviewE2E(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		// The fixture stores POSIX-style path tokens; on Windows the CLI
 		// emits the same paths but with backslashes. The walking-skeleton
-		// scope does not require Windows coverage — the underlying byte-
-		// compat baseline already locks the formatter behaviour. Skip
-		// instead of forking the fixture.
-		t.Skip("walking-skeleton fixture uses POSIX paths; Windows is covered by review_envelope_baseline_test.go")
+		// scope does not require Windows coverage. Skip instead of forking
+		// the fixture.
+		t.Skip("walking-skeleton fixture uses POSIX paths; Windows is not covered by this fixture")
 	}
 
 	tmpDir := t.TempDir()

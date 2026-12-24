@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"time"
 	"wefthq.dev/weft/core/executor"
 	"wefthq.dev/weft/core/plugin/daemonproto"
 	"wefthq.dev/weft/plugins/weft-local/internal/model"
@@ -25,7 +26,7 @@ func (b *daemonWorkerBackend) handleComplete(ctx context.Context, params json.Ra
 	if err := decodeWorkerParams(params, &p); err != nil {
 		return nil, err
 	}
-	return b.reportTerminal(ctx, p.WorkerExecutionBinding, p.LeaseToken, "completed", func(ctx context.Context, taskID string) error {
+	return b.reportTerminal(ctx, p.WorkerExecutionBinding, p.LeaseToken, "completed", false, func(ctx context.Context, taskID string) error {
 		return fixed.reporter.Complete(ctx, taskID, p.Result)
 	})
 }
@@ -45,12 +46,24 @@ func (b *daemonWorkerBackend) handleFail(ctx context.Context, params json.RawMes
 	if err != nil {
 		return nil, err
 	}
-	return b.reportTerminal(ctx, p.WorkerExecutionBinding, p.LeaseToken, "failed", func(ctx context.Context, taskID string) error {
-		return fixed.reporter.Fail(ctx, taskID, p.Reason)
+	problem, isReport := executor.EnvironmentProblemFromReason(p.Reason)
+	binding, ok := executor.LeaseBindingFromContext(ctx)
+	if isReport && (!b.scoped || !ok || p.Run == nil || !binding.Run.Equal(*p.Run) || binding.ExecutionID != p.ExecutionID) {
+		return nil, workerProtocolError("INVALID_PARAMS", "environment report binding mismatch")
+	}
+	return b.reportTerminal(ctx, p.WorkerExecutionBinding, p.LeaseToken, "failed", isReport, func(ctx context.Context, taskID string) error {
+		if err := fixed.reporter.Fail(ctx, taskID, p.Reason); err != nil || !isReport {
+			return err
+		}
+		digest, _ := ctx.Value(processHoldDigestKey{}).(string)
+		return sqlite.RecordEnvironmentProblem(ctx, b.store, sqlite.EnvironmentTerminal{
+			Source: "worker", Root: fixed.root, TaskID: taskID, RunID: binding.Run.RunID, Attempt: binding.Run.Attempt,
+			ExecutionID: binding.ExecutionID, Generation: binding.Lease.Generation, Operation: digest,
+		}, problem, time.Now())
 	})
 }
 
-func (b *daemonWorkerBackend) reportTerminal(ctx context.Context, binding daemonproto.WorkerExecutionBinding, token, status string, report func(context.Context, string) error) (json.RawMessage, error) {
+func (b *daemonWorkerBackend) reportTerminal(ctx context.Context, binding daemonproto.WorkerExecutionBinding, token, status string, requireChange bool, report func(context.Context, string) error) (json.RawMessage, error) {
 	commitCtx, cancel := detachedTerminalContext(ctx)
 	defer cancel()
 	commitCtx, taskID, err := b.executionTokenContext(commitCtx, binding, token)
@@ -64,8 +77,11 @@ func (b *daemonWorkerBackend) reportTerminal(ctx context.Context, binding daemon
 	if err != nil {
 		return nil, workerOwnershipError(commitCtx, err, taskID)
 	}
+	if already && requireChange {
+		return nil, errors.New("environment report requires a new terminal")
+	}
 	if !already {
-		if err = report(commitCtx, taskID); err != nil && !isWorkerTerminalNoop(err) {
+		if err = report(commitCtx, taskID); err != nil && (requireChange || !isWorkerTerminalNoop(err)) {
 			return nil, workerOwnershipError(commitCtx, err, taskID)
 		}
 	}
@@ -198,7 +214,7 @@ func (b *daemonWorkerBackend) releaseTerminalLock(ctx context.Context, execution
 	if err := sqlite.ClearCompletionLock(ctx, b.store, want, capture.lockHeld, true); err != nil {
 		refusal := completionLockError(ctx, b.store, err)
 		var legacy *sqlite.LegacyCompletionLockError
-		if errors.As(err, &legacy) {
+		if errors.As(err, &legacy) && legacy != nil {
 			slog.WarnContext(ctx, "legacy completion lock refused terminal report", "task_id", taskID, "holder", legacy.Holder, "refusal", refusal.Error())
 		}
 		return retainMutationCause(refusal, err)

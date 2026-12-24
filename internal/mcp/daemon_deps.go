@@ -7,6 +7,7 @@ import (
 	"wefthq.dev/weft/core/worker"
 
 	"wefthq.dev/weft/internal/daemon/dispatch"
+	"wefthq.dev/weft/internal/daemon/environmentreport"
 	"wefthq.dev/weft/internal/daemon/escalation"
 	"wefthq.dev/weft/internal/executor"
 	"wefthq.dev/weft/internal/process"
@@ -48,6 +49,7 @@ type DaemonToolDeps struct {
 	QueueReadHint       string
 	EscalationProvider  escalation.EscalationProvider
 	PendingEscalations  *escalation.PendingReader
+	EnvironmentProblems *environmentreport.Reader
 	ModelLister         AvailableModelLister
 	PatchDownloader     PatchDownloader
 

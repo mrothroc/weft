@@ -118,7 +118,6 @@ func TestBuildWorkerBackend_LocalDaemonWorkerUsesDaemonPluginWithoutCoreAuth(t *
 		cfg,
 		canonicalTempDir(t),
 		server.URL,
-		false, // hasRemoteWorkerOperator: local daemon provider path
 		identity,
 		pm,
 		capability.New(),

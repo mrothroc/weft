@@ -152,8 +152,7 @@ var wireContracts = []wireContract{
 	//
 	// Fingerprint tags are the full canonical key set. The 2+ overlap
 	// threshold was audited against every json-tagged struct in the scan
-	// dirs: reviewEnvelopeFinding (internal/cli) carries only "severity",
-	// the prompt_extract structs carry only "description" — no false
+	// dirs: the prompt_extract structs carry only "description" — no false
 	// positives remain after the mirror deletion.
 	{
 		Name:            "NeutralViolation",

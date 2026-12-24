@@ -60,7 +60,7 @@ var requestOrders = func() map[handlerKey]orderExtractor {
 	add("daemon", byKey("session", "session_id"), "work_session_end")
 	// Pool coordination commands arrive in a witnessed envelope and mutate task
 	// rows across operations, so they serialize globally; the contract is static.
-	add("daemon", keylessOrder, "pool_task_contract", daemonproto.MethodLocalPendingEscalations)
+	add("daemon", keylessOrder, "pool_task_contract", daemonproto.MethodLocalPendingEscalations, daemonproto.MethodEnvironmentProblems)
 	add("daemon", globalOrder, "pool_task_apply", "pool_task_inspect", "pool_task_cancel", "pool_worktree_clearance_begin", "pool_worktree_clearance_end")
 	// Reconcile reads use their own read-only transaction and refuse a snapshot
 	// that changed between calls, so they need no lane.

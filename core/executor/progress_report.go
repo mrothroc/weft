@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"reflect"
 	"strings"
 	"time"
 )
@@ -24,7 +25,12 @@ type ProgressReportError struct {
 func (e *ProgressReportError) Error() string {
 	return fmt.Sprintf("progress report %s: %v", e.Outcome, e.Err)
 }
-func (e *ProgressReportError) Unwrap() error                 { return e.Err }
+func (e *ProgressReportError) Unwrap() error {
+	if e == nil {
+		return nil
+	}
+	return e.Err
+}
 func (e *ProgressReportError) ProgressReportOutcome() string { return e.Outcome }
 
 // NormalizeProgressReportError accepts neutral classifications from adapters.
@@ -37,14 +43,14 @@ func NormalizeProgressReportError(ctx context.Context, err error) error {
 	if loss := leaseLossCause(ctx, err); loss != nil {
 		var terminal *TerminalReportError
 		var audit *GateEvaluationRecoveryError
-		if errors.As(err, &terminal) || errors.As(err, &audit) {
+		if (errors.As(err, &terminal) && terminal != nil) || (errors.As(err, &audit) && audit != nil) {
 			return err
 		}
-		if errors.As(loss, &terminal) || errors.As(loss, &audit) {
+		if (errors.As(loss, &terminal) && terminal != nil) || (errors.As(loss, &audit) && audit != nil) {
 			return loss
 		}
 		var lost *LeaseLostError
-		if errors.As(loss, &lost) {
+		if errors.As(loss, &lost) && lost != nil {
 			return lost
 		}
 		return loss
@@ -54,7 +60,7 @@ func NormalizeProgressReportError(ctx context.Context, err error) error {
 		return err
 	}
 	var marker interface{ ProgressReportOutcome() string }
-	if errors.As(err, &marker) {
+	if errors.As(err, &marker) && marker != nil && nonNilErrorTarget(marker) {
 		switch marker.ProgressReportOutcome() {
 		case ProgressReportRefused, ProgressReportUnavailable:
 			return &ProgressReportError{Outcome: marker.ProgressReportOutcome(), Err: err}
@@ -94,18 +100,18 @@ func ReportProgress(ctx context.Context, source TaskSource, token string, percen
 func FailProgressReport(ctx context.Context, source TaskSource, token, id string, err error) error {
 	var terminal *TerminalReportError
 	var audit *GateEvaluationRecoveryError
-	if errors.As(err, &terminal) || errors.As(err, &audit) {
+	if (errors.As(err, &terminal) && terminal != nil) || (errors.As(err, &audit) && audit != nil) {
 		return err
 	}
 	if loss := leaseLossCause(ctx, err); loss != nil {
 		var lost *LeaseLostError
-		if errors.As(loss, &lost) {
+		if errors.As(loss, &lost) && lost != nil {
 			return lost
 		}
 		return loss
 	}
 	var progress *ProgressReportError
-	if !errors.As(err, &progress) {
+	if !errors.As(err, &progress) || progress == nil {
 		return err
 	}
 	reason := "PROGRESS_REPORT_" + strings.ToUpper(progress.Outcome) + ": " + err.Error()
@@ -116,4 +122,17 @@ func FailProgressReport(ctx context.Context, source TaskSource, token, id string
 		return &TerminalReportError{Report: TerminalReportFail, Err: errors.Join(err, failErr)}
 	}
 	return errors.Join(&HandledRunError{Reason: reason}, err)
+}
+
+func nonNilErrorTarget(target any) bool {
+	if target == nil {
+		return false
+	}
+	value := reflect.ValueOf(target)
+	switch value.Kind() {
+	case reflect.Chan, reflect.Func, reflect.Interface, reflect.Map, reflect.Pointer, reflect.Slice:
+		return !value.IsNil()
+	default:
+		return true
+	}
 }

@@ -313,7 +313,7 @@ func (b *daemonWorkerBackend) handleExecutionUnlock(ctx context.Context, params 
 
 func completionLockError(ctx context.Context, store storage.TaskStore, err error) error {
 	var headroom *sqlite.CompletionLockHeadroomError
-	if errors.As(err, &headroom) {
+	if errors.As(err, &headroom) && headroom != nil {
 		path, pathErr := sqlite.CompletionLockDatabasePath(ctx, store)
 		if pathErr != nil {
 			return mapLockStoreError(pathErr)
@@ -331,7 +331,7 @@ func completionLockError(ctx context.Context, store storage.TaskStore, err error
 	}
 
 	var legacy *sqlite.LegacyCompletionLockError
-	if !errors.As(err, &legacy) {
+	if !errors.As(err, &legacy) || legacy == nil {
 		return mapLockStoreError(err)
 	}
 	path, pathErr := sqlite.CompletionLockDatabasePath(ctx, store)
