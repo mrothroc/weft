@@ -12,8 +12,9 @@ import (
 	"wefthq.dev/weft/plugins/weft-local/internal/storage"
 )
 
-func (b *daemonDispatchMCPBackend) withPolicyTask(ctx context.Context, taskID string, selection *daemonproto.SchedulerDispatchSelection, read func(storage.Store, *model.Task) (json.RawMessage, error)) (out json.RawMessage, err error) {
-	if selection != nil {
+func (b *daemonDispatchMCPBackend) withPolicyTask(ctx context.Context, taskID string,
+	taskFailure func(context.Context, string, error) error, read func(storage.Store, *model.Task) (json.RawMessage, error)) (out json.RawMessage, err error) {
+	if selection := schedulerPolicySelection(ctx); selection != nil {
 		raw, e := json.Marshal(selection)
 		if e != nil {
 			return nil, e
@@ -30,16 +31,27 @@ func (b *daemonDispatchMCPBackend) withPolicyTask(ctx context.Context, taskID st
 			return nil, daemonproto.ErrorWithKind("METHOD_NOT_SUPPORTED", "scheduler policy storage is required", daemonproto.ErrorKindLifecycleRequired)
 		}
 		err = port.WithSchedulerPolicy(ctx, selected, func() time.Time { return time.Now().UTC() }, func(store storage.Store, task *model.Task) error { var e error; out, e = read(store, task); return e })
+		var failure *storage.SchedulerTaskReadError
+		if errors.As(err, &failure) {
+			return nil, taskFailure(ctx, taskID, failure.Err)
+		}
 		return out, err
 	}
 	task, e := b.taskSvc.Get(ctx, taskID)
-	if errors.Is(e, model.ErrNotFound) || e == nil && task == nil {
-		return nil, workerProtocolError("NOT_FOUND", fmt.Sprintf("task %s not found", taskID))
-	}
-	if e != nil {
-		return nil, workerProtocolError("INTERNAL", fmt.Sprintf("load task %s: %v", taskID, e))
+	if e != nil || task == nil {
+		return nil, taskFailure(ctx, taskID, e)
 	}
 	return read(b.store, task)
+}
+
+func prerequisiteTaskFailure(ctx context.Context, taskID string, err error) error {
+	if schedulerPolicySelection(ctx) != nil {
+		return err
+	}
+	if err == nil || errors.Is(err, model.ErrNotFound) {
+		return workerProtocolError("NOT_FOUND", fmt.Sprintf("task %s not found", taskID))
+	}
+	return workerProtocolError("INTERNAL", fmt.Sprintf("load task %s: %v", taskID, err))
 }
 
 type schedulerPolicyContextKey struct{}

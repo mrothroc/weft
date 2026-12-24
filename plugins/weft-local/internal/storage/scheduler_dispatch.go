@@ -35,3 +35,10 @@ type SchedulerPoolRecoveryStore interface {
 type SchedulerDispatchPolicyStore interface {
 	WithSchedulerPolicy(context.Context, daemonproto.SchedulerDispatchSelection, func() time.Time, func(Store, *model.Task) error) error
 }
+
+// SchedulerTaskReadError identifies the task row read after authority and cursor
+// validation. Missing policy evidence must never imply a missing task.
+type SchedulerTaskReadError struct{ Err error }
+
+func (e *SchedulerTaskReadError) Error() string { return e.Err.Error() }
+func (e *SchedulerTaskReadError) Unwrap() error { return e.Err }
