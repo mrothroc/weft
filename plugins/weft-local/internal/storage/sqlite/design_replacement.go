@@ -70,7 +70,7 @@ func ReplaceFailedDraft(ctx context.Context, store storage.Store, d *model.Desig
 
 // Match the three committed effects of one acquisition. Neither a failed
 // attempt of another run nor a release by itself establishes retirement.
-func failedPublication(ctx context.Context, tx *sql.Tx, current daemonproto.AdhocEffectClaims, d *model.Design, revision string) (bool, error) {
+func failedPublication(ctx context.Context, tx *sql.Tx, current daemonproto.AdhocEffectClaims, d *model.Design, revision string) (matched bool, err error) {
 	rows, err := tx.QueryContext(ctx, `SELECT p.receipt,f.receipt,l.receipt
  FROM adhoc_effect_consumptions p
  JOIN adhoc_effect_consumptions f USING(issuer_id,issuer_epoch,binding_id)
@@ -83,7 +83,7 @@ func failedPublication(ctx context.Context, tx *sql.Tx, current daemonproto.Adho
 	if err != nil {
 		return false, err
 	}
-	defer rows.Close()
+	defer func() { err = errors.Join(err, rows.Close()) }()
 	for rows.Next() {
 		var raw [3][]byte
 		if err = rows.Scan(&raw[0], &raw[1], &raw[2]); err != nil {
