@@ -145,7 +145,6 @@ func runWorkerMode(cmd *cobra.Command, cfg *daemon.Config, root string, verbosit
 		cfg,
 		root,
 		apiURL,
-		hasRemoteWorkerOperator,
 		identity,
 		pluginMgr,
 		capReg,
@@ -726,14 +725,12 @@ func buildWorkerBackend(
 	ctx context.Context,
 	cfg *daemon.Config,
 	root, apiURL string,
-	hasRemoteWorkerOperator bool,
 	identity coreworker.WorkerIdentity,
 	pluginMgr *plugin.PluginManager,
 	capReg *capability.Registry,
 	workerCredential workerCredentialSelection,
 	workerCredentialEnvPresent bool,
 ) (worker.TaskLeaser, executor.TaskSource, worker.WorkerLifecycle, string, error) {
-	_ = hasRemoteWorkerOperator
 	if err := requireCanonicalWorkerRoot(root); err != nil {
 		return nil, nil, nil, "", err
 	}

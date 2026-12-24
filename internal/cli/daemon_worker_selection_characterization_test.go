@@ -41,7 +41,7 @@ func TestWorkerSelection_LocalOwnerWithCredentialRefusesActionably(t *testing.T)
 			t.Fatalf("daemon owner = %q present=%t; want reconciled local-owner", owner, ok)
 		}
 		assertCredentialBlocked(t, candidate)
-		leaser, reporter, lifecycle, scope, err := buildWorkerBackend(context.Background(), testWorkerBackendConfig(), root, "", false,
+		leaser, reporter, lifecycle, scope, err := buildWorkerBackend(context.Background(), testWorkerBackendConfig(), root, "",
 			testWorkerIdentity(t), manager, registry, selection, os.Getenv(workercred.EnvCredentialVariable) != "")
 		if err == nil || err.Error() != expectedLocalCredentialRefusal("local-owner") || leaser != nil || reporter != nil || lifecycle != nil || scope != "" {
 			t.Fatalf("local selection with credential = (%T, %T, %T, %q, %v); want actionable refusal %q", leaser, reporter, lifecycle, scope, err, expectedLocalCredentialRefusal("local-owner"))
@@ -57,14 +57,14 @@ func TestWorkerSelection_LocalOwnerWithCredentialRefusesActionably(t *testing.T)
 		if err != nil || mode.TrustedRemoteOperator {
 			t.Fatalf("fixture owner mode = %+v, error = %v; want local owner", mode, err)
 		}
-		leaser, reporter, lifecycle, scope, err := buildWorkerBackend(context.Background(), testWorkerBackendConfig(), root, "", false,
+		leaser, reporter, lifecycle, scope, err := buildWorkerBackend(context.Background(), testWorkerBackendConfig(), root, "",
 			testWorkerIdentity(t), manager, registry, workerCredentialSelection{}, os.Getenv(workercred.EnvCredentialVariable) != "")
 		if err == nil || err.Error() != expectedLocalCredentialRefusal(mode.Owner) || leaser != nil || reporter != nil || lifecycle != nil || scope != "" {
 			t.Fatalf("active local owner with credential = (%T, %T, %T, %q, %v); want actionable refusal %q", leaser, reporter, lifecycle, scope, err, expectedLocalCredentialRefusal(mode.Owner))
 		}
 		// Control: the same owner selects the local backend when the credential is unset.
 		t.Setenv(workercred.EnvCredentialVariable, "")
-		leaser, _, _, _, err = buildWorkerBackend(context.Background(), testWorkerBackendConfig(), root, "", false,
+		leaser, _, _, _, err = buildWorkerBackend(context.Background(), testWorkerBackendConfig(), root, "",
 			testWorkerIdentity(t), manager, registry, workerCredentialSelection{}, false)
 		if _, ok := leaser.(*pluginWorkerBackend); err != nil || !ok {
 			t.Fatalf("local owner control = %T, error = %v; want local plugin backend", leaser, err)
@@ -81,7 +81,7 @@ func TestWorkerSelection_CredentialWithoutOwnerRefusesActionably(t *testing.T) {
 	t.Parallel()
 	root := canonicalTempDir(t)
 	// The explicit true argument below already selects credential intent; no ambient reader runs before the absent-owner refusal.
-	leaser, reporter, lifecycle, scope, err := buildWorkerBackend(context.Background(), testWorkerBackendConfig(), root, "", false,
+	leaser, reporter, lifecycle, scope, err := buildWorkerBackend(context.Background(), testWorkerBackendConfig(), root, "",
 		testWorkerIdentity(t), nil, capability.New(), workerCredentialSelection{}, true)
 	want := expectedLocalCredentialRefusal("none configured")
 	if err == nil || err.Error() != want || leaser != nil || reporter != nil || lifecycle != nil || scope != "" {
@@ -157,7 +157,7 @@ func TestWorkerSelection_UntrustedRemoteDeclarerRemainsBlockedAfterReconcile(t *
 	if err != nil || mode.TrustedRemoteOperator || !daemonManifestHasRemoteWorkerCapability(candidate.Discovered.Manifest, registry) {
 		t.Fatalf("owner mode=%+v error=%v; want untrusted remote declaration", mode, err)
 	}
-	leaser, reporter, lifecycle, scope, err := buildWorkerBackend(context.Background(), testWorkerBackendConfig(), root, "", true,
+	leaser, reporter, lifecycle, scope, err := buildWorkerBackend(context.Background(), testWorkerBackendConfig(), root, "",
 		testWorkerIdentity(t), manager, registry, selected, os.Getenv(workercred.EnvCredentialVariable) != "")
 	want := "remote worker capability requires an active trusted daemon provider declaring daemon:worker-operator; refusing direct HTTP/local fallback"
 	if err == nil || err.Error() != want || leaser != nil || reporter != nil || lifecycle != nil || scope != "" {
@@ -198,7 +198,7 @@ func TestWorkerSelection_UntrustedRemoteDeclarerWithoutCredentialRefuses(t *test
 	if credentialPresent || selected.source != nil {
 		t.Fatal("fixture must have no credential environment or selected credential")
 	}
-	leaser, reporter, lifecycle, scope, err := buildWorkerBackend(context.Background(), testWorkerBackendConfig(), root, "", true,
+	leaser, reporter, lifecycle, scope, err := buildWorkerBackend(context.Background(), testWorkerBackendConfig(), root, "",
 		testWorkerIdentity(t), manager, registry, selected, credentialPresent)
 	want := "remote worker capability requires an active trusted daemon provider declaring daemon:worker-operator; refusing direct HTTP/local fallback"
 	if err == nil || err.Error() != want || leaser != nil || reporter != nil || lifecycle != nil || scope != "" {
