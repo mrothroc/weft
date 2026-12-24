@@ -275,7 +275,7 @@ func copyPluginTree(t *testing.T, src, dst string) {
 		if mode == 0 {
 			mode = 0o600
 		}
-		if err := os.WriteFile(to, body, mode); err != nil {
+		if err := os.WriteFile(to, body, mode); err != nil { // #nosec G703 -- fixture-owned project-local plugin copy.
 			t.Fatalf("write %s: %v", to, err)
 		}
 	}
@@ -283,7 +283,7 @@ func copyPluginTree(t *testing.T, src, dst string) {
 
 func dropCapability(t *testing.T, manifest, capability string) {
 	t.Helper()
-	raw, err := os.ReadFile(manifest)
+	raw, err := os.ReadFile(manifest) // #nosec G304 -- fixture-owned project-local plugin manifest.
 	if err != nil {
 		t.Fatalf("read manifest %s: %v", manifest, err)
 	}
@@ -317,7 +317,7 @@ func dropCapability(t *testing.T, manifest, capability string) {
 		t.Fatalf("%s: capability %s has no fields beneath it", manifest, capability)
 	}
 	out := append(append([]string{}, lines[:found]...), lines[end:]...)
-	if err := os.WriteFile(manifest, []byte(strings.Join(out, "\n")), 0o600); err != nil {
+	if err := os.WriteFile(manifest, []byte(strings.Join(out, "\n")), 0o600); err != nil { // #nosec G703 -- fixture-owned project-local plugin manifest.
 		t.Fatalf("write manifest %s: %v", manifest, err)
 	}
 }
