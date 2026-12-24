@@ -185,6 +185,7 @@ For a project choice about scope or priority, first search
 `knowledge action=search project_id="<project_id>" query="<domain terms>"`.
 For a blocking run decision, follow the parked run procedure in
 `agent-supervision` and avoid filing a duplicate project question.
+See `weft docs get --topic agent-supervision` § "Which escalations the coordinator clears" for mechanical escalations the coordinator clears versus those that go to the operator.
 
 In Claude Code, prefix each command with `python3 -I "${CLAUDE_SKILL_DIR}/../../hooks/weft-ask.py"`.
 
