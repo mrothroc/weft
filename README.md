@@ -4,6 +4,10 @@
 
 [Website](https://wefthq.dev) · [Examples](https://wefthq.dev/examples.html) · [Getting started](#first-useful-result)
 
+![A scripted agent reports completion, Weft blocks it when the check expects ready but gets pending, and the corrected result passes.](docs/demos/verification-gate.gif)
+
+Scripted agent, real local verification. [Read the demo transcript](docs/demos/verification-gate.md).
+
 - You talk to your coding agent; it uses Weft to organize work, launch workers, and inspect results.
 - Reusable workflows define stages and checks, so the agent can follow an established process.
 - Start with the included software-development workflow, then ask your agent to customize its YAML.
