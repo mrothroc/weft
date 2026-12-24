@@ -167,7 +167,11 @@ func (s *guardedRunEventSink) Deliver(ctx context.Context, e executor.RunEvent) 
 	if e.Durability == "best-effort" && e.Kind != "recovery_hold" && !s.handle.Active() {
 		return executor.EventReceipt{}, errLeaseSettling
 	}
-	bound, done := s.handle.boundCall(ctx)
+	var requiredKind string
+	if e.Durability == "required" {
+		requiredKind = e.Kind
+	}
+	bound, done := s.handle.boundEventCall(ctx, requiredKind)
 	defer done()
 	receipt, err := s.sink.Deliver(bound, e)
 	if e.Durability == "required" {

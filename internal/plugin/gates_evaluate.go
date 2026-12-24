@@ -35,6 +35,9 @@ func (e *GateNotFoundError) Unwrap() error { return e.Err }
 // OwnerDeclaresGate reads the active routing owner's declaration. Declaration
 // is a routing hint, never evidence that the handler is callable (ADR 0003).
 func (r *ComponentRouter) OwnerDeclaresGate(component, name string) bool {
+	if r == nil || r.manager == nil {
+		return false
+	}
 	r.mu.RLock()
 	defer r.mu.RUnlock()
 	mp := r.findProvider(component)

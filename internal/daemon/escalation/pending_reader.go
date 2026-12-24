@@ -15,8 +15,31 @@ var ErrPendingReaderUnavailable = errors.New("pending escalations unavailable")
 
 // PendingReport is the public projection of the project's unresolved inbox.
 type PendingReport struct {
-	Count       int             `json:"count"`
-	Escalations []PendingRecord `json:"escalations"`
+	Count               int                         `json:"count"`
+	Escalations         []PendingRecord             `json:"escalations"`
+	EnvironmentProblems []PendingEnvironmentProblem `json:"environment_problems,omitempty"`
+}
+
+// PendingEnvironmentProblem is the inbox projection of a committed environment
+// report. It is deliberately separate from human-review escalations.
+type PendingEnvironmentProblem struct {
+	Source     string `json:"source,omitempty"`
+	RunID      string `json:"run_id"`
+	Attempt    uint64 `json:"attempt,omitempty"`
+	Execution  string `json:"execution_id,omitempty"`
+	Generation string `json:"generation,omitempty"`
+	ProjectID  string `json:"project_id,omitempty"`
+	TaskID     string `json:"task_id,omitempty"`
+	OccurredAt string `json:"occurred_at,omitempty"`
+	Kind       string `json:"kind"`
+	Detail     string `json:"detail"`
+}
+
+// PendingEnvironmentProblemSource supplies the environment-problem section.
+// supported=false omits the section for providers without the capability;
+// a failed supported read is returned as an error, never as absence.
+type PendingEnvironmentProblemSource interface {
+	PendingEnvironmentProblems(context.Context) (items []PendingEnvironmentProblem, supported bool, err error)
 }
 
 type PendingRecord struct {
@@ -43,9 +66,10 @@ type pendingProvider interface {
 
 // PendingReader shares one projection across the project inbox surfaces.
 type PendingReader struct {
-	provider pendingProvider
-	title    func(context.Context, string) (string, error)
-	validate func(string) error
+	provider            pendingProvider
+	title               func(context.Context, string) (string, error)
+	validate            func(string) error
+	environmentProblems PendingEnvironmentProblemSource
 	// Now supplies the projection's clock so tests pin age deterministically.
 	// NewPendingReader defaults it to time.Now; a nil value falls back to time.Now.
 	Now func() time.Time
@@ -53,6 +77,14 @@ type PendingReader struct {
 
 func NewPendingReader(provider pendingProvider, title func(context.Context, string) (string, error), validate func(string) error) *PendingReader {
 	return &PendingReader{provider: provider, title: title, validate: validate, Now: time.Now}
+}
+
+// WithEnvironmentProblems attaches the optional environment-problem section.
+func (r *PendingReader) WithEnvironmentProblems(source PendingEnvironmentProblemSource) *PendingReader {
+	if r != nil {
+		r.environmentProblems = source
+	}
+	return r
 }
 
 func (r *PendingReader) Read(ctx context.Context) (PendingReport, error) {
@@ -137,5 +169,15 @@ func (r *PendingReader) read(ctx context.Context, enforceTitleBinding bool) (Pen
 		report.Escalations = append(report.Escalations, row)
 	}
 	report.Count = len(report.Escalations)
+	if r.environmentProblems != nil {
+		items, supported, err := r.environmentProblems.PendingEnvironmentProblems(ctx)
+		if err != nil {
+			return PendingReport{}, err
+		}
+		if supported {
+			report.EnvironmentProblems = make([]PendingEnvironmentProblem, 0, len(items))
+			report.EnvironmentProblems = append(report.EnvironmentProblems, items...)
+		}
+	}
 	return report, nil
 }

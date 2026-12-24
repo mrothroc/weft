@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"log/slog"
+	"reflect"
 
 	"wefthq.dev/weft/core/executor"
 )
@@ -11,17 +12,36 @@ import (
 // RenewalStoreCategory classifies causes, never printable driver messages.
 // SQLite-specific codes stay in this provider; core receives only neutral facts.
 func RenewalStoreCategory(err error) string {
-	var coded interface{ Code() int }
 	switch {
 	case errors.Is(err, context.DeadlineExceeded):
 		return "deadline_exceeded"
 	case errors.Is(err, context.Canceled):
 		return "context_canceled"
-	case errors.As(err, &coded) && (coded.Code()&255 == 5 || coded.Code()&255 == 6):
-		return "store_busy"
-	default:
-		return ""
 	}
+	if code, ok := numericErrorCode(err); ok {
+		switch code & 255 {
+		case 5, 6:
+			return "store_busy"
+		}
+	}
+	return ""
+}
+
+// numericErrorCode unwraps a SQLite code carrier while treating a typed-nil
+// match as absent before calling Code.
+func numericErrorCode(err error) (int, bool) {
+	var coded interface{ Code() int }
+	if !errors.As(err, &coded) || coded == nil {
+		return 0, false
+	}
+	value := reflect.ValueOf(coded)
+	switch value.Kind() {
+	case reflect.Chan, reflect.Func, reflect.Interface, reflect.Map, reflect.Pointer, reflect.Slice:
+		if value.IsNil() {
+			return 0, false
+		}
+	}
+	return coded.Code(), true
 }
 
 // NormalizeStoreTransientCause joins a canceled request context onto a
@@ -32,15 +52,16 @@ func RenewalStoreCategory(err error) string {
 // context, or any other driver error, still fails closed. One owner for the
 // join; renewal and loss both call it.
 func NormalizeStoreTransientCause(ctx context.Context, err error) error {
-	var interrupted interface{ Code() int }
-	if ctx.Err() != nil && errors.As(err, &interrupted) && interrupted.Code()&255 == 9 {
-		return errors.Join(err, ctx.Err())
+	if ctx.Err() != nil {
+		if code, ok := numericErrorCode(err); ok && code&255 == 9 {
+			return errors.Join(err, ctx.Err())
+		}
 	}
 	return err
 }
 func (l *SQLiteTaskLeaser) renewalCheckFailure(ctx context.Context, ref executor.LeaseRef, err error) error {
 	var identity *RunIdentityRequiredError
-	if errors.As(err, &identity) {
+	if errors.As(err, &identity) && identity != nil {
 		return err
 	}
 	return l.renewalStoreFailure(ctx, ref, "authority_read", err)
@@ -60,16 +81,20 @@ func (l *SQLiteTaskLeaser) renewalStoreFailure(ctx context.Context, ref executor
 // only the phase and category. Driver messages and grant bearers are not logged.
 func (l *SQLiteTaskLeaser) queueStorageFailure(phase string, err error) error {
 	category := "storage_error"
-	var coded interface{ Code() int }
 	switch {
 	case errors.Is(err, context.DeadlineExceeded):
 		category = "deadline_exceeded"
 	case errors.Is(err, context.Canceled):
 		category = "context_canceled"
-	case errors.As(err, &coded) && (coded.Code()&255 == 5 || coded.Code()&255 == 6):
-		category = "sqlite_busy"
-	case errors.As(err, &coded) && coded.Code()&255 == 9:
-		category = "sqlite_interrupt"
+	default:
+		if code, ok := numericErrorCode(err); ok {
+			switch code & 255 {
+			case 5, 6:
+				category = "sqlite_busy"
+			case 9:
+				category = "sqlite_interrupt"
+			}
+		}
 	}
 	logger := l.logger
 	if logger == nil {

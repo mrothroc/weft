@@ -6,6 +6,7 @@ package app
 
 import (
 	"context"
+	"encoding/json"
 	"log/slog"
 	"path/filepath"
 	"wefthq.dev/weft/internal/worker/runtimepath"
@@ -15,6 +16,7 @@ import (
 	"wefthq.dev/weft/internal/daemon"
 	"wefthq.dev/weft/internal/daemon/adhoclease"
 	"wefthq.dev/weft/internal/daemon/dispatch"
+	"wefthq.dev/weft/internal/daemon/environmentreport"
 	daemonesc "wefthq.dev/weft/internal/daemon/escalation"
 	"wefthq.dev/weft/internal/daemon/runcomposition"
 	"wefthq.dev/weft/internal/daemon/taskcoord"
@@ -103,6 +105,15 @@ func ResolveDaemonBindings(projectRoot string, registry *executor.ExecutorRegist
 				deps.Adhoc.Continuation = true
 			}
 		}
+	}
+	{
+		binding := plugin.ComponentBinding{Component: "daemon"}
+		var invoke func(context.Context, string, json.RawMessage) (json.RawMessage, error)
+		if componentRouter != nil {
+			binding = componentRouter.Binding("daemon")
+			invoke = newDaemonInvoke(componentRouter)
+		}
+		deps.EnvironmentProblems = environmentreport.NewBindingReader(binding, projectRoot, check, invoke)
 	}
 	localSubscriber, err := taskevents.NewSocketSubscriber(projectRoot)
 	if err != nil {

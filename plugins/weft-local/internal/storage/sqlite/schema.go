@@ -59,7 +59,7 @@ func (e *IncompatibleDatabaseError) Error() string {
 // plugin chronology so a host-stamped v33 DB upgrades cleanly to the
 // current plugin version. See the v9.1 storage drift-audit
 // (section 5 item M1) for the full migration-renumbering rationale.
-const SchemaVersion = releaseReviewRequestSchemaVersion
+const SchemaVersion = environmentProblemSchemaVersion
 
 var (
 	releaseStatusDefaultSQL = quoteSQLString(string(model.ReleaseStatusPlanned))
@@ -403,7 +403,7 @@ CREATE TABLE IF NOT EXISTS knowledge_history (
     changed_at    TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_knowledge_history_decision ON knowledge_history(decision_id);
-`, releaseStatusDefaultSQL, releaseStatusCheckSQL, designStatusDefaultSQL, designStatusCheckSQL) + workSessionsSchemaDDL + workspaceSchemaDDL + workerLivenessSchemaDDL + pendingEscalationsSchemaDDL + designAttestationSchemaDDL + adhocTaskSchemaDDL + schedulerCancelSchemaDDL + decisionRepositoryDDL + decisionClaimsSchemaDDL + processHoldSchemaDDL + decisionMigrationDDL + poolCoordinationDDL + worktreeClearanceHoldDDL + ";\n" + humanDecisionDDL + ";\n" + releaseReviewSchemaDDL + ";\n" + continuationDDL
+`, releaseStatusDefaultSQL, releaseStatusCheckSQL, designStatusDefaultSQL, designStatusCheckSQL) + workSessionsSchemaDDL + workspaceSchemaDDL + workerLivenessSchemaDDL + pendingEscalationsSchemaDDL + designAttestationSchemaDDL + adhocTaskSchemaDDL + schedulerCancelSchemaDDL + decisionRepositoryDDL + decisionClaimsSchemaDDL + processHoldSchemaDDL + decisionMigrationDDL + poolCoordinationDDL + worktreeClearanceHoldDDL + ";\n" + humanDecisionDDL + ";\n" + releaseReviewSchemaDDL + ";\n" + continuationDDL + ";\n" + environmentProblemDDL
 
 func quoteSQLString(value string) string {
 	return "'" + strings.ReplaceAll(value, "'", "''") + "'"
@@ -448,6 +448,9 @@ func (s *SQLiteStore) initSchema(open schemaMigrationOpen, upgraded bool) error 
 			return err
 		}
 	} else if err := s.verifySchemaVersion(open, upgraded); err != nil {
+		return err
+	}
+	if err := verifyEnvironmentProblems(s.db); err != nil {
 		return err
 	}
 	if err := verifyHumanDecisionSchema(s.db); err != nil {

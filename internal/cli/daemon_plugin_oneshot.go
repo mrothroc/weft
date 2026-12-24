@@ -5,6 +5,7 @@ import (
 	"log/slog"
 	"os"
 
+	coreproto "wefthq.dev/weft/core/plugin/daemonproto"
 	"wefthq.dev/weft/internal/app"
 	"wefthq.dev/weft/internal/authconfig"
 	"wefthq.dev/weft/internal/daemon/daemonproto"
@@ -32,7 +33,7 @@ func newOneShotDaemonRouterImpl(root, logName, routeName string) (*plugin.Compon
 		return nil, nil, err
 	}
 	selected := selectedStoreForRoot(root)
-	readOnly := routeName == daemonproto.MethodWorkerList || routeName == daemonproto.MethodWorkerLiveness
+	readOnly := routeName == daemonproto.MethodWorkerList || routeName == daemonproto.MethodWorkerLiveness || routeName == coreproto.MethodEnvironmentProblems
 	var admission plugin.SelectedStoreReadAdmission
 	if readOnly {
 		var err error

@@ -106,6 +106,82 @@ func TestLazyDaemonWorkerBackend_RetriesTransientError(t *testing.T) {
 	}
 }
 
+// TestLazyDaemonWorkerBackend_LatchesSuccessAndDoesNotRebuild pins the success
+// half of the bridge's latch: once build succeeds, later resolves reuse that
+// backend and never re-enter build, even though the inner lazyStore already
+// caches the opened store. Without this latch every request would construct a
+// fresh worker backend and discard registration/binding state; the build-call
+// and identity assertions fail on that mutation (watched in task evidence).
+func TestLazyDaemonWorkerBackend_LatchesSuccessAndDoesNotRebuild(t *testing.T) {
+	t.Parallel()
+	l := &lazyDaemonWorkerBackend{}
+	var calls atomic.Int32
+	l.build = func() (*daemonWorkerBackend, error) {
+		calls.Add(1)
+		return &daemonWorkerBackend{}, nil
+	}
+
+	first, err := l.resolve()
+	if err != nil || first == nil {
+		t.Fatalf("first resolve = %v, %v; want a constructed backend", first, err)
+	}
+	for i := 0; i < 3; i++ {
+		again, err := l.resolve()
+		if err != nil {
+			t.Fatalf("resolve %d after success returned error: %v", i+2, err)
+		}
+		if again != first {
+			t.Fatalf("resolve %d after success returned a new backend; the success latch must reuse the built instance", i+2)
+		}
+	}
+	if calls.Load() != 1 {
+		t.Fatalf("build calls after repeated successful resolves = %d, want 1 (the success latch must not re-invoke build)", calls.Load())
+	}
+}
+
+// TestLazyDaemonWorkerBackend_CloseBeforeOpen pins terminal closure over the
+// bridge: closing the plugin's lazy store before the first worker request
+// leaves the store uncreated, and every later dispatch returns
+// STORAGE_INIT_FAILED instead of opening or resurrecting storage.
+func TestLazyDaemonWorkerBackend_CloseBeforeOpen(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	dbPath := filepath.Join(dir, "weft.db")
+	plugin, err := weftlocal.New(dbPath, weftlocal.WithProjectRoot(dir))
+	if err != nil {
+		t.Fatalf("weftlocal.New: %v", err)
+	}
+	if err := plugin.Close(); err != nil {
+		t.Fatalf("close plugin before open: %v", err)
+	}
+
+	registry := NewRegistry()
+	RegisterDaemonWorkerHandlers(registry, plugin)
+	params, err := json.Marshal(bindingRegisterParams("worker-closed", dir))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for attempt := 1; attempt <= 2; attempt++ {
+		_, err := registry.HandleRequest(context.Background(), "req-closed", hostproto.ComponentDaemon, hostproto.MethodWorkerRegister, params)
+		if err == nil {
+			t.Fatalf("worker_register attempt %d after close returned no error; want STORAGE_INIT_FAILED", attempt)
+		}
+		var protoErr *transport.ProtocolError
+		if !errors.As(err, &protoErr) {
+			t.Fatalf("worker_register attempt %d error is not *transport.ProtocolError: %v", attempt, err)
+		}
+		if protoErr.Code != hostproto.CodeStorageInitFailed {
+			t.Fatalf("worker_register attempt %d code = %q, want %s (%v)", attempt, protoErr.Code, hostproto.CodeStorageInitFailed, err)
+		}
+		if !strings.Contains(protoErr.Message, "closed") {
+			t.Fatalf("worker_register attempt %d message %q does not name terminal closure", attempt, protoErr.Message)
+		}
+	}
+	if _, err := os.Stat(dbPath); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("closed-before-open worker backend created the store: %v", err)
+	}
+}
+
 // TestLazyDaemonWorkerBackend_DoesNotLatchFailure pins the layering: this
 // bridge must NOT latch a failed build. The inner lazyStore owns
 // fatal-vs-transient classification — it retries a transient failure and

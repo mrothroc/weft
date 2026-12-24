@@ -210,7 +210,7 @@ func TestWorkerBackendRefusesNonCanonicalRoot(t *testing.T) {
 		"unclean":   physical + string(filepath.Separator) + ".",
 	} {
 		t.Run(name, func(t *testing.T) {
-			_, _, _, _, err := buildWorkerBackend(context.Background(), &daemon.Config{}, root, "", false, coreworker.WorkerIdentity{}, nil, nil, workerCredentialSelection{}, false)
+			_, _, _, _, err := buildWorkerBackend(context.Background(), &daemon.Config{}, root, "", coreworker.WorkerIdentity{}, nil, nil, workerCredentialSelection{}, false)
 			if err == nil || !strings.Contains(err.Error(), "worker project root") {
 				t.Fatalf("buildWorkerBackend(%q) error = %v, want a non-canonical root refusal", root, err)
 			}

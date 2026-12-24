@@ -522,7 +522,10 @@ composition and the lease-wide count could overstate what remains.
   deadline for the whole admitted run. It starts at execution preflight, before
   provisioning, and covers all stages, engine attempts, revisions, retry waits
   and gates through terminal selection. Dispatch preparation has a separate
-  budget. Omit the flag for no additional run deadline.
+  budget. Omit the flag and the effective run timeout is the larger of the
+  configured fallback and the largest gate request limit among the gates the
+  run may evaluate, plus a fixed one-minute margin (`AdhocDerivedTimeoutMargin`);
+  dispatch output reports the derived value, its source and the gate that set it.
   Each configured `execution_timeout` still applies per attempt. For example,
   after 35 minutes of a 45-minute run, a stage with a 30-minute attempt limit
   has at most 10 minutes left. A confirmed run expiry reports `run_timeout`

@@ -407,9 +407,7 @@ func NewWithContext(ctx context.Context, dbPath, projectRoot string, resolved *c
 		heartbeats:           pr.heartbeats,
 	}
 	qr.authTool.SetOnLoginSuccess(func() error {
-		registerManifestCapabilitiesByOwnership(a.pluginManager, a.capabilityRegistry)
-		a.refreshPluginTools()
-		return nil
+		return registerManifestCapabilitiesOnLogin(a.pluginManager, a.capabilityRegistry, a.refreshPluginTools)
 	})
 	// Wire the plugin reload primitive into the config tool. The mcp
 	// `config action=reload_plugin name=<name>` action calls back into
@@ -441,8 +439,7 @@ func NewWithContext(ctx context.Context, dbPath, projectRoot string, resolved *c
 		// publish when capability.Registry.OnChange fires. Doing
 		// caps-first means the single notify in refreshPluginTools
 		// already sees the corrected registry.
-		registerManifestCapabilitiesByOwnership(pr.pluginMgr, capReg)
-		a.refreshPluginTools()
+		registerManifestCapabilitiesOnOwnershipChange(pr.pluginMgr, capReg, a.refreshPluginTools)
 	})
 	bootSucceeded = true
 	transferred = true

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"log/slog"
+	"reflect"
 	"sync"
 	"time"
 
@@ -190,7 +191,7 @@ func (o *leaseRenewalObserver) statusLocked(ref executor.LeaseRef) (bool, bool, 
 func logWorkspaceRenewalWriteFailure(ref executor.LeaseRef, err error) {
 	root := ""
 	var rooted interface{ WorkspaceRoot() string }
-	if errors.As(err, &rooted) {
+	if errors.As(err, &rooted) && rooted != nil && nonNilErrorTarget(rooted) {
 		root = rooted.WorkspaceRoot()
 	}
 	slog.Warn("workspace renewal record stale; retrying next renewal", "root", root, "lease_id", LeaseID(ref), "generation", ref.Generation, "error", err)
@@ -226,4 +227,17 @@ type renewalRecordingObservation struct {
 	state               string
 	frontier            uint64
 	closed              bool
+}
+
+func nonNilErrorTarget(target any) bool {
+	if target == nil {
+		return false
+	}
+	value := reflect.ValueOf(target)
+	switch value.Kind() {
+	case reflect.Chan, reflect.Func, reflect.Interface, reflect.Map, reflect.Pointer, reflect.Slice:
+		return !value.IsNil()
+	default:
+		return true
+	}
 }

@@ -626,6 +626,10 @@
             "id"
           ]
         },
+        "agent_name": {
+          "type": "string",
+          "description": "Filter work logs by agent name (optional)"
+        },
         "limit": {
           "type": "integer",
           "description": "Maximum number of items to return",
