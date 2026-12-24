@@ -60,6 +60,7 @@ func (b *daemonWorkerBackend) mutateExecution(ctx context.Context, raw json.RawM
 	}
 	// Validate the complete operation before projecting its authority fields.
 	var complete any
+	var problem *executor.EnvironmentProblem
 	switch kind {
 	case "ack":
 		complete = new(daemonproto.LeaseTokenParams)
@@ -81,6 +82,13 @@ func (b *daemonWorkerBackend) mutateExecution(ctx context.Context, raw json.RawM
 		decoded, err := coreproto.DecodeWorkerFailParams(raw)
 		if err != nil {
 			return nil, err
+		}
+		problem, err = sqlite.EnvironmentFailure(decoded.Reason, decoded.LeaseToken)
+		if err != nil {
+			return nil, err
+		}
+		if problem != nil && (decoded.Run == nil || decoded.Lease == nil || decoded.ExecutionID == "") {
+			return nil, workerProtocolError("INVALID_PARAMS", "environment report requires a bound run")
 		}
 		complete = &decoded
 	case "escalate":
@@ -213,6 +221,13 @@ func (b *daemonWorkerBackend) mutateExecution(ctx context.Context, raw json.RawM
 				if e != nil {
 					return e
 				}
+				if kind == "fail" && !required && capture.terminalDigest != processDrainDigest(canonical) {
+					recorded, err := sqlite.HasWorkerEnvironmentProblem(txctx, store, taskRoot, capture.binding)
+					if err != nil {
+						return err
+					}
+					required = recorded || problem != nil
+				}
 				if required && (!duplicate || capture.terminalDigest != processDrainDigest(canonical)) {
 					return storage.ErrProcessHoldConflict
 				}
@@ -244,7 +259,7 @@ func (b *daemonWorkerBackend) mutateExecution(ctx context.Context, raw json.RawM
 				return retainMutationCause(admissionErr, err)
 			}
 			var protocol *transport.ProtocolError
-			if errors.As(err, &protocol) && protocol != nil && (protocol.Code == daemonproto.CodeReportRefused || protocol.Code == daemonproto.CodeReportUnavailable) {
+			if problem == nil && errors.As(err, &protocol) && protocol != nil && (protocol.Code == daemonproto.CodeReportRefused || protocol.Code == daemonproto.CodeReportUnavailable) {
 				reportErr = err
 				return nil
 			}

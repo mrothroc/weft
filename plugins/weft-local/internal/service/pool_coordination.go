@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"maps"
+	"strconv"
 	"time"
 
 	coord "wefthq.dev/weft/core/plugin/poolcoordproto"
@@ -224,7 +225,17 @@ func (p PoolCoordination) terminal(ctx context.Context, tx storage.Store, tasks 
 		if _, err := sqlite.RequirePoolLock(ctx, tx, ref, c.Fail.Lock); err != nil {
 			return nil, err
 		}
-		_, err := tasks.FailTask(ctx, task.ID, TaskClaimClearIntent{Reason: c.Fail.Reason, ChangedBy: actor, ExpectedUpdatedAt: &task.UpdatedAt})
+		problem, err := sqlite.EnvironmentFailure(c.Fail.Reason)
+		if err != nil {
+			return nil, err
+		}
+		_, err = tasks.FailTask(ctx, task.ID, TaskClaimClearIntent{Reason: c.Fail.Reason, ChangedBy: actor, ExpectedUpdatedAt: &task.UpdatedAt})
+		if err == nil && problem != nil {
+			err = sqlite.RecordEnvironmentProblem(ctx, tx, sqlite.EnvironmentTerminal{
+				Source: "coordinated", Root: ref.Scope.ProjectRoot, TaskID: task.ID, RunID: ref.Run.RunID, Attempt: ref.Grant.Attempt,
+				ExecutionID: ref.Grant.ExecutionID, Generation: strconv.FormatInt(ref.Grant.Generation, 10), Operation: ref.OperationID,
+			}, *problem, p.Now())
+		}
 		return &coord.TerminalResult{}, err
 	default:
 		ctx, err := sqlite.AuthorizePoolTerminal(ctx, tx, ref, c.Escalate.Lock)

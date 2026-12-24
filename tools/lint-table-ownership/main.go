@@ -189,6 +189,7 @@ var contexts = []contextSpec{
 			"human_decision_requests",
 			"release_review_attempts", "release_review_decisions",
 			"run_continuations",
+			"run_environment_problems",
 			"worktree_clearance_holds",
 			"adhoc_task_guards",
 			"adhoc_effect_consumptions", "adhoc_task_incarnations", "adhoc_issuer_provenance",
