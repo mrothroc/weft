@@ -240,6 +240,40 @@ worktree disposition or teardown verification. Expired/corrupt/no-token pruning
 is the unusable-evidence exception, not post-refusal deletion permission. Earlier
 status/progress acknowledgments are not rolled back by later audit recovery.
 
+### Retention deadlines after confirmation
+
+The prepared delivery deadline bounds final notifications and terminal submission,
+including admission time. At the worker sink, `LeaseHandle.boundCall` and its
+event-aware helper `boundEventCall` apply that deadline to calls carrying the
+handle's prepared delivery. Once the shared `TerminalOutcomeLatch` confirms
+Complete, Fail or Escalate, the helper omits that deadline for the three required
+retention events below, provided the incoming context already has a deadline.
+Unconfirmed calls, calls bound before confirmation, unbounded calls and other
+event kinds keep the delivery limit. Binding preserves the incoming context's
+earlier limits, acquisition identity and handle cancellation.
+
+| Required event | Budget supplied by `RunFinalizer.retain` |
+|---|---|
+| `checkpoint_clear` | A fresh `TerminalDrainBudget` (5 s) from the start of checkpoint deletion. |
+| `recovery_hold`, `workspace_disposition` | The remainder of one 30 s window starting on entry to retention. Deletion consumes part of this window. |
+
+Retention does not renew the lease. Each owner must still authorize its effect
+for the captured acquisition at the point of mutation. Where a live grant is
+required, using both budgets in full requires authority through the later of
+deletion start plus 5 s and retention entry plus 30 s. The windows overlap.
+A shorter grant suffices if the writes finish sooner. Physical cleanup has its
+own 30 s timeout and still requires authority, clearance and permitted disposition.
+
+A late heartbeat loss is diagnostic under R10. If required authority expires
+first, the provider must refuse the affected write. A refused deletion leaves
+the checkpoint uncleared and blocks cleanup. The session records the failed
+clearance. The finalizer preserves the workspace and requests a
+`recovery-unsettled` hold where the recorder has independent authority for the
+same acquisition. A recorded hold preserves the confirmed result. An absent
+recorder provides no acknowledgment. A refused disposition leaves the workspace
+intact and surfaces a `GateEvaluationRecoveryError` with its cause. No failure
+here permits another terminal report or reverses an acknowledged deletion.
+
 ### Failed, undelivered, unmoved lease branch disposition
 
 The built-in local managed provisioner applies the exception in
