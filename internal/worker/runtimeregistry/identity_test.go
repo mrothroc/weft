@@ -47,6 +47,36 @@ func TestClassify(t *testing.T) {
 			want:     VerdictUncertain,
 		},
 		{
+			name:     "args unavailable is uncertain: no signal and no prune",
+			probeErr: &procidentity.ProcessStateError{PID: 4242, Kind: procidentity.ErrProcessArgsUnavailable},
+			want:     VerdictUncertain,
+		},
+		{
+			name:     "not exec is uncertain: no signal and no prune",
+			probeErr: &procidentity.ProcessStateError{PID: 4242, Kind: procidentity.ErrProcessNotExec},
+			want:     VerdictUncertain,
+		},
+		{
+			name:     "exiting is uncertain: no signal and no prune",
+			probeErr: &procidentity.ProcessStateError{PID: 4242, Kind: procidentity.ErrProcessExiting},
+			want:     VerdictUncertain,
+		},
+		{
+			name:     "exited unreaped is uncertain: no signal and no prune",
+			probeErr: &procidentity.ProcessStateError{PID: 4242, Kind: procidentity.ErrProcessExited},
+			want:     VerdictUncertain,
+		},
+		{
+			name:     "unverifiable is uncertain: no signal and no prune",
+			probeErr: procidentity.ErrProcessUnverifiable,
+			want:     VerdictUncertain,
+		},
+		{
+			name:     "read error is uncertain: no signal and no prune",
+			probeErr: &procidentity.ReadError{PID: 4242, Op: "probe", Err: errors.New("permission denied")},
+			want:     VerdictUncertain,
+		},
+		{
 			name:     "definitive ErrProcessGone sentinel authorizes pruning",
 			probeErr: fmt.Errorf("procidentity: pid 4242: %w", procidentity.ErrProcessGone),
 			want:     VerdictGone,

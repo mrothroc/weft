@@ -187,6 +187,16 @@ func bindingAdmissionError(kind, message string) error {
 	return daemonproto.ErrorWithKind(code, message, kind)
 }
 
+// workerBindingHeldRefusal returns only a concrete held-binding refusal; a
+// typed-nil ProtocolError in the chain is not a refusal.
+func workerBindingHeldRefusal(err error) *transport.ProtocolError {
+	var refusal *transport.ProtocolError
+	if errors.As(err, &refusal) && refusal != nil && refusal.Details[daemonproto.ErrorKindDetailKey] == workerBindingHeldErrorKind {
+		return refusal
+	}
+	return nil
+}
+
 func (b *daemonWorkerBackend) handleRegister(ctx context.Context, params json.RawMessage) (json.RawMessage, error) {
 	p, err := hostproto.DecodeWorkerRegisterParams(params)
 	if err != nil {
@@ -267,8 +277,7 @@ func (b *daemonWorkerBackend) handleRegister(ctx context.Context, params json.Ra
 	}
 	revision, err := b.prepareRegistration(preparation, old)
 	if err != nil {
-		var refusal *transport.ProtocolError
-		if errors.As(err, &refusal) && refusal.Details[daemonproto.ErrorKindDetailKey] == workerBindingHeldErrorKind {
+		if refusal := workerBindingHeldRefusal(err); refusal != nil {
 			var dimensions []string
 			if old.workerID != id {
 				dimensions = append(dimensions, "worker identity")

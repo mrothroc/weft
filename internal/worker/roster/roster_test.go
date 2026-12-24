@@ -2,6 +2,7 @@ package roster
 
 import (
 	"encoding/json"
+	"errors"
 	"os/exec"
 	"runtime"
 	"testing"
@@ -88,6 +89,108 @@ func TestBuild_UnsupportedProbeIsUnknown(t *testing.T) {
 		t.Fatalf("unsupported probe with fleet duplicate => %+v, want one unknown row", rows)
 	}
 	assertLocalEvidence(t, rows[0], "local_unverified")
+}
+
+// TestBuild_StateClassification pins the display contract for every probe
+// outcome: only proven absence (Signal(0) false, ErrProcessGone, or a live
+// identity mismatch) renders dead. Every uncertain probe error renders unknown
+// with local_unverified evidence, never dead.
+func TestBuild_StateClassification(t *testing.T) {
+	origAlive := isProcessAliveFn
+	origProbe := probeFn
+	t.Cleanup(func() { isProcessAliveFn = origAlive; probeFn = origProbe })
+
+	base := time.Date(2026, 7, 2, 14, 0, 0, 0, time.UTC)
+	live := procidentity.Identity{StartedAt: base, Exe: "/bin/weft"}
+	readErr := &procidentity.ReadError{PID: 42, Op: "test read", Err: errors.New("permission denied")}
+	cases := []struct {
+		name         string
+		alive        bool
+		live         procidentity.Identity
+		probeErr     error
+		wantState    string
+		wantEvidence EvidenceLevel
+	}{
+		{
+			name: "signal-zero false is proven absent", alive: false,
+			wantState: StateDead, wantEvidence: EvidenceVerifiedLocal,
+		},
+		{
+			name: "matching identity is alive", alive: true, live: live,
+			wantState: StateAlive, wantEvidence: EvidenceVerifiedLocal,
+		},
+		{
+			name: "mismatched live identity is dead", alive: true,
+			live:      procidentity.Identity{StartedAt: base.Add(time.Hour), Exe: "/bin/weft"},
+			wantState: StateDead, wantEvidence: EvidenceVerifiedLocal,
+		},
+		{
+			name: "gone is dead", alive: true,
+			probeErr:  &procidentity.ReadError{PID: 42, Op: "probe", Err: procidentity.ErrProcessGone},
+			wantState: StateDead, wantEvidence: EvidenceVerifiedLocal,
+		},
+		{
+			name: "args unavailable is unknown", alive: true,
+			probeErr:  &procidentity.ProcessStateError{PID: 42, Kind: procidentity.ErrProcessArgsUnavailable},
+			wantState: StateUnknown, wantEvidence: EvidenceLocalUnverified,
+		},
+		{
+			name: "not exec is unknown", alive: true,
+			probeErr:  &procidentity.ProcessStateError{PID: 42, Kind: procidentity.ErrProcessNotExec},
+			wantState: StateUnknown, wantEvidence: EvidenceLocalUnverified,
+		},
+		{
+			name: "exiting is unknown", alive: true,
+			probeErr:  &procidentity.ProcessStateError{PID: 42, Kind: procidentity.ErrProcessExiting},
+			wantState: StateUnknown, wantEvidence: EvidenceLocalUnverified,
+		},
+		{
+			name: "exited unreaped is unknown", alive: true,
+			probeErr:  &procidentity.ProcessStateError{PID: 42, Kind: procidentity.ErrProcessExited},
+			wantState: StateUnknown, wantEvidence: EvidenceLocalUnverified,
+		},
+		{
+			name: "unverifiable is unknown", alive: true,
+			probeErr:  procidentity.ErrProcessUnverifiable,
+			wantState: StateUnknown, wantEvidence: EvidenceLocalUnverified,
+		},
+		{
+			name: "read error is unknown", alive: true,
+			probeErr:  readErr,
+			wantState: StateUnknown, wantEvidence: EvidenceLocalUnverified,
+		},
+		{
+			name: "unsupported probe is unknown", alive: true,
+			probeErr:  procidentity.ErrUnsupported,
+			wantState: StateUnknown, wantEvidence: EvidenceLocalUnverified,
+		},
+		{
+			name: "unclassified error is unknown", alive: true,
+			probeErr:  errors.New("unexpected probe failure"),
+			wantState: StateUnknown, wantEvidence: EvidenceLocalUnverified,
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			isProcessAliveFn = func(int) bool { return tc.alive }
+			probeFn = func(int) (procidentity.Identity, error) { return tc.live, tc.probeErr }
+
+			rows := Build([]runtimeregistry.Entry{{
+				WorkerID: "worker-x", PID: 42, StartedAt: base, Exe: "/bin/weft",
+				Mode: runtimeregistry.ModeForeground,
+			}})
+			if len(rows) != 1 {
+				t.Fatalf("want 1 row, got %d", len(rows))
+			}
+			if rows[0].State != tc.wantState {
+				t.Errorf("state = %q, want %q", rows[0].State, tc.wantState)
+			}
+			if rows[0].EvidenceLevel != tc.wantEvidence {
+				t.Errorf("evidence = %q, want %q", rows[0].EvidenceLevel, tc.wantEvidence)
+			}
+		})
+	}
 }
 
 // TestBuild_SortsAndLabels verifies rows are sorted by worker id and every row

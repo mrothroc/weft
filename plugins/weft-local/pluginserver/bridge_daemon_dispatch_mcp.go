@@ -212,7 +212,7 @@ func (b *daemonDispatchMCPBackend) handlePrerequisiteCheck(ctx context.Context, 
 	if p.TaskID == "" {
 		return nil, workerProtocolError("INVALID_PARAMS", "prerequisite_check requires task_id")
 	}
-	return b.withPolicyTask(ctx, p.TaskID, schedulerPolicySelection(ctx), func(store storage.Store, task *model.Task) (json.RawMessage, error) {
+	return b.withPolicyTask(ctx, p.TaskID, prerequisiteTaskFailure, func(store storage.Store, task *model.Task) (json.RawMessage, error) {
 		policy := b.prerequisites
 		if schedulerPolicySelection(ctx) != nil {
 			policy = pluginservice.NewSDLCPrerequisitePolicy(pluginservice.WithPrerequisiteReleaseStore(store), pluginservice.WithPrerequisiteProcessDefinitions(pluginservice.NewWorkflowProcessDefinitionLookup(store, b.root)))

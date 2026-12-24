@@ -257,7 +257,7 @@ func TestDisabledPluginWorkerDispatchLease(t *testing.T) {
 				t.Errorf("enabled daemon provider=%s, want remote fixture", owner.Discovered.Manifest.Name)
 			}
 			identity := coreworker.WorkerIdentity{WorkerID: "fixture-worker", Engines: []string{"codex"}, MaxParallel: 1, Version: "1.0", Labels: map[string]string{coreworker.ProjectRootLabel: root}}
-			leaser, _, lifecycle, _, err := buildWorkerBackend(ctx, &daemon.Config{}, root, "", reg.Has("daemon:worker-operator"), identity, pm, reg, selected, false)
+			leaser, _, lifecycle, _, err := buildWorkerBackend(ctx, &daemon.Config{}, root, "", identity, pm, reg, selected, false)
 			if err != nil {
 				t.Fatal(err)
 			}

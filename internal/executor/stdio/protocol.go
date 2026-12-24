@@ -4,7 +4,9 @@ import (
 	"encoding/json"
 	"fmt"
 
+	coreexecutor "wefthq.dev/weft/core/executor"
 	"wefthq.dev/weft/internal/executor"
+	"wefthq.dev/weft/internal/executor/cliexec"
 )
 
 // validActions is the set of event actions the protocol recognizes from executors.
@@ -100,6 +102,15 @@ func parseAndValidate(line []byte, taskID string) (executor.Event, error) {
 		}
 		if fe.Reason == "" {
 			return nil, fmt.Errorf("failed event missing required field reason")
+		}
+		problem, status := cliexec.DecodeEnvironmentProblem(fe.Reason)
+		switch status {
+		case cliexec.EnvironmentProblemFound:
+			fe.Reason = problem.FailureReason()
+			fe.Err = &coreexecutor.EnvironmentProblemError{Problem: problem}
+		case cliexec.EnvironmentProblemMalformed:
+			fe.Reason = cliexec.MalformedEnvironmentProblemFailedEvent(fe.TaskID).Reason
+			fe.Err = nil
 		}
 		return fe, nil
 

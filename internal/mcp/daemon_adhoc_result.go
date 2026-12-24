@@ -22,6 +22,7 @@ type AdhocDispatchResult struct {
 	ExitCode          int                              `json:"exit_code"`
 	Observation       *AdhocRunObservation             `json:"observation,omitempty"`
 	EngineProvenance  *executor.EngineProvenance       `json:"engine_provenance,omitempty"`
+	RunTimeout        *dispatch.AdhocRunTimeout        `json:"run_timeout,omitempty"`
 	StageProvenance   []executor.StageEngineProvenance `json:"stage_provenance,omitempty"`
 	Result            *dispatch.ResultReference        `json:"result_reference,omitempty"`
 	SnapshotStatus    executor.SnapshotStatus          `json:"snapshot_status,omitempty"`
@@ -54,7 +55,7 @@ type AdhocTerminalReceipt struct {
 
 func adhocDispatchResult(out dispatch.DispatchOutcome, err error) AdhocDispatchResult {
 	status, exitCode := dispatch.ClassifyOutcome(out, err)
-	result := AdhocDispatchResult{DetachedWarning: out.DetachedWarning, Placement: out.Placement, AdmissionKey: out.AdmissionKey, RunID: out.RunID, DispatchedAt: out.DispatchedAt, Result: out.Result, SnapshotStatus: out.SnapshotStatus, SnapshotDeadline: out.SnapshotDeadline, Status: status, ExitCode: exitCode, Recovery: out.Recovery, BindingSettlement: out.BindingSettlement, EngineProvenance: out.EngineProvenance, AdhocDiagnostic: dispatch.DiagnoseAdhoc(out, err)}
+	result := AdhocDispatchResult{DetachedWarning: out.DetachedWarning, Placement: out.Placement, AdmissionKey: out.AdmissionKey, RunID: out.RunID, DispatchedAt: out.DispatchedAt, Result: out.Result, SnapshotStatus: out.SnapshotStatus, SnapshotDeadline: out.SnapshotDeadline, Status: status, ExitCode: exitCode, Recovery: out.Recovery, BindingSettlement: out.BindingSettlement, EngineProvenance: out.EngineProvenance, RunTimeout: out.RunTimeout, AdhocDiagnostic: dispatch.DiagnoseAdhoc(out, err)}
 	if err != nil {
 		result.Error = err.Error()
 	}

@@ -152,6 +152,7 @@ func renderDispatchJSON(out io.Writer, result dispatch.DispatchOutcome, err erro
 
 		LeaseBranchDisposition *executor.LeaseBranchDisposition `json:"lease_branch_disposition,omitempty"`
 		EngineProvenance       *executor.EngineProvenance       `json:"engine_provenance,omitempty"`
+		RunTimeout             *dispatch.AdhocRunTimeout        `json:"run_timeout,omitempty"`
 		StageProvenance        []executor.StageEngineProvenance `json:"stage_provenance,omitempty"`
 		*dispatch.AdhocDiagnostic
 	}{
@@ -165,6 +166,7 @@ func renderDispatchJSON(out io.Writer, result dispatch.DispatchOutcome, err erro
 		ArtifactRecovery:       result.ArtifactRecovery, Recovery: result.Recovery,
 		BindingSettlement:      result.BindingSettlement,
 		EngineProvenance:       result.EngineProvenance,
+		RunTimeout:             result.RunTimeout,
 		GateDiagnostics:        result.GateDiagnostics(),
 		DisputeDiagnostics:     dispatchDisputeDiagnostics(result),
 		GateEvaluationsCommand: gateEvaluationsCommand(result.TaskID),

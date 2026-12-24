@@ -214,7 +214,7 @@ func (b *daemonWorkerBackend) releaseTerminalLock(ctx context.Context, execution
 	if err := sqlite.ClearCompletionLock(ctx, b.store, want, capture.lockHeld, true); err != nil {
 		refusal := completionLockError(ctx, b.store, err)
 		var legacy *sqlite.LegacyCompletionLockError
-		if errors.As(err, &legacy) {
+		if errors.As(err, &legacy) && legacy != nil {
 			slog.WarnContext(ctx, "legacy completion lock refused terminal report", "task_id", taskID, "holder", legacy.Holder, "refusal", refusal.Error())
 		}
 		return retainMutationCause(refusal, err)

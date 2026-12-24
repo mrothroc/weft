@@ -67,7 +67,31 @@ func renderWorkerEscalationsTable(out io.Writer, report escalation.PendingReport
 			return err
 		}
 	}
-	return w.Flush()
+	if err := w.Flush(); err != nil {
+		return err
+	}
+	if len(report.EnvironmentProblems) == 0 {
+		return nil
+	}
+	if _, err := fmt.Fprintln(out, "\nENVIRONMENT PROBLEMS"); err != nil {
+		return err
+	}
+	ew := tabwriter.NewWriter(out, 0, 0, 2, ' ', 0)
+	if _, err := fmt.Fprintln(ew, "RUN\tTASK\tKIND\tDETAIL\tOCCURRED"); err != nil {
+		return err
+	}
+	for _, row := range report.EnvironmentProblems {
+		if _, err := fmt.Fprintf(ew, "%s\t%s\t%s\t%s\t%s\n",
+			sanitizeCell(dashIfEmpty(row.RunID)),
+			sanitizeCell(dashIfEmpty(row.TaskID)),
+			sanitizeCell(row.Kind),
+			sanitizeCell(row.Detail),
+			sanitizeCell(dashIfEmpty(row.OccurredAt)),
+		); err != nil {
+			return err
+		}
+	}
+	return ew.Flush()
 }
 
 func dashIfEmpty(value string) string {

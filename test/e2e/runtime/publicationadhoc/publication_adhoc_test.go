@@ -60,7 +60,7 @@ func TestAdhocLocalDeliveryPublication(t *testing.T) {
 			e2eutil.AssertPublicationPrompt(t, f)
 			f.AssertGitExecution()
 			text := string(got.out)
-			if !strings.Contains(text, `gate="verification"`) {
+			if !strings.Contains(text, ` gate="verification"`) {
 				t.Fatalf("missing real gate output: %s %v", text, got.err)
 			}
 			expected := "outcome=escalated exit_code=3"
