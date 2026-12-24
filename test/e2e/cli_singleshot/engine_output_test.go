@@ -89,7 +89,7 @@ func TestCLISingleShotEngineOutput(t *testing.T) {
 				t.Fatalf("dispatch exit=%d:\n%s\n%s", code, out, stderr)
 			}
 			singleShotTerminal(t, out, 0, "completed")
-			for _, want := range []string{`mode="no-workflow" gates=[]`, "result=validated "} {
+			for _, want := range []string{`mode="no-workflow" gates=[]`, "result=validated ", `run_timeout=31m0s run_timeout_source="configured_fallback" run_timeout_margin=1m0s`} {
 				if !strings.Contains(out, want) {
 					t.Errorf("stdout missing %q: %s", want, out)
 				}
@@ -97,6 +97,7 @@ func TestCLISingleShotEngineOutput(t *testing.T) {
 			for _, line := range strings.Split(strings.TrimSuffix(out, "\n"), "\n") {
 				switch {
 				case strings.HasPrefix(line, `run="`), strings.HasPrefix(line, `mode="`),
+					strings.HasPrefix(line, `run_timeout=`),
 					strings.HasPrefix(line, `engine_provenance `),
 					strings.HasPrefix(line, "result=validated "), strings.HasPrefix(line, "outcome=completed "):
 				default:

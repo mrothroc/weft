@@ -46,7 +46,7 @@ func (t *txStore) schedulerPolicyTask(ctx context.Context, taskID string) (*mode
 	}
 	task, err := t.GetTask(ctx, taskID)
 	if err != nil {
-		return nil, err
+		return nil, &storage.SchedulerTaskReadError{Err: err}
 	}
 	// Claim is an authority change rather than a workflow-policy decision. Retain
 	// every fresh task field while interpreting status from the captured cursor.

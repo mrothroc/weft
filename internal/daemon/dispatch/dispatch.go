@@ -38,8 +38,8 @@ type DispatchInput struct {
 	Placement      string
 	StageRange     *worker.WorkflowRange `json:",omitempty"`
 	ImageSelection string                `json:",omitempty"`
-	// RunTimeout is the wall-clock budget for one ad hoc execution. Nil adds no
-	// deadline. It is host-only and never enqueued to a pool provider.
+	// RunTimeout is the wall-clock budget for one ad hoc execution. Nil derives
+	// one from the selected gate limits. It is host-only, never enqueued to a pool provider.
 	RunTimeout *time.Duration `json:",omitempty"`
 	// CommitIdentity is an explicit ad hoc override. Config defaults stay out of admission digests.
 	CommitIdentity config.CommitIdentity `json:",omitzero"`
@@ -106,6 +106,7 @@ type DispatchOutcome struct {
 	BindingSettlement *adhoclease.BindingSettlement `json:"binding_settlement,omitempty"`
 	SnapshotStatus    executor.SnapshotStatus       `json:"snapshot_status,omitempty"`
 	SnapshotDeadline  bool                          `json:"snapshot_deadline_exceeded,omitempty"`
+	RunTimeout        *AdhocRunTimeout              `json:"run_timeout,omitempty"`
 
 	LeaseBranchDisposition *executor.LeaseBranchDisposition `json:"lease_branch_disposition,omitempty"`
 }
@@ -144,6 +145,7 @@ type PreparedDispatch struct {
 	commitIdentity        config.CommitIdentity
 	dispatchTimeout       time.Duration
 	dispatchTimeoutSource executor.TimeoutSource
+	runTimeout            adhocRunTimeout
 	rangePlan             *worker.WorkflowRangePlan
 	rangePosition         *daemonproto.TaskRangePosition
 	rangePredecessor      *runstate.RangeHandoff
@@ -427,7 +429,7 @@ func (s *Service) prepareDispatch(ctx context.Context, input DispatchInput, cfg 
 			return nil, err
 		}
 	}
-	if err := s.validateWorkflowGateContext(ctx, p.workflow, "adhoc", executionContract, p.rangePlan); err != nil {
+	if err := s.validateAdhocWorkflowGateContext(ctx, p, executionContract); err != nil {
 		return nil, err
 	}
 	if err := p.selectRangeSource(ctx); err != nil {
@@ -620,6 +622,7 @@ func (p *PreparedDispatch) Submit(ctx context.Context) (out DispatchOutcome, err
 	}
 	out = DispatchOutcome{Placement: "adhoc", AdmissionKey: p.admission.Key, RunID: p.admission.Run.RunID, TaskID: p.input.TaskID, DispatchedAt: p.admission.Run.DispatchedAt}
 	out.EngineProvenance = p.engineProvenance()
+	out.RunTimeout = p.runTimeout.report()
 	if !p.owner {
 		return out, ErrDispatchReplay
 	}
@@ -872,11 +875,7 @@ func (p *PreparedDispatch) Submit(ctx context.Context) (out DispatchOutcome, err
 		return redaction.SanitizeDiagnosticForPublication(original, []string{p.input.Root})
 	})
 	ctx, checkDetached = observeDetached(ctx)
-	var budget time.Duration
-	if p.input.RunTimeout != nil {
-		budget = *p.input.RunTimeout
-	}
-	observation, err := runOnce(ctx, worker.RunInput{RunTimeout: budget, Lease: lease, Authority: authority.Authority(grant), HostAdhoc: true, RenewalCadence: cadence, NextSequence: 1, ResultExpectation: "workspace_result"})
+	observation, err := runOnce(ctx, worker.RunInput{RunTimeout: p.runTimeout.effective, Lease: lease, Authority: authority.Authority(grant), HostAdhoc: true, RenewalCadence: cadence, NextSequence: 1, ResultExpectation: "workspace_result"})
 	out.Observation = &observation
 	for _, receipt := range observation.Events {
 		if receipt.Event != nil && receipt.Event.Kind == "terminal_outcome" {

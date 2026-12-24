@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io/fs"
 	"sort"
 	"strings"
 
@@ -47,7 +48,7 @@ import (
 // is disjoint from every status reaches here with a status that names no state,
 // and ADR 0015 answers that with `source=initial`, not an error.
 //
-// A task that does not exist is NOT_FOUND — deliberately distinct from a
+// A missing task carries workflow_start_task_not_found, distinct from a
 // decline: "there is no such task" and "the plugin refuses this task's mapping"
 // are different answers.
 func (b *daemonDispatchMCPBackend) handleWorkflowStartState(ctx context.Context, params json.RawMessage) (json.RawMessage, error) {
@@ -70,16 +71,9 @@ func (b *daemonDispatchMCPBackend) handleWorkflowStartState(ctx context.Context,
 			definitions = service.NewWorkflowProcessDefinitionLookup(store, b.root)
 		}
 
-		processName, def, err := definitions.ResolvedProcessForTask(ctx, task)
+		processName, def, err := definitions.ResolveWorkflowStart(ctx, task)
 		if err != nil || def.Empty() {
-			// The workflow could not be resolved: there is nothing to map a status
-			// against. Naming the process it searched keeps the decline actionable.
-			return nil, daemonproto.ErrorWithKindAndReason(
-				daemonproto.CodeWorkflowStartDeclined,
-				fmt.Sprintf("workflow_start_state could not resolve the workflow for task %s (process %q)", p.TaskID, processName),
-				daemonproto.ErrorKindWorkflowStartDeclined,
-				daemonproto.DeclineReasonWorkflowUnresolved,
-			)
+			return nil, workflowStartDefinitionFailure(ctx, p.TaskID, processName, err)
 		}
 
 		mapping, decline := mapWorkflowStartState(def, status, p.RecordedState)
@@ -108,7 +102,7 @@ func (b *daemonDispatchMCPBackend) handleWorkflowStartState(ctx context.Context,
 		})
 	}
 	if p.AdhocEntryVersion == 0 {
-		return b.withPolicyTask(ctx, p.TaskID, schedulerPolicySelection(ctx), read)
+		return b.withPolicyTask(ctx, p.TaskID, workflowStartTaskFailure, read)
 	}
 	if p.AdhocEntryVersion != daemonproto.AdhocEntryVersion || p.RecordedState != nil || schedulerPolicySelection(ctx) != nil {
 		return nil, workerProtocolError("INVALID_PARAMS", "invalid fresh ad hoc entry request")
@@ -116,11 +110,8 @@ func (b *daemonDispatchMCPBackend) handleWorkflowStartState(ctx context.Context,
 	var out json.RawMessage
 	err := storage.ReadTx(ctx, b.store, func(tx storage.Store) error {
 		task, err := tx.GetTask(ctx, p.TaskID)
-		if errors.Is(err, model.ErrNotFound) || err == nil && task == nil {
-			return workerProtocolError("NOT_FOUND", "task not found")
-		}
-		if err != nil {
-			return err
+		if err != nil || task == nil {
+			return workflowStartTaskFailure(ctx, p.TaskID, err)
 		}
 		if string(task.Status) != *p.Status {
 			return daemonproto.ErrorWithKindAndReason(daemonproto.CodeWorkflowStartDeclined, "task status changed during dispatch", daemonproto.ErrorKindWorkflowStartDeclined, daemonproto.DeclineReasonNoReachableEntry)
@@ -129,6 +120,48 @@ func (b *daemonDispatchMCPBackend) handleWorkflowStartState(ctx context.Context,
 		return err
 	})
 	return out, err
+}
+
+func workflowStartDefinitionFailure(ctx context.Context, taskID, processName string, err error) error {
+	var project *service.ProjectReadError
+	if errors.As(err, &project) || service.TransientDefinitionLoad(err) || errors.Is(err, context.Canceled) {
+		return workflowStartReadFailure(ctx, "workflow definition", err)
+	}
+	// The workflow could not be resolved: there is nothing to map a status
+	// against. Naming the process it searched keeps the decline actionable.
+	return daemonproto.ErrorWithKindAndReason(
+		daemonproto.CodeWorkflowStartDeclined,
+		fmt.Sprintf("workflow_start_state could not resolve the workflow for task %s (process %q)", taskID, processName),
+		daemonproto.ErrorKindWorkflowStartDeclined,
+		daemonproto.DeclineReasonWorkflowUnresolved,
+	)
+}
+
+func workflowStartTaskFailure(ctx context.Context, taskID string, err error) error {
+	if err == nil || errors.Is(err, model.ErrNotFound) {
+		return daemonproto.EncodeWorkflowStartStateError(&daemonproto.WorkflowStartTaskNotFoundError{Message: fmt.Sprintf("task %s not found", taskID), Err: err})
+	}
+	return workflowStartReadFailure(ctx, "task", err)
+}
+
+// Only row reads and positively identified temporary loader failures reach here.
+// Keep driver diagnostics off the wire and preserve explicit refusals.
+func workflowStartReadFailure(ctx context.Context, resource string, err error) error {
+	if ctx.Err() != nil {
+		return ctx.Err()
+	}
+	if errors.Is(err, context.Canceled) {
+		return context.Canceled
+	}
+	var pe *transport.ProtocolError
+	if errors.As(err, &pe) {
+		return pe
+	}
+	if errors.Is(err, model.ErrInvalid) || errors.Is(err, model.ErrForbidden) ||
+		errors.Is(err, model.ErrUnauthorized) || errors.Is(err, model.ErrConflict) || errors.Is(err, fs.ErrPermission) {
+		return workerProtocolError("INTERNAL", "cannot read "+resource)
+	}
+	return daemonproto.EncodeWorkflowStartStateError(&daemonproto.WorkflowStartUnavailableError{Message: "temporarily unable to read " + resource, Err: err})
 }
 
 // workflowStartMapping is the pure result of the ADR 0015 mapping rule. It is a
