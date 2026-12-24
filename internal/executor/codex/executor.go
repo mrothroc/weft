@@ -241,10 +241,29 @@ func (e *CodexExecutor) Execute(ctx context.Context, workspace string, quest *ex
 	return ch, nil
 }
 
+func codexEnvironmentProblemFailure(taskID string, result execproc.Result) (executor.Event, bool) {
+	problem, status := cliexec.DecodeEnvironmentProblem(result.Stdout, result.Stderr)
+	switch status {
+	case cliexec.EnvironmentProblemFound:
+		event := cliexec.EnvironmentProblemFailedEvent(taskID, problem)
+		event.Evidence = cliexec.BuildEvidence(result, "codex exec")
+		return event, true
+	case cliexec.EnvironmentProblemMalformed:
+		event := cliexec.MalformedEnvironmentProblemFailedEvent(taskID)
+		event.Evidence = cliexec.BuildEvidence(result, "codex exec")
+		return event, true
+	default:
+		return nil, false
+	}
+}
+
 func (e *CodexExecutor) eventFromResult(taskID string, result execproc.Result) executor.Event {
 	diagnostic := cliexec.NewDiagnostic("codex", e.config.BinaryPath)
 	if failure, ok := cliexec.ProcessObservationEvent(taskID, "codex exec", result); ok {
 		return failure
+	}
+	if failed, ok := codexEnvironmentProblemFailure(taskID, result); ok {
+		return failed
 	}
 	switch result.Class {
 	case execproc.Success:

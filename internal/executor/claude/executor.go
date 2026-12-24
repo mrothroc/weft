@@ -120,10 +120,29 @@ func (e *ClaudeCodeExecutor) Execute(ctx context.Context, workspace string, ques
 	return ch, nil
 }
 
+func environmentProblemEvents(taskID string, result execproc.Result) ([]executor.Event, bool) {
+	problem, status := cliexec.DecodeEnvironmentProblem(result.Stdout, result.Stderr)
+	switch status {
+	case cliexec.EnvironmentProblemFound:
+		event := cliexec.EnvironmentProblemFailedEvent(taskID, problem)
+		event.Evidence = cliexec.BuildEvidence(result, "claude CLI")
+		return []executor.Event{event}, true
+	case cliexec.EnvironmentProblemMalformed:
+		event := cliexec.MalformedEnvironmentProblemFailedEvent(taskID)
+		event.Evidence = cliexec.BuildEvidence(result, "claude CLI")
+		return []executor.Event{event}, true
+	default:
+		return nil, false
+	}
+}
+
 func (e *ClaudeCodeExecutor) eventsFromResult(taskID string, result execproc.Result, classified StreamFailure) []executor.Event {
 	diagnostic := cliexec.NewDiagnostic("claude", e.config.BinaryPath)
 	if failure, ok := cliexec.ProcessObservationEvent(taskID, "claude CLI", result); ok {
 		return []executor.Event{failure}
+	}
+	if events, ok := environmentProblemEvents(taskID, result); ok {
+		return events
 	}
 	switch result.Class {
 	case execproc.Success, execproc.ExitError:

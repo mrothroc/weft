@@ -31,7 +31,8 @@ var ErrEmptyTaskSpec = errors.New("lease task spec is empty")
 const managedRunPreamble = "Keep this run local. Do not push, create remote references, or publish through external services. The coordinator or operator handles integration.\n" +
 	"Never stage or force-add new paths under the repository's .weft/ directory. Edits and deletions of tracked files there are allowed.\n" +
 	"Leave declared outputs on disk for the runner to publish and finish an artifact-only turn without a commit. The commit instructions below apply only to deliverable changes.\n" +
-	"Write a full commit message: a conventional-commit subject (type(scope): summary), a blank line, then a body explaining what changed and why. Follow any commit conventions the repository documents."
+	"Write a full commit message: a conventional-commit subject (type(scope): summary), a blank line, then a body explaining what changed and why. Follow any commit conventions the repository documents.\n" +
+	cliexec.EnvironmentProblemInstruction
 
 // EngineFactoryFromRegistry adapts registered engines for both placements.
 func EngineFactoryFromRegistry(registry *iexecutor.ExecutorRegistry) worker.EngineFactory {
