@@ -73,7 +73,7 @@ func withEnvironmentProblemRouter(t *testing.T, responses map[string]json.RawMes
 	return transport
 }
 
-func TestRunInspectEnvironmentProblemUnsupportedProviderHasNoSection(t *testing.T) {
+func TestEnvironmentProblemReadUnsupportedProvider(t *testing.T) {
 	root := t.TempDir()
 	seedAdhocOperation(t, root, `{"kind":"fail","version":1,"value":{"reason":"ENVIRONMENT_PROBLEM/v1 credential hidden detail"}}`)
 	transport := withEnvironmentProblemRouter(t, nil, false)
@@ -141,7 +141,7 @@ func TestRunInspectEnvironmentProblemSupportedProviderRedacts(t *testing.T) {
 	if strings.Contains(report.EnvironmentProblem.Detail, "synthetic-secret-canary") || report.EnvironmentProblem.Detail == "" {
 		t.Fatalf("detail was not redacted: %q", report.EnvironmentProblem.Detail)
 	}
-	if len(report.EnvironmentProblem.Detail) > 1024 {
+	if len(report.EnvironmentProblem.Detail) > executor.EnvironmentProblemDetailLimit {
 		t.Fatalf("detail exceeded limit: %d", len(report.EnvironmentProblem.Detail))
 	}
 }
@@ -167,7 +167,7 @@ func environmentInspectionFixture(t *testing.T, root, namespace, source, kind, d
 	return map[string]json.RawMessage{daemonproto.MethodEnvironmentProblems: result}
 }
 
-func TestRunInspectReadsAdhocEnvironmentProblemBinding(t *testing.T) {
+func TestRunInspectShowsEnvironmentProblemAdhoc(t *testing.T) {
 	root := t.TempDir()
 	seedAdhocOperation(t, root, `{"kind":"fail","version":1,"value":{"reason":"ENVIRONMENT_PROBLEM/v1 missing_input missing input"}}`)
 	db, err := sql.Open("sqlite", filepath.Join(root, ".weft", "daemon.db"))
@@ -197,12 +197,12 @@ INSERT INTO adhoc_task_bindings VALUES ('lease', 'weft-local', 'store-fixture', 
 	if err := json.Unmarshal([]byte(output), &report); err != nil {
 		t.Fatal(err)
 	}
-	if report.EnvironmentProblem == nil || report.EnvironmentProblem.Kind != "missing_input" || report.EnvironmentProblem.Source != "adhoc" {
+	if report.EnvironmentProblem == nil || report.EnvironmentProblem.Kind != "missing_input" || report.EnvironmentProblem.Source != "adhoc" || report.EnvironmentProblem.Detail != "missing input" {
 		t.Fatalf("missing provider report: %s", output)
 	}
 }
 
-func TestRunInspectReadsPoolEnvironmentProblemBinding(t *testing.T) {
+func TestRunInspectShowsEnvironmentProblemPool(t *testing.T) {
 	root := t.TempDir()
 	seedAdhocOperation(t, root, `{"kind":"fail","version":1,"value":{"reason":"ordinary failure"}}`)
 	db, err := sql.Open("sqlite", filepath.Join(root, ".weft", "daemon.db"))
@@ -235,7 +235,7 @@ INSERT INTO pool_operations VALUES ('row', ?, '2026-12-01T00:00:00.000000000Z', 
 	if err := json.Unmarshal([]byte(output), &report); err != nil {
 		t.Fatal(err)
 	}
-	if report.EnvironmentProblem == nil || report.EnvironmentProblem.Kind != "credential" || report.EnvironmentProblem.Source != "worker" {
+	if report.EnvironmentProblem == nil || report.EnvironmentProblem.Kind != "credential" || report.EnvironmentProblem.Source != "worker" || report.EnvironmentProblem.Detail != "registry unavailable" {
 		t.Fatalf("missing pool provider report: %s", output)
 	}
 }
