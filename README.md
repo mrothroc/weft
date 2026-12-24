@@ -1,10 +1,11 @@
 # weft
 
-**Your agents can change. Your rules still apply.**
+**Your agent and harness can change. Your rules still apply.**
 
 Give your coding agents a workflow they have to follow. Define stages and
 required checks in YAML. Mix models, run work in parallel, and let Weft
-manage revisions while you move on to something else.
+manage revisions while you move on to something else. AGENTS.md is a
+suggestion, weft provides enforcement.
 
 [Website](https://wefthq.dev) · [Examples](https://wefthq.dev/examples.html) · [Getting started](#first-useful-result)
 
