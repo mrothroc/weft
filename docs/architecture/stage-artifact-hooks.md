@@ -118,6 +118,15 @@ and lifecycle state, and retains claim and lock ownership. Replacement requires
 an exact revision and the same author of a mutable draft. Approved cycles cannot
 be overwritten through this hook.
 
+For a protected design, weft-local returns `ARTIFACT_REVISION_CONFLICT` at
+prepare with the recorded author and a recovery action. Wait for a live
+claimant to finish and release the task. For an approved design, use the
+approved implementation route. If an earlier run failed, inspect its
+publication, failure and release receipts. Deleting a design can destroy
+linked attestations. The [failed draft replacement rule](design-authorship-continuity.md#failed-ad-hoc-drafts)
+requires preserving that evidence. The current local store still enforces
+one design per task, so release alone cannot enable cross-author replacement.
+
 Local structural review never approves. Its acknowledgment reports pending
 independent approval, or revision feedback; existing approval gates still apply.
 Plugins whose review approves implement their own policy behind the same opaque
