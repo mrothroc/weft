@@ -15,6 +15,17 @@ import (
 
 // ComponentRouter routes requests to the correct active plugin based on component type.
 // When multiple plugins provide the same component, project-local plugins take priority.
+//
+// Nil-router contract: every exported method is safe on a nil *ComponentRouter
+// and on a router whose manager is nil. Such a router has no providers and no
+// pinned bindings: Has* predicates and capability/declaration queries report
+// absent (false, or empty zero values), Manager returns nil, Binding returns a
+// zero binding for the requested component, WatchBindingChanges is a no-op,
+// ValidateBindings succeeds because there is nothing to validate, and every
+// Route* method fails closed with the normal MissingCapability error rather
+// than panicking. Validation that requires an owner (ValidateTaskWorkflow,
+// AdhocAuthorityCall) likewise fails closed; StorageProviderProcess returns its
+// zero snapshot.
 type ComponentRouter struct {
 	releaseBindingListener func()
 	mu                     sync.RWMutex
@@ -33,12 +44,15 @@ func (r *ComponentRouter) RouteComponent(ctx context.Context, component string, 
 	if component == "" {
 		return nil, fmt.Errorf("component name is required")
 	}
+	if r == nil || r.manager == nil {
+		return nil, noActiveComponentProvider(component)
+	}
 	return r.route(ctx, component, req)
 }
 
 // HasComponentProvider returns true if any active plugin provides component.
 func (r *ComponentRouter) HasComponentProvider(component string) bool {
-	if component == "" {
+	if r == nil || r.manager == nil || component == "" {
 		return false
 	}
 	r.mu.RLock()
@@ -65,7 +79,7 @@ func (r *ComponentRouter) HasComponentProvider(component string) bool {
 // capability never resolves to a lower-precedence provider just because it was
 // encountered first.
 func (r *ComponentRouter) ComponentForCapability(capabilityName string) (string, bool) {
-	if r == nil || capabilityName == "" {
+	if r == nil || r.manager == nil || capabilityName == "" {
 		return "", false
 	}
 	r.mu.RLock()
@@ -165,7 +179,7 @@ func (r *ComponentRouter) HasReviewProvider() bool {
 // fallback preserves the pre-manifest "<type>-review" convention and ok=false
 // tells the caller it was not explicitly declared.
 func (r *ComponentRouter) ReviewGateForType(reviewType string) (gateName string, ok bool) {
-	if r == nil {
+	if r == nil || r.manager == nil {
 		return "", false
 	}
 	reviewType = strings.TrimSpace(reviewType)
@@ -230,7 +244,7 @@ func (r *ComponentRouter) HasStorageProvider() bool {
 // synchronously (probe-worthy), whereas an http/remote backend's reachability is
 // transient and must not gate boot.
 func (r *ComponentRouter) StorageProviderTransport() string {
-	if r == nil {
+	if r == nil || r.manager == nil {
 		return ""
 	}
 	r.mu.RLock()
@@ -246,7 +260,7 @@ func (r *ComponentRouter) StorageProviderTransport() string {
 // honors local-store selection and the file absence guard. Missing providers or manifests
 // default to false.
 func (r *ComponentRouter) StorageProviderConsumesLocalStore() bool {
-	if r == nil {
+	if r == nil || r.manager == nil {
 		return false
 	}
 	r.mu.RLock()
@@ -261,7 +275,7 @@ func (r *ComponentRouter) StorageProviderConsumesLocalStore() bool {
 // StorageProviderName identifies the selected storage owner in actionable errors.
 // Resolve through the same ownership map as routing, never discovery order.
 func (r *ComponentRouter) StorageProviderName() string {
-	if r == nil {
+	if r == nil || r.manager == nil {
 		return ""
 	}
 	r.mu.RLock()
@@ -278,7 +292,7 @@ func (r *ComponentRouter) StorageProviderName() string {
 // Returns "" when nothing provides the daemon component; callers render that as
 // "none configured" rather than inventing a name.
 func (r *ComponentRouter) DaemonProviderName() string {
-	if r == nil {
+	if r == nil || r.manager == nil {
 		return ""
 	}
 	if b, ok := r.pinned["daemon"]; ok {
@@ -297,7 +311,7 @@ func (r *ComponentRouter) DaemonProviderName() string {
 // daemon owner. It is not a command or a capability declaration; never parse or
 // execute it, and never consult a superseded provider for a fallback hint.
 func (r *ComponentRouter) DaemonQueueReadHint() string {
-	if r == nil {
+	if r == nil || r.manager == nil {
 		return ""
 	}
 	if b, ok := r.pinned["daemon"]; ok {
@@ -420,6 +434,13 @@ type gateInvocation struct {
 }
 
 func (r *ComponentRouter) routeGate(ctx context.Context, name string, req *Request, reader transport.GateCredentialReader) (*Response, error) {
+	if r == nil || r.manager == nil {
+		component := "gates"
+		if req != nil && req.Component != "" {
+			component = req.Component
+		}
+		return nil, noActiveComponentProvider(component)
+	}
 	invocation := &gateInvocation{name: name, reader: reader}
 	if req.Component == "review" {
 		binding, err := r.reviewEvaluationBinding()
@@ -432,6 +453,9 @@ func (r *ComponentRouter) routeGate(ctx context.Context, name string, req *Reque
 }
 
 func (r *ComponentRouter) routeInvocation(ctx context.Context, component string, req *Request, gate *gateInvocation) (*Response, error) {
+	if r == nil || r.manager == nil {
+		return nil, noActiveComponentProvider(component)
+	}
 	if binding, ok := r.pinned[component]; ok {
 		if err := r.ValidateBindings(component); err != nil {
 			return nil, err
@@ -592,6 +616,9 @@ func noActiveComponentProvider(component string) error {
 // for those paths without weakening the guarantee for components Reconcile
 // owns.
 func (r *ComponentRouter) findProvider(component string) *ManagedPlugin {
+	if r == nil || r.manager == nil {
+		return nil
+	}
 	if binding, ok := r.pinned[component]; ok {
 		if !binding.active {
 			return nil
