@@ -85,7 +85,9 @@ func registerManifestCapabilitiesByOwnership(pm *plugin.PluginManager, reg *capa
 	}
 	contributions, ready, err := pm.ManifestCapabilitySnapshot()
 	if err != nil {
-		return errors.Join(err, reg.ReplaceNamespace("manifest", nil))
+		joined := errors.Join(err, reg.ReplaceNamespace("manifest", nil))
+		slog.Error("capability snapshot refused", "error", joined)
+		return joined
 	}
 	if !ready {
 		return nil
@@ -95,4 +97,32 @@ func registerManifestCapabilitiesByOwnership(pm *plugin.PluginManager, reg *capa
 		return err
 	}
 	return nil
+}
+
+// registerManifestCapabilitiesOnLogin republishes the manifest capabilities
+// after a successful login and logs a refusal before returning it to the auth
+// callback. The error is returned so the login result tells the operator the
+// refresh failed rather than reporting a stale catalog as current.
+func registerManifestCapabilitiesOnLogin(pm *plugin.PluginManager, reg *capability.Registry, refresh func()) error {
+	err := registerManifestCapabilitiesByOwnership(pm, reg)
+	if err != nil {
+		slog.Error("capability registration refused after login", "error", err)
+	}
+	if refresh != nil {
+		refresh()
+	}
+	return err
+}
+
+// registerManifestCapabilitiesOnOwnershipChange republishes the manifest
+// capabilities on an ownership flip. Ownership listeners cannot return an
+// error, so a refusal is logged at ERROR with the error text (which identifies
+// the plugin and capability) and the tool refresh still runs.
+func registerManifestCapabilitiesOnOwnershipChange(pm *plugin.PluginManager, reg *capability.Registry, refresh func()) {
+	if err := registerManifestCapabilitiesByOwnership(pm, reg); err != nil {
+		slog.Error("capability registration refused after ownership change", "error", err)
+	}
+	if refresh != nil {
+		refresh()
+	}
 }
