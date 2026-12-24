@@ -125,6 +125,15 @@ func (p *prepareProbe) Apply(_ context.Context, _ uint64, m executor.RunStateMut
 
 func assertNoLaunch(t *testing.T, h executor.ArtifactHooks, b executor.ArtifactBinding) {
 	t.Helper()
+	calls, err := RunPrepareProbe(t, h, b)
+	var conflict *executor.ArtifactError
+	if calls != 0 || !errors.As(err, &conflict) || conflict.Reason != "ARTIFACT_REVISION_CONFLICT" {
+		t.Fatalf("launches=%d err=%v", calls, err)
+	}
+}
+
+func RunPrepareProbe(t *testing.T, h executor.ArtifactHooks, b executor.ArtifactBinding) (int, error) {
+	t.Helper()
 	raw := `process: {name: fixture}
 initial: needs_design
 states:
@@ -141,9 +150,6 @@ transitions:
 	p := &prepareProbe{root: t.TempDir(), binding: executor.RunStateContext{Run: run, AuthorRef: b.Actor, ExecutionID: lease.ExecutionID, Subject: executor.RunStateSubject{TaskRef: b.TaskRef}, Workflow: executor.RunStateWorkflow{SHA256: b.WorkflowDigest}}}
 	runner := worker.NewRunOnceExecutor(worker.RunOnceConfig{Reporter: p, Provisioner: p, RunStates: p, Artifacts: h, ExecutionSettingsVersion: 1, EngineFactory: func(string) (executor.RuntimeEngine, error) { return p, nil }})
 	_, err := runner.RunOnce(t.Context(), worker.RunInput{Lease: lease, Authority: p, RenewalCadence: time.Second, NextSequence: 1, HostAdhoc: true, ResultExpectation: "observational"})
-	var conflict *executor.ArtifactError
-	if p.calls != 0 || !errors.As(err, &conflict) || conflict.Reason != "ARTIFACT_REVISION_CONFLICT" {
-		t.Fatalf("launches=%d err=%v", p.calls, err)
-	}
+	return p.calls, err
 }
 func (*prepareProbe) EnterWorkflowState(context.Context, string, string, string) error { return nil }

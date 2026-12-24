@@ -126,7 +126,7 @@ func (t *txStore) DeleteDesign(ctx context.Context, id string) error {
 // listDesigns returns designs matching the given filter.
 func listDesigns(ctx context.Context, q querier, filter storage.DesignFilter) ([]model.Design, error) {
 	var args []any
-	var conditions []string
+	conditions := []string{"designs.retired=0"}
 	appendProjectScope(&conditions, &args, "owner.project_id", filter.ProjectIDs)
 	if filter.ProjectID != "" {
 		conditions = append(conditions, "owner.project_id = ?")
@@ -156,7 +156,7 @@ func getDesign(ctx context.Context, q querier, id string) (*model.Design, error)
 // Returns model.ErrNotFound if no design exists for the given task.
 func getDesignByTaskID(ctx context.Context, q querier, taskID string) (*model.Design, error) {
 	row := q.QueryRowContext(ctx,
-		`SELECT id, task_id, content, author, status, reviewed_at, created_at, updated_at FROM designs WHERE task_id = ?`,
+		`SELECT id, task_id, content, author, status, reviewed_at, created_at, updated_at FROM designs WHERE retired=0 AND task_id = ?`,
 		taskID,
 	)
 
@@ -245,7 +245,7 @@ func updateDesign(ctx context.Context, q querier, id string, p model.UpdateDesig
 	// through the ordinary update path.
 	result, err := q.ExecContext(ctx,
 		`UPDATE designs SET content = ?, status = ?, reviewed_at = ?, updated_at = ?
-		 WHERE id = ? AND updated_at = ?`,
+		 WHERE retired=0 AND id = ? AND updated_at = ?`,
 		content, status, formatNullableTime(reviewedAt), newUpdatedAt,
 		id, oldUpdatedAt,
 	)
@@ -266,5 +266,9 @@ func updateDesign(ctx context.Context, q querier, id string, p model.UpdateDesig
 // deleteDesign removes a design by ID.
 // Returns model.ErrNotFound if no design exists with the given ID.
 func deleteDesign(ctx context.Context, q querier, id string) error {
-	return deleteByID(ctx, q, "designs", id, "design")
+	result, err := q.ExecContext(ctx, "DELETE FROM designs WHERE id=? AND retired=0", id)
+	if err != nil {
+		return fmt.Errorf("deleting design %s: %w", id, err)
+	}
+	return requireRowsAffected(result, "deleting design", fmt.Errorf("design %s: %w", id, model.ErrNotFound))
 }
