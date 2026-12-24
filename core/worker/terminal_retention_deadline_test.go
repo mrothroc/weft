@@ -212,3 +212,22 @@ func TestTerminalRetentionDeadlineGuard(t *testing.T) {
 		check("terminal_outcome", time.Minute, deadline)
 	})
 }
+
+func TestTerminalRetentionDeadlineLostHandle(t *testing.T) {
+	_, h := auditCheckpointBinding(t)
+	if !h.Lose(executor.LeaseLossExpired, nil) {
+		t.Fatal("lease loss did not win")
+	}
+	detached, cancel := context.WithTimeout(context.WithoutCancel(h.Context()), time.Minute)
+	defer cancel()
+	bound, done := h.boundEventCall(detached, "recovery_hold")
+	defer done()
+	if !errors.Is(context.Cause(bound), executor.ErrLeaseLost) {
+		t.Fatalf("missing immediate cancellation: %v", context.Cause(bound))
+	}
+	sink := &retentionDeadlineSink{}
+	_, err := guardEventSink(sink, h).Deliver(detached, executor.RunEvent{Kind: "recovery_hold", Durability: "required"})
+	if !errors.Is(err, executor.ErrLeaseLost) || !sink.deadline.IsZero() {
+		t.Fatalf("lost handle reached sink: %v %v", sink.deadline, err)
+	}
+}

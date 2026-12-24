@@ -12,9 +12,21 @@ import (
 // boundCall retains caller values/deadlines and attaches immutable identity.
 // Even a detached caller is cancelled when its captured execution loses authority.
 func (h *LeaseHandle) boundCall(ctx context.Context) (context.Context, func()) {
+	return h.boundEventCall(ctx, "")
+}
+
+// boundEventCall leaves bounded retention to RunFinalizer.retain after
+// confirmation. The checkpoint and workspace sink adapters emit these three
+// required events. WithoutCancel preserves the prepared delivery value even
+// when retain has replaced its deadline. All other calls keep the delivery cap.
+func (h *LeaseHandle) boundEventCall(ctx context.Context, requiredKind string) (context.Context, func()) {
 	deadlineCancel := func() {}
 	if delivery, ok := ctx.Value(deliveryCapabilityKey{}).(*preparedDelivery); ok && delivery.handle == h {
-		ctx, deadlineCancel = context.WithDeadline(ctx, delivery.deadline)
+		_, bounded := ctx.Deadline()
+		retention := requiredKind == "checkpoint_clear" || requiredKind == "recovery_hold" || requiredKind == "workspace_disposition"
+		if !retention || !bounded || !h.outcome.Confirmed() {
+			ctx, deadlineCancel = context.WithDeadline(ctx, delivery.deadline)
+		}
 	}
 	ctx, cancel := context.WithCancelCause(executor.WithLeaseBinding(ctx, h.binding))
 	stop := context.AfterFunc(h.ctx, func() { cancel(context.Cause(h.ctx)) })
