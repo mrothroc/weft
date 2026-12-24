@@ -1,18 +1,21 @@
 # weft
 
-**Customizable workflows, workers, and checks for your coding agents.**
+**Your agents can change. Your rules still apply.**
+
+Give your coding agents a workflow they have to follow. Define stages and
+required checks in YAML. Mix models, run work in parallel, and let Weft
+manage revisions while you move on to something else.
 
 [Website](https://wefthq.dev) · [Examples](https://wefthq.dev/examples.html) · [Getting started](#first-useful-result)
 
-![A scripted agent reports completion, Weft blocks it when the check expects ready but gets pending, and the corrected result passes.](docs/demos/verification-gate.gif)
+![Claude Code specifies three CSV columns. Codex reports success and the unit test passes, but a Weft gate catches the missing currency column. Codex fixes it, both checks pass, and Pi writes the docs without another prompt from you.](docs/demos/verification-gate.gif)
 
-Scripted agent, real local verification. [Read the demo transcript](docs/demos/verification-gate.md).
+Scripted agents, real local Weft run. [See the transcript and workflow YAML](docs/demos/verification-gate.md).
 
-- You talk to your coding agent; it uses Weft to organize work, launch workers, and inspect results.
-- Reusable workflows define stages and checks, so the agent can follow an established process.
-- Start with the included software-development workflow, then ask your agent to customize its YAML.
-- The engine is generic and supports custom workflows and plugins.
-- Weft OSS runs locally, with local SQLite storage and no Weft account or Cloud dependency.
+You talk to one agent. It uses Weft to launch workers and track their results.
+Start with the included software development workflow or ask your agent to
+customize it. Weft OSS runs locally with SQLite and requires no Weft account
+or Cloud subscription. The engine also supports custom workflows and plugins.
 
 ## Where weft fits
 
