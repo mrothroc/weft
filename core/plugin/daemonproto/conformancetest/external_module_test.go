@@ -124,7 +124,7 @@ func TestExternalProvider(t *testing.T) {
 	if err != nil {
 		t.Fatalf("offline external provider: %v\n%s", err, output)
 	}
-	for _, name := range []string{"guarded-dispatch-mode-advertisement", "acceptance-lost-reply-replay", "stale-handle-before-duplicate", "artifact-provider-contract", "canonical-json-0", "scheduler-stale-terminal", "scheduler-buffered-progress", "scheduler-rollback-barrier", "scheduler-positive-control"} {
+	for _, name := range []string{"guarded-dispatch-mode-advertisement", "acceptance-lost-reply-replay", "stale-handle-before-duplicate", "artifact-provider-contract", "artifact-protected-prepare", "canonical-json-0", "scheduler-stale-terminal", "scheduler-buffered-progress", "scheduler-rollback-barrier", "scheduler-positive-control"} {
 		if !strings.Contains(string(output), "--- PASS: TestConformance/"+name) {
 			t.Fatalf("external suite did not execute %s:\n%s", name, output)
 		}
@@ -204,4 +204,11 @@ func TestFaultyExternalSchedulerProvider(t *testing.T) {
 
 func TestResolvePoolOptionsWire(t *testing.T) {
 	RunResolvePoolOptionsWire(t)
+}
+
+func TestExternalArtifactPublishOnlyConflict(t *testing.T) {
+	output, err := externalProvider(t, "artifact-publish-only")
+	if err == nil || !strings.Contains(string(output), "--- FAIL: TestConformance/artifact-protected-prepare") || !strings.Contains(string(output), "prepare must refuse before execution") {
+		t.Fatalf("publish-only conflict escaped prepare check: %v\n%s", err, output)
+	}
 }

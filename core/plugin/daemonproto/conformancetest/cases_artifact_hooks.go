@@ -194,7 +194,7 @@ func RunArtifactPrepareConflict(t *testing.T, hooks executor.ArtifactHooks, requ
 func checkPrepareConflict(ctx context.Context, hooks executor.ArtifactHooks, request executor.ArtifactRequest, owner, remedy string) error {
 	_, err := hooks.Invoke(ctx, request)
 	var conflict *executor.ArtifactError
-	if !errors.As(err, &conflict) || conflict.Reason != "ARTIFACT_REVISION_CONFLICT" || !strings.Contains(err.Error(), owner) || !strings.Contains(err.Error(), remedy) {
+	if !errors.As(err, &conflict) || conflict == nil || conflict.Reason != "ARTIFACT_REVISION_CONFLICT" || !strings.Contains(err.Error(), owner) || !strings.Contains(err.Error(), remedy) {
 		return fmt.Errorf("prepare must refuse before execution with revision conflict naming %q and %q, got %v", owner, remedy, err)
 	}
 	return nil
