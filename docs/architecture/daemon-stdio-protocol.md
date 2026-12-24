@@ -61,6 +61,7 @@ outer request deadline has the canonical encoding described below.
 | `dispatch_lifecycle_open` |
 | `dispatch_lifecycle_read` |
 | `enqueue` |
+| `environment_problems` |
 | `hydrate_task` |
 | `lifecycle_workflow_state` |
 | `list_queue` |
