@@ -8,7 +8,9 @@ import (
 )
 
 // IsPinned reports whether routing already belongs to a captured binding scope.
-func (r *ComponentRouter) IsPinned() bool { return r != nil && r.pinned != nil }
+func (r *ComponentRouter) IsPinned() bool {
+	return r != nil && r.manager != nil && r.pinned != nil
+}
 
 // ResolveDaemonRouter creates one daemon routing scope per manager. App and CLI
 // consumers may enter through different catalog routers but share the same pin.
@@ -27,6 +29,9 @@ func (pm *PluginManager) ResolveDaemonRouter(create func() (*ComponentRouter, er
 
 // WatchBindingChanges replaces the listener retained by the owning manager scope.
 func (r *ComponentRouter) WatchBindingChanges() {
+	if r == nil || r.manager == nil {
+		return
+	}
 	pm := r.manager
 	release := pm.OnOwnershipChange(func(_ []OwnershipChange) {
 		_ = r.ValidateBindings("refresh")
@@ -187,7 +192,7 @@ func (r *ComponentRouter) Binding(component string) ComponentBinding {
 // ValidateBindings allows local dependencies and cached views to share admission.
 // Pinned scopes require a validator; unpinned catalog routers have no admission hook.
 func (r *ComponentRouter) ValidateBindings(surface string) error {
-	if r == nil {
+	if r == nil || r.manager == nil {
 		return nil
 	}
 	if r.validate == nil {

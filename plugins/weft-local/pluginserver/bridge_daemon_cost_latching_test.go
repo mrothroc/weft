@@ -6,6 +6,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"os"
 	"path/filepath"
 	"strings"
 	"sync/atomic"
@@ -14,6 +15,7 @@ import (
 
 	"wefthq.dev/weft/core/execproc"
 	"wefthq.dev/weft/core/plugin/transport"
+	hostproto "wefthq.dev/weft/internal/daemon/daemonproto"
 	weftlocal "wefthq.dev/weft/plugins/weft-local"
 	"wefthq.dev/weft/plugins/weft-local/internal/storage/sqlite"
 
@@ -57,6 +59,78 @@ func TestLazyCostBackend_RetriesTransientError(t *testing.T) {
 	}
 	if calls.Load() != 2 {
 		t.Fatalf("build calls after second resolve = %d, want 2 (transient must retry)", calls.Load())
+	}
+}
+
+// TestLazyCostBackend_LatchesSuccessAndDoesNotRebuild pins the success half of
+// the bridge's latch: once build succeeds, later resolves reuse that backend
+// and never re-enter build, even though the inner lazyStore already caches the
+// opened store. Removing this latch makes every request reconstruct the cost
+// backend over the same cached store; the build-call and identity assertions
+// fail on that mutation (watched in the task evidence).
+func TestLazyCostBackend_LatchesSuccessAndDoesNotRebuild(t *testing.T) {
+	t.Parallel()
+	l := &lazyCostBackend{}
+	var calls atomic.Int32
+	l.build = func(context.Context) (*costBackend, error) {
+		calls.Add(1)
+		return &costBackend{}, nil
+	}
+
+	first, err := l.resolve()
+	if err != nil || first == nil {
+		t.Fatalf("first resolve = %v, %v; want a constructed backend", first, err)
+	}
+	for i := 0; i < 3; i++ {
+		again, err := l.resolve()
+		if err != nil {
+			t.Fatalf("resolve %d after success returned error: %v", i+2, err)
+		}
+		if again != first {
+			t.Fatalf("resolve %d after success returned a new backend; the success latch must reuse the built instance", i+2)
+		}
+	}
+	if calls.Load() != 1 {
+		t.Fatalf("build calls after repeated successful resolves = %d, want 1 (the success latch must not re-invoke build)", calls.Load())
+	}
+}
+
+// TestLazyCostBackend_CloseBeforeOpen pins terminal closure over the bridge:
+// closing the plugin's lazy store before the first costs_summary leaves the
+// store uncreated, and every later resolution returns STORAGE_INIT_FAILED
+// rather than opening or resurrecting storage.
+func TestLazyCostBackend_CloseBeforeOpen(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	dbPath := filepath.Join(dir, "weft.db")
+	plugin, err := weftlocal.New(dbPath, weftlocal.WithProjectRoot(dir))
+	if err != nil {
+		t.Fatalf("weftlocal.New: %v", err)
+	}
+	if err := plugin.Close(); err != nil {
+		t.Fatalf("close plugin before open: %v", err)
+	}
+
+	registry := NewRegistry()
+	RegisterDaemonCostHandlers(registry, plugin)
+	for attempt := 1; attempt <= 2; attempt++ {
+		_, err := registry.HandleRequest(context.Background(), "req-closed", hostproto.ComponentDaemon, hostproto.MethodCostsSummary, json.RawMessage(`{"group_by":"executor"}`))
+		if err == nil {
+			t.Fatalf("costs_summary attempt %d after close returned no error; want STORAGE_INIT_FAILED", attempt)
+		}
+		var protoErr *transport.ProtocolError
+		if !errors.As(err, &protoErr) {
+			t.Fatalf("costs_summary attempt %d error is not *transport.ProtocolError: %v", attempt, err)
+		}
+		if protoErr.Code != hostproto.CodeStorageInitFailed {
+			t.Fatalf("costs_summary attempt %d code = %q, want %s (%v)", attempt, protoErr.Code, hostproto.CodeStorageInitFailed, err)
+		}
+		if !strings.Contains(protoErr.Message, "closed") {
+			t.Fatalf("costs_summary attempt %d message %q does not name terminal closure", attempt, protoErr.Message)
+		}
+	}
+	if _, err := os.Stat(dbPath); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("closed-before-open cost backend created the store: %v", err)
 	}
 }
 
