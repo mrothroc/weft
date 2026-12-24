@@ -155,6 +155,10 @@ func (e *sessionExecutor) Execute(ctx context.Context, workspace string, quest *
 		ch <- failure
 		return ch, nil
 	}
+	if failed, ok := codexEnvironmentProblemFailure(quest.Task.ID, result); ok {
+		ch <- failed
+		return ch, nil
+	}
 	if collector != nil {
 		events, err := controls(result)
 		if err != nil {

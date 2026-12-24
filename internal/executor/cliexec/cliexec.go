@@ -293,11 +293,13 @@ func Run(ctx context.Context, inv Invocation) execproc.Result {
 		WaitDelay:       execproc.CLIWaitDelay,
 		StdoutTee:       stdout,
 		StderrTee:       stderr,
-		StdoutTransform: inv.StdoutTransform,
-		StderrFilter:    stderrFilter,
+		StdoutTransform: wrapStdoutTransform(inv.StdoutTransform),
+		StderrFilter:    wrapStderrFilter(stderrFilter),
 	}
 	ctx = WithExecutionProcessEvidence(ctx)
 	result = execproc.Run(ctx, spec)
+	result.Stdout = SanitizeEnvironmentProblemText(result.Stdout)
+	result.Stderr = SanitizeEnvironmentProblemText(result.Stderr)
 	launched = result.Class != execproc.StartError
 	return result
 }
@@ -307,14 +309,14 @@ func BuildEvidence(result execproc.Result, source string) []iexecutor.Evidence {
 	evidence := []iexecutor.Evidence{
 		{
 			Type:    iexecutor.EvidenceTypeOutput,
-			Content: result.Stdout,
+			Content: SanitizeEnvironmentProblemText(result.Stdout),
 			Source:  source,
 		},
 	}
 	if result.Stderr != "" {
 		evidence = append(evidence, iexecutor.Evidence{
 			Type:    iexecutor.EvidenceTypeLogs,
-			Content: result.Stderr,
+			Content: SanitizeEnvironmentProblemText(result.Stderr),
 			Source:  source,
 		})
 	}
@@ -459,6 +461,9 @@ func (e *CLIExecutor) pumpEvents(
 				sendEvent(ctx, ch, failure)
 				return
 			}
+			if sendEnvironmentProblem(ctx, ch, taskID, result, diagnostic.Identity) {
+				return
+			}
 			if e.CollectedControls != nil {
 				controls, err := e.CollectedControls(result)
 				if err != nil {
@@ -510,6 +515,9 @@ func (e *CLIExecutor) emitTerminal(ctx context.Context, ch chan<- iexecutor.Even
 	diagnostic := NewDiagnostic(e.AdapterKind, e.Binary)
 	if failure, ok := ProcessObservationEvent(taskID, diagnostic.Identity, result); ok {
 		sendEvent(ctx, ch, failure)
+		return
+	}
+	if sendEnvironmentProblem(ctx, ch, taskID, result, diagnostic.Identity) {
 		return
 	}
 	switch result.Class {
@@ -569,6 +577,22 @@ func (e *CLIExecutor) emitTerminal(ctx context.Context, ch chan<- iexecutor.Even
 			AttemptCount: 1,
 			Evidence:     BuildEvidence(result, diagnostic.Identity),
 		})
+	}
+}
+
+func sendEnvironmentProblem(ctx context.Context, ch chan<- iexecutor.Event, taskID string, result execproc.Result, source string) bool {
+	problem, status := DecodeEnvironmentProblem(result.Stdout, result.Stderr)
+	switch status {
+	case EnvironmentProblemFound:
+		event := EnvironmentProblemFailedEvent(taskID, problem)
+		event.Evidence = BuildEvidence(result, source)
+		return sendEvent(ctx, ch, event)
+	case EnvironmentProblemMalformed:
+		event := MalformedEnvironmentProblemFailedEvent(taskID)
+		event.Evidence = BuildEvidence(result, source)
+		return sendEvent(ctx, ch, event)
+	default:
+		return false
 	}
 }
 

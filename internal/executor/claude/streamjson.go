@@ -6,6 +6,9 @@ import (
 	"io"
 	"log/slog"
 	"strings"
+
+	"wefthq.dev/weft/internal/executor/cliexec"
+	"wefthq.dev/weft/internal/redaction"
 )
 
 // unknownLineLogLimit bounds how many bytes of a valid-but-unrecognized JSON
@@ -307,6 +310,7 @@ func (w *streamJSONTextWriter) logUnknownLine(line []byte) {
 		logged = logged[:unknownLineLogLimit]
 		truncated = true
 	}
+	logged = []byte(redaction.SanitizeDiagnostic(cliexec.SanitizeEnvironmentProblemText(string(logged))))
 	slog.Debug("claude stream-json: unrecognized JSON line",
 		"line", string(logged),
 		"truncated", truncated,

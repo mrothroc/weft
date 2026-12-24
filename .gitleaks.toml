@@ -33,6 +33,8 @@ paths = [
   '^core/executor/workspace_worktree_record_v2_test\.go$',
   '^internal/cli/worker_capture_incident_test\.go$',
   '^internal/daemon/poolstore/enrollment_test\.go$',
+  '^internal/executor/builtins/environment_problem_test\.go$',
+  '^internal/executor/cliexec/environment_problem_test\.go$',
   '^internal/redaction/stream_test\.go$',
   '^internal/testutil/cliartifact/phase2_b_overlay_admission_test\.go$',
   '^internal/worker/logsink/logsink_test\.go$',

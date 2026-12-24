@@ -10,6 +10,7 @@ import (
 
 	coreexecutor "wefthq.dev/weft/core/executor"
 	"wefthq.dev/weft/core/jsonstrict"
+	"wefthq.dev/weft/internal/executor/cliexec"
 )
 
 const maxSessionLine = 1024 * 1024
@@ -186,6 +187,15 @@ func (c *sessionCollector) finishLine() {
 
 func (c *sessionCollector) line(line []byte) {
 	if c.err != nil {
+		return
+	}
+	if _, status := cliexec.DecodeEnvironmentProblem(string(line)); status != cliexec.NoEnvironmentProblem {
+		c.text = cliexec.SanitizeEnvironmentProblemText(string(line))
+		if c.tee != nil {
+			if _, err := io.WriteString(c.tee, c.text); err != nil {
+				c.err = &coreexecutor.ExecutionFailureError{Reason: "NATIVE_OUTPUT_INVALID", Message: err.Error(), InspectionRequired: true, Err: err}
+			}
+		}
 		return
 	}
 	var event struct {
