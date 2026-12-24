@@ -86,19 +86,24 @@ func runInspect(cmd *cobra.Command, _ []string, inputs runtimepath.ProcessInputs
 	if inspection.Kind != "" {
 		terminal = &runInspectionTerminal{Kind: inspection.Kind, Reason: inspection.Reason}
 	}
+	environmentProblem, err := inspectRunEnvironmentProblem(cmd.Context(), root, dbPath, runID, inspection.Reason)
+	if err != nil {
+		return err
+	}
 	var result any
 	if inspection.Snapshot != nil && inspection.Snapshot.Ref != nil {
 		result = executor.SnapshotResultReference(*inspection.Snapshot.Ref)
 	}
 	return json.NewEncoder(cmd.OutOrStdout()).Encode(runInspection{
-		RunID:             runID,
-		Attempt:           inspection.Attempt,
-		TerminalConfirmed: confirmed,
-		Diagnostic:        inspection.Diagnostic,
-		Terminal:          terminal,
-		ResultReference:   result,
-		GateEvaluations:   projectGateEvaluations(gateEvaluations),
-		CodeReviewStatus:  codeReviewStatus,
+		RunID:              runID,
+		Attempt:            inspection.Attempt,
+		TerminalConfirmed:  confirmed,
+		Diagnostic:         inspection.Diagnostic,
+		Terminal:           terminal,
+		EnvironmentProblem: environmentProblem,
+		ResultReference:    result,
+		GateEvaluations:    projectGateEvaluations(gateEvaluations),
+		CodeReviewStatus:   codeReviewStatus,
 	})
 }
 
@@ -126,14 +131,15 @@ func publishedCodeReviewStatus(cmd *cobra.Command, inputs runtimepath.Inputs, re
 // host-recorded (ad hoc) evaluations; task-backed records live in the plugin
 // store.
 type runInspection struct {
-	RunID             string                      `json:"run_id"`
-	Attempt           uint64                      `json:"attempt"`
-	TerminalConfirmed bool                        `json:"terminal_confirmed"`
-	Diagnostic        *executor.FailureDiagnostic `json:"diagnostic"`
-	Terminal          *runInspectionTerminal      `json:"terminal,omitempty"`
-	ResultReference   any                         `json:"result_reference,omitempty"`
-	GateEvaluations   []gateEvaluationJSON        `json:"gate_evaluations,omitempty"`
-	CodeReviewStatus  string                      `json:"code_review_status,omitempty"`
+	RunID              string                           `json:"run_id"`
+	Attempt            uint64                           `json:"attempt"`
+	TerminalConfirmed  bool                             `json:"terminal_confirmed"`
+	Diagnostic         *executor.FailureDiagnostic      `json:"diagnostic"`
+	Terminal           *runInspectionTerminal           `json:"terminal,omitempty"`
+	EnvironmentProblem *runInspectionEnvironmentProblem `json:"environment_problem,omitempty"`
+	ResultReference    any                              `json:"result_reference,omitempty"`
+	GateEvaluations    []gateEvaluationJSON             `json:"gate_evaluations,omitempty"`
+	CodeReviewStatus   string                           `json:"code_review_status,omitempty"`
 }
 
 type runInspectionTerminal struct {
