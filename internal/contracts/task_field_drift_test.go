@@ -57,6 +57,7 @@ var acceptedTaskFieldDrift = []driftAllowance{
 	{Check: checkMCPNotInModel, Field: "action", Reason: "MCP dispatcher argument"},
 	{Check: checkMCPNotInModel, Field: "all_projects", Reason: "list scope override (plugin-owned), not a Task field"},
 	{Check: checkMCPNotInModel, Field: "agent_id", Reason: "lifecycle actor argument used by claim/release/progress/complete operations"},
+	{Check: checkMCPNotInModel, Field: "agent_name", Reason: "list_work_logs filter that selects work-log rows by agent, not a Task field"},
 	{Check: checkMCPNotInModel, Field: "answer", Reason: "escalation-resolution argument on the tasks tool"},
 	{Check: checkMCPNotInModel, Field: "claim_waiver_approved_by", Reason: "one-action audited release-state claim waiver approver, recorded in status history, not persisted on the Task row"},
 	{Check: checkMCPNotInModel, Field: "claim_waiver_reason", Reason: "one-action audited release-state claim waiver reason, recorded in status history, not persisted on the Task row"},
