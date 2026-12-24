@@ -1,6 +1,7 @@
 package dispatch
 
 import (
+	"encoding/json"
 	"errors"
 	"strings"
 	"testing"
@@ -96,4 +97,25 @@ func TestAdhocClaimRefusalNamesClaimState(t *testing.T) {
 			})
 		}
 	})
+}
+
+func TestAdhocClaimRefusalKeepsProviderRedaction(t *testing.T) {
+	const marker = "SECRET_PROVIDER_DETAIL_7b2f"
+	untrusted := &transport.ProtocolError{
+		Code:    transport.ProtocolCodeConflict,
+		Message: "provider leaked " + marker,
+		Details: map[string]any{"private": marker},
+	}
+	redacted := daemonproto.RedactAdhocProviderError(untrusted)
+	var pe *transport.ProtocolError
+	if !errors.As(redacted, &pe) || pe.ErrorKind() != "adhoc_reference_provider_unavailable" {
+		t.Fatalf("redacted provider error = %+v (%v)", redacted, redacted)
+	}
+	raw, err := json.Marshal(pe)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(redacted.Error(), marker) || strings.Contains(string(raw), marker) {
+		t.Fatalf("provider details leaked through redaction: %s", raw)
+	}
 }
