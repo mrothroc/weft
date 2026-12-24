@@ -66,6 +66,11 @@ func TestDraftReplacementProtectedAtPrepare(t *testing.T) {
 			h := &protectedHook{store: store}
 			conformancetest.RunArtifactPrepareConflict(t, h, r, `"`+d.Author+`"`, row.remedy)
 			assertNoLaunch(t, h, r.Binding)
+			if !row.approved {
+				r.Binding.Actor, r.Binding.RunID = d.Author, "author-run"
+				executor.SealArtifactRequest(&r)
+				conformancetest.RunArtifactPrepareAllowed(t, &protectedHook{store: store}, r, current.ID, designArtifactRevision(current))
+			}
 			after, err := store.GetDesign(t.Context(), d.ID)
 			if err != nil || h.calls != 2 || !reflect.DeepEqual(current, after) || !reflect.DeepEqual(before, b4ServiceGet(t, store, task.ID)) {
 				t.Fatal("prepare changed protected state", err)

@@ -212,3 +212,10 @@ func TestExternalArtifactPublishOnlyConflict(t *testing.T) {
 		t.Fatalf("publish-only conflict escaped prepare check: %v\n%s", err, output)
 	}
 }
+
+func TestExternalArtifactBlanketRefusal(t *testing.T) {
+	output, err := externalProvider(t, "artifact-refuse-all")
+	if err == nil || !strings.Contains(string(output), "--- FAIL: TestConformance/artifact-protected-prepare") || !strings.Contains(string(output), "eligible prepare refused") {
+		t.Fatalf("blanket refusal escaped prepare check: %v\n%s", err, output)
+	}
+}

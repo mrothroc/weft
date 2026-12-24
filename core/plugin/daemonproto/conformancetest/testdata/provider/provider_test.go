@@ -298,6 +298,9 @@ func TestConformance(t *testing.T) {
 		executor.SealArtifactRequest(&r)
 		hooks := protectedArtifact{owner: "incumbent", publishOnly: os.Getenv("CONFORMANCE_FAULT") == "artifact-publish-only"}
 		conformancetest.RunArtifactPrepareConflict(t, hooks, r, hooks.owner, "release")
+		r.Binding.Actor, r.Binding.RunID = hooks.owner, "owner-run"
+		executor.SealArtifactRequest(&r)
+		conformancetest.RunArtifactPrepareAllowed(t, hooks, r, "protected", "original")
 	})
 }
 
@@ -315,7 +318,7 @@ type protectedArtifact struct {
 func (protectedArtifact) Contract(context.Context) error { return nil }
 
 func (h protectedArtifact) Invoke(_ context.Context, r executor.ArtifactRequest) (executor.ArtifactAck, error) {
-	if r.Binding.Actor != h.owner && (r.Phase == "publish" || !h.publishOnly) {
+	if os.Getenv("CONFORMANCE_FAULT") == "artifact-refuse-all" || r.Binding.Actor != h.owner && (r.Phase == "publish" || !h.publishOnly) {
 		return executor.ArtifactAck{}, executor.ArtifactFailure("ARTIFACT_REVISION_CONFLICT", errors.New("wait for "+h.owner+" to release the artifact"))
 	}
 	return executor.ArtifactAck{Version: r.Version, Phase: r.Phase, Binding: r.Binding, OperationKey: r.OperationKey, InputDigest: r.InputDigest, StoredRef: "protected", Revision: "original"}, nil

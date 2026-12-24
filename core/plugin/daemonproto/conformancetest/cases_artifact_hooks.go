@@ -183,7 +183,7 @@ func RunArtifactHooks(t *testing.T, invoke func(context.Context, string, json.Ra
 // supplies an authenticated operation against a protected stored artifact.
 func RunArtifactPrepareConflict(t *testing.T, hooks executor.ArtifactHooks, request executor.ArtifactRequest, owner, remedy string) {
 	t.Helper()
-	if request.Phase != "prepare" || owner == "" || remedy == "" {
+	if !executor.ArtifactHooksAvailable(hooks) || request.Phase != "prepare" || owner == "" || remedy == "" {
 		t.Fatal("expected protected prepare fixture with owner and remedy")
 	}
 	if err := checkPrepareConflict(t.Context(), hooks, request, owner, remedy); err != nil {
@@ -198,4 +198,23 @@ func checkPrepareConflict(ctx context.Context, hooks executor.ArtifactHooks, req
 		return fmt.Errorf("prepare must refuse before execution with revision conflict naming %q and %q, got %v", owner, remedy, err)
 	}
 	return nil
+}
+
+// RunArtifactPrepareAllowed checks the positive control for a protected artifact.
+// The provider supplies a separately authenticated request for its current owner.
+func RunArtifactPrepareAllowed(t *testing.T, hooks executor.ArtifactHooks, request executor.ArtifactRequest, ref, revision string) {
+	t.Helper()
+	if !executor.ArtifactHooksAvailable(hooks) || request.Phase != "prepare" || ref == "" || revision == "" {
+		t.Fatal("expected eligible prepare fixture with a stored revision")
+	}
+	ack, err := hooks.Invoke(t.Context(), request)
+	if err != nil {
+		t.Fatalf("eligible prepare refused: %v", err)
+	}
+	if err := executor.ValidateArtifactAck(request, ack); err != nil {
+		t.Fatalf("eligible prepare acknowledgment: %v", err)
+	}
+	if ack.StoredRef != ref || ack.Revision != revision {
+		t.Fatal("eligible prepare did not return the current stored revision")
+	}
 }
