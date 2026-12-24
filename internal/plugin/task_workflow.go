@@ -54,6 +54,9 @@ func InspectTaskWorkflow(ctx context.Context, root string, inventory []Discovere
 }
 
 func (r *ComponentRouter) ValidateTaskWorkflow(ctx context.Context, name, yaml string) error {
+	if r == nil || r.manager == nil {
+		return noActiveComponentProvider("storage")
+	}
 	const method = daemonproto.MethodValidateTaskWorkflow
 	if err := r.ValidateBindings(method); err != nil {
 		return err

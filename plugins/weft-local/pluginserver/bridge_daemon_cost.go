@@ -61,6 +61,14 @@ func buildCostBackend(open func() (*sqlite.CostAggregator, error)) (*costBackend
 // nothing when the failure is fatal and enables recovery when it is transient.
 // A sync.Once here would re-latch the inner transient failure for the process
 // lifetime — the same defect, one layer up.
+//
+// The success latch is deliberate: delegating every resolve through the inner
+// LazyHandle would cache the opened store but reconstruct the cost backend
+// around it on each request. Pinned by
+// TestLazyCostBackend_LatchesSuccessAndDoesNotRebuild (success reuse),
+// TestLazyCostBackend_RetriesTransientError (transient retry),
+// TestLazyCostBackend_DoesNotLatchFailure (fatal not re-latched here), and
+// TestLazyCostBackend_CloseBeforeOpen (terminal closure).
 type lazyCostBackend struct {
 	plugin  *weftlocal.Plugin
 	mu      sync.Mutex

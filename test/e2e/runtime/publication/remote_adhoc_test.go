@@ -23,7 +23,9 @@ func TestAdhocRemotePublicationViolation(t *testing.T) {
 	if err == nil || !strings.Contains(text, "outcome=escalated exit_code=3") || !strings.Contains(text, "external_effect=EXTERNAL_EFFECT_VIOLATION") {
 		t.Fatalf("missing typed refusal: %s %v", text, err)
 	}
-	if strings.Contains(text, `gate="verification"`) {
+	// A space before gate= matches the gate evaluation record, not the
+	// run_timeout_gate key that names the gate the run budget was derived from.
+	if strings.Contains(text, ` gate="verification"`) {
 		t.Fatal("dependent gate ran")
 	}
 	if f.Git("--git-dir", remote, "rev-parse", "refs/heads/unauthorized") != f.Observed("head") {

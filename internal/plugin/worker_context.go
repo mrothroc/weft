@@ -61,6 +61,9 @@ func (g *BundleGate) UnmarshalYAML(node *yaml.Node) error {
 // WorkerGateDeclaration reads only the active routing owner's catalog entry.
 // Callers select the route before using this; another owner's same name is irrelevant.
 func (r *ComponentRouter) WorkerGateDeclaration(name string) process.GateContextDeclaration {
+	if r == nil || r.manager == nil {
+		return process.GateContextDeclaration{Name: name}
+	}
 	r.mu.RLock()
 	defer r.mu.RUnlock()
 	out := process.GateContextDeclaration{Name: name}
