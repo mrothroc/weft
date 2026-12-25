@@ -16,6 +16,26 @@ through review. The failure prevented is an orchestrator writing the design
 itself, getting it approved, then spawning a different implementation agent that
 ignores it.
 
+## Failed ad hoc drafts
+
+The shared replacement rule for SDLC providers is to start a
+new design under a fresh executing author. A provider may do this only
+when it can tie the exact current draft to a confirmed failed and released
+acquisition, establish that the design has never been approved, and prove
+a fresh claim from `needs_design` under a different run. The new actor must
+hold the current claim and lock. Neither elapsed time nor a missing guard
+proves retirement.
+
+Prepare must reserve the exact revision for one acquisition before launch.
+Publish must check that reservation, authority and revision again, preserve
+the old design and reviews by ID, and submit the new design to fresh review.
+A release without publication relinquishes the reservation. An implementation
+handoff waiver confers no permission to replace a design.
+
+This is a provider requirement. Until the provider supports that transaction,
+it must refuse a foreign draft at prepare. See the [local storage owner's
+current behavior](stage-artifact-hooks.md#local-storage-owner).
+
 ## Where each half lives
 
 | Half | Component | Ships |
