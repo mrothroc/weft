@@ -463,8 +463,15 @@ starts. The order is fixed: build the outcome, run final gates, write any requir
 audit, cancel output, then declare explicit readiness through
 `prepareWorkerTerminal` (`LeaseHandle.Prepare`). Readiness closes ordinary and
 renewal admission, joins any renewal attempt already admitted (without holding the
-handle mutex), and sets one reporting deadline bounded by
-`executor.TerminalDrainBudget`.
+handle mutex), and sets one reporting deadline. A prepared workflow Complete with final state
+and progress descriptors has at most three `executor.TerminalDrainBudget`
+intervals (15 seconds total) from preparation, clipped to the caller deadline
+and confirmed lease expiry, including for reports without execution evidence.
+Preparation and the renewal join share the first five seconds with state entry.
+Progress ends by second ten. Progress and Complete each get at most five seconds
+from their own start, always within the original deadline. A selected notification
+failure uses the remaining window with a five-second limit. Direct reports retain
+their single five-second budget.
 
 During that window only frozen final notifications and reports defer local
 shutdown. Provider loss, renewal refusal and confirmed expiry still revoke
