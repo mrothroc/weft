@@ -120,6 +120,7 @@ func TestPublicWireLiterals(t *testing.T) {
 		{MethodTaskRangePosition, "task_range_position"},
 		{MethodWorkflowStartState, "workflow_start_state"},
 		{AdhocEntryCapability, "daemon:adhoc-entry-v1"},
+		{CapabilityAdhocClaim, "daemon:adhoc-claim-v1"},
 		{WorkflowStartSourceProviderResume, "provider_resume"},
 		{DeclineReasonEntryNotAdmitted, "entry_not_admitted"},
 		{WorkflowStartSourceRecordedState, "recorded_state"},

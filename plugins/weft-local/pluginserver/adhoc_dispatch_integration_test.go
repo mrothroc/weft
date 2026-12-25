@@ -321,6 +321,7 @@ func (g *deliveryGate) RunGates(_ context.Context, names []string, output gate.S
 // and onContext hands the arm the cancel function so it can end the dispatch
 // context deterministically once the engine has entered that stage.
 type adhocDispatchControl struct {
+	claim     *claimDispatchCase
 	hold      func(context.Context) error
 	onContext func(context.Context, context.CancelFunc)
 }
@@ -331,7 +332,11 @@ func testAdhocTaskBackedDispatch(t *testing.T, withWorkflow bool, faults ...stri
 
 func testAdhocTaskBackedDispatchWithRelease(t *testing.T, control adhocDispatchControl, withWorkflow, planned bool, faults ...string) {
 	t.Helper()
-	f := newCoordFixture(t)
+	var opts []weftlocal.Option
+	if control.claim != nil && control.claim.enforce {
+		opts = append(opts, weftlocal.WithClaimAuthorshipEnforcement())
+	}
+	f := newCoordFixtureWithOptions(t, coordinationFixtureProcess, opts)
 	var releaseID string
 	if planned {
 		task, err := f.store.GetTask(t.Context(), f.task)
@@ -530,7 +535,12 @@ func testAdhocTaskBackedDispatchWithRelease(t *testing.T, control adhocDispatchC
 			return runner
 		}
 	}
-	outcome, err := dispatch.NewService(deps).Dispatch(ctx, dispatch.DispatchInput{Placement: "adhoc", EnqueueInput: dispatch.EnqueueInput{TaskID: f.task, Executor: "fixture", Force: !withWorkflow}})
+	input := dispatch.DispatchInput{Placement: "adhoc", EnqueueInput: dispatch.EnqueueInput{TaskID: f.task, Executor: "fixture", Force: !withWorkflow}}
+	if control.claim != nil {
+		control.claim.run(t, f, deps, input, engine)
+		return
+	}
+	outcome, err := dispatch.NewService(deps).Dispatch(ctx, input)
 	if control.hold != nil {
 		if err == nil || !strings.Contains(err.Error(), "lease lost: cancelled") {
 			t.Fatalf("cancelled dispatch: %v (ctx.Err()=%v, context.Cause=%v)", err, ctx.Err(), context.Cause(ctx))

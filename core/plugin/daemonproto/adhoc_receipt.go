@@ -47,7 +47,7 @@ func validAdhocReceipt(r AdhocEffectReceipt, p AdhocEffectParams) bool {
 		return false
 	}
 	command, err := DecodeAdhocOperationCommand(p.Operation)
-	if err != nil {
+	if err != nil || !validClaimReceipt(command.ClaimPolicy, r) {
 		return false
 	}
 	if p.Operation.Kind == "artifact" {

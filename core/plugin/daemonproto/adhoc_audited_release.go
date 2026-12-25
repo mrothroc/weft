@@ -61,7 +61,11 @@ func DecodeAdhocAuditedReleaseCommand(raw json.RawMessage) (AdhocAuditedReleaseC
 // acquisition. Audited release never carries ordinary command fields.
 func DecodeAdhocOperationCommand(op AdhocEffectOperation) (TaskAdhocCommand, error) {
 	if op.Kind != AdhocAuditedRelease {
-		return DecodeTaskAdhocCommand(op.Command)
+		cmd, err := DecodeTaskAdhocCommand(op.Command)
+		if policy := cmd.ClaimPolicy; policy != nil && (op.Kind != "reserve" || policy.Version != 1 || (policy.Handoff != nil && !policy.Handoff.Valid())) {
+			return TaskAdhocCommand{}, AdhocReferenceFailure("adhoc_reference_invalid")
+		}
+		return cmd, err
 	}
 	c, err := DecodeAdhocAuditedReleaseCommand(op.Command)
 	if err != nil || c.Owner != (AdhocReleaseOwner{op.BindingID, op.ReservationID, op.ActorID}) || c.Receipt.RunID != op.Run.RunID || c.Receipt.Attempt != op.Run.Attempt || c.Receipt.Generation != op.LeaseGeneration {

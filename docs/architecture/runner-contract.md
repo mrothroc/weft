@@ -1402,6 +1402,8 @@ outcome. The host supplies guidance from the validated reason.
 <!-- weft:generated id=adhoc-troubleshooting -->
 | Reason code | Cause | Next step |
 | --- | --- | --- |
+| `CLAIM_HANDOFF_INVALID` | Invalid claim handoff. | Supply both --design-cleared-by and --design-cleared-reason with nonblank values for a stored task and --placement adhoc. |
+| `CLAIM_HANDOFF_UNSUPPORTED` | The daemon cannot acknowledge a claim handoff. | Upgrade the active provider to support daemon:adhoc-claim-v1 and restart. |
 | `DISPATCH_FLAG_UNSUPPORTED` | The flag is not supported by the selected placement. | Use --placement adhoc or remove the flag. |
 | `ENGINE_AUTH_UNAVAILABLE` | The selected engine's readiness probe proved no usable model-provider credential, before any run effect. | Log in to the engine's model provider, or supply its API key, in the environment you dispatch from; then redispatch. |
 | `ENGINE_UNAUTHENTICATED` | The engine could not authenticate with its model provider: no credential is configured, or the provider rejected it. | Log in to the engine's model provider, or supply its API key, in the environment you dispatch from; then redispatch. The engine_failure line quotes the engine's own message. |
@@ -1456,6 +1458,8 @@ outcome. The host supplies guidance from the validated reason.
 | `adhoc_reference_scope_mismatch` | The reference and selected source, store or task scope disagree. | Verify the selected source and provider store; have the owner check the task scope. |
 | `adhoc_reference_stale` | The reference is no longer eligible for first use. | Inspect the original acquisition and settle it before redispatch. |
 | `adhoc_task_binding_retained` | The task still has an unresolved ad hoc binding left by an earlier run. | Run the reported recover-binding command and follow its instructions for checking the claim. |
+| `claim_already_held` | This actor already holds the claim. | Omit the handoff flags when continuing the same claim. |
+| `claim_authorship_mismatch` | The claimant differs from the approved design author. | Use the original author or retry an authorised handoff with a fresh admission key. Supply both --design-cleared-by and --design-cleared-reason with nonblank values for a stored task and --placement adhoc. |
 | `claimed_by_other` | The task is already claimed by another actor, so ad hoc preparation could not reserve it. | Run `weft tasks get --task-id <task-id>` to check the current claim. Release a stale claim with `weft tasks release --task-id <task-id> --agent-id <claimant>` (or have that claimant release it), then dispatch again. |
 | `dispatch_admission_policy_refused` | Provider admission policy refused the pool submission. | Follow the guidance for the reported reason code. |
 | `dispatch_project_workflow_invalid` | The project's active workflow file exists but cannot be loaded. | Fix the file at the reported path and line, then dispatch again. |

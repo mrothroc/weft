@@ -278,6 +278,10 @@ components:
         category: worker
         trust: local
         label: Report release run applicability
+      - name: daemon:adhoc-claim-v1
+        category: worker
+        trust: local
+        label: "Report the ad hoc reservation claim and accept an audited handoff"
       - name: daemon:adhoc-entry-v1
         category: worker
         trust: local
