@@ -273,6 +273,14 @@ func (s *RunEventSession) deliverFrozen(ctx context.Context, e RunEvent) (EventR
 	// unrelated diagnostic worker or required waiter cannot skip/cancel it.
 	// The ordered delivery slot remains held until the physical save returns.
 	if e.Durability != "best-effort" || e.Kind == "checkpoint_save" {
+		if _, scheduled := ctx.Value(terminalWriteKey{}).(*terminalWrite); scheduled {
+			if err := terminalContextError(ctx); err != nil {
+				if e.Kind == "terminal_outcome" && errors.Is(err, context.DeadlineExceeded) {
+					err = TerminalDeliveryBudgetExhausted(s.binding.TaskID)
+				}
+				return EventReceipt{}, err
+			}
+		}
 		return s.sink.Deliver(WithLeaseBinding(ctx, s.binding), e)
 	}
 	// A canceled, non-cooperative provider cannot accumulate diagnostic workers.
