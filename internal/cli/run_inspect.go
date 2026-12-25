@@ -9,6 +9,7 @@ import (
 	"github.com/spf13/cobra"
 	"wefthq.dev/weft/core/executor"
 	"wefthq.dev/weft/internal/adhocstate"
+	"wefthq.dev/weft/internal/app"
 	"wefthq.dev/weft/internal/daemon/adhoclease"
 	"wefthq.dev/weft/internal/daemon/dispatch"
 	"wefthq.dev/weft/internal/daemon/runstate"
@@ -19,7 +20,7 @@ import (
 var runInspectCmd = newRunInspectCommand()
 
 func newRunInspectCommand() *cobra.Command {
-	inspect := &cobra.Command{Use: "inspect", Short: "Show a run's retained terminal record and engine failure", Args: cobra.NoArgs, RunE: unboundInvocation}
+	inspect := &cobra.Command{Use: "inspect", Short: "Show a run's retained terminal record and engine failure, reconciling late completions", Args: cobra.NoArgs, RunE: unboundInvocation}
 	inspect.Flags().String("root", "", "source root containing the run's daemon.db (a non-project root is resolved through adhocstate)")
 	inspect.Flags().String("run-id", "", "run ID reported by dispatch")
 	return inspect
@@ -51,6 +52,11 @@ func runInspect(cmd *cobra.Command, _ []string, inputs runtimepath.ProcessInputs
 	resolved, err := adhocstate.Resolve(cmd.Context(), inputs.Paths, root)
 	if err != nil {
 		return err
+	}
+	if canReconcileRun(inputs, resolved) {
+		if err = dispatch.ReconcileLateComplete(cmd.Context(), inputs.Paths, resolved.SourceRoot, resolved.StoreRoot, runID, app.OpenAdhocRecoverySession); err != nil {
+			return err
+		}
 	}
 	dbPath := filepath.Join(resolved.StoreRoot, storepaths.DirName, storepaths.DaemonDBFileName)
 	inspection, err := adhoclease.InspectTerminal(cmd.Context(), dbPath, runID)
@@ -145,4 +151,10 @@ type runInspection struct {
 type runInspectionTerminal struct {
 	Kind   string `json:"kind"`
 	Reason string `json:"reason,omitempty"`
+}
+
+// Keep passive inspection available outside the original operator scope.
+func canReconcileRun(inputs runtimepath.ProcessInputs, state adhocstate.Resolved) bool {
+	journal := filepath.Join(state.StoreRoot, storepaths.DirName, storepaths.DaemonDBFileName)
+	return !explicitDBSelection() && requireRecoveryOperator(inputs, "run reconciliation") == nil && validateIssuerJournalScope(journal) == nil
 }

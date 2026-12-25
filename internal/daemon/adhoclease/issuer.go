@@ -307,6 +307,7 @@ func (s *Store) readReferenceKeys(ctx context.Context, reader issuerKeyReader, a
 // TaskEffectRequest is supplied by host orchestration. Scope is the exact
 // provider scope snapshot; all acquisition/phase facts are read by this owner.
 type TaskEffectRequest struct {
+	late              *LateComplete
 	Scope             daemonproto.AdhocEffectScope
 	OperationID, Kind string
 	Command           json.RawMessage
@@ -357,6 +358,19 @@ func (s *Store) issueTaskEffect(ctx context.Context, g Grant, b TaskBinding, req
 			}
 		}
 		return s.write(ctx, func(c *sql.Conn) error {
+			if req.late != nil {
+				if err := req.late.check(ctx, c); err != nil {
+					return err
+				}
+				var issued bool
+				if err := c.QueryRowContext(ctx, `SELECT EXISTS(
+ SELECT 1 FROM adhoc_operations WHERE lease_token=? AND kind IN ('release','audited_release'))`, g.Run.Lease.Token).Scan(&issued); err != nil {
+					return err
+				}
+				if issued || req.Kind != "release" {
+					return ErrConflict
+				}
+			}
 			mode := Mode(daemonproto.AdhocEffectMode(req.Kind))
 			checkMode := mode
 			if terminal(req.Kind) {
@@ -496,6 +510,9 @@ func (s *Store) issueTaskEffect(ctx context.Context, g Grant, b TaskBinding, req
 				return e
 			}
 			_, e = c.ExecContext(ctx, `INSERT INTO adhoc_issued_references(reference_id,operation_id,lease_token,binding_id,epoch,request) VALUES(?,?,?,?,?,?)`, id, req.OperationID, g.Run.Lease.Token, b.ID, epoch, raw)
+			if e == nil && req.late != nil {
+				req.late.row, e = s.bindingSnapshot(ctx, c, b.ID, g.SourceRoot)
+			}
 			return e
 		})
 	})
@@ -577,84 +594,88 @@ func (s *Store) ResolveTaskEffect(ctx context.Context, g Grant, p daemonproto.Ad
 	}
 	return s.withGate(ctx, g.Run.RunID, false, func() error {
 		return s.write(ctx, func(c *sql.Conn) error {
-			if err := s.CheckReference(ctx, g); err != nil {
-				return err
-			}
-			expected, err := json.Marshal(p)
-			if err != nil {
-				return err
-			}
-			receipt, err := json.Marshal(result.Receipt)
-			if err != nil {
-				return err
-			}
-			var prior []byte
-			if err = c.QueryRowContext(ctx, `SELECT outcome FROM adhoc_issued_references WHERE reference_id=? AND lease_token=? AND request=?`, p.Reference.Claims.ReferenceID, g.Run.Lease.Token, expected).Scan(&prior); err != nil {
-				return err
-			}
-			if prior != nil {
-				if string(prior) != string(receipt) {
-					return ErrConflict
-				}
-				return nil
-			}
-			r, err := c.ExecContext(ctx, `UPDATE adhoc_issued_references SET outcome=?,outcome_kind='receipt' WHERE reference_id=? AND lease_token=? AND request=? AND (outcome IS NULL OR (outcome_kind='receipt' AND outcome=?))`, receipt, p.Reference.Claims.ReferenceID, g.Run.Lease.Token, expected, receipt)
-			if err != nil {
-				return err
-			}
-			n, err := r.RowsAffected()
-			if err != nil {
-				return err
-			}
-			if n != 1 {
-				return ErrConflict
-			}
-			// The provider's exact receipt is retained above. The host journal keeps
-			// its own established acknowledgement shape for recovery consumers.
-			op, err := EffectJournalOperation(p)
-			if err != nil {
-				return err
-			}
-			hostReceipt, err := json.Marshal(s.Receipt(g, op))
-			if err != nil {
-				return err
-			}
-			if _, err = c.ExecContext(ctx, `UPDATE adhoc_operations SET state='confirmed',receipt=?,confirmed_at=COALESCE(confirmed_at,?) WHERE operation_id=? AND lease_token=? AND state IN ('uncertain','confirmed')`, hostReceipt, timefmt.Format(s.now().UTC()), p.Operation.OperationID, g.Run.Lease.Token); err != nil {
-				return err
-			}
-			if result.Receipt.Phase == "closed" || p.Operation.Kind == "reserve" && result.Receipt.Phase == "refused" {
-				_, err = c.ExecContext(ctx, `UPDATE adhoc_binding_epochs SET guard_absent=1 WHERE binding_id=?`, p.Operation.BindingID)
-			}
-			if err != nil {
-				return err
-			}
-			phase := ""
-			switch result.Receipt.Phase {
-			case "reserved":
-				phase = "reserved"
-			case "closed":
-				phase = "closed"
-			case "closing":
-				phase = "close_pending"
-			case "refused":
-				if p.Operation.Kind == "reserve" {
-					phase = "closed"
-				}
-			}
-			if phase != "" {
-				if _, err = c.ExecContext(ctx, `UPDATE adhoc_task_bindings SET phase=?,plugin_receipt=? WHERE binding_id=?`, phase, receipt, p.Operation.BindingID); err != nil {
-					return err
-				}
-			}
-			_, err = c.ExecContext(ctx, `UPDATE adhoc_task_bindings SET phase=CASE
+			return s.recordTaskReceipt(ctx, c, g, p, result)
+		})
+	})
+}
+
+func (s *Store) recordTaskReceipt(ctx context.Context, c *sql.Conn, g Grant, p daemonproto.AdhocEffectParams, result daemonproto.AdhocEffectResult) error {
+	if err := s.CheckReference(ctx, g); err != nil {
+		return err
+	}
+	expected, err := json.Marshal(p)
+	if err != nil {
+		return err
+	}
+	receipt, err := json.Marshal(result.Receipt)
+	if err != nil {
+		return err
+	}
+	var prior []byte
+	if err = c.QueryRowContext(ctx, `SELECT outcome FROM adhoc_issued_references WHERE reference_id=? AND lease_token=? AND request=?`, p.Reference.Claims.ReferenceID, g.Run.Lease.Token, expected).Scan(&prior); err != nil {
+		return err
+	}
+	if prior != nil {
+		if string(prior) != string(receipt) {
+			return ErrConflict
+		}
+		return nil
+	}
+	r, err := c.ExecContext(ctx, `UPDATE adhoc_issued_references SET outcome=?,outcome_kind='receipt' WHERE reference_id=? AND lease_token=? AND request=? AND (outcome IS NULL OR (outcome_kind='receipt' AND outcome=?))`, receipt, p.Reference.Claims.ReferenceID, g.Run.Lease.Token, expected, receipt)
+	if err != nil {
+		return err
+	}
+	n, err := r.RowsAffected()
+	if err != nil {
+		return err
+	}
+	if n != 1 {
+		return ErrConflict
+	}
+	// The provider's exact receipt is retained above. The host journal keeps
+	// its own established acknowledgement shape for recovery consumers.
+	op, err := EffectJournalOperation(p)
+	if err != nil {
+		return err
+	}
+	hostReceipt, err := json.Marshal(s.Receipt(g, op))
+	if err != nil {
+		return err
+	}
+	if _, err = c.ExecContext(ctx, `UPDATE adhoc_operations SET state='confirmed',receipt=?,confirmed_at=COALESCE(confirmed_at,?) WHERE operation_id=? AND lease_token=? AND state IN ('uncertain','confirmed')`, hostReceipt, timefmt.Format(s.now().UTC()), p.Operation.OperationID, g.Run.Lease.Token); err != nil {
+		return err
+	}
+	if result.Receipt.Phase == "closed" || p.Operation.Kind == "reserve" && result.Receipt.Phase == "refused" {
+		_, err = c.ExecContext(ctx, `UPDATE adhoc_binding_epochs SET guard_absent=1 WHERE binding_id=?`, p.Operation.BindingID)
+	}
+	if err != nil {
+		return err
+	}
+	phase := ""
+	switch result.Receipt.Phase {
+	case "reserved":
+		phase = "reserved"
+	case "closed":
+		phase = "closed"
+	case "closing":
+		phase = "close_pending"
+	case "refused":
+		if p.Operation.Kind == "reserve" {
+			phase = "closed"
+		}
+	}
+	if phase != "" {
+		if _, err = c.ExecContext(ctx, `UPDATE adhoc_task_bindings SET phase=?,plugin_receipt=? WHERE binding_id=?`, phase, receipt, p.Operation.BindingID); err != nil {
+			return err
+		}
+	}
+	_, err = c.ExecContext(ctx, `UPDATE adhoc_task_bindings SET phase=CASE
  WHEN (SELECT hold_intent FROM adhoc_binding_epochs WHERE binding_id=?) IS NOT NULL THEN 'held'
  WHEN (SELECT close_intent FROM adhoc_binding_epochs WHERE binding_id=?)=1 THEN 'close_pending'
  ELSE phase END,
  last_error=COALESCE((SELECT hold_intent FROM adhoc_binding_epochs WHERE binding_id=?),last_error)
  WHERE binding_id=? AND phase<>'closed'`, p.Operation.BindingID, p.Operation.BindingID, p.Operation.BindingID, p.Operation.BindingID)
-			return err
-		})
-	})
+	return err
 }
 
 // RotateReferenceIssuer persists drain intent first. A binding retains its

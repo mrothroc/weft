@@ -3,7 +3,6 @@ package adhoclease
 import (
 	"context"
 	"database/sql"
-	"encoding/json"
 	"errors"
 	"strings"
 
@@ -185,19 +184,11 @@ WHERE r.lease_token=? AND r.operation_id=? AND r.outcome_kind='receipt' AND b.ta
 		if archived.ID != op.ID || archived.Kind != op.Kind || archived.Digest != op.Digest {
 			return command, ErrConflict
 		}
-		var archivedReceipt daemonproto.AdhocEffectReceipt
-		if err := daemonproto.DecodeClosed(outcome, &archivedReceipt); err != nil {
-			return command, err
-		}
-		result, err := json.Marshal(daemonproto.AdhocEffectResult{Version: 2, Historical: true, Receipt: archivedReceipt})
+		receipt, err := archivedEffectReceipt(issued, outcome)
 		if err != nil {
 			return command, err
 		}
-		receipt, err := daemonproto.DecodeAdhocEffectResult(result, issued)
-		if err != nil {
-			return command, err
-		}
-		if receipt.Receipt.Phase != "closing" {
+		if receipt.Phase != "closing" {
 			return command, ErrConflict
 		}
 		command.ownerScope = &issued.Operation.Scope

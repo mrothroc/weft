@@ -53,6 +53,15 @@ ORDER BY CAST(attempt AS INTEGER) DESC, operation_id LIMIT 1`, runID).Scan(&insp
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
 		return none, err
 	}
+	if inspection.Kind == "complete" {
+		ok, e := confirmedComplete(ctx, db, terminalID, payload)
+		if e != nil {
+			return none, e
+		}
+		if !ok {
+			return inspectWorkspaceSnapshot(ctx, db, runID, "", none)
+		}
+	}
 	if inspection.Kind == "fail" {
 		reason, err := failOperationReason(payload)
 		if err != nil {
@@ -87,4 +96,34 @@ func failOperationReason(payload json.RawMessage) (string, error) {
 	}
 	command, err := daemonproto.DecodeTaskAdhocCommand(effect.Command)
 	return command.Message, err
+}
+
+// A confirmed journal operation acknowledges even a provider refusal.
+// Local and range reports have no issued task command.
+func confirmedComplete(ctx context.Context, db *sql.DB, id string, payload []byte) (bool, error) {
+	var issuer bool
+	if err := db.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM sqlite_schema WHERE type='table' AND name='adhoc_issued_references')").Scan(&issuer); err != nil || !issuer {
+		return !issuer, err
+	}
+	var fields map[string]json.RawMessage
+	if err := decodeOperationValue(payload, &fields); err != nil {
+		return false, err
+	}
+	if _, issued := fields["command"]; !issued {
+		return true, nil
+	}
+	var request, out []byte
+	if err := db.QueryRowContext(ctx, "SELECT request,outcome FROM adhoc_issued_references WHERE operation_id=? AND outcome_kind='receipt'", id).Scan(&request, &out); err != nil {
+		return false, err
+	}
+	p, err := daemonproto.DecodeAdhocEffectParams(request)
+	if err != nil {
+		return false, err
+	}
+	op, err := EffectJournalOperation(p)
+	if err != nil || op.ID != id || op.Kind != "complete" || string(op.Payload) != string(payload) {
+		return false, ErrConflict
+	}
+	receipt, err := archivedEffectReceipt(p, out)
+	return receipt.Phase == "closing", err
 }

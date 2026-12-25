@@ -13,7 +13,9 @@ import (
 	"wefthq.dev/weft/core/executor"
 	"wefthq.dev/weft/core/plugin/daemonproto"
 	"wefthq.dev/weft/internal/adhocstate"
+	"wefthq.dev/weft/internal/app"
 	"wefthq.dev/weft/internal/daemon/adhoclease"
+	"wefthq.dev/weft/internal/daemon/dispatch"
 	"wefthq.dev/weft/internal/daemon/dispatch/admissionstore"
 	"wefthq.dev/weft/internal/daemon/maintenance"
 	"wefthq.dev/weft/internal/storepaths"
@@ -27,7 +29,7 @@ func init() {
 		cmd.PersistentPreRunE = func(*cobra.Command, []string) error { return nil }
 		cmd.Flags().String("root", "", "source checkout (defaults to the current project)")
 		if name == "recovery-list" {
-			cmd.Short = "List retained workspaces and recovery guidance"
+			cmd.Short = "Reconcile verified late completions and list retained workspaces and recovery guidance"
 			cmd.Flags().Int("walk-limit", 100000, "maximum entries measured per workspace; incomplete sizes are marked partial")
 		} else {
 			cmd.Short = "Reclaim one retained ad hoc workspace after recovery"
@@ -253,6 +255,28 @@ func runWorkspaceRecoveryList(cmd *cobra.Command, _ []string, inputs runtimepath
 	if layoutErr == nil {
 		current = layout.Workspaces()
 		scan = scanRetainedBindings(ctx, source, layout, inputs.Paths)
+		if scan.State == "complete" && len(scan.Rows) > 0 && !explicitDBSelection() {
+			state, e := adhocstate.Resolve(ctx, inputs.Paths, source)
+			if e != nil {
+				return e
+			}
+			deadline, _ := ctx.Deadline()
+			probe, stop := context.WithTimeout(ctx, min(5*time.Second, time.Until(deadline)-time.Second))
+			defer stop()
+			for _, row := range scan.Rows {
+				if probe.Err() != nil {
+					break
+				}
+				if row.AuditID != nil {
+					continue
+				}
+				if e = dispatch.ReconcileLateComplete(probe, inputs.Paths, source, state.StoreRoot, row.Run, app.OpenAdhocRecoverySession); e != nil && !errors.Is(e, context.DeadlineExceeded) {
+					return e
+				}
+			}
+			stop()
+			scan = scanRetainedBindings(ctx, source, layout, inputs.Paths)
+		}
 	} else {
 		scan = failedBindingScan(ctx, "authority_config", "", layoutErr)
 		result.InventoryGaps = append(result.InventoryGaps, workspaceInventoryGap{Reason: "runtime_locator_unavailable"})

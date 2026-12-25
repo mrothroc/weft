@@ -11,16 +11,13 @@ import (
 	"time"
 
 	"github.com/spf13/cobra"
-	coreplugin "wefthq.dev/weft/core/plugin"
 	"wefthq.dev/weft/internal/adhocstate"
-	"wefthq.dev/weft/internal/authconfig"
+	"wefthq.dev/weft/internal/app"
 	"wefthq.dev/weft/internal/cli/recoverbindingflags"
-	"wefthq.dev/weft/internal/config"
 	"wefthq.dev/weft/internal/daemon/adhoclease"
 	"wefthq.dev/weft/internal/daemon/dispatch"
 	"wefthq.dev/weft/internal/daemon/maintenance"
 	"wefthq.dev/weft/internal/daemon/taskcoord"
-	"wefthq.dev/weft/internal/plugin"
 	"wefthq.dev/weft/internal/storepaths"
 	"wefthq.dev/weft/internal/worker/runtimepath"
 )
@@ -116,13 +113,7 @@ func runRecoverBinding(cmd *cobra.Command, args []string, inputs runtimepath.Pro
 	}
 	if result == nil {
 		value, err := taskcoord.SettleBinding(ctx, recovery, func(ctx context.Context, r *adhoclease.BindingRecovery) (taskcoord.Call, func() error, error) {
-			session, err := plugin.OpenAdhocRecoverySession(ctx, source, r.Provider(), inputs.Paths, r, func(root string, cfg *config.Config, selected []plugin.DiscoveredPlugin) coreplugin.ConfigSnapshot {
-				return authconfig.BuildPluginConfigSnapshot(root, "", cfg, selected)
-			})
-			if err != nil {
-				return nil, nil, err
-			}
-			return session.Call, session.Close, nil
+			return app.OpenAdhocRecoverySession(ctx, source, r.Provider(), inputs.Paths, r)
 		})
 		if err != nil {
 			return bindingRecoveryDiagnostic(err, operation, recovery.AuditState(ctx), req, inputs.Paths.RuntimeDir)

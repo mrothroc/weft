@@ -12,7 +12,10 @@ import (
 	"wefthq.dev/weft/internal/worker/runtimepath"
 
 	coreexecutor "wefthq.dev/weft/core/executor"
+	coreplugin "wefthq.dev/weft/core/plugin"
 	"wefthq.dev/weft/core/plugin/daemonproto"
+	"wefthq.dev/weft/internal/authconfig"
+	"wefthq.dev/weft/internal/config"
 	"wefthq.dev/weft/internal/daemon"
 	"wefthq.dev/weft/internal/daemon/adhoclease"
 	"wefthq.dev/weft/internal/daemon/dispatch"
@@ -87,7 +90,7 @@ func ResolveDaemonBindings(projectRoot string, registry *executor.ExecutorRegist
 		GateContextValidator: executionCapabilities.GateContexts,
 		Adhoc: &dispatch.AdhocDeps{RuntimeInputs: runtimeInputs, LeaseTiming: &leaseTiming, ExecutionSettingsVersion: coreexecutor.ExecutionSettingsVersion, Capabilities: executionCapabilities, EngineFactory: runcomposition.EngineFactoryFromRegistry(registry), TaskCall: taskcoord.Call(newDaemonInvoke(componentRouter)), TaskOwner: mode.Owner, ReferenceBootstrap: func(ctx context.Context, authority *adhoclease.Store) (daemonproto.AdhocIssuerBootstrap, error) {
 			return authority.ReferenceBootstrapForKey(ctx, mode.Owner, "")
-		}, AuthorityCall: func(authority *adhoclease.Store, call taskcoord.Call, sourceRoot string) taskcoord.Call {
+		}, OpenRecovery: OpenAdhocRecoverySession, AuthorityCall: func(authority *adhoclease.Store, call taskcoord.Call, sourceRoot string) taskcoord.Call {
 			return taskcoord.Call(componentRouter.AdhocAuthorityCall(authority, sourceRoot, call))
 		}},
 		AllowCrossDirectory: &allowCrossDirectory,
@@ -310,4 +313,16 @@ func ResolveDaemonBindings(projectRoot string, registry *executor.ExecutorRegist
 		deps.WorkspaceUploader = &pluginUploaderAdapter{uploader: plugin.NewPluginWorkspaceUploader(componentRouter)}
 	}
 	return DaemonBindings{Deps: deps, Router: componentRouter, Mode: mode, LocalWorkerLister: localWorkerLister, LocalSubscriber: localSubscriber}, nil
+}
+
+// OpenAdhocRecoverySession shares the selected owner's recovery surface across
+// standalone reads, dispatch replay and explicit binding recovery.
+func OpenAdhocRecoverySession(ctx context.Context, source, owner string, inputs runtimepath.Inputs, issuer dispatch.RecoveryIssuer) (taskcoord.Call, func() error, error) {
+	session, err := plugin.OpenAdhocRecoverySession(ctx, source, owner, inputs, issuer, func(root string, cfg *config.Config, selected []plugin.DiscoveredPlugin) coreplugin.ConfigSnapshot {
+		return authconfig.BuildPluginConfigSnapshot(root, "", cfg, selected)
+	})
+	if err != nil {
+		return nil, nil, err
+	}
+	return session.Call, session.Close, nil
 }
