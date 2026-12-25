@@ -282,11 +282,25 @@ That is how shipped code stays invisible to the release lifecycle.
 ## Track Release Size After Each Merge
 
 After each merge, add a tracked checklist item for the release-size check.
-Compare the release's related files and diff bytes with the provider's measured
-per-call capacity. Read that capacity from the covered list in an `INCOMPLETE`
-result using `plan-breakdown` § "Size Each Release For One Review". Record the
-merged commit, measurements, and comparison in the item before checking it off.
-Use `agent-dispatch-burndown` § "Keep The Release Reviewable" for the diff
+Compare the cumulative release diff with the limits named in your review
+provider's most recent size report or refusal, using
+`git diff <base> HEAD | wc -c` for the byte count and
+`git diff --name-only <base> HEAD | wc -l` for the file count. Compare the
+release's related files and diff bytes with the provider's measured per-call
+capacity: read that capacity from the covered list in an `INCOMPLETE` result
+using `plan-breakdown` § "Size Each Release For One Review". Take those limits
+from the provider itself, never from a number copied into a doc. Move the
+remaining unstarted tasks to a follow-up release with an explicit dependency
+before crossing them, and say so in both release descriptions. A range-scoped
+review counts every first-parent commit in its window, including interleaved
+commits from other releases. Record the merged commit, measurements, and
+comparison in the item before checking it off.
+
+Split a release before its tasks merge. Never move a completed (merged) task
+between releases: change evidence is bound to the release named at review time
+and cannot be renewed after main passes the squash. If a merged release is too
+big, keep its tasks together and bring the size decision to the operator. Use
+`agent-dispatch-burndown` § "Keep The Release Reviewable" for the diff
 commands and what to do when the release approaches capacity.
 
 ## Replacing a refuted premise
