@@ -8,6 +8,7 @@ import (
 	"maps"
 	"reflect"
 	"slices"
+	"strings"
 	"time"
 	"wefthq.dev/weft/core/executor"
 	"wefthq.dev/weft/core/plugin/daemonproto"
@@ -154,6 +155,10 @@ func (c *AdhocTaskCoordinator) applyWithStep(ctx context.Context, p daemonproto.
 			if errors.As(effectErr, &unchecked) {
 				refusal = unchecked.Error()
 			}
+			var claimRefusal *daemonproto.AdhocClaimRefusalError
+			if errors.As(effectErr, &claimRefusal) {
+				refusal, refusalKind = claimRefusal.Error(), claimRefusal.ReasonCode()
+			}
 			var release *taskpolicy.ReleaseStateMismatch
 			if errors.As(effectErr, &release) {
 				refusal, refusalKind = release.Error(), "release_not_in_progress"
@@ -272,7 +277,10 @@ func (c *AdhocTaskCoordinator) step(ctx context.Context, tx storage.Store, p dae
 		}
 		if task.ClaimedBy != i.ActorID {
 			if _, err := svc.ClaimForCompletionLock(ctx, taskID, i.ActorID, WithClaimWaiver(waiver), WithClaimReceipt(claim)); err != nil {
-				return "", err
+				if current, readErr := tx.GetTask(ctx, taskID); readErr == nil {
+					task = current
+				}
+				return "", adhocClaimFailure(ctx, svc, task, i.ActorID, err)
 			}
 			if cmd.ClaimPolicy != nil && claim.Authorship == nil {
 				return "", errors.New("claim assessment unavailable")
@@ -283,7 +291,7 @@ func (c *AdhocTaskCoordinator) step(ctx context.Context, tx storage.Store, p dae
 			return "", err
 		}
 		if task.ClaimedBy != i.ActorID {
-			return "", model.ErrConflict
+			return "", adhocClaimFailure(ctx, svc, task, i.ActorID, model.ErrConflict)
 		}
 		if _, err := svc.UpdateData(ctx, taskID, TaskDataUpdate{ExpectedUpdatedAt: &task.UpdatedAt, Fields: TaskDataFields{LockedBy: &i.ActorID}}); err != nil {
 			return "", err
@@ -423,4 +431,51 @@ func requireAdhocActiveTask(ctx context.Context, tx storage.Store, p daemonproto
 		return nil, model.ErrConflict
 	}
 	return task, nil
+}
+
+// adhocClaimFailure types only the two claim states an ad hoc reservation can
+// refuse: another actor's live claim, or a status the task's process cannot
+// claim. Other claim failures keep their original error so unrelated policy
+// refusals do not acquire a misleading reason.
+func adhocClaimFailure(ctx context.Context, svc *TaskService, task *model.Task, actor string, err error) error {
+	if task == nil || err == nil {
+		return err
+	}
+	var denied *shared.ClaimAuthorshipDenied
+	if errors.As(err, &denied) {
+		return err
+	}
+	reason := ""
+	trimmedActor := strings.TrimSpace(actor)
+	claimedBy := strings.TrimSpace(task.ClaimedBy)
+	if (task.Status == model.TaskStatusClaimed || task.Status == model.TaskStatusInProgress) &&
+		claimedBy != "" && claimedBy != trimmedActor && errors.Is(err, model.ErrConflict) {
+		reason = daemonproto.RefusalKindClaimedByOther
+	} else if errors.Is(err, model.ErrInvalid) && !adhocStatusClaimable(ctx, svc, task) {
+		reason = daemonproto.RefusalKindStatusNotClaimable
+	}
+	if reason == "" {
+		return err
+	}
+	typed, wrapErr := daemonproto.NewAdhocClaimRefusalError(reason, err)
+	if wrapErr != nil {
+		return err
+	}
+	return typed
+}
+
+func adhocStatusClaimable(ctx context.Context, svc *TaskService, task *model.Task) bool {
+	rp, err := svc.resolveProcessForTask(ctx, task)
+	if err != nil {
+		return true
+	}
+	if rp != nil {
+		return rp.Definition.ClaimableStates()[string(task.Status)]
+	}
+	switch task.Status {
+	case model.TaskStatusTodo, model.TaskStatusReadyForImplementation, model.TaskStatusNeedsDesign:
+		return true
+	default:
+		return false
+	}
 }
