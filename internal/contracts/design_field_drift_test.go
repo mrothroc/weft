@@ -22,6 +22,11 @@ var acceptedDesignFieldDrift = []driftAllowance{
 	{Check: checkModelNotInMCP, Field: "reviewed_at", Reason: "lifecycle timestamp managed by design review/approval handlers, not an MCP input"},
 	{Check: checkModelNotInMCP, Field: "author", Reason: "storage-recorded output field, not a settable MCP input: authorship is RESOLVED at the create boundary from the storing agent's identity (explicit agent_id, else the task's current claimant) and is immutable thereafter — designs update deliberately cannot write it, so an agent cannot rewrite authorship to itself after the design was approved (ADR 0001)"},
 
+	// SQLite tracks history and replacement reservations independently of design content.
+	{Check: checkSQLiteNotInModel, Field: "retired", Reason: "selects the current design while retaining earlier drafts and their reviews"},
+	{Check: checkSQLiteNotInModel, Field: "replacement_binding", Reason: "reserves replacement for the ad hoc binding that won prepare"},
+	{Check: checkSQLiteNotInModel, Field: "replacement_revision", Reason: "guards publication against changes to the draft revision observed at prepare"},
+
 	// MCP designs tool schema fields that are not Design entity fields.
 	{Check: checkMCPNotInModel, Field: "design_id", Reason: "canonical entity-qualified id flag for the design's own id (model field `id`); the id-flag convention renames the bare `id` property to design_id and accepts `id` as an alias"},
 	{Check: checkMCPNotInModel, Field: "action", Reason: "MCP dispatcher argument"},

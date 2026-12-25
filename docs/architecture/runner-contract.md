@@ -206,7 +206,22 @@ shutdown, preserving the existing window.
 
 Standalone WorkflowRunner and caller fallback now use the same bounded detached
 delivery window. Final workflow entry/progress notifications use frozen readiness
-without a second preparation. A refused final notification may select its already
+without a second preparation. For a prepared workflow Complete with both
+notifications, the phase starts before output drain and ends at the delivery
+decision, before retention. Its deadline is the earliest of 15 seconds from
+start, the independent parent deadline and confirmed lease expiry. Setup and
+state entry share the first five seconds. Progress has at most five seconds
+and must finish by second ten. The sole report has at most five seconds.
+Time between calls counts against the phase. These deadlines require cooperative
+cancellation by the reporter. Recovery and cleanup can finish later.
+
+Foreground ad hoc dispatch logs each terminal write at INFO on stderr by
+default. `duration_us` includes local adapter and receipt work. Where available,
+`transport_us` measures the provider call including IPC. `gap_us` measures
+time since the previous return. The phase summary includes `setup_us` and
+`elapsed_us`. These observations grant no delivery authority.
+
+A refused final notification may select its already
 prepared failure alternative before submission; refused or unknown terminal
 delivery cannot select another report. LeaseHandle rejects report lists other
 than exactly one and refuses low-level Fail-to-Escalate continuation.
@@ -239,6 +254,40 @@ authorization. Use existing metered checkpoint helpers; do not bypass managed
 worktree disposition or teardown verification. Expired/corrupt/no-token pruning
 is the unusable-evidence exception, not post-refusal deletion permission. Earlier
 status/progress acknowledgments are not rolled back by later audit recovery.
+
+### Retention deadlines after confirmation
+
+The prepared delivery deadline bounds final notifications and terminal submission,
+including admission time. At the worker sink, `LeaseHandle.boundCall` and its
+event-aware helper `boundEventCall` apply that deadline to calls carrying the
+handle's prepared delivery. Once the shared `TerminalOutcomeLatch` confirms
+Complete, Fail or Escalate, the helper omits that deadline for the three required
+retention events below, provided the incoming context already has a deadline.
+Unconfirmed calls, calls bound before confirmation, unbounded calls and other
+event kinds keep the delivery limit. Binding preserves the incoming context's
+earlier limits, acquisition identity and handle cancellation.
+
+| Required event | Budget supplied by `RunFinalizer.retain` |
+|---|---|
+| `checkpoint_clear` | A fresh `TerminalDrainBudget` (5 s) from the start of checkpoint deletion. |
+| `recovery_hold`, `workspace_disposition` | The remainder of one 30 s window starting on entry to retention. Deletion consumes part of this window. |
+
+Retention does not renew the lease. Each owner must still authorize its effect
+for the captured acquisition at the point of mutation. Where a live grant is
+required, using both budgets in full requires authority through the later of
+deletion start plus 5 s and retention entry plus 30 s. The windows overlap.
+A shorter grant suffices if the writes finish sooner. Physical cleanup has its
+own 30 s timeout and still requires authority, clearance and permitted disposition.
+
+A late heartbeat loss is diagnostic under R10. If required authority expires
+first, the provider must refuse the affected write. A refused deletion leaves
+the checkpoint uncleared and blocks cleanup. The session records the failed
+clearance. The finalizer preserves the workspace and requests a
+`recovery-unsettled` hold where the recorder has independent authority for the
+same acquisition. A recorded hold preserves the confirmed result. An absent
+recorder provides no acknowledgment. A refused disposition leaves the workspace
+intact and surfaces a `GateEvaluationRecoveryError` with its cause. No failure
+here permits another terminal report or reverses an acknowledged deletion.
 
 ### Failed, undelivered, unmoved lease branch disposition
 
@@ -1389,6 +1438,7 @@ outcome. The host supplies guidance from the validated reason.
 | `adhoc_dispatch_prepare_failed` | The host could not finish the reported preparation step. | Correct the reported source, task or executor problem before dispatch. |
 | `adhoc_dispatch_provider_refused` | The provider rejected or could not confirm the reported operation. | Give the provider owner the error kind, public message and operation. |
 | `adhoc_dispatch_run_failed` | The foreground run did not complete successfully. | Inspect the reported run error and any recovery evidence before redispatch. |
+| `adhoc_dispatch_timeout_below_gate_limit` | The explicit ad hoc run timeout is shorter than a gate the run will evaluate requires. | Pass a --timeout at or above the named minimum (the required gate limit), or omit --timeout so the run derives its default from the gate, then retry. |
 | `adhoc_effect_root_mismatch` | The store's effect root differs from its pinned locator. | Run with `WEFT_RUNTIME_DIR` set to the pinned root. |
 | `adhoc_issuer_authority_absent` | The selected authority root has no enrolled issuer authority for this source. | Set `WEFT_ADHOC_AUTHORITY_ROOT` to an independent private persistent authority directory outside the source and runtime, then enroll or re-export. |
 | `adhoc_issuer_authority_unsafe` | The selected authority path is not a private owner-only directory or a regular file. | Repair ownership and permissions (directories 0700, files 0600), or point `WEFT_ADHOC_AUTHORITY_ROOT` at a private authority root. |

@@ -691,6 +691,30 @@ An ambiguous submission must be reconciled before any retry using the request li
 
 **Important:** The knowledge base is exclusively for human/oracle decisions -- answers to questions that only the human can resolve (requirements, priorities, trade-off preferences, scope boundaries). Agents must never write their own conclusions to the KB. Agent decisions go in `.md` files in the repository (see "Recording Agent Decisions" below).
 
+### Which escalations the coordinator clears
+
+Escalations fall into two categories. A **mechanical** escalation is one whose
+cause the coordinator can see and fix directly, such as a verification-cache
+refusal caused by a full host Go cache. The coordinator clears it. Everything
+else goes to the operator: architectural or design questions, conflicts with
+the work or with the knowledge base, and ambiguity in the intent or
+requirements. If the cause is not clearly mechanical, treat it as an operator
+decision and file it as above.
+
+Clearing a mechanical escalation does not waive any approval the fix itself
+needs; use whatever authorized action owns that fix. Follow each provider's
+documented clearing path rather than inventing one. For weft-local, the clearing
+path is in `task-lifecycle.md`, § "Inspecting and resolving escalations"
+(`{{invoke "docs" "get" "topic" "task-lifecycle"}}`): redispatch through the
+daemon while the escalation is still pending; do not resolve it first. Other
+providers document their own clearing path.
+
+A clearing record must name the coordinator as the actor, never the operator.
+If a provider's clearing record cannot yet show an agent actor — for example,
+because it stores the account user ID as `resolved_by` and marks the answer as
+decided by a human — note that provider limitation in the release record
+whenever a coordinator clears an escalation there.
+
 ### Only decisions that outlive the release belong in the knowledge base
 
 Record a human decision only if someone would need it after the release ships.

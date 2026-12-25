@@ -217,7 +217,7 @@ func (b *pluginWorkerBackend) route(ctx context.Context, method string, params a
 	}
 	mapped := MapPluginWorkerError(ctx, err)
 	var refusal *WorkerWorkspaceError
-	if errors.As(mapped, &refusal) && string(refusal.Reason) == daemonproto.ErrorKindProcessWorkspaceReuseUnproven {
+	if errors.As(mapped, &refusal) && refusal != nil && string(refusal.Reason) == daemonproto.ErrorKindProcessWorkspaceReuseUnproven {
 		workerID := ""
 		if id := b.workspaceWorkerID.Load(); id != nil {
 			workerID = *id
@@ -319,24 +319,24 @@ func mapPluginWorkerError(err error) error { return MapPluginWorkerError(context
 // bundled protocol integration tests to exercise actual host classification.
 func MapPluginWorkerError(ctx context.Context, err error) error {
 	var existing *WorkerWorkspaceError
-	if errors.As(err, &existing) {
+	if errors.As(err, &existing) && existing != nil {
 		return err
 	}
 	var refusal *plugin.ProtocolError
-	if errors.As(err, &refusal) && refusal.ErrorKind() == daemonproto.ErrorKindProcessWorkspaceReuseUnproven {
+	if errors.As(err, &refusal) && refusal != nil && refusal.ErrorKind() == daemonproto.ErrorKindProcessWorkspaceReuseUnproven {
 		return workspaceRefusal("", "", WorkerWorkspaceReason(daemonproto.ErrorKindProcessWorkspaceReuseUnproven), "persistent workspace is retained by an unproven process hold", daemonproto.ProcessWorkspaceReuseRemedy, &safeWorkspaceAdmissionCause{err: err})
 	}
 
 	err = daemonproto.DecodeLeaseAcquisitionError(err)
 	var acquisition *daemonproto.LeaseAcquisitionError
-	if errors.As(err, &acquisition) {
+	if errors.As(err, &acquisition) && acquisition != nil {
 		return err
 	}
 	if loss := daemonproto.DecodeLeaseLossError(ctx, err); errors.Is(loss, executor.ErrLeaseLost) {
 		return loss
 	}
 	var pe *plugin.ProtocolError
-	if errors.As(err, &pe) {
+	if errors.As(err, &pe) && pe != nil {
 		switch pe.Code {
 		case hostproto.CodeNoTask, hostproto.CodeNoTasks, hostproto.CodeQueueEmpty:
 			return executor.ErrNoTasks

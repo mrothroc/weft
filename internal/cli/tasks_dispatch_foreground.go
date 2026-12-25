@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"os"
 	"os/signal"
 	"path/filepath"
@@ -95,6 +96,7 @@ func runTasksForeground(cmd *cobra.Command, args []string, supplied ...runtimepa
 			if service == nil {
 				err = errors.New("foreground dispatch service unavailable")
 			} else {
+				ctx = executor.WithTerminalTimingLogger(ctx, newCLILogger(slog.LevelInfo))
 				result, err = service.Dispatch(ctx, dispatch.DispatchInput{
 					ClaimHandoff: params.handoff, Foreground: true, Placement: "adhoc", StageRange: stageRange,
 					RunTimeout: params.RunTimeout, CommitIdentity: params.CommitIdentity,

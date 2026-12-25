@@ -254,6 +254,10 @@ components:
         category: execution
         trust: local
         label: "Terminal Fail settlement before an engine invocation"
+      - name: execution:environment-problems-v1
+        category: execution
+        trust: local
+        label: "Inspect environment problems and list pending reports"
       - name: execution:artifact-hooks-v1
         category: execution
         trust: local

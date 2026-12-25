@@ -346,6 +346,19 @@ func renderDispatchOutcome(out io.Writer, result dispatch.DispatchOutcome, err e
 	if provenance := result.EngineProvenance; provenance != nil {
 		writeErr = errors.Join(writeErr, dispatchWriteText(out, fmt.Sprintf("engine_provenance run=%q executor=%q adapter=%q provider=%q model=%q\n", provenance.RunID, provenance.Executor, provenance.Adapter, provenance.Provider, provenance.Model)))
 	}
+	if timeout := result.RunTimeout; timeout != nil {
+		line := fmt.Sprintf("run_timeout=%s run_timeout_source=%q", timeout.Effective, timeout.Source)
+		if timeout.Gate != "" {
+			line += fmt.Sprintf(" run_timeout_gate=%q", timeout.Gate)
+		}
+		if timeout.Required != "" {
+			line += fmt.Sprintf(" run_timeout_required=%s", timeout.Required)
+		}
+		if timeout.Margin != "" {
+			line += fmt.Sprintf(" run_timeout_margin=%s", timeout.Margin)
+		}
+		writeErr = errors.Join(writeErr, dispatchWriteText(out, line+"\n"))
+	}
 	if result.Observation != nil {
 		for _, stage := range result.Observation.StageProvenance {
 			writeErr = errors.Join(writeErr, dispatchWriteText(out, fmt.Sprintf("stage_provenance stage=%q engine=%q model=%q source=%q\n", stage.Stage, stage.Engine, stage.Model, stage.Source)))

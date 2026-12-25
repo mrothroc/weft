@@ -70,7 +70,7 @@ func ApplyAdhocReferenceEnvironment(_ context.Context, manager *PluginManager, _
 // lost delivery nor attachment recovery mints a replacement effect reference.
 func (r *ComponentRouter) AdhocAuthorityCall(authority IssuerBootstrapReader, sourceRoot string, call func(context.Context, string, json.RawMessage) (json.RawMessage, error)) func(context.Context, string, json.RawMessage) (json.RawMessage, error) {
 	return func(ctx context.Context, method string, params json.RawMessage) (json.RawMessage, error) {
-		if r == nil {
+		if r == nil || r.manager == nil {
 			return nil, daemonproto.AdhocReferenceFailure("adhoc_reference_bootstrap_required")
 		}
 		if err := r.ValidateBindings("adhoc_issuer_attachment"); err != nil {

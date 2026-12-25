@@ -57,6 +57,7 @@ var acceptedTaskFieldDrift = []driftAllowance{
 	{Check: checkMCPNotInModel, Field: "action", Reason: "MCP dispatcher argument"},
 	{Check: checkMCPNotInModel, Field: "all_projects", Reason: "list scope override (plugin-owned), not a Task field"},
 	{Check: checkMCPNotInModel, Field: "agent_id", Reason: "lifecycle actor argument used by claim/release/progress/complete operations"},
+	{Check: checkMCPNotInModel, Field: "agent_name", Reason: "list_work_logs filter that selects work-log rows by agent, not a Task field"},
 	{Check: checkMCPNotInModel, Field: "answer", Reason: "escalation-resolution argument on the tasks tool"},
 	{Check: checkMCPNotInModel, Field: "claim_waiver_approved_by", Reason: "one-action audited release-state claim waiver approver, recorded in status history, not persisted on the Task row"},
 	{Check: checkMCPNotInModel, Field: "claim_waiver_reason", Reason: "one-action audited release-state claim waiver reason, recorded in status history, not persisted on the Task row"},
@@ -289,7 +290,7 @@ func typeName(expr ast.Expr) string {
 }
 
 // sqliteTableColumns returns the columns of table as the SQLite schema in
-// path declares it. The DDL is either written inline, or composed by
+// path declares it. Besides the formatted designs table, DDL is inline or composed by
 // concatenating one of the package's Go string constants after
 // "CREATE TABLE IF NOT EXISTS t". The task table is composed that way so the
 // active lifecycle repair shares one current definition.
@@ -308,6 +309,14 @@ func sqliteTableColumns(path string, table string) (map[string]bool, error) {
 
 	var body string
 	switch {
+	case table == "designs" && strings.HasPrefix(rest, "%s;"):
+		// The fresh schema inserts the same formatted column list as the
+		// history rebuild. Only status values may vary inside that list.
+		var ok bool
+		body, ok = designTableBody(string(data), start)
+		if !ok {
+			return nil, fmt.Errorf("%s: table %s has an unrecognised definition", path, table)
+		}
 	case strings.HasPrefix(rest, "("):
 		body = rest
 	case strings.HasPrefix(rest, "`"):
@@ -336,6 +345,25 @@ func sqliteTableColumns(path string, table string) (map[string]bool, error) {
 		return nil, fmt.Errorf("%s: table %s declares no columns", path, table)
 	}
 	return columns, nil
+}
+
+func designTableBody(source string, start int) (string, bool) {
+	// Require the designs placeholder to be the third and final argument.
+	before, prefix, ok := strings.Cut(source[:start], "var schema = fmt.Sprintf(`")
+	if !ok || strings.Count(prefix, "%") != 2 || strings.Count(prefix, "%s") != 2 {
+		return "", false
+	}
+	suffix, _, ok := strings.Cut(source[start:], "`, releaseStatusDefaultSQL, releaseStatusCheckSQL, designTableDefinition)")
+	if !ok || strings.Count(suffix, "%") != 1 {
+		return "", false
+	}
+	_, definition, ok := strings.Cut(before, "var designTableDefinition = fmt.Sprintf(`")
+	if !ok {
+		return "", false
+	}
+	body, _, ok := strings.Cut(definition, "`, designStatusDefaultSQL, designStatusCheckSQL)")
+	return body, ok && !strings.Contains(body, "`") && strings.Count(body, "%") == 2 &&
+		strings.Contains(body, "DEFAULT %s") && strings.Contains(body, "CHECK(status IN (%s))")
 }
 
 func isIdentRune(r rune) bool {

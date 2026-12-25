@@ -48,8 +48,13 @@ type WorkerWorkspaceError struct {
 	Cause  error
 }
 
-func (*WorkerWorkspaceError) Code() string    { return "WORKER_WORKSPACE_REFUSED" }
-func (e *WorkerWorkspaceError) Unwrap() error { return e.Cause }
+func (*WorkerWorkspaceError) Code() string { return "WORKER_WORKSPACE_REFUSED" }
+func (e *WorkerWorkspaceError) Unwrap() error {
+	if e == nil {
+		return nil
+	}
+	return e.Cause
+}
 func (e *WorkerWorkspaceError) Error() string {
 	detail := e.Detail
 	if e.Cause != nil {

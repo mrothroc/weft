@@ -340,7 +340,22 @@ func (c *AdhocTaskCoordinator) step(ctx context.Context, tx storage.Store, p dae
 		}
 		_, err = svc.CompleteTo(ctx, taskID, i.ActorID, summary, TaskCompletionCommand{RunCompletion: runCompletionForID(i.Run.RunID, cmd.Result)})
 	case "fail":
-		_, err = svc.failAdhocTask(ctx, task, TaskClaimClearIntent{ChangedBy: i.ActorID, Reason: cmd.Message, ExpectedUpdatedAt: &task.UpdatedAt, Force: true})
+		problem, checkErr := sqlite.EnvironmentFailure(cmd.Message)
+		if checkErr != nil {
+			return "", checkErr
+		}
+		intent := TaskClaimClearIntent{ChangedBy: i.ActorID, Reason: cmd.Message, ExpectedUpdatedAt: &task.UpdatedAt, Force: true}
+		if problem == nil {
+			_, err = svc.failAdhocTask(ctx, task, intent)
+			break
+		}
+		// An environment stop needs operator intervention even for approved designs.
+		if _, err = svc.FailTask(ctx, taskID, intent); err == nil {
+			err = sqlite.RecordEnvironmentProblem(ctx, tx, sqlite.EnvironmentTerminal{
+				Source: "adhoc", Root: i.Scope.SourceRoot, TaskID: taskID, RunID: i.Run.RunID, Attempt: i.Run.Attempt,
+				ExecutionID: i.ExecutionID, Generation: i.LeaseGeneration, Operation: i.OperationID,
+			}, *problem, c.now())
+		}
 	case "escalate":
 		event := executor.EscalationEvent{Reason: cmd.Message}
 		if cmd.Event != nil {

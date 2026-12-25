@@ -3,6 +3,7 @@ package mcp
 import (
 	"context"
 
+	"wefthq.dev/weft/internal/daemon/environmentreport"
 	"wefthq.dev/weft/internal/daemon/escalation"
 )
 
@@ -10,6 +11,9 @@ import (
 // standalone tool callers that supply the same optional daemon collaborators.
 func (d DaemonToolDeps) PendingEscalationReader() *escalation.PendingReader {
 	if d.PendingEscalations != nil {
+		if d.EnvironmentProblems != nil {
+			d.PendingEscalations.WithEnvironmentProblems(environmentreport.PendingSource{Reader: d.EnvironmentProblems})
+		}
 		return d.PendingEscalations
 	}
 	var title func(context.Context, string) (string, error)
@@ -23,5 +27,9 @@ func (d DaemonToolDeps) PendingEscalationReader() *escalation.PendingReader {
 			return item.Title, nil
 		}
 	}
-	return escalation.NewPendingReader(d.EscalationProvider, title, d.ValidateBindings)
+	reader := escalation.NewPendingReader(d.EscalationProvider, title, d.ValidateBindings)
+	if d.EnvironmentProblems != nil {
+		reader.WithEnvironmentProblems(environmentreport.PendingSource{Reader: d.EnvironmentProblems})
+	}
+	return reader
 }

@@ -114,9 +114,27 @@ implements `design.store_review` inside the existing task-coordination transacti
 It reuses section assembly, `DesignService` without its best-effort automatic
 transition port, the structural review pipeline and review-result recorder. It
 explicitly performs typed task lifecycle transitions, reads back stored authorship
-and lifecycle state, and retains claim and lock ownership. Replacement requires
+and lifecycle state, and retains claim and lock ownership. In-place revision requires
 an exact revision and the same author of a mutable draft. Approved cycles cannot
 be overwritten through this hook.
+
+For a protected design, weft-local returns `ARTIFACT_REVISION_CONFLICT` at
+prepare with the recorded author and a recovery action. Wait for a live
+claimant to finish and release the task. For an approved design, use the
+approved implementation route. If an earlier run failed, inspect its
+publication, failure and release receipts. Deleting a design can destroy
+linked attestations. The [failed draft replacement rule](design-authorship-continuity.md#failed-ad-hoc-drafts)
+requires preserving that evidence.
+
+For a fresh ad hoc claim from `needs_design`, weft-local binds the current
+draft to the task guard. Prepare checks the publication, failure and release
+receipts for the same acquisition and task incarnation, excludes prior approval
+evidence, and reserves the exact revision. Releasing the guard clears ownership
+of the reservation. Publish repeats the checks and requires the reserved
+revision. The coordinator transaction retires the old row and creates a new
+design under the executing actor with its own structural review. A refusal
+rolls back both changes. Task lookup and listing show the current design.
+The retired design and its reviews remain readable by ID.
 
 Local structural review never approves. Its acknowledgment reports pending
 independent approval, or revision feedback; existing approval gates still apply.

@@ -19,8 +19,8 @@ type DispatchInput struct {
 	Placement      string
 	StageRange     *worker.WorkflowRange `json:",omitempty"`
 	ImageSelection string                `json:",omitempty"`
-	// RunTimeout is the wall-clock budget for one ad hoc execution. Nil adds no
-	// deadline. It is host-only and never enqueued to a pool provider.
+	// RunTimeout is the wall-clock budget for one ad hoc execution. Nil derives
+	// one from the selected gate limits. It is host-only, never enqueued to a pool provider.
 	RunTimeout *time.Duration `json:",omitempty"`
 	// CommitIdentity is an explicit ad hoc override. Config defaults stay out of admission digests.
 	CommitIdentity config.CommitIdentity `json:",omitzero"`

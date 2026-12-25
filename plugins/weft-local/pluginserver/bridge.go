@@ -69,6 +69,7 @@ func RegisterPluginHandlers(r *Registry, p *weftlocal.Plugin) []string {
 		return p.HandleComponentRequest(ctx, daemonproto.ComponentDaemon, daemonproto.MethodRunContract, params)
 	}))
 	registerDispatchLifecycleHandlers(r, p.DaemonCapabilities().NewDispatchLifecycleBackend)
+	r.Register(daemonproto.ComponentDaemon, public.MethodEnvironmentProblems, bridgeHandlerErrors(p.EnvironmentProblems))
 	r.Register(daemonproto.ComponentDaemon, public.MethodLocalPendingEscalations, bridgeHandlerErrors(func(ctx context.Context, raw json.RawMessage) (json.RawMessage, error) {
 		request, err := public.DecodeLocalPendingEscalationsParams(raw)
 		if err != nil {

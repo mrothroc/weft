@@ -14,6 +14,7 @@ import (
 	"wefthq.dev/weft/plugins/weft-local/internal/model"
 	pluginreview "wefthq.dev/weft/plugins/weft-local/internal/review"
 	"wefthq.dev/weft/plugins/weft-local/internal/storage"
+	"wefthq.dev/weft/plugins/weft-local/internal/storage/sqlite"
 	shareddesigns "wefthq.dev/weft/plugins/weft-local/sharedhandlers/designs"
 )
 
@@ -66,8 +67,30 @@ func (s ArtifactHookService) Invoke(ctx context.Context, r executor.ArtifactRequ
 		a.Files = []executor.ArtifactFile{{Name: "stored", Content: []byte(d.Content), Digest: pluginreview.DesignContentSHA(d.Content)}}
 		return a, nil
 	}
-	if d != nil && (d.Author != actor || d.Status != string(model.DesignStatusDraft)) {
-		return fail("ARTIFACT_REVISION_CONFLICT", fmt.Errorf("existing draft belongs to a different author or immutable cycle"))
+	if d != nil && d.Status != string(model.DesignStatusDraft) {
+		remedy := "ask the operator to start a new design cycle"
+		if d.Status == string(model.DesignStatusApproved) {
+			remedy = "use the approved implementation path or " + remedy
+		}
+		return fail("ARTIFACT_REVISION_CONFLICT", fmt.Errorf("design %q by %.128q is %q; %s", d.ID, d.Author, d.Status, remedy))
+	}
+	if d != nil && d.Author != actor {
+		task, err := s.Store.GetTask(ctx, d.TaskID)
+		if err != nil {
+			return fail("ARTIFACT_HOOK_FAILED", err)
+		}
+		if task.ClaimedBy != "" && task.ClaimedBy != actor {
+			return fail("ARTIFACT_REVISION_CONFLICT", fmt.Errorf("draft %q by %.128q is held by %.128q; wait for the claimant to release it before redispatching", d.ID, d.Author, task.ClaimedBy))
+		}
+		allowed, err := sqlite.ReplaceFailedDraft(ctx, s.Store, d, a.Revision, r)
+		if err != nil {
+			return fail("ARTIFACT_HOOK_FAILED", err)
+		}
+		if !allowed {
+			return fail("ARTIFACT_REVISION_CONFLICT", fmt.Errorf("draft %q belongs to %.128q; ask the operator to inspect the original publication, failure and release", d.ID, d.Author))
+		}
+		// The old ID stays readable. Publish creates a new authorship cycle.
+		d = nil
 	}
 	if r.Phase == "prepare" {
 		return a, nil

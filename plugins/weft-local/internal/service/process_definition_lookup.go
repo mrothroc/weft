@@ -2,8 +2,11 @@ package service
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"os"
 	"sync"
+	"syscall"
 
 	coreprocess "wefthq.dev/weft/core/process"
 	"wefthq.dev/weft/plugins/weft-local/internal/model"
@@ -37,7 +40,7 @@ type cachedProcessDefinition struct {
 // (An earlier revision of this file read workflows.Read directly and did
 // exactly that; test/e2e TestE2EDesignEnforcementFlow caught it.)
 //
-// Resolved definitions and load failures are cached per process name: the
+// Resolved definitions and permanent load failures are cached per process name: the
 // backing workflow data is fixed for the lifetime of the plugin process, and
 // CheckPrerequisites runs on the dispatch and claim hot paths.
 type WorkflowProcessDefinitionLookup struct {
@@ -107,6 +110,22 @@ func (l *WorkflowProcessDefinitionLookup) ProcessDefinitionForTask(ctx context.C
 // says "this workflow could not be resolved" without naming the workflow is
 // not actionable.
 func (l *WorkflowProcessDefinitionLookup) ResolvedProcessForTask(ctx context.Context, task *model.Task) (string, *ValidatedProcessDefinition, error) {
+	return l.resolve(ctx, task, false)
+}
+
+// ResolveWorkflowStart requires a successful project read or confirmed absence.
+// Prerequisites and range queries retain their historical fallback on read errors.
+func (l *WorkflowProcessDefinitionLookup) ResolveWorkflowStart(ctx context.Context, task *model.Task) (string, *ValidatedProcessDefinition, error) {
+	return l.resolve(ctx, task, true)
+}
+
+// ProjectReadError distinguishes a failed selection from an invalid definition.
+type ProjectReadError struct{ Err error }
+
+func (e *ProjectReadError) Error() string { return "read workflow project: " + e.Err.Error() }
+func (e *ProjectReadError) Unwrap() error { return e.Err }
+
+func (l *WorkflowProcessDefinitionLookup) resolve(ctx context.Context, task *model.Task, requireProjectRead bool) (string, *ValidatedProcessDefinition, error) {
 	if task == nil {
 		return "", nil, fmt.Errorf("ResolvedProcessForTask: nil task: %w", model.ErrInvalid)
 	}
@@ -117,6 +136,9 @@ func (l *WorkflowProcessDefinitionLookup) ResolvedProcessForTask(ctx context.Con
 	processName := model.TaskProcessName
 	if l.projects != nil && task.ProjectID != "" {
 		project, err := l.projects.GetProject(ctx, task.ProjectID)
+		if requireProjectRead && err != nil && !errors.Is(err, model.ErrNotFound) {
+			return "", nil, &ProjectReadError{Err: err}
+		}
 		if err == nil && project != nil && project.ProcessName != "" {
 			processName = project.ProcessName
 		}
@@ -143,8 +165,21 @@ func (l *WorkflowProcessDefinitionLookup) load(ctx context.Context, processName 
 	definition, err := LoadValidatedProcess(ctx, l.projectRoot, processName, l.provider)
 	if err != nil {
 		err = fmt.Errorf("load process definition %q: %w", processName, err)
+		// A later host attempt must reach the loader again.
+		if TransientDefinitionLoad(err) || errors.Is(err, context.Canceled) || ctx.Err() != nil {
+			return nil, err
+		}
 		definition = nil
 	}
 	l.definitions[processName] = cachedProcessDefinition{definition: definition, err: err}
 	return definition, err
+}
+
+// TransientDefinitionLoad recognizes operational causes through loader wrappers.
+// ProjectWorkflowFileError alone can also indicate invalid YAML or configuration.
+func TransientDefinitionLoad(err error) bool {
+	return errors.Is(err, model.ErrServiceUnavailable) || errors.Is(err, context.DeadlineExceeded) ||
+		errors.Is(err, os.ErrDeadlineExceeded) || errors.Is(err, syscall.ETIMEDOUT) ||
+		errors.Is(err, syscall.EIO) || errors.Is(err, syscall.EINTR) || errors.Is(err, syscall.EAGAIN) ||
+		errors.Is(err, syscall.EMFILE) || errors.Is(err, syscall.ENFILE)
 }
