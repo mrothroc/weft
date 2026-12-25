@@ -624,6 +624,12 @@ func (p *PreparedDispatch) Submit(ctx context.Context) (out DispatchOutcome, err
 	out.EngineProvenance = p.engineProvenance()
 	out.RunTimeout = p.runTimeout.report()
 	if !p.owner {
+		if p.input.TaskID != "" {
+			read := lateRead{inputs: p.service.deps.Adhoc.RuntimeInputs, source: p.input.Root, store: p.storeRoot, id: out.RunID, prepared: p}
+			if e := read.run(ctx); e != nil {
+				return out, e
+			}
+		}
 		return out, ErrDispatchReplay
 	}
 	writer, err := p.beginOutcome(cohortCtx, out.RunID)
@@ -671,11 +677,21 @@ func (p *PreparedDispatch) Submit(ctx context.Context) (out DispatchOutcome, err
 			return out, checkErr
 		}
 		if retained != nil {
-			return out, adhoclease.TaskBindingRetainedFailure(*retained)
+			read := lateRead{inputs: a.RuntimeInputs, source: p.input.Root, store: p.storeRoot, id: retained.Run, prepared: p, authority: authority, binding: retained.ID}
+			if e := read.run(ctx); e != nil {
+				return out, e
+			}
+			retained, checkErr = authority.RetainedTaskBinding(ctx, p.input.Root, a.TaskOwner, p.storeID, p.input.TaskID)
+			if checkErr != nil {
+				return out, checkErr
+			}
+			if retained != nil {
+				return out, adhoclease.TaskBindingRetainedFailure(*retained)
+			}
 		}
 	}
 	ttl, cadence := p.leaseTiming.TTL, p.leaseTiming.RenewalCadence
-	grant, err := authority.Acquire(ctx, adhoclease.GrantRequest{Admission: run, SourceRoot: p.input.Root, TaskRef: p.input.TaskID, TTL: ttl, Cadence: cadence})
+	grant, relinquish, err := authority.AcquireForDispatch(ctx, adhoclease.GrantRequest{Admission: run, SourceRoot: p.input.Root, TaskRef: p.input.TaskID, TTL: ttl, Cadence: cadence})
 	if err != nil {
 		return out, err
 	}
@@ -687,6 +703,7 @@ func (p *PreparedDispatch) Submit(ctx context.Context) (out DispatchOutcome, err
 	defer func() {
 		cleanup, cancel := DetachedCleanupContext(ctx)
 		defer cancel()
+		runErr := err
 		if coordination != nil {
 			err = errors.Join(err, authority.RequestRevocation(cleanup, grant))
 			err = errors.Join(err, coordination.ResolveOutstanding(cleanup))
@@ -715,6 +732,13 @@ func (p *PreparedDispatch) Submit(ctx context.Context) (out DispatchOutcome, err
 				}
 			}
 			err = errors.Join(err, e)
+		}
+		if coordination != nil && scoped == nil && out.Observation != nil {
+			terminal := out.Observation.Terminal
+			if terminal.Attempted && !terminal.Confirmed && terminal.Kind == executor.TerminalReportComplete {
+				veto := out.ArtifactRecovery != nil || out.Observation.UncommittedSnapshot != nil || !onlyCompleteFailure(runErr, taskBinding.ID)
+				err = errors.Join(err, relinquish(cleanup, *taskBinding, veto))
+			}
 		}
 		if _, code := ClassifyOutcome(out, err); code != 0 {
 			inspect, stop := DetachedCleanupContext(ctx)

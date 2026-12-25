@@ -24,7 +24,7 @@ var runWaitCmd = newRunWaitCommand()
 
 func newRunWaitCommand() *cobra.Command {
 	cmd := &cobra.Command{Use: "wait <run-id>", Short: "Wait for a local ad hoc run and print its terminal outcome", Long: `Wait for a local ad hoc run in the dispatch runtime and source root.
-Print the same terminal line and return the exit status from tasks dispatch.
+Reconcile any verified late completion and return the current terminal outcome and exit status.
 Unknown runs exit 10, wait timeout exits 11, and interruption exits 130.
 Unavailable records and invalid durations exit 2. Waiting never cancels the run.`, Args: cobra.ExactArgs(1), RunE: unboundInvocation}
 	cmd.Flags().String("root", "", "source root used for dispatch (defaults to the current project)")
@@ -76,7 +76,7 @@ func runWait(cmd *cobra.Command, args []string, inputs runtimepath.ProcessInputs
 	if root == "" {
 		root = projectRoot()
 	}
-	view, err := waitForRun(ctx, inputs.Paths, root, id)
+	view, err := waitForRun(ctx, inputs, root, id)
 	switch {
 	case errors.Is(ctx.Err(), context.DeadlineExceeded):
 		return &runWaitError{"wait_timeout", 11, ctx.Err()}
@@ -96,7 +96,8 @@ func runWait(cmd *cobra.Command, args []string, inputs runtimepath.ProcessInputs
 	return nil
 }
 
-func waitForRun(ctx context.Context, inputs runtimepath.Inputs, root, id string) (*dispatch.RunTerminal, error) {
+func waitForRun(ctx context.Context, process runtimepath.ProcessInputs, root, id string) (*dispatch.RunTerminal, error) {
+	inputs := process.Paths
 	absolute, err := filepath.Abs(root)
 	if err != nil {
 		return nil, err
@@ -115,6 +116,12 @@ func waitForRun(ctx context.Context, inputs runtimepath.Inputs, root, id string)
 		view, err := dispatch.ReadRunOutcome(layout, resolved.StoreRoot, resolved.SourceRoot, id, outcomeProducerBusy)
 		if errors.Is(err, dispatch.ErrRunUnknown) {
 			return nil, missingRunOutcome(ctx, resolved.StoreRoot, id)
+		}
+		if err == nil && view != nil && view.Code == 8 && canReconcileRun(process, resolved) {
+			if err = dispatch.ReconcileLateComplete(ctx, inputs, resolved.SourceRoot, resolved.StoreRoot, id); err != nil {
+				return nil, err
+			}
+			return dispatch.ReadRunOutcome(layout, resolved.StoreRoot, resolved.SourceRoot, id, outcomeProducerBusy)
 		}
 		if err != nil || view != nil {
 			return view, err
