@@ -5,11 +5,8 @@ package dispatch_test
 import (
 	"bytes"
 	"context"
-	"crypto/sha256"
 	"encoding/json"
 	"errors"
-	"fmt"
-	"os"
 	"path/filepath"
 	"reflect"
 	"strings"
@@ -145,9 +142,8 @@ func lateReport(t *testing.T, mode string) {
 	if e != nil {
 		t.Fatal(e)
 	}
-	key := func(value string) string { return fmt.Sprintf("%x", sha256.Sum256([]byte(value))) }
-	file := filepath.Join(layout.Root, "run-outcomes", key(policy.root), key(out.RunID)+".json")
-	originalOutcome, e := os.ReadFile(file)
+	dir, file := dispatch.OpenOutcomeForTest(t, layout, policy.root, out.RunID)
+	originalOutcome, e := dir.ReadFile(file)
 	if e != nil {
 		t.Fatal(e)
 	}
@@ -206,7 +202,7 @@ func lateReport(t *testing.T, mode string) {
 		if mode == "landed" {
 			// Simulate publication loss after durable closure. A standalone reader
 			// must finish the projection with no provider or operator available.
-			if e = os.WriteFile(file, originalOutcome, 0600); e != nil {
+			if e = dir.WriteFile(file, originalOutcome, 0600); e != nil {
 				t.Fatal(e)
 			}
 			if e = dispatch.ReconcileLateComplete(ctx, a.RuntimeInputs, policy.root, policy.root, out.RunID); e != nil {
@@ -218,7 +214,7 @@ func lateReport(t *testing.T, mode string) {
 			}
 		}
 	} else {
-		current, e := os.ReadFile(file)
+		current, e := dir.ReadFile(file)
 		if e != nil || !bytes.Equal(current, originalOutcome) {
 			t.Fatalf("outcome changed without proof: %v", e)
 		}

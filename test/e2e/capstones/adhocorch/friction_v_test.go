@@ -28,8 +28,8 @@ import (
 // Run the fixture provider before TestMain can build another host. Delegate
 // discovery, gates, task preparation and ordinary effects to the staged owner.
 func init() {
-	if len(os.Args) == 4 && os.Args[1] == "--friction-provider" {
-		if err := serveFriction(os.Args[2], os.Args[3]); err != nil {
+	if self, err := os.Executable(); err == nil && filepath.Base(self) == "friction-provider" {
+		if err := serveFriction(filepath.Dir(self)); err != nil {
 			fmt.Fprintln(os.Stderr, err)
 			os.Exit(1)
 		}
@@ -37,8 +37,8 @@ func init() {
 	}
 }
 
-func serveFriction(binary, dir string) error {
-	cmd := exec.Command(binary)
+func serveFriction(dir string) (resultErr error) {
+	cmd := exec.Command(filepath.Join(dir, "weft-local"))
 	cmd.Stderr = os.Stderr
 	if value := os.Getenv(hostlifetime.Env); value != "" {
 		fd, e := strconv.Atoi(value)
@@ -46,7 +46,7 @@ func serveFriction(binary, dir string) error {
 			return errors.New("invalid lifetime descriptor")
 		}
 		lifetime := os.NewFile(uintptr(fd), "host-lifetime")
-		defer lifetime.Close()
+		defer func() { resultErr = errors.Join(resultErr, lifetime.Close()) }()
 		cmd.ExtraFiles = []*os.File{lifetime}
 		cmd.Env = append(os.Environ(), hostlifetime.Env+"=3")
 	}
@@ -227,7 +227,7 @@ func TestAdhocFrictionVLifecycle(t *testing.T) {
 	shadow := filepath.Join(f.root, ".weft", "plugins", "weft-local")
 	aoCopyPluginPayload(t, aoMaterializedPluginDir(t, &f), shadow)
 	binary := filepath.Join(shadow, "bin", "weft-local")
-	real := binary + ".real"
+	real := filepath.Join(dir, "weft-local")
 	if err := os.Rename(binary, real); err != nil {
 		t.Fatal(err)
 	}
@@ -235,8 +235,21 @@ func TestAdhocFrictionVLifecycle(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	quote := func(s string) string { return "'" + strings.ReplaceAll(s, "'", "'\\''") + "'" }
-	aoWrite(t, binary, "#!/bin/sh\nexec "+quote(self)+" --friction-provider "+quote(real)+" "+quote(dir)+"\n", 0700)
+	// The relay and its delegate share a private fixture directory. Only
+	// this installed copy of the test binary enters provider mode.
+	relay := filepath.Join(dir, "friction-provider")
+	executable, err := os.ReadFile(self)
+	if err != nil {
+		t.Fatal(err)
+	}
+	fixture, err := os.OpenRoot(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = errors.Join(fixture.WriteFile("friction-provider", executable, 0700), fixture.Close()); err != nil {
+		t.Fatal(err)
+	}
+	aoWrite(t, binary, "#!/bin/sh\nexec '"+strings.ReplaceAll(relay, "'", "'\\''")+"'\n", 0700)
 	aoAssertProjectPlugin(t, &f)
 	trace := func() string {
 		b, e := os.ReadFile(filepath.Join(dir, "trace"))
