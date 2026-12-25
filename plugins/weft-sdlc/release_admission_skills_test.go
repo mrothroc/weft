@@ -1,6 +1,8 @@
 package weftsdlc
 
 import (
+	"io/fs"
+	"os"
 	"strings"
 	"testing"
 )
@@ -195,6 +197,104 @@ func TestReleaseAdmissionPinnedInSkills(t *testing.T) {
 			for _, phrase := range tc.forbidden {
 				if forbiddenPhraseAppears(collapsed, phrase) {
 					t.Errorf("%s %q still contains provider-specific range wording %q", tc.file, tc.heading, phrase)
+				}
+			}
+		})
+	}
+}
+
+// TestReleaseSizingGuidanceUsesOneReviewAndByteMeasure pins the operator
+// decision that one complete release review must cover the release, that task
+// count does not predict review size, and that release size is measured by the
+// cumulative reviewed diff from the provider's own latest limits. The served
+// topic owns the planning contract; the three coordinator skills carry the
+// per-merge measurement and post-merge split rules; deploy-ceremony carries
+// the same measurement before the first review call. These are literal wording
+// guards, not statements about what a runtime enforces.
+func TestReleaseSizingGuidanceUsesOneReviewAndByteMeasure(t *testing.T) {
+	repo := os.DirFS("../..")
+	data, err := fs.ReadFile(repo, "sdlc-contract/docs/release-planning.md")
+	if err != nil {
+		t.Fatalf("read release-planning.md: %v", err)
+	}
+	topic := collapseForPhraseMatch(string(data))
+	if strings.Contains(topic, "a few review calls") {
+		t.Error("release-planning.md still says a release may need a few review calls")
+	}
+	for _, phrase := range []string{
+		"one complete release review must cover the release",
+		"task count does not predict review size",
+		"a range-scoped review counts every first-parent commit in its window, including interleaved commits from other releases",
+		"git diff <base> head | wc -c",
+		"file count",
+		"the limits named in your review provider's most recent size report or refusal",
+		"split a release before its tasks merge",
+		"never move a completed (merged) task between releases",
+		"keep its tasks together and bring the size decision to the operator",
+	} {
+		if !requiredPhraseAppears(topic, phrase) {
+			t.Errorf("release-planning.md is missing the release sizing anchor %q", phrase)
+		}
+	}
+
+	measurement := []string{
+		"after each merge",
+		"compare the cumulative release diff",
+		"git diff <base> head | wc -c",
+		"file count",
+		"limits named in your review provider's most recent size report or refusal",
+		"move the remaining unstarted tasks to a follow-up release",
+		"before crossing them",
+		"a range-scoped review counts every first-parent commit in its window, including interleaved commits from other releases",
+	}
+	postMerge := []string{
+		"split a release before its tasks merge",
+		"never move a completed (merged) task between releases",
+		"change evidence is bound to the release named at review time and cannot be renewed after main passes the squash",
+		"keep its tasks together and bring the size decision to the operator",
+	}
+	for _, tc := range []struct {
+		file     string
+		heading  string
+		required []string
+	}{
+		{
+			file:     "plan-breakdown.md",
+			heading:  "## Size Each Release For One Review",
+			required: append(append([]string{}, measurement...), postMerge...),
+		},
+		{
+			file:     "agent-dispatch-burndown.md",
+			heading:  "## Keep The Release Reviewable",
+			required: append(append([]string{}, measurement...), postMerge...),
+		},
+		{
+			file:     "coordinator-task-discipline.md",
+			heading:  "## Track Release Size After Each Merge",
+			required: append(append([]string{}, measurement...), postMerge...),
+		},
+		{
+			file:    "deploy-ceremony.md",
+			heading: "## Measure The Release Diff Before The First Review Call",
+			required: []string{
+				"before the first release-scoped review call, measure the release diff",
+				"git diff <base> head | wc -c",
+				"file count",
+				"limits named in your review provider's most recent size report or refusal",
+				"move unstarted tasks to a follow-up release",
+				"before crossing them",
+			},
+		},
+	} {
+		t.Run(strings.TrimSuffix(tc.file, ".md"), func(t *testing.T) {
+			section, ok := sectionByHeading(readSkill(t, strings.TrimSuffix(tc.file, ".md")), tc.heading)
+			if !ok {
+				t.Fatalf("%s has no %q heading", tc.file, tc.heading)
+			}
+			collapsed := collapseForPhraseMatch(section)
+			for _, phrase := range tc.required {
+				if !requiredPhraseAppears(collapsed, phrase) {
+					t.Errorf("%s %q is missing the anchor %q", tc.file, tc.heading, phrase)
 				}
 			}
 		})

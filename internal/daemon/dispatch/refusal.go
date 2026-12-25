@@ -31,6 +31,10 @@ type RefusalGuidance struct {
 }
 
 var guidance = map[string]RefusalGuidance{
+	"CLAIM_HANDOFF_INVALID":                         {Cause: "Invalid claim handoff.", NextStep: handoffUsage},
+	"CLAIM_HANDOFF_UNSUPPORTED":                     {Cause: "The daemon cannot acknowledge a claim handoff.", NextStep: "Upgrade the active provider to support daemon:adhoc-claim-v1 and restart."},
+	"claim_authorship_mismatch":                     {Cause: "The claimant differs from the approved design author.", NextStep: "Use the original author or retry an authorised handoff with a fresh admission key. " + handoffUsage},
+	"claim_already_held":                            {Cause: "This actor already holds the claim.", NextStep: "Omit the handoff flags when continuing the same claim."},
 	executor.EnvironmentProblemCode:                 {Cause: "The engine reported an environment problem that prevented progress.", NextStep: "Inspect the run for the kind and redacted detail. Repair the environment before retrying or leave the task blocked."},
 	daemonproto.ErrorKindAdmissionPolicyRefused:     {Cause: "Provider admission policy refused the pool submission.", NextStep: "Follow the guidance for the reported reason code."},
 	daemonproto.AdmissionReasonTaskMissing:          {Cause: "The task does not exist in the selected provider.", NextStep: "Verify the task ID and selected provider before dispatching again."},
@@ -66,6 +70,8 @@ var guidance = map[string]RefusalGuidance{
 	"DISPATCH_FLAG_UNSUPPORTED":                 {Cause: "The flag is not supported by the selected placement.", NextStep: "Use --placement adhoc or remove the flag."},
 	adhoclease.ErrorKindEffectRootMismatch:      {Cause: "The store's effect root differs from its pinned locator.", NextStep: "Run with `WEFT_RUNTIME_DIR` set to the pinned root."},
 	"adhoc_dispatch_prepare_failed":             {Cause: "The host could not finish the reported preparation step.", NextStep: "Correct the reported source, task or executor problem before dispatch."},
+	daemonproto.RefusalKindClaimedByOther:       {Cause: "The task is already claimed by another actor, so ad hoc preparation could not reserve it.", NextStep: "Run `weft tasks get --task-id <task-id>` to check the current claim. Release a stale claim with `weft tasks release --task-id <task-id> --agent-id <claimant>` (or have that claimant release it), then dispatch again."},
+	daemonproto.RefusalKindStatusNotClaimable:   {Cause: "The task status is not claimable, so ad hoc preparation could not reserve it.", NextStep: "Run `weft tasks get --task-id <task-id>` to check the current status, then move the task to a claimable status with `weft tasks update --task-id <task-id> --status <claimable-status> --agent-id <agent-id>` before dispatching again."},
 	"adhoc_task_binding_retained":               {Cause: "The task still has an unresolved ad hoc binding left by an earlier run.", NextStep: "Run the reported recover-binding command and follow its instructions for checking the claim."},
 	"adhoc_dispatch_provider_refused":           {Cause: "The provider rejected or could not confirm the reported operation.", NextStep: "Give the provider owner the error kind, public message and operation."},
 	"dispatch_workflow_required":                {Cause: "The stored task has no resolved workflow.", NextStep: workflowRequiredRemedy},

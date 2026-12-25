@@ -85,12 +85,18 @@ The primary script contract is outcome=<typed-name>; exit codes are secondary:
  completed=0; range_completed=0; gate_refused=1; refused/infrastructure_error=2; escalated=3;
  4=unassigned; failed/environment_problem/execution_timeout/run_timeout/engine_rate_limited/engine_unauthenticated=5; lease_lost=6; recovery_required=7;
  delivery_unconfirmed=8; automatic enqueue failure=9 (run_exit_code retains the run status); interrupted=130.
-Pool returns queue acceptance; adhoc waits for the run's terminal observation.`,
+Pool returns queue acceptance; adhoc waits for the run's terminal observation.
+For a stored ad hoc task, supply --design-cleared-by and --design-cleared-reason
+together to authorise one claim by a replacement executor. Check authorship.outcome
+and authorship.reason separately from the run outcome. Older providers report
+authorship_status=unavailable and cannot accept a handoff.`,
 		Args:          cobra.MaximumNArgs(1),
 		SilenceUsage:  true,
 		SilenceErrors: true,
 		RunE:          func(cmd *cobra.Command, args []string) error { return runTasksDispatchCommand(cmd, args) },
 	}
+	cmd.Flags().String("design-cleared-by", "", "who authorised this stored task handoff (adhoc only, requires --design-cleared-reason)")
+	cmd.Flags().String("design-cleared-reason", "", "why the design author cannot continue (adhoc only, requires --design-cleared-by)")
 	cmd.Flags().String("task-id", "", "task id to dispatch (alternative to the positional task-id)")
 	cmd.Flags().String("id", "", "alias for --task-id")
 	cmd.Flags().String("output-format", "text", "ad hoc output format: text or one final json object")
@@ -150,12 +156,28 @@ func selectedTaskID(cmd *cobra.Command, args []string) (string, error) {
 // dispatchParamsFromFlags builds DispatchParams from the command's flags and the
 // optional positional task-id, validating that exactly one of task-id/--prompt
 // is supplied before any work is dispatched.
-func dispatchParamsFromFlags(cmd *cobra.Command, args []string) (mcp.DispatchParams, error) {
+type dispatchCLIParams struct {
+	mcp.DispatchParams
+	handoff daemonproto.ClaimHandoff
+}
+
+func dispatchParamsFromFlags(cmd *cobra.Command, args []string) (dispatchCLIParams, error) {
 	taskID, err := selectedTaskID(cmd, args)
 	if err != nil {
-		return mcp.DispatchParams{}, err
+		return dispatchCLIParams{}, err
 	}
 
+	var handoff daemonproto.ClaimHandoff
+	flags := cmd.Flags()
+	if flags.Changed("design-cleared-by") || flags.Changed("design-cleared-reason") {
+		actor, _ := flags.GetString("design-cleared-by")
+		reason, _ := flags.GetString("design-cleared-reason")
+		placement, _ := flags.GetString("placement")
+		handoff, err = dispatch.ValidateClaimHandoff(placement, taskID, daemonproto.ClaimHandoff{Actor: actor, Reason: reason})
+		if err != nil {
+			return dispatchCLIParams{}, err
+		}
+	}
 	adhoc := foregroundPlacement(cmd)
 	promptFileName, _ := cmd.Flags().GetString("prompt-file")
 	promptFileName = strings.TrimSpace(promptFileName)
@@ -163,24 +185,24 @@ func dispatchParamsFromFlags(cmd *cobra.Command, args []string) (mcp.DispatchPar
 	var commitIdentity config.CommitIdentity
 	if cmd.Flags().Changed("commit-identity") {
 		if !adhoc {
-			return mcp.DispatchParams{}, dispatch.RefuseInput(dispatch.ReasonFlagUnsupported, errors.New("--commit-identity requires --placement adhoc"))
+			return dispatchCLIParams{}, dispatch.RefuseInput(dispatch.ReasonFlagUnsupported, errors.New("--commit-identity requires --placement adhoc"))
 		}
 		raw, _ := cmd.Flags().GetString("commit-identity")
 		parsed, err := config.ParseCommitIdentity(raw)
 		if err != nil {
-			return mcp.DispatchParams{}, fmt.Errorf("--commit-identity: %w", err)
+			return dispatchCLIParams{}, fmt.Errorf("--commit-identity: %w", err)
 		}
 		commitIdentity = parsed
 	}
 	timeoutChanged := cmd.Flags().Changed("timeout")
 	if !adhoc && (promptFileChanged || timeoutChanged) {
-		return mcp.DispatchParams{}, dispatch.RefuseInput(dispatch.ReasonFlagUnsupported, errors.New("--prompt-file and --timeout require --placement adhoc"))
+		return dispatchCLIParams{}, dispatch.RefuseInput(dispatch.ReasonFlagUnsupported, errors.New("--prompt-file and --timeout require --placement adhoc"))
 	}
 	if promptFileChanged && cmd.Flags().Changed("prompt") {
-		return mcp.DispatchParams{}, dispatch.RefuseInput(dispatch.ReasonPromptSourceConflict, errors.New("provide either --prompt or --prompt-file, not both"))
+		return dispatchCLIParams{}, dispatch.RefuseInput(dispatch.ReasonPromptSourceConflict, errors.New("provide either --prompt or --prompt-file, not both"))
 	}
 	if promptFileChanged && taskID != "" {
-		return mcp.DispatchParams{}, dispatch.RefuseInput(dispatch.ReasonPromptSourceConflict, errors.New("provide either a task-id argument or --prompt-file, not both"))
+		return dispatchCLIParams{}, dispatch.RefuseInput(dispatch.ReasonPromptSourceConflict, errors.New("provide either a task-id argument or --prompt-file, not both"))
 	}
 
 	prompt, _ := cmd.Flags().GetString("prompt")
@@ -188,14 +210,14 @@ func dispatchParamsFromFlags(cmd *cobra.Command, args []string) (mcp.DispatchPar
 	if promptFileChanged {
 		data, err := readPromptSource(cmd, promptFileName)
 		if err != nil {
-			return mcp.DispatchParams{}, err
+			return dispatchCLIParams{}, err
 		}
 		prompt = strings.TrimSpace(string(data))
 		if prompt == "" {
-			return mcp.DispatchParams{}, dispatch.RefuseInput(dispatch.ReasonPromptEmpty, fmt.Errorf("--prompt-file %q contained no prompt text", promptFileName))
+			return dispatchCLIParams{}, dispatch.RefuseInput(dispatch.ReasonPromptEmpty, fmt.Errorf("--prompt-file %q contained no prompt text", promptFileName))
 		}
 	} else if len(prompt) > maxPromptBytes {
-		return mcp.DispatchParams{}, dispatch.RefuseInput(dispatch.ReasonPromptTooLarge, fmt.Errorf("--prompt exceeds the %d-byte prompt limit", maxPromptBytes))
+		return dispatchCLIParams{}, dispatch.RefuseInput(dispatch.ReasonPromptTooLarge, fmt.Errorf("--prompt exceeds the %d-byte prompt limit", maxPromptBytes))
 	}
 
 	var runTimeout *time.Duration
@@ -203,7 +225,7 @@ func dispatchParamsFromFlags(cmd *cobra.Command, args []string) (mcp.DispatchPar
 		raw, _ := cmd.Flags().GetString("timeout")
 		parsed, err := time.ParseDuration(strings.TrimSpace(raw))
 		if err != nil || parsed <= 0 {
-			return mcp.DispatchParams{}, dispatch.RefuseInput(dispatch.ReasonTimeoutInvalid, fmt.Errorf("--timeout must be a positive duration such as 45m, got %q", raw))
+			return dispatchCLIParams{}, dispatch.RefuseInput(dispatch.ReasonTimeoutInvalid, fmt.Errorf("--timeout must be a positive duration such as 45m, got %q", raw))
 		}
 		runTimeout = &parsed
 	}
@@ -213,17 +235,17 @@ func dispatchParamsFromFlags(cmd *cobra.Command, args []string) (mcp.DispatchPar
 
 	switch {
 	case taskID == "" && prompt == "":
-		return mcp.DispatchParams{}, fmt.Errorf("provide a task-id argument or --prompt to dispatch")
+		return dispatchCLIParams{}, fmt.Errorf("provide a task-id argument or --prompt to dispatch")
 	case taskID != "" && prompt != "":
-		return mcp.DispatchParams{}, fmt.Errorf("provide either a task-id argument or --prompt, not both")
+		return dispatchCLIParams{}, fmt.Errorf("provide either a task-id argument or --prompt, not both")
 	case prompt != "" && projectID == "" && !adhoc:
-		return mcp.DispatchParams{}, fmt.Errorf("--project-id is required when dispatching with --prompt")
+		return dispatchCLIParams{}, fmt.Errorf("--project-id is required when dispatching with --prompt")
 	}
 
 	rawProviderOptions, _ := cmd.Flags().GetString("provider-options")
 	providerOptions, err := mcp.ParseProviderOptions(strings.TrimSpace(rawProviderOptions))
 	if err != nil {
-		return mcp.DispatchParams{}, fmt.Errorf("invalid --provider-options: %w", err)
+		return dispatchCLIParams{}, fmt.Errorf("invalid --provider-options: %w", err)
 	}
 
 	executor, _ := cmd.Flags().GetString("executor")
@@ -238,10 +260,10 @@ func dispatchParamsFromFlags(cmd *cobra.Command, args []string) (mcp.DispatchPar
 	imageSelection, _ := cmd.Flags().GetString("image-selection")
 	admissionKey = strings.TrimSpace(admissionKey)
 	if cmd.Flags().Changed("admission-key") && admissionKey == "" {
-		return mcp.DispatchParams{}, fmt.Errorf("--admission-key must not be blank")
+		return dispatchCLIParams{}, fmt.Errorf("--admission-key must not be blank")
 	}
 
-	return mcp.DispatchParams{
+	return dispatchCLIParams{handoff: handoff, DispatchParams: mcp.DispatchParams{
 		AdmissionKey:    admissionKey,
 		Placement:       selected,
 		ImageSelection:  imageSelection,
@@ -258,7 +280,7 @@ func dispatchParamsFromFlags(cmd *cobra.Command, args []string) (mcp.DispatchPar
 		ProviderOptions: providerOptions,
 		RunTimeout:      runTimeout,
 		CommitIdentity:  commitIdentity,
-	}, nil
+	}}, nil
 }
 
 // maxPromptBytes bounds every prompt source so a file or stdin brief cannot
@@ -405,5 +427,5 @@ func runTasksDispatchCommand(cmd *cobra.Command, args []string, supplied ...runt
 	if err != nil {
 		return err
 	}
-	return runTasksDispatch(cmd.Context(), cmd.OutOrStdout(), invoker, params)
+	return runTasksDispatch(cmd.Context(), cmd.OutOrStdout(), invoker, params.DispatchParams)
 }

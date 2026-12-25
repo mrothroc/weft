@@ -98,7 +98,7 @@ func runTasksForeground(cmd *cobra.Command, args []string, supplied ...runtimepa
 			} else {
 				ctx = executor.WithTerminalTimingLogger(ctx, newCLILogger(slog.LevelInfo))
 				result, err = service.Dispatch(ctx, dispatch.DispatchInput{
-					Foreground: true, Placement: "adhoc", StageRange: stageRange,
+					ClaimHandoff: params.handoff, Foreground: true, Placement: "adhoc", StageRange: stageRange,
 					RunTimeout: params.RunTimeout, CommitIdentity: params.CommitIdentity,
 					EnqueueInput: dispatch.EnqueueInput{
 						AdmissionKey: params.AdmissionKey, TaskID: params.TaskID, Prompt: params.Prompt,

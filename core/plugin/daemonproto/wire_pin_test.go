@@ -13,6 +13,8 @@ import (
 func TestPublicWireLiterals(t *testing.T) {
 	for _, p := range [][2]string{
 		{RefusalKindArtifactOutputRewrite, "artifact_output_rewrite"},
+		{RefusalKindClaimedByOther, "claimed_by_other"},
+		{RefusalKindStatusNotClaimable, "status_not_claimable"},
 		{MethodRunContinuationV1, "run_continuation_v1"},
 		{RunContinuationLabel, "weft.run_continuation"},
 		{CapabilityRunContinuation, "daemon:run-continuation-v1"},
@@ -118,6 +120,7 @@ func TestPublicWireLiterals(t *testing.T) {
 		{MethodTaskRangePosition, "task_range_position"},
 		{MethodWorkflowStartState, "workflow_start_state"},
 		{AdhocEntryCapability, "daemon:adhoc-entry-v1"},
+		{CapabilityAdhocClaim, "daemon:adhoc-claim-v1"},
 		{WorkflowStartSourceProviderResume, "provider_resume"},
 		{DeclineReasonEntryNotAdmitted, "entry_not_admitted"},
 		{WorkflowStartSourceRecordedState, "recorded_state"},
