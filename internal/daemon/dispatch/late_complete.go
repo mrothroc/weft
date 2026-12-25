@@ -10,19 +10,24 @@ import (
 	"time"
 
 	"wefthq.dev/weft/core/executor"
-	coreplugin "wefthq.dev/weft/core/plugin"
 	wire "wefthq.dev/weft/core/plugin/daemonproto"
-	"wefthq.dev/weft/internal/authconfig"
-	"wefthq.dev/weft/internal/config"
 	"wefthq.dev/weft/internal/daemon/adhoclease"
 	"wefthq.dev/weft/internal/daemon/dispatch/admissionstore"
 	"wefthq.dev/weft/internal/daemon/maintenance"
 	"wefthq.dev/weft/internal/daemon/taskcoord"
-	"wefthq.dev/weft/internal/plugin"
 	"wefthq.dev/weft/internal/worker/runtimepath"
 )
 
+// RecoveryIssuer exposes only the public verification keys for a retained binding.
+type RecoveryIssuer interface {
+	ReferenceBootstrapForKey(context.Context, string, string) (wire.AdhocIssuerBootstrap, error)
+}
+
+// RecoveryOpener opens the selected provider's recovery surface for a retained issuer.
+type RecoveryOpener func(ctx context.Context, source, owner string, inputs runtimepath.Inputs, issuer RecoveryIssuer) (taskcoord.Call, func() error, error)
+
 type lateRead struct {
+	open              RecoveryOpener
 	inputs            runtimepath.Inputs
 	source, store, id string
 	prepared          *PreparedDispatch
@@ -32,8 +37,13 @@ type lateRead struct {
 
 // ReconcileLateComplete is a single bounded probe for an already published
 // terminal. Inconclusive evidence leaves ordinary read and recovery available.
-func ReconcileLateComplete(ctx context.Context, inputs runtimepath.Inputs, source, store, id string) error {
-	return (lateRead{inputs: inputs, source: source, store: store, id: id}).run(ctx)
+func ReconcileLateComplete(ctx context.Context, inputs runtimepath.Inputs, source, store, id string, open RecoveryOpener) error {
+	return (lateRead{inputs: inputs, source: source, store: store, id: id, open: open}).run(ctx)
+}
+
+func (p *PreparedDispatch) reconcileReplay(ctx context.Context, id string) error {
+	a := p.service.deps.Adhoc
+	return (lateRead{inputs: a.RuntimeInputs, source: p.input.Root, store: p.storeRoot, id: id, prepared: p, open: a.OpenRecovery}).run(ctx)
 }
 
 var errLatePublication = errors.New("late complete outcome unavailable")
@@ -42,7 +52,8 @@ func (r lateRead) run(ctx context.Context) error {
 	probe, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
 	err := r.probe(probe)
-	if plugin.IsDaemonRestartRequired(err) || errors.Is(err, errLatePublication) {
+	var restart interface{ DaemonRestartRequired() bool }
+	if (errors.As(err, &restart) && restart.DaemonRestartRequired()) || errors.Is(err, errLatePublication) {
 		return err
 	}
 	return ctx.Err()
@@ -163,13 +174,10 @@ func (r lateRead) provider(ctx context.Context, l *adhoclease.LateComplete) (tas
 		}
 		return call, nil, nil
 	}
-	session, err := plugin.OpenAdhocRecoverySession(ctx, r.source, l.Scope().Audience, r.inputs, l, func(root string, cfg *config.Config, selected []plugin.DiscoveredPlugin) coreplugin.ConfigSnapshot {
-		return authconfig.BuildPluginConfigSnapshot(root, "", cfg, selected)
-	})
-	if err != nil {
-		return nil, nil, err
+	if r.open == nil {
+		return nil, nil, wire.AdhocReferenceFailure("adhoc_reference_provider_unavailable")
 	}
-	return session.Call, session.Close, nil
+	return r.open(ctx, r.source, l.Scope().Audience, r.inputs, l)
 }
 
 func (r lateRead) publish(ctx context.Context, layout runtimepath.Layout, l *adhoclease.LateComplete, dir *os.Root, rec *outcomeRecord, call taskcoord.Call) error {

@@ -13,6 +13,7 @@ import (
 
 	"github.com/spf13/cobra"
 	"wefthq.dev/weft/internal/adhocstate"
+	"wefthq.dev/weft/internal/app"
 	"wefthq.dev/weft/internal/daemon/adhoclease"
 	"wefthq.dev/weft/internal/daemon/dispatch"
 	"wefthq.dev/weft/internal/daemon/runstate"
@@ -118,7 +119,7 @@ func waitForRun(ctx context.Context, process runtimepath.ProcessInputs, root, id
 			return nil, missingRunOutcome(ctx, resolved.StoreRoot, id)
 		}
 		if err == nil && view != nil && view.Code == 8 && canReconcileRun(process, resolved) {
-			if err = dispatch.ReconcileLateComplete(ctx, inputs, resolved.SourceRoot, resolved.StoreRoot, id); err != nil {
+			if err = dispatch.ReconcileLateComplete(ctx, inputs, resolved.SourceRoot, resolved.StoreRoot, id, app.OpenAdhocRecoverySession); err != nil {
 				return nil, err
 			}
 			return dispatch.ReadRunOutcome(layout, resolved.StoreRoot, resolved.SourceRoot, id, outcomeProducerBusy)

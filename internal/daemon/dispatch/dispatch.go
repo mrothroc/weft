@@ -54,6 +54,7 @@ type AdhocDeps struct {
 	Provisioner        func(string, runtimepath.Layout) (executor.Provisioner, error)
 	WorkflowBuilder    func(executor.TaskSource, worker.EngineFactory, executor.Provisioner) *worker.WorkflowRunner
 	TaskCall           taskcoord.Call
+	OpenRecovery       RecoveryOpener
 	AuthorityCall      func(*adhoclease.Store, taskcoord.Call, string) taskcoord.Call
 	TaskOwner          string
 	ReferenceBootstrap func(context.Context, *adhoclease.Store) (daemonproto.AdhocIssuerBootstrap, error)
@@ -607,8 +608,7 @@ func (p *PreparedDispatch) Submit(ctx context.Context) (out DispatchOutcome, err
 	out.RunTimeout = p.runTimeout.report()
 	if !p.owner {
 		if p.input.TaskID != "" {
-			read := lateRead{inputs: p.service.deps.Adhoc.RuntimeInputs, source: p.input.Root, store: p.storeRoot, id: out.RunID, prepared: p}
-			if e := read.run(ctx); e != nil {
+			if e := p.reconcileReplay(ctx, out.RunID); e != nil {
 				return out, e
 			}
 		}

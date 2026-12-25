@@ -9,6 +9,7 @@ import (
 	"github.com/spf13/cobra"
 	"wefthq.dev/weft/core/executor"
 	"wefthq.dev/weft/internal/adhocstate"
+	"wefthq.dev/weft/internal/app"
 	"wefthq.dev/weft/internal/daemon/adhoclease"
 	"wefthq.dev/weft/internal/daemon/dispatch"
 	"wefthq.dev/weft/internal/daemon/runstate"
@@ -53,7 +54,7 @@ func runInspect(cmd *cobra.Command, _ []string, inputs runtimepath.ProcessInputs
 		return err
 	}
 	if canReconcileRun(inputs, resolved) {
-		if err = dispatch.ReconcileLateComplete(cmd.Context(), inputs.Paths, resolved.SourceRoot, resolved.StoreRoot, runID); err != nil {
+		if err = dispatch.ReconcileLateComplete(cmd.Context(), inputs.Paths, resolved.SourceRoot, resolved.StoreRoot, runID, app.OpenAdhocRecoverySession); err != nil {
 			return err
 		}
 	}

@@ -205,7 +205,7 @@ func lateReport(t *testing.T, mode string) {
 			if e = dir.WriteFile(file, originalOutcome, 0600); e != nil {
 				t.Fatal(e)
 			}
-			if e = dispatch.ReconcileLateComplete(ctx, a.RuntimeInputs, policy.root, policy.root, out.RunID); e != nil {
+			if e = dispatch.ReconcileLateComplete(ctx, a.RuntimeInputs, policy.root, policy.root, out.RunID, nil); e != nil {
 				t.Fatal(e)
 			}
 			repaired, e := dispatch.ReadRunOutcome(layout, policy.root, policy.root, out.RunID, nil)

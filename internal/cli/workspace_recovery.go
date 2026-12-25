@@ -13,6 +13,7 @@ import (
 	"wefthq.dev/weft/core/executor"
 	"wefthq.dev/weft/core/plugin/daemonproto"
 	"wefthq.dev/weft/internal/adhocstate"
+	"wefthq.dev/weft/internal/app"
 	"wefthq.dev/weft/internal/daemon/adhoclease"
 	"wefthq.dev/weft/internal/daemon/dispatch"
 	"wefthq.dev/weft/internal/daemon/dispatch/admissionstore"
@@ -269,7 +270,7 @@ func runWorkspaceRecoveryList(cmd *cobra.Command, _ []string, inputs runtimepath
 				if row.AuditID != nil {
 					continue
 				}
-				if e = dispatch.ReconcileLateComplete(probe, inputs.Paths, source, state.StoreRoot, row.Run); e != nil && !errors.Is(e, context.DeadlineExceeded) {
+				if e = dispatch.ReconcileLateComplete(probe, inputs.Paths, source, state.StoreRoot, row.Run, app.OpenAdhocRecoverySession); e != nil && !errors.Is(e, context.DeadlineExceeded) {
 					return e
 				}
 			}
