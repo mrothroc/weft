@@ -19,6 +19,7 @@ const handoffRequirements = "both --design-cleared-by and --design-cleared-reaso
 const handoffUsage = "Supply " + handoffRequirements + "."
 
 // ValidateClaimHandoff validates an explicitly requested handoff, even if both flags were blank.
+// Only ad hoc placement carries a handoff; pool placement is refused before any claim or admission.
 func ValidateClaimHandoff(placement, taskID string, h daemonproto.ClaimHandoff) (daemonproto.ClaimHandoff, error) {
 	if placement != "adhoc" || strings.TrimSpace(taskID) == "" || !h.Valid() {
 		return daemonproto.ClaimHandoff{}, RefuseInput("CLAIM_HANDOFF_INVALID", errors.New("claim handoff requires "+handoffRequirements))
