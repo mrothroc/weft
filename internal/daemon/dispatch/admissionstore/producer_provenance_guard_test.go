@@ -29,6 +29,9 @@ var admissionProductionProducers = []admissionProducer{
 	{"internal/daemon/dispatch", "admission.go", "(*Service).journal"},
 	{"internal/daemon/dispatch", "admission.go", "(*Service).journalAt"},
 	{"internal/daemon/dispatch", "dispatch.go", "(*PreparedDispatch).Submit"},
+	// Existing-only read of the frozen ad hoc config while a late completion
+	// receipt is reconciled on a host read.
+	{"internal/daemon/dispatch", "late_complete.go", "(lateRead).probe"},
 	// Read-only maintenance inventory; H-B design P10 admission capture.
 	{"internal/daemon/maintenance/m0inventory", "handoff.go", "(*NativeM0).captureAdmission"},
 }
@@ -348,6 +351,8 @@ func admissionProducerFixtures() map[string][]byte {
 			declaration = "func (p *PreparedDispatch) Submit"
 		case "(*NativeM0).captureAdmission":
 			declaration = "func (n *NativeM0) captureAdmission"
+		case "(lateRead).probe":
+			declaration = "func (r lateRead) probe"
 		}
 		key := producer.directory + "/" + producer.file
 		declarations[key] = append(declarations[key], declaration+`(){a.New("")}`)
