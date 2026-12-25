@@ -239,7 +239,7 @@ func bindingResult(row bindingRecoverySnapshot, receipt Receipt, replayed bool, 
 	task := "'" + strings.ReplaceAll(row.Task, "'", "'\"'\"'") + "'"
 	return BindingRecoveryResult{TaskRef: row.Task, BindingID: row.ID, RunID: row.Run, IssuerEpoch: row.Epoch, State: "confirmed",
 		GuardAbsent: true, Receipt: receipt, Replayed: replayed, Settlement: settlement,
-		NextPolicy: "The run's hold is clear. In the original checkout, check `weft tasks get --task-id " + task + "`. If a claim remains, run `weft tasks release --task-id " + task + " --agent-id YOUR_ID` with your own ID and follow its guidance."}
+		NextPolicy: "The run's hold is clear. In the original checkout, check `weft tasks get --task-id " + task + "`. If a claim remains, release it with `weft tasks release --task-id " + task + " --agent-id YOUR_ID --reason \"<why>\"` now that the run is settled. If that release is refused, an operator with live tenant_admin can run `weft tasks release --task-id " + task + " --agent-id YOUR_ID --override-by <operator> --override-reason \"<why>\"`."}
 }
 
 func (r *BindingRecovery) AuditState(ctx context.Context) string {

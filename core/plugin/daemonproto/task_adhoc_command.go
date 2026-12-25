@@ -10,6 +10,7 @@ import (
 // TaskAdhocCommand carries opaque policy input, never lease permission. Event is
 // additive: older message-only escalation commands retain their original shape.
 type TaskAdhocCommand struct {
+	ClaimPolicy             *AdhocClaimPolicy              `json:"claim_policy,omitempty"`
 	ArtifactFeedbackVersion int                            `json:"artifact_feedback_version,omitempty"`
 	RangePrecondition       *TaskRangePrecondition         `json:"range_precondition,omitempty"`
 	Artifact                *executor.ArtifactRequest      `json:"artifact,omitempty"`

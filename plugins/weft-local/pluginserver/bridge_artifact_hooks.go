@@ -14,9 +14,10 @@ func artifactHookContract(_ context.Context, _ json.RawMessage) (json.RawMessage
 	return hostproto.MarshalResult(daemonproto.ArtifactHookContract{Version: 1, Supported: true, Handlers: []string{"design.store_review", "design.attest"}, Extensions: append([]string{daemonproto.ArtifactFindingsExtension, daemonproto.ArtifactFindingIdentityExtension}, daemonproto.ArtifactDistinctActorExtensions()...)}, "artifact hook contract")
 }
 
-func newArtifactTaskService(store storage.Store, root string) *service.TaskService {
-	return newRootTaskService(store, root, service.WithUpdateAndTransitionPolicyFactory(func(tx storage.Store) service.PreconditionEvaluator {
+func newArtifactTaskService(store storage.Store, root string, opts ...service.TaskServiceOption) *service.TaskService {
+	opts = append(opts, service.WithUpdateAndTransitionPolicyFactory(func(tx storage.Store) service.PreconditionEvaluator {
 		definitions := service.NewWorkflowProcessDefinitionLookup(tx, root)
 		return runtimeinit.NewTaskPreconditionEvaluator(tx, definitions)
 	}))
+	return newRootTaskService(store, root, opts...)
 }

@@ -149,13 +149,14 @@ type AdhocEffectTrust struct {
 }
 
 type AdhocEffectReceipt struct {
-	Version               int              `json:"version"`
-	IssuerID              string           `json:"issuer_id"`
-	IssuerEpoch           string           `json:"issuer_epoch"`
-	ReferenceID           string           `json:"reference_id"`
-	ReferenceClaimsDigest string           `json:"reference_claims_digest"`
-	RequestDigest         string           `json:"request_digest"`
-	Scope                 AdhocEffectScope `json:"scope"`
+	ClaimResult           *AdhocClaimResult `json:"claim_result,omitempty"`
+	Version               int               `json:"version"`
+	IssuerID              string            `json:"issuer_id"`
+	IssuerEpoch           string            `json:"issuer_epoch"`
+	ReferenceID           string            `json:"reference_id"`
+	ReferenceClaimsDigest string            `json:"reference_claims_digest"`
+	RequestDigest         string            `json:"request_digest"`
+	Scope                 AdhocEffectScope  `json:"scope"`
 	AdhocReceiptBinding
 	Phase          string                    `json:"phase"`
 	Refusal        string                    `json:"refusal"`

@@ -2,6 +2,12 @@ package tasks
 
 import "context"
 
+// ClaimAuthorshipDenied distinguishes a policy refusal from unavailable evidence.
+type ClaimAuthorshipDenied struct{ Outcome, Reason string }
+
+func (e *ClaimAuthorshipDenied) Error() string { return e.Reason + ": " + ErrInvalid.Error() }
+func (e *ClaimAuthorshipDenied) Unwrap() error { return ErrInvalid }
+
 // ClaimAuthorshipOutcomeMatch is the dependency-neutral spelling of the
 // ordinary verified-continuity outcome. The SDLC contract owns the complete
 // outcome enum; the shared handler uses this value to keep common-path

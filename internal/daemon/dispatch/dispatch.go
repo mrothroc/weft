@@ -29,22 +29,6 @@ import (
 	"wefthq.dev/weft/internal/worker/runtimepath"
 )
 
-// DispatchInput selects the same dispatch use case's placement. Ad hoc prompts
-// are opaque execution input and never create a task.
-type DispatchInput struct {
-	// Foreground hands final publication to the CLI renderer. It never changes admission identity.
-	Foreground bool `json:"-"`
-	EnqueueInput
-	Placement      string
-	StageRange     *worker.WorkflowRange `json:",omitempty"`
-	ImageSelection string                `json:",omitempty"`
-	// RunTimeout is the wall-clock budget for one ad hoc execution. Nil derives
-	// one from the selected gate limits. It is host-only, never enqueued to a pool provider.
-	RunTimeout *time.Duration `json:",omitempty"`
-	// CommitIdentity is an explicit ad hoc override. Config defaults stay out of admission digests.
-	CommitIdentity config.CommitIdentity `json:",omitzero"`
-}
-
 // AdhocDeps contains host execution capabilities. TaskCall is optional and is
 // never invoked by a taskless run. Constructors perform no plugin/storage boot.
 type RunCapabilities interface {
@@ -53,6 +37,7 @@ type RunCapabilities interface {
 	Workflow(executor.TaskSource, worker.EngineFactory, executor.Provisioner) *worker.WorkflowRunner
 }
 type AdhocDeps struct {
+	ClaimReporting           bool
 	Continuation             bool
 	RuntimeInputs            runtimepath.Inputs
 	ExecutionSettingsVersion int
@@ -82,6 +67,7 @@ type RunOnceFunc func(context.Context, worker.RunInput) (worker.RunObservation, 
 // DispatchOutcome exposes correlation and frozen observation, never grant tokens.
 // Result names the retained local branch and head; dispatch never pushes it.
 type DispatchOutcome struct {
+	ClaimReport
 	DetachedWarning *DetachedWarning `json:"detached_process_warning,omitempty"`
 	EnqueueResult
 	publisher       *outcomeWriter
@@ -192,18 +178,8 @@ func (s *Service) Dispatch(ctx context.Context, input DispatchInput) (DispatchOu
 	return p.Submit(ctx)
 }
 func (s *Service) PrepareDispatch(ctx context.Context, input DispatchInput, cfg ConfigSnapshot) (*PreparedDispatch, error) {
-	if input.RunTimeout != nil {
-		if input.Placement != "adhoc" {
-			return nil, RefuseInput(ReasonFlagUnsupported, errors.New("--timeout requires --placement adhoc"))
-		}
-		duration := *input.RunTimeout
-		if duration <= 0 {
-			return nil, RefuseInput(ReasonTimeoutInvalid, errors.New("--timeout must be positive"))
-		}
-		input.RunTimeout = &duration
-	}
-	if input.CommitIdentity != (config.CommitIdentity{}) && input.Placement != "adhoc" {
-		return nil, RefuseInput(ReasonFlagUnsupported, errors.New("commit_identity requires placement adhoc"))
+	if err := input.prepareOverrides(); err != nil {
+		return nil, err
 	}
 	named, err := s.resolveNamedPlacement(ctx, input.Placement)
 	if err != nil {
@@ -333,6 +309,9 @@ func (s *Service) prepareDispatch(ctx context.Context, input DispatchInput, cfg 
 		}
 		if a.TaskCall == nil || a.TaskOwner == "" || s.deps.Hydration == nil || s.deps.Hydration.Hydrator == nil || s.deps.Hydration.Lifecycle == nil || s.deps.PrerequisitePolicy == nil {
 			return nil, errors.New("task-backed ad hoc policy unavailable")
+		}
+		if input.ClaimHandoff.Valid() && !a.ClaimReporting {
+			return nil, RefuseInput("CLAIM_HANDOFF_UNSUPPORTED", errors.New("provider cannot acknowledge a claim handoff"))
 		}
 		task, err := s.deps.Hydration.Lifecycle.Get(ctx, input.TaskID)
 		if err != nil {
@@ -466,6 +445,9 @@ func (s *Service) prepareDispatch(ctx context.Context, input DispatchInput, cfg 
 	if p.rangePredecessor != nil {
 		candidate.PredecessorRunID = p.rangePredecessor.RunID
 	}
+	// The digest above binds the handoff. Continuations must never inherit it.
+	frozenInput := p.input
+	frozenInput.ClaimHandoff = daemonproto.ClaimHandoff{}
 	candidate.FrozenRequest, err = json.Marshal(struct {
 		Input                    DispatchInput
 		Spec                     json.RawMessage
@@ -476,7 +458,7 @@ func (s *Service) prepareDispatch(ctx context.Context, input DispatchInput, cfg 
 		Predecessor              *runstate.RangeHandoff         `json:",omitempty"`
 		DispatchEffectiveTimeout time.Duration
 		DispatchTimeoutSource    string
-	}{p.input, p.spec, p.workflow, p.frozenExecutionContract(), p.rangePlan, p.rangePosition, p.rangePredecessor, p.dispatchTimeout, string(p.dispatchTimeoutSource)})
+	}{frozenInput, p.spec, p.workflow, p.frozenExecutionContract(), p.rangePlan, p.rangePosition, p.rangePredecessor, p.dispatchTimeout, string(p.dispatchTimeoutSource)})
 	if err != nil {
 		return nil, err
 	}
@@ -772,16 +754,8 @@ func (p *PreparedDispatch) Submit(ctx context.Context) (out DispatchOutcome, err
 		}
 		taskBinding = &binding
 		coordination = &taskcoord.Adapter{Authority: authority, Grant: grant, Binding: binding, Bootstrap: bootstrap, Call: call}
-		command := daemonproto.TaskAdhocCommand{}
-		if p.rangePosition != nil {
-			command.ExpectedUpdatedAt = &p.rangePosition.UpdatedAt
-			command.RangePrecondition = &daemonproto.TaskRangePrecondition{Entry: p.rangePlan.Range.Entry, Position: *p.rangePosition}
-		}
-		reserve, e := coordination.Request("reserve", command)
+		out.ClaimReport, e = p.reserveTask(ctx, coordination)
 		if e != nil {
-			return out, e
-		}
-		if _, e = coordination.Execute(ctx, reserve); e != nil {
 			return out, e
 		}
 		if e = coordination.Activate(ctx); e != nil {
