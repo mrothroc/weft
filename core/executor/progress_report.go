@@ -76,11 +76,13 @@ func NormalizeProgressReportError(ctx context.Context, err error) error {
 }
 
 // ReportProgress checks one synchronous acknowledgment, retaining its context.
-func ReportProgress(ctx context.Context, source TaskSource, token string, percentage int, message string) error {
+func ReportProgress(ctx context.Context, source TaskSource, token string, percentage int, message string) (result error) {
+	ctx, finish := terminalCall(ctx, "progress")
+	defer func() { finish(result) }()
 	if loss := LeaseLossFromContext(ctx); loss != nil {
 		return loss
 	}
-	if err := ctx.Err(); err != nil {
+	if err := terminalContextError(ctx); err != nil {
 		if loss := leaseLossCause(ctx, err); loss != nil {
 			return loss
 		}

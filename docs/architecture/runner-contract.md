@@ -206,7 +206,22 @@ shutdown, preserving the existing window.
 
 Standalone WorkflowRunner and caller fallback now use the same bounded detached
 delivery window. Final workflow entry/progress notifications use frozen readiness
-without a second preparation. A refused final notification may select its already
+without a second preparation. For a prepared workflow Complete with both
+notifications, the phase starts before output drain and ends at the delivery
+decision, before retention. Its deadline is the earliest of 15 seconds from
+start, the independent parent deadline and confirmed lease expiry. Setup and
+state entry share the first five seconds. Progress has at most five seconds
+and must finish by second ten. The sole report has at most five seconds.
+Time between calls counts against the phase. These deadlines require cooperative
+cancellation by the reporter. Recovery and cleanup can finish later.
+
+Foreground ad hoc dispatch logs each terminal write at INFO on stderr by
+default. `duration_us` includes local adapter and receipt work. Where available,
+`transport_us` measures the provider call including IPC. `gap_us` measures
+time since the previous return. The phase summary includes `setup_us` and
+`elapsed_us`. These observations grant no delivery authority.
+
+A refused final notification may select its already
 prepared failure alternative before submission; refused or unknown terminal
 delivery cannot select another report. LeaseHandle rejects report lists other
 than exactly one and refuses low-level Fail-to-Escalate continuation.
