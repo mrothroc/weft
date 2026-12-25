@@ -68,13 +68,15 @@ the doc wins.
 ## Measure The Release Diff Before The First Review Call
 
 Before the first release-scoped review call, measure the release diff (the
-release's base ref to the deploy commit) and compare it with your review
-provider's per-call capacity. Take that capacity from the provider itself, for
-example from an INCOMPLETE result, which names the files it covered and the
-ones it did not; never from a number copied into a doc. Estimate the number of
-review calls as the diff divided by that capacity.
+release's base ref to the deploy commit) with `git diff <base> HEAD | wc -c`
+and the changed file count, and compare both with the limits named in your
+review provider's most recent size report or refusal. Take that capacity from
+the provider itself, for example from an INCOMPLETE result, which names the
+files it covered and the ones it did not; never from a number copied into a
+doc. One complete release review must cover the release.
 
-If the estimate is more than a few calls, bring the scope decision to the
+If the cumulative diff exceeds the provider's limits, move unstarted tasks to a
+follow-up release before crossing them, and bring the scope decision to the
 operator up front, before spending any review calls. Follow Operator decisions
 below. The operator can split the release or accept
 the cost knowingly. Discovering it after a run of INCOMPLETE reviews

@@ -13,6 +13,8 @@ import (
 func TestPublicWireLiterals(t *testing.T) {
 	for _, p := range [][2]string{
 		{RefusalKindArtifactOutputRewrite, "artifact_output_rewrite"},
+		{RefusalKindClaimedByOther, "claimed_by_other"},
+		{RefusalKindStatusNotClaimable, "status_not_claimable"},
 		{MethodRunContinuationV1, "run_continuation_v1"},
 		{RunContinuationLabel, "weft.run_continuation"},
 		{CapabilityRunContinuation, "daemon:run-continuation-v1"},

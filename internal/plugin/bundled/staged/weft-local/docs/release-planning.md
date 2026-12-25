@@ -286,18 +286,33 @@ and "Planning From the Backlog" below.
 
 ### Release Size and Deploy-Review Cost
 
-A release deploys only after one complete release-scoped code review, so its
-size sets its review cost. Estimate that cost while planning, and again whenever
-the release grows: the number of review calls is about the total release diff
-divided by your review provider's per-call capacity. Take that capacity from
-your own provider's report, never from a number in this doc. A provider's
-INCOMPLETE result names the files it covered and the ones it did not, which
-shows where its capacity ran out. This matches plan-breakdown's rule: know your
-provider's limits from the provider, not from the skill.
+A release deploys only after one complete release-scoped code review. One
+complete release review must cover the release at the deploy commit; approvals
+from separate calls or themed groups do not combine on weft-local. A release's
+size therefore sets its review cost. Task count does not predict review size:
+the roster advisory above is not a review-size estimate. Size by the reviewed
+diff instead, measuring the cumulative release diff with
+`git diff <base> HEAD | wc -c` and its changed file count, and compare both
+with the limits named in your review provider's most recent size report or
+refusal. Take those limits from your own provider's report, never from a number
+in this doc. A provider's INCOMPLETE result names the files it covered and the
+ones it did not, which shows where its capacity ran out. This matches
+plan-breakdown's rule: know your provider's limits from the provider, not from
+the skill.
 
-A release whose estimate exceeds a few review calls must be split before it
-starts. One release that kept absorbing work, about 84 tasks over three weeks,
-needed about 60 review calls at deploy time; the cost was spent because nobody
+A range-scoped review counts every first-parent commit in its window,
+including interleaved commits from other releases, not only the release's own
+merged PRs. Re-measure the cumulative release diff after each merge and move
+unstarted tasks to a follow-up release before crossing the provider's limits.
+
+Split a release before its tasks merge. Never move a completed (merged) task
+between releases: change evidence is bound to the release named at review time
+and cannot be renewed after main passes the squash. If a merged release is too
+big, keep its tasks together and bring the size decision to the operator
+instead of splitting completed tasks across releases.
+
+One release that kept absorbing work, about 84 tasks over three weeks, needed
+about 60 review calls at deploy time; the cost was spent because nobody
 measured it while the release was still small enough to split.
 
 ### Release Verification Is Proportionate

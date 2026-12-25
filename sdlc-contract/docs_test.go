@@ -134,11 +134,13 @@ func TestReleasePlanningDoc_TrackerLayering(t *testing.T) {
 }
 
 // TestReleasePlanningDoc_DeployReviewCost pins the release-size and
-// deploy-review-cost paragraph: the review-call estimate, the rule that the
-// per-call capacity comes from the reader's own provider report, the split
-// rule, and the measured example kept as reasoning. The capacity belongs to
-// one provider and is not in this repository, so the section must state no
-// byte figure: a copied number would drift from the provider it describes.
+// deploy-review-cost section: one complete review must cover the release,
+// task count does not predict review size, the cumulative byte and file-count
+// measure compares against the reader's own provider report or refusal, a
+// range-scoped review counts interleaved commits, and splitting follows the
+// before-merge and merged-release rules. The capacity belongs to one provider
+// and is not in this repository, so the section must state no byte figure: a
+// copied number would drift from the provider it describes.
 func TestReleasePlanningDoc_DeployReviewCost(t *testing.T) {
 	data, err := ReadDoc("release-planning")
 	if err != nil {
@@ -158,12 +160,22 @@ func TestReleasePlanningDoc_DeployReviewCost(t *testing.T) {
 	if flat == "" {
 		t.Fatalf("%q is empty", heading)
 	}
+	if strings.Contains(flat, "a few review calls") {
+		t.Errorf("%q still says a release may need a few review calls", heading)
+	}
 	for _, phrase := range []string{
-		"the number of review calls is about the total release diff divided by your review provider's per-call capacity",
-		"take that capacity from your own provider's report, never from a number in this doc",
+		"one complete release review must cover the release",
+		"task count does not predict review size",
+		"git diff <base> head | wc -c",
+		"changed file count",
+		"the limits named in your review provider's most recent size report or refusal",
+		"take those limits from your own provider's report, never from a number in this doc",
 		"incomplete result names the files it covered and the ones it did not",
 		"know your provider's limits from the provider",
-		"a release whose estimate exceeds a few review calls must be split before it starts",
+		"a range-scoped review counts every first-parent commit in its window, including interleaved commits from other releases",
+		"split a release before its tasks merge",
+		"never move a completed (merged) task between releases",
+		"keep its tasks together and bring the size decision to the operator",
 		"about 84 tasks over three weeks",
 		"about 60 review calls",
 	} {
