@@ -6,6 +6,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -995,7 +996,7 @@ func TestWorkerLoop_ResumeGateRejection(t *testing.T) {
 
 	// Gate runner rejects.
 	gateRunner := &wfMockGateRunner{fn: func(_ context.Context, names []string, _ gate.StageOutput) (*gate.RunResult, error) {
-		return rejectResult(names[0], "quality issues"), nil
+		return rejectResult(names[0], "first", "second", "repair the configuration"), nil
 	}}
 
 	wl := newWorkerLoopForResume(backend, gateRunner, store)
@@ -1003,7 +1004,8 @@ func TestWorkerLoop_ResumeGateRejection(t *testing.T) {
 	cp := validCheckpoint(t)
 	store.add(cp)
 
-	if err := wl.resumePendingCheckpoints(context.Background()); err != nil {
+	ctx := executor.WithDiagnosticSanitizer(t.Context(), func(s string) string { return s })
+	if err := wl.resumePendingCheckpoints(ctx); err != nil {
 		t.Fatal(err)
 	}
 
@@ -1016,6 +1018,10 @@ func TestWorkerLoop_ResumeGateRejection(t *testing.T) {
 	}
 	if backend.escalateCalls[0].event.Reason != "GATE_REJECTED_ON_RESUME" {
 		t.Errorf("escalation reason = %q, want %q", backend.escalateCalls[0].event.Reason, "GATE_REJECTED_ON_RESUME")
+	}
+	event := backend.escalateCalls[0].event
+	if event.Metadata["finding_detail"] != "first\nsecond\nrepair the configuration" || !strings.Contains(event.Question, "metadata.finding_detail") {
+		t.Fatal("resumed gate rejection lost the omitted finding or its lookup")
 	}
 	assertCheckpointEscalationEngineModel(t, backend, cp)
 
