@@ -516,22 +516,33 @@ tasks action=complete task_id="<task_id>" agent_id="<id>" summary="<evidence>"
 The release's deploy gate needs one complete review of every related
 file at once (see `plan-breakdown` § "Size Each Release For One
 Review"). Watch that scope while work merges, not only at deploy time.
-After each PR merges, measure what the release review will have to cover:
+After each merge, compare the cumulative release diff —
+`git diff <base> HEAD | wc -c` and the changed file count — against the limits
+named in your review provider's most recent size report or refusal:
 
 ```text
-git diff --stat <commit just before the release's first PR> HEAD
-git diff <same base> HEAD | wc -c
+git diff <base> HEAD | wc -c
+git diff --name-only <base> HEAD | wc -l
 ```
 
-When the file count or diff size approaches what your review provider
-can cover in one call, stop adding work to this release. Do not count on
-the provider splitting an oversized release review unless its docs say it
-does. If the deploy review will use a `release_range`, other work merged
-in the same window counts toward the size too. Move the
-remaining unstarted tasks to a follow-up release with an explicit
-dependency, and say so in both release descriptions. Moving tasks is
-cheap during burndown; at deploy the only options left are an incomplete
-review or an operator bypass.
+Use the commit just before the release's first PR as `<base>`. Take the
+provider's limits from the provider's most recent size report or refusal, never
+from a copied number; an `INCOMPLETE` result names the files it covered and the
+ones it did not. Do not count on the provider splitting an oversized release
+review unless its docs say it does. If the deploy review will use a
+`release_range`, a range-scoped review counts every first-parent commit in its
+window, including interleaved commits from other releases, so other work merged
+in the same window counts toward the size too.
+
+Move the remaining unstarted tasks to a follow-up release with an explicit
+dependency before crossing them, and say so in both release descriptions.
+Moving tasks is cheap during burndown; at deploy the only options left are an
+incomplete review or an operator bypass.
+
+Split a release before its tasks merge. Never move a completed (merged) task
+between releases: change evidence is bound to the release named at review time
+and cannot be renewed after main passes the squash. If a merged release is too
+big, keep its tasks together and bring the size decision to the operator.
 
 Avoid adding tasks to an in-progress release: add one only when the work is
 critical, and only with explicit operator approval of that specific addition.

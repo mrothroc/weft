@@ -176,6 +176,19 @@ it ends at an operator decision. Follow Operator decisions below.
   covered and the files it did not. Treat a release-sized review that
   ends INCOMPLETE for capacity as a release-size problem, not a reason to
   reroll.
+- **Measure the cumulative release diff after each merge.** Compare the
+  cumulative release diff — `git diff <base> HEAD | wc -c` and the changed
+  file count — against the limits named in your review provider's most recent
+  size report or refusal. Take those limits from the provider, not from a
+  copied number. Move the remaining unstarted tasks to a follow-up release
+  with an explicit dependency before crossing them, and say so in both release
+  descriptions. A range-scoped review counts every first-parent commit in its
+  window, including interleaved commits from other releases.
+- **Split before tasks merge.** Split a release before its tasks merge. Never
+  move a completed (merged) task between releases: change evidence is bound to
+  the release named at review time and cannot be renewed after main passes the
+  squash. If a merged release is too big, keep its tasks together and bring
+  the size decision to the operator.
 
 Observed on one release: eight PRs, 123 related files, with a correct
 base ref and full roster. The review was force-submitted at its iteration
