@@ -132,6 +132,14 @@ is now enforced by `tools/lint-timefmt`; the only remaining transient race is
 the runtime migration window described here, which stays accepted at parity
 with `v40 -> v41`.
 
+## Ad hoc run step timings
+
+Ad hoc run inspection orders per-step records — external-effect precheck and
+postcheck, process drain, and each gate evaluation — by their `started_at` and
+`finished_at` values. Those operation payloads format both timestamps with
+`timefmt.Format` so lexical order matches execution order, and the inspect
+reader parses them with `timefmt.Parse`.
+
 ## Adding a new store or column
 
 1. Format every timestamp write through `timefmt.Format` / `FormatNullable`.
