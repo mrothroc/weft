@@ -20,6 +20,9 @@ type effectCensusRead struct {
 }
 
 func (r *effectGraphReader) census(ctx context.Context, ws *Workspace) (effectCensus, error) {
+	if err := requireEffectStorePlatform(ctx); err != nil {
+		return effectCensus{}, err
+	}
 	var result effectCensus
 	if r.strictFootprint {
 		_, _, err := r.strictStoreRead(ctx, ws.RootDir, "object_inventory",
@@ -74,7 +77,11 @@ func (r *effectGraphReader) censusAttempt(ctx context.Context, ws *Workspace, id
 	}
 	if after != nil {
 		if readErr == nil && extend != nil && *extend && observed.includesVerifiedObjects() {
-			if changed := effectLooseChanges(before, after); len(changed) != 0 {
+			changed, changeErr := effectLooseChanges(before, after)
+			if changeErr != nil {
+				return effectCensus{}, effectReadFailure(ctx, "object_store_fence", changeErr)
+			}
+			if len(changed) != 0 {
 				*extend = false
 				return r.extendCensus(ctx, root, identity, format, width, after, changed, observed)
 			}

@@ -251,6 +251,9 @@ func ExecuteObserved(runCtx, attemptCtx context.Context, engine RuntimeEngine, l
 	footprint, previousDigest, err := loadEffectFootprint(baselineCtx, reader, ws, lease)
 	if err != nil {
 		e.Reason = "baseline_unreadable"
+		if errors.Is(err, errEffectStorePlatformUnsupported) {
+			e.Reason = "platform_unsupported"
+		}
 		e.setObservationFailure("baseline", nil, err)
 		warnEffectCommandFailures(err, e.Reason)
 		return gate.StageOutput{}, &ExternalEffectCheckError{Evidence: e, Err: err}
