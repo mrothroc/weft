@@ -118,7 +118,7 @@ func TestMCPAppDaemonOptionsReachAdhocAdapter(t *testing.T) {
 		args := nativecapture.AllNativeArgs(t, capture)
 		caches := nativecapture.ManagedCodexCaches(t, capture, turn+1, layout.Root)
 		grantSnapshot := gitfixture.ReadManagedSnapshot(t, root, nativecapture.CaptureFile(capture, turn+1, "git"))
-		grantRoots, grantErr := json.Marshal(append(grantSnapshot.LeaseWriteDirectories(), caches.GoBuild, caches.Lint))
+		grantRoots, grantErr := json.Marshal(caches.WritableRoots(grantSnapshot.LeaseWriteDirectories()))
 		if grantErr != nil {
 			t.Fatal(grantErr)
 		}

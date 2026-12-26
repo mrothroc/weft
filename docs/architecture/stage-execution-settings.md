@@ -332,10 +332,30 @@ executables.
 
 The sandbox selection preserves the bounded managed Git grants below. Managed
 turns register `weft mcp --docs-only`, which skips maintenance enrollment like
-`weft docs list` and `weft docs get`. A nested command that requires enrollment
-still needs write access to `maintenance/enrollment.lock`. The enrollment
-contract and its location are described in the
-[maintenance intent journal](maintenance-intent-journal.md#where-it-lives).
+`weft docs list` and `weft docs get`. A nested `weft tasks get` still
+[enrolls in the maintenance intent journal](maintenance-intent-journal.md#where-it-lives).
+It needs the directory for both locking and atomic index replacement.
+
+### Journal access in a workspace-write lane
+
+The default `~/.weft/runtime` works because the journal grant covers only
+`~/.weft/runtime/maintenance`. To override the runtime, select a private
+physical `WEFT_RUNTIME_DIR` outside the checkout, Git metadata and login
+directories before starting the host. Use the same runtime for the whole lane.
+Refresh the session token before launch. A refresh inside confinement cannot
+save credentials. Leave claims and status changes to the executing lane or
+runner outside the engine. This is a lane convention.
+
+On managed ad hoc Codex turns the host creates or verifies the owned 0700
+`maintenance` child before configuring the sandbox. It checks the canonical
+path separately from Git. Only this directory gains journal write access.
+The runtime parent, workers and login files stay outside the grants. Both
+implicit temporary roots are disabled, including when the runtime is under
+`/tmp`. The verified private scratch leaf remains writable explicitly. The
+shell gets the host runtime selector and the turn's temporary paths on legacy,
+fresh and resumed launches. Follow the
+[manual lane brief](../maintainer-guide.md#sandboxed-codex-lane-brief) for
+equivalent settings and platform checks.
 
 ## Managed Git writes with Codex
 
@@ -348,7 +368,7 @@ It resolves them from the current managed acquisition, including when a resumed
 session now runs in a successor workspace. Saved sessions and task-supplied paths
 cannot authorize a grant.
 
-The four additional roots are:
+The four Git roots are:
 
 | Root | Why needed and what it exposes |
 | --- | --- |
@@ -418,8 +438,8 @@ The engine uses the existing module cache read-only and needs the toolchain and
 modules prewarmed on the host. A custom `GOMODCACHE` path requires an explicit
 executor `env_allowlist` entry. For launches without managed cache injection,
 ambient `GOCACHE` and `GOLANGCI_LINT_CACHE` also require explicit entries.
-Managed cache paths take precedence over admitted ambient values. The two grants
-exclude the cache parents, the runtime root and the maintenance journal. Other
+Managed cache paths take precedence over admitted ambient values. The cache grants do not authorize the runtime root or journal. The private
+scratch and journal grants above are independent. Other
 placements, engines and sandbox
 modes keep their existing cache behavior.
 

@@ -416,6 +416,11 @@ or resolve outside the physical root, including inward-pointing aliases. Invalid
 roots fail closed without falling back to HOME. Explicit roots are resolved to
 their physical location; the historical default retains its lexical HOME path.
 
+For a sandboxed Codex lane, follow the
+[manual and managed launch rules](../maintainer-guide.md#sandboxed-codex-lane-brief).
+A temporary runtime requires excluding implicit temporary write grants so
+that journal access cannot expose sibling state.
+
 Use the same environment for every command that operates on a pool:
 
 ```sh

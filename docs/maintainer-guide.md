@@ -453,6 +453,50 @@ releases, `--all-statuses`; the report does not alter normal list filters.
 **Note:** this report reads only weft-local's store. Another installed storage
 provider's rows are outside its reach.
 
+## Sandboxed Codex lane brief
+
+For managed ad hoc Codex or a manual workspace-write lane, use a fresh
+session token before launch. An in-sandbox refresh cannot save credentials.
+Warm the host's plugin cache and check a known task with `weft tasks get`.
+Keep claims and status changes with the executing lane or runner outside
+the engine by convention. The engine may read tasks and write declared outputs.
+
+1. Use the default `~/.weft/runtime` or select an absolute, physical, owned
+   0700 `WEFT_RUNTIME_DIR` outside the project, Git metadata and Codex login
+   directories before starting the host. Keep the same runtime for the entire
+   lane. For the manual commands below, set `WEFT_RUNTIME_DIR` to the physical
+   runtime path even when using the default.
+2. The managed launcher prepares the journal automatically. For manual
+   launches, before configuring Codex create the direct child with
+   `mkdir -m 0700 "$WEFT_RUNTIME_DIR/maintenance"` if absent. Verify both
+   new and existing directories are real, owned by the lane user, mode 0700
+   and canonical. Refuse symlinks, redirected credentials and overlaps.
+   Only that child gains journal write access. Never grant the runtime,
+   workers, `~/.weft` itself, `~/.weft/auth.json`, `~/.codex` or `CODEX_HOME`.
+   Keep all grants separate from credentials and issuer material.
+3. For manual `codex exec` and every `codex exec resume`, allocate a new
+   private 0700 scratch directory and set both `TMPDIR` and `GOTMPDIR` to it.
+   Pass `-c 'approval_policy="never"'`, `-c 'sandbox_mode="workspace-write"'`,
+   `-c sandbox_workspace_write.exclude_slash_tmp=true` and
+   `-c sandbox_workspace_write.exclude_tmpdir_env_var=true`. These prevent
+   implicit grants from exposing a runtime under a temporary directory.
+   In **one** `-c sandbox_workspace_write.writable_roots=...` JSON array
+   retain only the verified Git and build paths, the exact scratch leaf
+   replacing implicit temporary access and the absolute maintenance child.
+   Use a JSON encoder for paths. Pass `-c shell_environment_policy.set.NAME=...`
+   for each of `WEFT_RUNTIME_DIR`, `TMPDIR` and `GOTMPDIR` with its JSON-quoted
+   value. Retire scratch only after confirmed drain.
+4. Before relying on a CLI version, check fresh and resumed shell commands
+   in an isolated fixture with a runtime under a normally writable temporary
+   root. Verify the selected runtime, task read, journal replacement and
+   scratch write. Require denied writes to an existing workers sibling and
+   fake login file. Include the supported minimum 0.172.0 and 0.179.0 in
+   macOS verification. The version probe alone cannot prove Seatbelt behavior.
+   If confinement cannot be verified, keep enrolled commands outside the
+   sandbox until verified.
+
+See [stage settings](architecture/stage-execution-settings.md#journal-access-in-a-workspace-write-lane).
+
 ## Working with weft's own task tools
 
 weft is developed with weft. These traps are in the product today:
