@@ -692,11 +692,12 @@ fields before the sender. The admission `run_contract` version remains 1.
 A correlated Complete error can carry structured provider refusal or replay
 evidence. The provider adapter can encode a proven no-write response with
 `EncodeWorkerCompleteRefusal` using `evidence_required`, `invalid_evidence`,
-`execution_failed`, or `result_required`. `EncodeWorkerCompleteRetry` carries
-replay permission and distinguishes proved non-delivery from an uncertain
-write. The host only interprets a correlated completion reply from the bound
-daemon transport. A verified no-write refusal produces an unsubmitted outcome
-and one out-of-band operator escalation.
+`execution_failed`, `result_required`, or a bounded provider reason (non-empty,
+at most 256 bytes of valid UTF-8 with no control characters).
+`EncodeWorkerCompleteRetry` carries replay permission and distinguishes proved
+non-delivery from an uncertain write. The host only interprets a correlated
+completion reply from the bound daemon transport. A verified no-write refusal
+produces an unsubmitted outcome and one out-of-band operator escalation.
 
 ### Completion summaries
 
