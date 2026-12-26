@@ -240,7 +240,7 @@ func TestIndependentDesignDispatchRunState(t *testing.T) {
 			}
 			authorCalls, reviewCalls, implementCalls := 0, 0, 0
 			var resumes []string
-			var approvedContent string
+			var approvedContent, approvedRevision string
 			factory := func(string) (executor.RuntimeEngine, error) {
 				return executor.NewExecutorEngine(func(ctx context.Context, lease executor.TaskLease, root string) (<-chan executor.AdapterEvent, error) {
 					if rejectResume && lease.Contract.RevisionBudget <= 0 {
@@ -335,9 +335,15 @@ func TestIndependentDesignDispatchRunState(t *testing.T) {
 						}
 						if approvedContent != "" {
 							var quest iexecutor.Quest
-							if session.Resume != nil || lease.Workflow == nil || lease.Workflow.StartState != "todo" || json.Unmarshal(lease.TaskSpec, &quest) != nil || !strings.Contains(cliexec.BuildQuestPrompt(&quest), approvedContent) {
+							if session.Resume != nil || lease.Workflow == nil || lease.Workflow.StartState != "todo" || json.Unmarshal(lease.TaskSpec, &quest) != nil {
 								return nil, errors.New("fresh implementation missing approved design or using old session")
 							}
+							prompt := cliexec.BuildQuestPrompt(&quest)
+							if strings.Count(prompt, approvedContent) != 1 || !strings.Contains(prompt, approvedRevision) || !strings.Contains(prompt, "Design is complete and approved. This is the implementation stage.") {
+								return nil, errors.New("fresh implementation must receive its assignment and exactly one approved revision")
+							}
+						} else if strings.Contains(string(lease.TaskSpec), "Design is complete and approved.") {
+							return nil, errors.New("continued implementation received a fresh-stage prompt")
 						}
 						assertProjectedPublicTaskReads(t, plugin, f.task, model.TaskStatusInProgress)
 						d, e := f.store.GetDesignByTaskID(ctx, f.task)
@@ -457,17 +463,24 @@ func TestIndependentDesignDispatchRunState(t *testing.T) {
 				}
 				assertApprovedEntryDecline(t, f, proof.revision, workflowYAML)
 				assertEntryDeclined(t, f, deps, input, proof.revision)
-				approvedContent = proof.content
+				approvedContent, approvedRevision = proof.content, proof.revision
 				trace = nil
 				attempts := implementCalls
 				next, e := runner.Dispatch(t.Context(), input)
 				if e != nil || next.RunID == outcome.RunID || next.Observation == nil || next.Observation.Terminal.Kind != executor.TerminalReportComplete || !next.Observation.Terminal.Confirmed || authorCalls != 1 || reviewCalls != 1 || implementCalls != attempts+1 {
 					t.Fatalf("fresh dispatch: %v, visits=%d/%d/%d", e, authorCalls, reviewCalls, implementCalls)
 				}
+				var phases []string
 				for _, event := range trace {
-					if event.request != nil {
-						t.Fatalf("unexpected artifact call: %s", event.request.Phase)
+					if r := event.request; r != nil {
+						if r.Hook.Handler != executor.StageInputHandler || r.Binding.Stage != "in_progress" || r.Binding.RunID != next.RunID || r.Phase == "read" && r.ExpectedRevision != proof.revision {
+							t.Fatalf("unexpected artifact input on redispatch: %s %s revision %s", r.Hook.Handler, r.Phase, r.ExpectedRevision)
+						}
+						phases = append(phases, r.Phase)
 					}
+				}
+				if strings.Join(phases, ",") != "prepare,read" {
+					t.Fatalf("fresh input phases %v", phases)
 				}
 				if readApprovedProof(t, f) != proof {
 					t.Fatal("redispatch replaced approved evidence")

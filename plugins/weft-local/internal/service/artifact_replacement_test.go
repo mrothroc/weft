@@ -85,15 +85,17 @@ type prepareProbe struct {
 	worker.TaskLeaser
 	executor.TaskSource
 	executor.RunStateStore
+	spec    []byte
 	root    string
 	calls   int
 	state   executor.RunState
 	binding executor.RunStateContext
 }
 
-func (p *prepareProbe) Execute(context.Context, executor.TaskLease, *executor.Workspace) (gate.StageOutput, error) {
+func (p *prepareProbe) Execute(_ context.Context, lease executor.TaskLease, _ *executor.Workspace) (gate.StageOutput, error) {
 	p.calls++
-	return gate.StageOutput{}, errors.New("unexpected engine launch")
+	p.spec = lease.TaskSpec
+	return gate.StageOutput{Data: "done"}, nil
 }
 func (p *prepareProbe) Provision(context.Context, executor.ProvisionOpts) (*executor.Workspace, error) {
 	return &executor.Workspace{RootDir: p.root, ID: "ws"}, nil
@@ -103,9 +105,10 @@ func (*prepareProbe) RenewLease(_ context.Context, ref executor.LeaseRef) (worke
 	now := time.Now().UTC()
 	return worker.LeaseRenewal{Lease: ref, ServerTime: now, ExpiresAt: now.Add(time.Minute)}, nil
 }
-func (*prepareProbe) AckTask(context.Context, string) error               { return nil }
-func (*prepareProbe) Progress(context.Context, string, int, string) error { return nil }
-func (*prepareProbe) Fail(context.Context, string, string) error          { return nil }
+func (*prepareProbe) Complete(context.Context, string, executor.RunResult) error { return nil }
+func (*prepareProbe) AckTask(context.Context, string) error                      { return nil }
+func (*prepareProbe) Progress(context.Context, string, int, string) error        { return nil }
+func (*prepareProbe) Fail(context.Context, string, string) error                 { return nil }
 func (p *prepareProbe) ExecutionContext(context.Context) (executor.RunStateContext, error) {
 	return p.binding, nil
 }
@@ -134,6 +137,12 @@ func assertNoLaunch(t *testing.T, h executor.ArtifactHooks, b executor.ArtifactB
 
 func RunPrepareProbe(t *testing.T, h executor.ArtifactHooks, b executor.ArtifactBinding) (int, error) {
 	t.Helper()
+	calls, _, err := RunStageProbe(t, h, b, nil)
+	return calls, err
+}
+
+func RunStageProbe(t *testing.T, h executor.ArtifactHooks, b executor.ArtifactBinding, spec []byte) (int, []byte, error) {
+	t.Helper()
 	raw := `process: {name: fixture}
 initial: needs_design
 states:
@@ -141,15 +150,21 @@ states:
    executor_action: design
    outputs: [{name: output, path: .weft/artifacts/output.md}]
    artifact_hook: {version: 1, handler: design.store_review}
+ - {name: in_progress, executor_action: implement}
  - {name: done, terminal: true, terminal_kind: success}
 transitions:
- - {from: needs_design, to: [done]}
+ - {from: needs_design, to: [done, in_progress]}
+ - {from: in_progress, to: [done]}
 `
 	run := executor.RunBinding{RunID: b.RunID, Attempt: 1, Placement: "adhoc", DispatchedAt: time.Now().UTC(), Lease: executor.LeaseRef{Token: "token", Generation: b.Generation}}
 	lease := executor.TaskLease{Run: run, TaskID: b.TaskRef, ExecutionID: "execution", TaskSpec: []byte(`{"task":{"title":"fixture"}}`), LeaseToken: "token", LeaseGeneration: b.Generation, LeaseTimeout: time.Minute, RequiredEngine: "fixture", Workflow: &executor.WorkflowSpec{ProcessYAML: raw}, Contract: executor.TaskContract{ExecutionSettingsVersion: 1, ExecutorDefaults: executor.ExecutionSettingsSnapshot{"fixture": {Adapter: "fixture"}}}}
+	if spec != nil {
+		lease.TaskSpec = spec
+		lease.Workflow.StartState = "in_progress"
+	}
 	p := &prepareProbe{root: t.TempDir(), binding: executor.RunStateContext{Run: run, AuthorRef: b.Actor, ExecutionID: lease.ExecutionID, Subject: executor.RunStateSubject{TaskRef: b.TaskRef}, Workflow: executor.RunStateWorkflow{SHA256: b.WorkflowDigest}}}
 	runner := worker.NewRunOnceExecutor(worker.RunOnceConfig{Reporter: p, Provisioner: p, RunStates: p, Artifacts: h, ExecutionSettingsVersion: 1, EngineFactory: func(string) (executor.RuntimeEngine, error) { return p, nil }})
 	_, err := runner.RunOnce(t.Context(), worker.RunInput{Lease: lease, Authority: p, RenewalCadence: time.Second, NextSequence: 1, HostAdhoc: true, ResultExpectation: "observational"})
-	return p.calls, err
+	return p.calls, p.spec, err
 }
 func (*prepareProbe) EnterWorkflowState(context.Context, string, string, string) error { return nil }

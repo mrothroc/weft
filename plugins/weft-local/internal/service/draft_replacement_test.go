@@ -42,10 +42,12 @@ func (d draftRun) request(t *testing.T, kind string, r *executor.ArtifactRequest
 	}
 	if r != nil {
 		op.OperationID += r.Phase
-		r.Version = 1
-		r.Hook = process.ArtifactHook{Version: 1, Handler: "design.store_review"}
-		r.Binding = executor.ArtifactBinding{Actor: d.actor, TaskRef: d.scope.TaskRef, RunID: op.Run.RunID, Attempt: 1, Generation: "1", Stage: "needs_design", Visit: 1, WorkflowDigest: "sha"}
-		executor.SealArtifactRequest(r)
+		if r.Hook.Handler == "" {
+			r.Version = 1
+			r.Hook = process.ArtifactHook{Version: 1, Handler: "design.store_review"}
+			r.Binding = executor.ArtifactBinding{Actor: d.actor, TaskRef: d.scope.TaskRef, RunID: op.Run.RunID, Attempt: 1, Generation: "1", Stage: "needs_design", Visit: 1, WorkflowDigest: "sha"}
+			executor.SealArtifactRequest(r)
+		}
 	}
 	var err error
 	op.Command, err = json.Marshal(cmd)

@@ -37,6 +37,7 @@ type WorkflowRunner struct {
 	gateContextObserved        map[int]bool
 	rangePlan                  *WorkflowRangePlan
 	artifactHooks              executor.ArtifactHooks
+	stageInput                 *stageInput
 	stageIdentityResolver      StageIdentityResolver
 	stageBaseline              *executor.TaskLease
 	stateStarted               bool
@@ -240,6 +241,10 @@ func (w *WorkflowRunner) runWithFinalizer(ctx context.Context, lease *executor.T
 		return run.prepareTerminalRunState(ctx, lease, request)
 	}); err != nil {
 		return provenance, &executor.RunStateRecoveryError{Err: err}
+	}
+	run.stageInput, runErr = frozenStageInput(lease.TaskSpec)
+	if runErr != nil {
+		return provenance, runErr
 	}
 	return provenance, run.runWorkflow(ctx, lease)
 }
