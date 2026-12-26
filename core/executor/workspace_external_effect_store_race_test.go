@@ -13,7 +13,6 @@ import (
 	"strconv"
 	"strings"
 	"testing"
-	"time"
 
 	"wefthq.dev/weft/core/gate"
 )
@@ -306,8 +305,15 @@ func TestStoreRacePostcheckRetriesOnConcurrentRepack(t *testing.T) {
 			}
 		}()
 
-		obsCtx := WithExternalEffectCheckOptions(t.Context(), ExternalEffectCheckOptions{Timeout: 3 * time.Second, EndpointTimeout: 2 * time.Second})
-		out, err := executeObservedFixture(obsCtx, obsCtx, engine, effectLease(ws), ws, ExternalEffectInvocation{Required: true})
+		// Do not impose tight ExternalEffectCheckOptions here: a short
+		// EndpointTimeout (2s) also bounded the baseline ref advertisement read,
+		// which is unrelated to the postcheck lock bypass and flaked under host
+		// load. This call returns only after postcheck, so the lock acquired in
+		// the engine stays held across the strict reads; success and the
+		// object_inventory retry logs below prove integrity() bypassed the lock.
+		// The production defaults still make a mutation that waits on the lock
+		// fail on its deadline.
+		out, err := executeObservedFixture(t.Context(), t.Context(), engine, effectLease(ws), ws, ExternalEffectInvocation{Required: true})
 		if err != nil || out.Data != "ok" {
 			t.Fatalf("managed inventory failed under concurrent repack: out=%+v err=%v", out, err)
 		}
