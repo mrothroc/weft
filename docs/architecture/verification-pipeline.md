@@ -112,14 +112,38 @@ paths come from the host runtime layout. Declaring either name as required
 checks its supplied value. Landing continues to use isolated scratch.
 
 For offline use, prewarm the private pair with the project's trusted
-toolchain and dependencies. Before each applicable evaluation, weft-local
-refuses unsafe directories or a combined logical file size of 8 GiB or
-more. Running commands can exceed this threshold. No automatic deletion
-runs. The refusal reports the directory, both sizes, total and limit in
-bytes. The gate audit and foreground dispatch include the cleanup command.
+toolchain and dependencies while the runtime is idle. Use a private local
+filesystem without nested mounts. Drain older plugins before switching
+versions. Manual tools and older plugins cannot register their use.
+
+On Linux and macOS, weft-local's gatecache package checks the combined
+logical size of build and mod at admission and again when the last
+confirmed user leaves. At 8 GiB or more it clears the contents of build
+only if modules alone fit and no evaluation holds the pair. It then
+remeasures before admitting work. Modules always survive automatic
+cleanup. A cold rebuild may follow. Commands can temporarily exceed the
+limit, and cancellation or a cleanup failure can defer recovery until
+the next admission. Other platforms retain the admission check without
+automatic cleanup.
+
+An exclusive directory lock serializes registration and trimming across
+plugin processes. Each managed evaluation leaves a private `use-*`
+directory under `host-go-cache` from first acquisition through process
+cleanup. A crash or unconfirmed drain can leave this registration behind.
+It never expires. Inspect `host-go-cache/trim.log` for JSON records of
+admission and release trims. The `removed_bytes` field counts logical
+file bytes successfully removed, including partial progress on an
+incomplete trim.
+
+Unsafe directories still fail admission. If the pair remains at or above
+the limit, the budget refusal reports the directory, sizes and manual
+cleanup command. For a busy pair, retry after the active users finish.
 
 Stop new evaluations and wait for **all** users of this runtime's caches
-to exit, including wrappers and generators. The commands do not check
+to exit, including wrappers and generators. Only after proving that all
+users have exited may an operator remove abandoned empty `use-*`
+directories. If uncertain, leave the runtime intact and use a separate
+private runtime. The commands do not check
 for active users. Verify the path in the refusal before running its
 command from a trusted directory with the trusted Go toolchain. In the
 examples, `cache` is the reported absolute path to `host-go-cache`.

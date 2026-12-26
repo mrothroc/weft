@@ -5,6 +5,7 @@ package cli_singleshot
 import (
 	"encoding/json"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -78,6 +79,95 @@ func TestCacheRefusalAuditAndDispatch(t *testing.T) {
 				singleShotWrite(t, filepath.Join(dir, "build", "entry"), tc.build, 0600)
 				singleShotWrite(t, filepath.Join(dir, "mod", "entry"), tc.mod, 0600)
 				dir = singleShotGitRoot(t, dir)
+				out, stderr, code := f.run(t, append(f.dispatchArgs(), "--output-format", format)...)
+				if tc.name == "combined" {
+					if code != 0 {
+						t.Fatalf("expected admitted evaluation, exit %d: %s %s", code, out, stderr)
+					}
+					if body, err := os.ReadFile(filepath.Join(dir, "mod", "entry")); err != nil || string(body) != tc.mod {
+						t.Fatalf("module entry not preserved: %q %v", body, err)
+					}
+					if _, err := os.Stat(filepath.Join(dir, "build", "entry")); !os.IsNotExist(err) {
+						t.Fatalf("build entry was not trimmed: %v", err)
+					}
+					logFile, err := os.Open(filepath.Join(dir, "trim.log"))
+					if err != nil {
+						t.Fatal(err)
+					}
+					type trimRecord struct {
+						Trigger      string `json:"trigger"`
+						BuildBefore  int64  `json:"build_before"`
+						ModBytes     int64  `json:"mod_bytes"`
+						Limit        int64  `json:"limit"`
+						RemovedBytes int64  `json:"removed_bytes"`
+						Outcome      string `json:"outcome"`
+					}
+					var records []trimRecord
+					decoder := json.NewDecoder(logFile)
+					for {
+						var record trimRecord
+						err := decoder.Decode(&record)
+						if err == io.EOF {
+							break
+						}
+						if err != nil {
+							t.Fatalf("trim log: %v", err)
+						}
+						records = append(records, record)
+					}
+					if err := logFile.Close(); err != nil {
+						t.Fatal(err)
+					}
+					wantTrim := trimRecord{Trigger: "admission", BuildBefore: int64(len(tc.build)), ModBytes: int64(len(tc.mod)), Limit: 5, RemovedBytes: int64(len(tc.build)), Outcome: "complete"}
+					if len(records) != 1 || records[0] != wantTrim {
+						t.Fatalf("trim log = %+v, want [%+v]", records, wantTrim)
+					}
+					checkPassed := func(label string, rows []executor.GateEvaluationRecord) {
+						t.Helper()
+						if len(rows) != 2 {
+							t.Errorf("%s: got %d gate evaluations, want 2: %+v", label, len(rows), rows)
+						}
+						for _, row := range rows {
+							if row.GateName != "verification" || row.Provider != "weft-local" || row.Outcome != "passed" || !row.Passed {
+								t.Errorf("%s: verification did not pass: %+v", label, row)
+							}
+						}
+					}
+					var audit struct {
+						Rows []executor.GateEvaluationRecord `json:"gate_evaluations"`
+					}
+					if err := json.Unmarshal([]byte(f.must(t, "tasks", "list_gate_evaluations", "--task-id", f.task)), &audit); err != nil {
+						t.Fatal(err)
+					}
+					checkPassed("audit", audit.Rows)
+					if format == "json" {
+						var result struct {
+							Gates           []struct{ Name, Verdict string } `json:"gates"`
+							GateEvaluations []executor.GateEvaluationRecord  `json:"gate_evaluations"`
+						}
+						if err := json.Unmarshal([]byte(out), &result); err != nil {
+							t.Fatal(err)
+						}
+						if len(result.Gates) != 1 || result.Gates[0].Name != "verification" || result.Gates[0].Verdict != "passed" {
+							t.Errorf("dispatch gates = %+v, want verification passed", result.Gates)
+						}
+						checkPassed("dispatch", result.GateEvaluations)
+					} else {
+						passed := 0
+						for _, line := range strings.Split(out, "\n") {
+							if strings.Contains(line, `gate="verification" provider="weft-local"`) {
+								passed++
+								if !strings.Contains(line, "outcome=passed") || !strings.Contains(line, "audit=confirmed") {
+									t.Errorf("verification did not pass: %s", line)
+								}
+							}
+						}
+						if passed != 2 {
+							t.Errorf("got %d verification gate lines, want 2: %s", passed, out)
+						}
+					}
+					return
+				}
 				want := fmt.Sprintf("verification_cache: %s uses %d bytes (build %d bytes, mod %d bytes, limit 5 bytes). Stop new evaluations and wait for all cache users to exit. ", singleShotShellQuote(dir), len(tc.build)+len(tc.mod), len(tc.build), len(tc.mod))
 				clean := "GOENV=off GOFLAGS= GOCACHE=" + singleShotShellQuote(filepath.Join(dir, "build")) + " go clean -cache"
 				if tc.name == "modules" {
@@ -85,7 +175,6 @@ func TestCacheRefusalAuditAndDispatch(t *testing.T) {
 				} else {
 					want += "To clean build only, run " + clean
 				}
-				out, stderr, code := f.run(t, append(f.dispatchArgs(), "--output-format", format)...)
 				if code != 3 {
 					t.Fatalf("expected escalation, exit %d: %s %s", code, out, stderr)
 				}

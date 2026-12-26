@@ -7,7 +7,9 @@ import (
 	"os"
 	coreplugin "wefthq.dev/weft/core/plugin"
 
+	"wefthq.dev/weft/core/executor"
 	"wefthq.dev/weft/core/gate"
+	"wefthq.dev/weft/core/plugin/transport"
 	"wefthq.dev/weft/plugins/weft-local/internal/docregions"
 	"wefthq.dev/weft/plugins/weft-local/internal/gatecache"
 	"wefthq.dev/weft/plugins/weft-local/internal/gatecatalog"
@@ -110,12 +112,22 @@ func (g *docsCurrentGate) Check(ctx context.Context, output gate.StageOutput) (g
 		}
 	}
 	opts := docregions.Options{}
+	drained := false
 	if decision.Managed {
+		var scope *gatecache.Scope
+		ctx, scope = managedCacheContext(ctx)
+		defer func() { scope.Finish(ctx, drained) }()
 		opts.PrepareCache = func() (gatecache.Paths, error) {
 			return g.cache(ctx, root, input.WorkspaceSnapshot.ResultRef.RepositoryCommonDir)
 		}
 	}
 	report := docregions.Verify(ctx, root, opts)
+	if decision.Managed {
+		drained = !executor.AttemptDrainFromContext(ctx).Unknown()
+		if !drained {
+			return gate.GateResult{}, &transport.ProtocolError{Code: transport.ProtocolCodeForbidden, Message: "documentation process drain unconfirmed", Details: map[string]any{"error_kind": transport.GateDrainUnconfirmed}}
+		}
+	}
 	if permit != nil {
 		if err := permit.Recheck(ctx); err != nil {
 			return gate.GateResult{}, malformedGateEvidence(err)
