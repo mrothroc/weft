@@ -55,8 +55,8 @@ func TestJournalGrantBounds(t *testing.T) {
 			case "source":
 				m.git.SourceRoot = dir("runtime/maintenance/src")
 			case "user state":
-				selected.Home = dir("runtime/maintenance/home")
-				dir("runtime/maintenance/home/.weft")
+				selected.Home = dir("runtime/maintenance/profile")
+				dir("runtime/maintenance/profile/.weft")
 			case "login":
 				selected.CodexHome = journal
 			case "scratch":
