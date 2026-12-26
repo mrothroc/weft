@@ -4,6 +4,8 @@ import (
 	"encoding/json"
 	"fmt"
 	"strconv"
+
+	"wefthq.dev/weft/internal/worker/runtimepath"
 )
 
 const defaultSandbox = "workspace-write"
@@ -44,10 +46,17 @@ func buildCodexArgs(spec codexArgs) []string {
 	}
 	args = spec.workspace.appendTo(args)
 	if spec.caches != nil {
-		goCache, _ := json.Marshal(spec.caches.goBuild)
-		lintCache, _ := json.Marshal(spec.caches.lint)
-		args = append(args, "-c", "shell_environment_policy.set.GOCACHE="+string(goCache),
-			"-c", "shell_environment_policy.set.GOLANGCI_LINT_CACHE="+string(lintCache))
+		set := func(key, value string) {
+			encoded, _ := json.Marshal(value)
+			args = append(args, "-c", "shell_environment_policy.set."+key+"="+string(encoded))
+		}
+		set("GOCACHE", spec.caches.goBuild)
+		set("GOLANGCI_LINT_CACHE", spec.caches.lint)
+		// Replace both implicit temporary roots with the verified per-turn leaf.
+		args = append(args, "-c", "sandbox_workspace_write.exclude_slash_tmp=true", "-c", "sandbox_workspace_write.exclude_tmpdir_env_var=true")
+		set("TMPDIR", spec.caches.temp)
+		set("GOTMPDIR", spec.caches.temp)
+		set(runtimepath.Env, spec.caches.runtimeRoot)
 	}
 	if spec.json {
 		args = append(args, "--json")

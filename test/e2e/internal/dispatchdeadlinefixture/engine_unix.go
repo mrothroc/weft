@@ -44,7 +44,7 @@ func checkEngineArgs(args []string, cwd, host, runtimeRoot, tempDir string) erro
 	}
 	encoded, ok := strings.CutPrefix(args[grant], "sandbox_workspace_write.writable_roots=")
 	var roots []string
-	if !ok || json.Unmarshal([]byte(encoded), &roots) != nil || !slices.Contains(roots, caches.GoBuild) || !slices.Contains(roots, caches.Lint) {
+	if !ok || json.Unmarshal([]byte(encoded), &roots) != nil || len(roots) < 4 || !slices.Equal(roots[len(roots)-4:], caches.WritableRoots(nil)) {
 		return fmt.Errorf("invalid managed writable roots: %q; expected cache leaves %q and %q", args[grant], caches.GoBuild, caches.Lint)
 	}
 	return nil

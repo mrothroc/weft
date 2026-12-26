@@ -187,7 +187,7 @@ func (f codexCacheFixture) assertCacheLaunch(t *testing.T, n int, expectedMode s
 	if _, value, ok := strings.Cut(f.grant(t, n), "="); !ok || json.Unmarshal([]byte(value), &gitRoots) != nil {
 		t.Fatal("invalid Git fixture grant")
 	}
-	if want := append(gitRoots, wantGo, wantLint); !reflect.DeepEqual(config.Sandbox.Roots, want) {
+	if want := append(gitRoots, wantGo, wantLint, got.tmp, filepath.Join(f.runtime, "maintenance")); !reflect.DeepEqual(config.Sandbox.Roots, want) {
 		t.Errorf("writable roots = %q, want exactly %q", config.Sandbox.Roots, want)
 	}
 	if config.Shell.Set["GOCACHE"] != wantGo || config.Shell.Set["GOLANGCI_LINT_CACHE"] != wantLint {

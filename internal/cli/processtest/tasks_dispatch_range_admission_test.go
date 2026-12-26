@@ -328,7 +328,7 @@ printf '%s\n' '{"type":"thread.started","thread_id":"retained-local-session"}' '
 	}
 	freshCaches := nativecapture.ManagedCodexCaches(t, capture, 1, layout.Root)
 	freshGrantSnapshot := gitfixture.ReadManagedSnapshot(t, root, filepath.Join(capture, "1.git"))
-	freshGrantRoots, freshGrantErr := json.Marshal(append(freshGrantSnapshot.LeaseWriteDirectories(), freshCaches.GoBuild, freshCaches.Lint))
+	freshGrantRoots, freshGrantErr := json.Marshal(freshCaches.WritableRoots(freshGrantSnapshot.LeaseWriteDirectories()))
 	if freshGrantErr != nil {
 		t.Fatal(freshGrantErr)
 	}
@@ -343,7 +343,7 @@ printf '%s\n' '{"type":"thread.started","thread_id":"retained-local-session"}' '
 	argv := nativecapture.NativeArgs(t, capture, 2)
 	resumeCaches := nativecapture.ManagedCodexCaches(t, capture, 2, layout.Root)
 	grantSnapshot := gitfixture.ReadManagedSnapshot(t, root, filepath.Join(capture, "2.git"))
-	grantRoots, grantErr := json.Marshal(append(grantSnapshot.LeaseWriteDirectories(), resumeCaches.GoBuild, resumeCaches.Lint))
+	grantRoots, grantErr := json.Marshal(resumeCaches.WritableRoots(grantSnapshot.LeaseWriteDirectories()))
 	if grantErr != nil {
 		t.Fatal(grantErr)
 	}

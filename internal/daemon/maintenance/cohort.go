@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"slices"
 	"sync"
+	"syscall"
 	"time"
 
 	"github.com/google/uuid"
@@ -171,6 +172,14 @@ func (r *Registry) update(ctx context.Context, fn func(*cohortIndex) error) erro
 	return r.updateDurable(ctx, false, fn)
 }
 
+// Keep coordinator lock errors and refusals from the mutation callback intact.
+func (r *Registry) enrollmentError(target string, cause error) error {
+	if !errors.Is(cause, os.ErrPermission) && !errors.Is(cause, syscall.EROFS) {
+		return cause
+	}
+	return fmt.Errorf("maintenance intent journal under the runtime root %q cannot update %q: %w. Before launch, create %q as the lane user with mode 0700 and add only that directory to sandbox writable roots", filepath.Dir(r.directory), filepath.Join(r.directory, target), cause, r.directory)
+}
+
 func (r *Registry) updateDurable(ctx context.Context, force bool, fn func(*cohortIndex) error) error {
 	root, err := os.OpenRoot(r.directory)
 	if err != nil {
@@ -179,7 +188,7 @@ func (r *Registry) updateDurable(ctx context.Context, force bool, fn func(*cohor
 	defer func() { _ = root.Close() }()
 	unlock, err := lockCohortFile(ctx, root, "enrollment.lock")
 	if err != nil {
-		return err
+		return r.enrollmentError("enrollment.lock", err)
 	}
 	defer unlock()
 	index, err := readCohortIndex(root)
@@ -219,35 +228,35 @@ func (r *Registry) updateDurable(ctx context.Context, force bool, fn func(*cohor
 	name := "index-" + uuid.NewString() + ".tmp"
 	out, err := root.OpenFile(name, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
 	if err != nil {
-		return err
+		return r.enrollmentError("index.json", err)
 	}
 	defer func() { _ = root.Remove(name) }()
 	_, writeErr := out.Write(body)
 	syncErr := out.Sync()
 	closeErr := out.Close()
 	if err = errors.Join(writeErr, syncErr, closeErr); err != nil {
-		return err
+		return r.enrollmentError("index.json", err)
 	}
 	if err = root.Rename(name, "index.json"); err != nil {
-		return err
+		return r.enrollmentError("index.json", err)
 	}
 	if r.replaced != nil {
 		r.replaced()
 	}
 	dir, err := root.Open(".")
 	if err != nil {
-		return err
+		return r.enrollmentError("index.json", err)
 	}
 	if r.beforeDirectorySync != nil {
 		if err := r.beforeDirectorySync(); err != nil {
-			return errors.Join(err, dir.Close())
+			return r.enrollmentError("index.json", errors.Join(err, dir.Close()))
 		}
 	}
 	err = errors.Join(dir.Sync(), dir.Close())
 	if err == nil && r.persisted != nil {
 		r.persisted()
 	}
-	return err
+	return r.enrollmentError("index.json", err)
 }
 
 // IntentLock holds ordered invocation locks. Close releases only those locks;

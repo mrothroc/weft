@@ -37,6 +37,11 @@ consequence is one index per runtime root: a coordinator sees only processes tha
 share its runtime root. Owner-store fences, not the journal, are what protect a
 store from a process under another runtime root.
 
+For a sandboxed Codex lane, follow the
+[manual and managed launch rules](../maintainer-guide.md#sandboxed-codex-lane-brief).
+A temporary runtime requires excluding implicit temporary write grants so
+that journal access cannot expose sibling state.
+
 ## Cohorts and intents
 
 - **Cohort:** one record per weft process (CLI command, daemon, worker,

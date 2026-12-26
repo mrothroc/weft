@@ -123,7 +123,28 @@ func (s *launchGitScratch) tempName() string {
 	return filepath.Join(filepath.Base(s.dir), "tmp")
 }
 
-func (s *launchGitScratch) prepareLaunch(launch *AdhocLaunchScratch) ([]string, RunEnvironmentPaths, error) {
+// AdhocPaths gives scratch preparation the engine's actual path selectors
+// without exposing tokens or the rest of the selected environment.
+type AdhocPaths struct{ Home, CodexHome, Temp, GoTemp string }
+
+func selectedAdhocPaths(env []string) (p AdhocPaths) {
+	for _, entry := range env {
+		key, value, _ := strings.Cut(entry, "=")
+		switch key {
+		case "HOME":
+			p.Home = value
+		case "CODEX_HOME":
+			p.CodexHome = value
+		case "TMPDIR":
+			p.Temp = value
+		case "GOTMPDIR":
+			p.GoTemp = value
+		}
+	}
+	return p
+}
+
+func (s *launchGitScratch) prepareLaunch(launch *AdhocLaunchScratch, paths AdhocPaths) ([]string, RunEnvironmentPaths, error) {
 	if s == nil {
 		return nil, RunEnvironmentPaths{}, errors.New("engine launch requires verified ad hoc scratch")
 	}
@@ -154,7 +175,7 @@ func (s *launchGitScratch) prepareLaunch(launch *AdhocLaunchScratch) ([]string, 
 	if err != nil || !os.SameFile(opened, info) || opened.Mode().Perm() != 0700 {
 		return nil, RunEnvironmentPaths{}, fmt.Errorf("engine temp directory changed in %q", s.dir)
 	}
-	return launch.Prepare(temp)
+	return launch.Prepare(temp, paths)
 }
 
 var gitWildmatchLiteral = strings.NewReplacer(`\`, `\\`, `*`, `\*`, `?`, `\?`, `[`, `\[`)
