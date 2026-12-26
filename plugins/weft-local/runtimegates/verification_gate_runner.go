@@ -165,6 +165,11 @@ func verificationDiagnostic(e verifygate.Evaluation, decision runevidence.Decisi
 }
 
 func evaluatedVerificationOutcome(evaluation verifygate.Evaluation) (string, string, bool) {
+	disposition, summary, passed := verificationDisposition(evaluation)
+	return disposition, summary + evaluation.ConsumerSummary, passed
+}
+
+func verificationDisposition(evaluation verifygate.Evaluation) (string, string, bool) {
 	if evaluation.Blocked {
 		return review.DispositionNeedsRevision, evaluation.BlockReason(), false
 	}

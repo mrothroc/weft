@@ -13,6 +13,9 @@ import (
 )
 
 func changedGoPackages(ctx context.Context, dir, baseCommit string) ([]string, error) {
+	return changedPackages(ctx, dir, baseCommit, nil)
+}
+func changedPackages(ctx context.Context, dir, baseCommit string, report *consumerReport) ([]string, error) {
 	ctx, cancel := context.WithTimeout(ctx, commandTimeout)
 	defer cancel()
 
@@ -37,6 +40,9 @@ func changedGoPackages(ctx context.Context, dir, baseCommit string) ([]string, e
 		paths = append(paths, strings.Split(result.Stdout, "\x00")...)
 	}
 
+	if report != nil {
+		report.selectPaths(paths)
+	}
 	packages := make(map[string]struct{})
 	// Cache directory admission when several changed files share a package.
 	dirOK := make(map[string]bool)

@@ -130,3 +130,46 @@ func TestGenerateRejectsMissingRequiredStructure(t *testing.T) {
 		t.Fatal("generate accepted a workflow without required structure")
 	}
 }
+
+func TestGenerateDeclaresBinaryConsumers(t *testing.T) {
+	src := sdlccontract.MustRead("software-engineering")
+	if _, err := generate(append(bytes.Clone(src), []byte("\nverification: {}\n")...)); err == nil {
+		t.Fatal("accepted conflicting policy")
+	}
+	data, err := generate(src)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var doc struct {
+		Verification struct {
+			Binary struct {
+				Build, Launcher []string
+				Rules           []struct {
+					Paths        []string
+					Package, Run string
+					Min          string `yaml:"min_remaining"`
+				}
+			} `yaml:"binary_consumers"`
+		}
+	}
+	if err := yaml.Unmarshal(data, &doc); err != nil {
+		t.Fatal(err)
+	}
+	c := doc.Verification.Binary
+	if !reflect.DeepEqual(c.Build, []string{"make", "-s", "build"}) || !reflect.DeepEqual(c.Launcher, []string{"go", "run", "./tools/verification-go-test", "--", "pinned"}) || len(c.Rules) != 2 {
+		t.Fatalf("missing consumer commands: %+v", c)
+	}
+	a, b := c.Rules[0], c.Rules[1]
+	if !reflect.DeepEqual(a.Paths, []string{"core/", "internal/daemon/"}) || a.Package != "./test/e2e/capstones/adhocorch" || a.Run != "^TestAOCapstone$/^(1|4|5|6|10)_" || a.Min != "2m" || !reflect.DeepEqual(b.Paths, []string{"plugins/weft-local/internal/gatecache/"}) || b.Package != "./test/e2e/cli_singleshot" || b.Run != "^TestCacheRefusalAuditAndDispatch$" || b.Min != "2m" {
+		t.Fatal(c)
+	}
+	body, err := os.ReadFile(filepath.Join("../..", a.Package, "ao_capstone_test.go"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, child := range []string{"1_design_review_implement_engines_reach_completed", "4_implement_resumes_design_session_not_reviewer", "5_every_bound_gate_runs_and_a_refusal_is_gate_refused", "6_stage_range_stops_on_arrival", "10_todo_start_without_hook_takes_non_design_path"} {
+		if !bytes.Contains(body, []byte("t.Run(\""+child+"\"")) {
+			t.Error(child)
+		}
+	}
+}

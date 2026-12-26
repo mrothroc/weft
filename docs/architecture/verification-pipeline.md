@@ -182,6 +182,62 @@ or `-test.count` instead, with one or two dashes and a separate or
 equals-delimited value. Complete `verification.commands` keep their declared
 arguments and caching behavior.
 
+#### Binary consumers
+
+Some tests exercise a changed package through a binary. Declare these in
+`verification.binary_consumers` in the tier-one workflow. The weft-local
+gate applies the same policy to pool and ad hoc runs. See the
+[generated example](../../.weft/process.yaml) and edit Weft's declarations
+in [the generator](../../tools/gen-weft-process/main.go). Run
+`make generate-weft-process` after an edit.
+
+The block requires a nonempty `build` argv and 1–32 ordered `rules`.
+An optional `launcher` argv prefixes each build and each consumer command.
+Each rule requires a nonempty `paths` list of literal directory prefixes
+such as `core/`, one local `package` such as `./test/e2e/capstones/adhocorch`
+and a positive `min_remaining` duration. Optional `run` supplies the Go test
+filter. Separate levels with slashes and group alternatives within a level.
+Unknown or duplicate keys, empty selections, duplicate package/filter pairs,
+unsafe paths, wildcards in directory names and invalid filters fail validation.
+Use a root Go module and an explicit `test_timeout`. All floors together
+must leave time for builds. Managed declarations must agree with the result
+commit. This option cannot accompany `commands` or `environment` and is
+unavailable in standalone `.weft/verification.yaml`.
+
+After the usual Go build, compare the changed and untracked names with
+each prefix before filtering for Go files. Include deletions and both sides
+of a rename. An unavailable inventory selects every rule and the ordinary
+full suite. A known miss keeps ordinary selection and limits unchanged.
+Run a matched rule once even when no ordinary package changed.
+`go_test` still controls only ordinary tests and base comparison.
+
+Each selected rule builds from the candidate immediately before its
+serialized, uncached `go test -json`. Weft's launcher selects the pinned Go
+toolchain for `make -s build` and again for the test. Make stages the bundled
+plugin and builds the host. Both commands exclude saved Go settings,
+ambient Go flags and binary overrides. A failed build blocks verification
+with `consumer_build_failed`. Fix the build before retrying. A timeout,
+skipped test, missing pass at the requested filter depth or incomplete
+event stream also blocks. Only ordinary failures can receive base comparison.
+
+One `test_timeout` covers all pairs and the remaining ordinary candidate
+tests. A build must leave every pending test floor intact. A test must
+leave the later floors intact. If a launch cannot fit, the gate blocks
+with `consumer_budget_insufficient`, the package and the time required
+and available. Narrow the filter or revisit the budget. Weft keeps 15m.
+The measured worker case took 11s to build and 29s for adhocorch cases
+1, 4, 5, 6 and 10. With 25% margin the pair needs 50s.
+
+The gate reason lists each rule in order with selection, build and test
+outcomes where attempted, and reasons such as `path_not_matched` or
+`prior_failure`. Rejections carry typed violations. Successful checks
+also publish version 1 `binary_consumers` evidence with ordinary package
+count and sample, rule details, ordered phase timings, exits and matching
+pass counts. This report grants no landing receipt. Rejections and
+degraded passes carry no success evidence.
+
+#### Ordinary package selection and limits
+
 A changed file under a `testdata` directory selects the package that owns it,
 because Go never loads a testdata directory as a package. A change in a module
 that is neither the root module nor a `go.work` member makes the gate refuse
