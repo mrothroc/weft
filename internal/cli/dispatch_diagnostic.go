@@ -68,14 +68,27 @@ func formatDispatchDiagnosticLine(line string, d *dispatch.AdhocDiagnostic, reco
 	return strings.TrimSuffix(line, "\n") + suffix.String() + "\n"
 }
 
+// dispatchRenderOptions carries CLI-only presentation state resolved from the
+// serving plugin catalog, separate from the dispatch use case's outcome.
+type dispatchRenderOptions struct {
+	gateEvaluationsActionDeclared bool
+}
+
+func dispatchRenderOptionsFor(options []dispatchRenderOptions) dispatchRenderOptions {
+	if len(options) == 0 {
+		return dispatchRenderOptions{}
+	}
+	return options[0]
+}
+
 // renderDispatchAs is the one foreground renderer: it selects the final JSON
 // object for --output-format json and the text line otherwise. Callers name it
 // directly so the dispatch ingress guard can see the outcome reach it.
-func renderDispatchAs(format string, out io.Writer, result dispatch.DispatchOutcome, err error) error {
+func renderDispatchAs(format string, out io.Writer, result dispatch.DispatchOutcome, err error, options ...dispatchRenderOptions) error {
 	if format == "json" {
-		return renderDispatchJSON(out, result, err)
+		return renderDispatchJSON(out, result, err, options...)
 	}
-	return renderDispatchOutcome(out, result, err)
+	return renderDispatchOutcome(out, result, err, options...)
 }
 
 func poolAdmissionRefusalLine(output string, diagnostic *dispatch.AdhocDiagnostic) string {
@@ -106,7 +119,8 @@ func dispatchDisputeDiagnostics(result dispatch.DispatchOutcome) []executor.Gate
 	return diagnostics
 }
 
-func renderDispatchJSON(out io.Writer, result dispatch.DispatchOutcome, err error) error {
+func renderDispatchJSON(out io.Writer, result dispatch.DispatchOutcome, err error, options ...dispatchRenderOptions) error {
+	opts := dispatchRenderOptionsFor(options)
 	status, code := classifyDispatch(result, err)
 	resultRef := result.Result
 	if resultRef != nil {
@@ -170,7 +184,7 @@ func renderDispatchJSON(out io.Writer, result dispatch.DispatchOutcome, err erro
 		RunTimeout:             result.RunTimeout,
 		GateDiagnostics:        result.GateDiagnostics(),
 		DisputeDiagnostics:     dispatchDisputeDiagnostics(result),
-		GateEvaluationsCommand: gateEvaluationsCommand(result.TaskID),
+		GateEvaluationsCommand: gateEvaluationsCommand(result.TaskID, opts.gateEvaluationsActionDeclared),
 		AdhocDiagnostic:        view.Diagnostic,
 	}
 	if result.Observation != nil {

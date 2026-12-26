@@ -8,6 +8,8 @@ import (
 	"testing"
 
 	"wefthq.dev/weft/core/executor"
+	"wefthq.dev/weft/internal/app"
+	"wefthq.dev/weft/internal/plugin"
 )
 
 func TestDispatchConfirmedCompletionEvidenceQuestion(t *testing.T) {
@@ -102,9 +104,10 @@ func TestDispatchOutcomeNamesGateEvaluationsCommand(t *testing.T) {
 
 	result := dispatchCompletedFixture()
 	result.TaskID = taskID
+	options := dispatchRenderOptions{gateEvaluationsActionDeclared: true}
 
 	var text bytes.Buffer
-	if err := renderDispatchOutcome(&text, result, nil); err != nil {
+	if err := renderDispatchOutcome(&text, result, nil, options); err != nil {
 		t.Fatal(err)
 	}
 	if !strings.Contains(text.String(), `gate_evaluations_command="`+want+`"`) {
@@ -112,7 +115,7 @@ func TestDispatchOutcomeNamesGateEvaluationsCommand(t *testing.T) {
 	}
 
 	var jsonOut bytes.Buffer
-	if err := renderDispatchJSON(&jsonOut, result, nil); err != nil {
+	if err := renderDispatchJSON(&jsonOut, result, nil, options); err != nil {
 		t.Fatal(err)
 	}
 	var payload map[string]any
@@ -125,14 +128,14 @@ func TestDispatchOutcomeNamesGateEvaluationsCommand(t *testing.T) {
 
 	taskless := dispatchCompletedFixture()
 	text.Reset()
-	if err := renderDispatchOutcome(&text, taskless, nil); err != nil {
+	if err := renderDispatchOutcome(&text, taskless, nil, options); err != nil {
 		t.Fatal(err)
 	}
 	if strings.Contains(text.String(), "list_gate_evaluations") {
 		t.Fatalf("taskless text advertised a gate evaluations command:\n%s", text.String())
 	}
 	jsonOut.Reset()
-	if err := renderDispatchJSON(&jsonOut, taskless, nil); err != nil {
+	if err := renderDispatchJSON(&jsonOut, taskless, nil, options); err != nil {
 		t.Fatal(err)
 	}
 	payload = nil
@@ -141,5 +144,91 @@ func TestDispatchOutcomeNamesGateEvaluationsCommand(t *testing.T) {
 	}
 	if _, ok := payload["gate_evaluations_command"]; ok {
 		t.Fatalf("taskless json advertised gate_evaluations_command: %s", jsonOut.String())
+	}
+}
+
+// fixtureTaskTool projects a synthetic serving plugin's tasks tool schema into
+// the same ActiveBundleTool shape the CLI command surface is generated from.
+func fixtureTaskTool(t *testing.T, actions ...string) app.ActiveBundleTool {
+	t.Helper()
+	enum := make([]any, len(actions))
+	for i, action := range actions {
+		enum[i] = action
+	}
+	schema := map[string]any{
+		"type": "object",
+		"properties": map[string]any{
+			"action": map[string]any{"type": "string", "enum": enum},
+		},
+	}
+	dp := plugin.DiscoveredPlugin{
+		Manifest: &plugin.Manifest{Name: "fixture-plugin", Bundle: &plugin.Bundle{Tools: []plugin.BundleTool{{Name: "tasks", Schema: schema}}}},
+		Source:   plugin.SourceBundled,
+	}
+	tool, ok := app.ProjectBundleToolForHelp(dp, dp.Manifest.Bundle.Tools[0], nil)
+	if !ok {
+		t.Fatal("failed to project fixture tasks tool")
+	}
+	return tool
+}
+
+// TestGateEvaluationsCommandFollowsServingPlugin pins that the outcome names
+// list_gate_evaluations only when the plugin serving tasks declares it. A
+// non-declaring plugin gets no command: text points at run inspect for the
+// actual run id and JSON omits gate_evaluations_command.
+func TestGateEvaluationsCommandFollowsServingPlugin(t *testing.T) {
+	const taskID = "task-123"
+	const runID = "run-456"
+	for _, tc := range []struct {
+		name        string
+		actions     []string
+		declared    bool
+		wantCommand string
+	}{
+		{"declaring plugin", []string{"get", "list_gate_evaluations"}, true, "weft tasks list_gate_evaluations --task-id " + taskID},
+		{"non-declaring plugin", []string{"get", "list"}, false, ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			tool := fixtureTaskTool(t, tc.actions...)
+			declared := taskToolDeclaresAction([]app.ActiveBundleTool{tool}, gateEvaluationsAction)
+			if declared != tc.declared {
+				t.Fatalf("taskToolDeclaresAction = %t, want %t", declared, tc.declared)
+			}
+			result := dispatchCompletedFixture()
+			result.TaskID, result.RunID = taskID, runID
+			options := dispatchRenderOptions{gateEvaluationsActionDeclared: declared}
+
+			var text bytes.Buffer
+			if err := renderDispatchOutcome(&text, result, nil, options); err != nil {
+				t.Fatal(err)
+			}
+			var jsonOut bytes.Buffer
+			if err := renderDispatchJSON(&jsonOut, result, nil, options); err != nil {
+				t.Fatal(err)
+			}
+			var payload map[string]any
+			if err := json.Unmarshal(jsonOut.Bytes(), &payload); err != nil {
+				t.Fatal(err)
+			}
+			if tc.declared {
+				if !strings.Contains(text.String(), `gate_evaluations_command="`+tc.wantCommand+`"`) {
+					t.Fatalf("text outcome missing declared command:\n%s", text.String())
+				}
+				if got := payload["gate_evaluations_command"]; got != tc.wantCommand {
+					t.Fatalf("json gate_evaluations_command = %v, want %q", got, tc.wantCommand)
+				}
+				return
+			}
+			hint := "gate verdicts are shown by weft run inspect --run-id " + runID
+			if strings.Contains(text.String(), "list_gate_evaluations") {
+				t.Fatalf("text advertised an undeclared command:\n%s", text.String())
+			}
+			if !strings.Contains(text.String(), `gate_verdicts_hint="`+hint+`"`) {
+				t.Fatalf("text missing run inspect hint %q:\n%s", hint, text.String())
+			}
+			if _, ok := payload["gate_evaluations_command"]; ok {
+				t.Fatalf("json advertised undeclared gate_evaluations_command: %s", jsonOut.String())
+			}
+		})
 	}
 }
