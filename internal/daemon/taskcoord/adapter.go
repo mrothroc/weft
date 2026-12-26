@@ -22,6 +22,16 @@ type scopeLookupError struct{ error }
 func (e *scopeLookupError) Unwrap() error   { return e.error }
 func (*scopeLookupError) AdhocScopeLookup() {}
 
+// completionRefusal is a provider-confirmed Complete refusal: the provider
+// recorded the refusal, and the host journaled it without completing the run.
+// Its text is the provider's refusal unchanged, as for every other refused
+// effect.
+type completionRefusal struct{ reason string }
+
+func (e *completionRefusal) Error() string                         { return e.reason }
+func (*completionRefusal) TerminalReportUnsubmitted() bool         { return true }
+func (e *completionRefusal) TerminalReportRejectionReason() string { return e.reason }
+
 type Call func(context.Context, string, json.RawMessage) (json.RawMessage, error)
 type Adapter struct {
 	Authority        *adhoclease.Store
@@ -151,7 +161,9 @@ func (a *Adapter) Execute(ctx context.Context, p daemonproto.AdhocEffectParams) 
 	receipt, err := a.acknowledge(ctx, issued, response)
 	if err == nil && receipt.Phase == "refused" {
 		err = errors.New(receipt.Refusal)
-		if issued.Operation.Kind == "artifact" && receipt.ArtifactReason == "ARTIFACT_VERDICT_INVALID" {
+		if issued.Operation.Kind == "complete" {
+			err = &completionRefusal{reason: receipt.Refusal}
+		} else if issued.Operation.Kind == "artifact" && receipt.ArtifactReason == "ARTIFACT_VERDICT_INVALID" {
 			// A decoded receipt can also accompany a failed journal write.
 			// Only a confirmed refusal may request another engine visit.
 			err = &executor.ArtifactVerdictRefusal{
