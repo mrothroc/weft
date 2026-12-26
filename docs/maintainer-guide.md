@@ -361,8 +361,9 @@ module and `plugins/weft-local` import `core` freely; `core` never imports back.
     PR branch on the remote still points at that head, and that the module's diff from
     the previous tag is exactly the reviewed files. After pushing, check that the
     public module hash matches the PR's `go.sum` line.
-  - Expect the PR's first CI run to fail with `unknown revision` until the tag exists.
-    Rerun it after tagging, and merge only on that green run.
+  - A CI run that fetches modules before the tag exists fails with `unknown revision`.
+    Rerun it after tagging, and merge only on a green run that started after the tag
+    was pushed. A run that starts after the tag passes on its first attempt.
   - Versions are cumulative. A PR that bumps a module merges `main` first, so that
     its tree contains the previous version. When two PRs both want the next number,
     the first one reviewed and gated takes it, and the other re-bumps after merging

@@ -236,6 +236,17 @@ count and sample, rule details, ordered phase timings, exits and matching
 pass counts. This report grants no landing receipt. Rejections and
 degraded passes carry no success evidence.
 
+The opt-in replay `go test -tags=weft_lint_dispatch ./tools/verification-go-test`
+dispatches committed HEAD through the real ad hoc path and checks both the
+lint revision and the declared consumers. It needs a host that can observe
+processes and the verified linter in the run's `XDG_CACHE_HOME`. When that
+variable is unset, the test points it at `$HOME/.cache`. A fresh isolation
+HOME therefore holds no linter, and the run fails with `verified linter
+unavailable (exit status 3)`, on `main` as on a branch. Export
+`XDG_CACHE_HOME` to the cache that holds the installed linter before running
+it under `tools/check-runtime-isolation/run-isolated`. That failure is
+environmental and says nothing about the change.
+
 #### Ordinary package selection and limits
 
 A changed file under a `testdata` directory selects the package that owns it,
