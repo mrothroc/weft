@@ -222,7 +222,7 @@ func TestRunInspectReportsPrecheckAndDrainTiming(t *testing.T) {
 	if !preOK || !drainOK || !gateOK || !postOK {
 		t.Fatalf("missing step timings: %+v", report.Steps)
 	}
-	if !(precheck < drain && drain < postcheck && postcheck < gateOne) {
+	if precheck >= drain || drain >= postcheck || postcheck >= gateOne {
 		t.Fatalf("steps out of execution order: precheck=%d drain=%d postcheck=%d gate=%d (%+v)", precheck, drain, postcheck, gateOne, report.Steps)
 	}
 	for _, name := range []string{"external_effect_precheck", "process_drain", "gate_one", "gate_two", "external_effect_postcheck"} {
