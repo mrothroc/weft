@@ -47,8 +47,8 @@
     },
     {
       "path": "staged/weft-local/docs/first-use.md",
-      "size_bytes": 14714,
-      "sha256": "3189e530978516a367aa95b7b16b63ab0539ec1d1597ca322f0cca5d089a2ae9"
+      "size_bytes": 15124,
+      "sha256": "4a92aea05876ba7f31a1801ffeef7eda3673a3acf7e127577e0cffca70a26f0b"
     },
     {
       "path": "staged/weft-local/docs/first-workflow.md",
@@ -196,5 +196,5 @@
       "sha256": "7200862fc78bf4199a6a190e47e4f3ca7fc40d79aab1ca3a1728528ec8076a18"
     }
   ],
-  "aggregate_size_bytes": 482114
+  "aggregate_size_bytes": 482524
 }

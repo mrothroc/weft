@@ -251,7 +251,8 @@ func formatDisputeDiagnostic(d executor.GateDisputeDiagnostic) string {
 		d.Code, d.GateName, d.ProviderID, d.EvaluationID, d.Message)
 }
 
-func renderDispatchOutcome(out io.Writer, result dispatch.DispatchOutcome, err error) error {
+func renderDispatchOutcome(out io.Writer, result dispatch.DispatchOutcome, err error, options ...dispatchRenderOptions) error {
+	opts := dispatchRenderOptionsFor(options)
 	if refusal := dispatch.PlacementRefusalForDisplay(err); refusal != nil && result.Placement != "adhoc" {
 		retryable, _ := refusal.Details["retryable"].(bool)
 		line := fmt.Sprintf("%s code=%s placement=%q retryable=%t", refusal.Message, refusal.Code, refusal.Details["placement"], retryable)
@@ -309,8 +310,10 @@ func renderDispatchOutcome(out io.Writer, result dispatch.DispatchOutcome, err e
 	if effect := externalEffectOutput(err); effect != "" {
 		writeErr = errors.Join(writeErr, dispatchWriteText(out, effect))
 	}
-	if command := gateEvaluationsCommand(result.TaskID); command != "" {
+	if command := gateEvaluationsCommand(result.TaskID, opts.gateEvaluationsActionDeclared); command != "" {
 		writeErr = errors.Join(writeErr, dispatchWriteText(out, fmt.Sprintf("gate_evaluations_command=%q\n", command)))
+	} else if hint := gateEvaluationsHint(result.TaskID, result.RunID, opts.gateEvaluationsActionDeclared); hint != "" {
+		writeErr = errors.Join(writeErr, dispatchWriteText(out, fmt.Sprintf("gate_verdicts_hint=%q\n", hint)))
 	}
 	if result.Result != nil {
 		status := "partial"
@@ -527,12 +530,24 @@ func dispatchTerminalLine(outcome string, code int, runID, provider, kind string
 }
 
 // gateEvaluationsCommand names the read-only command that lists a stored run's
-// gate evaluations. A taskless prompt has no task id, so it returns "".
-func gateEvaluationsCommand(taskID string) string {
-	if taskID == "" {
+// gate evaluations when the plugin serving tasks declares that action. A
+// taskless prompt has no task id, and a serving plugin without the action gets
+// no command, so either returns "".
+func gateEvaluationsCommand(taskID string, actionDeclared bool) string {
+	if taskID == "" || !actionDeclared {
 		return ""
 	}
 	return "weft tasks list_gate_evaluations --task-id " + taskID
+}
+
+// gateEvaluationsHint points a stored-task run at the run inspection surface
+// when the serving plugin does not declare list_gate_evaluations. The run output
+// and `weft run inspect` remain the places to read the run's gate verdicts.
+func gateEvaluationsHint(taskID, runID string, actionDeclared bool) string {
+	if taskID == "" || actionDeclared {
+		return ""
+	}
+	return "gate verdicts are shown by weft run inspect --run-id " + runID
 }
 
 func dispatchWriteText(out io.Writer, text string) error {

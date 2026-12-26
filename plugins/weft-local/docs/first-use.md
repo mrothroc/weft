@@ -258,10 +258,15 @@ workspaces and read-only recovery guidance; `weft adhoc recover-binding` audits
 and settles one retained task binding. Never edit runtime authority files by
 hand.
 
-The run's final outcome line prints `gate_evaluations_command` for a
-stored-task run. Run that command, or
+When the plugin serving the `tasks` tool declares the `list_gate_evaluations`
+action (as weft-local does), the run's final outcome line prints
+`gate_evaluations_command` for a stored-task run. Run that command, or
 `weft tasks list_gate_evaluations --task-id <id>`, to list the run's gate
-evaluations and their outcomes.
+evaluations and their outcomes. When the serving plugin does not declare that
+action, the text outcome instead gives a hint pointing to
+`weft run inspect --run-id <id>` and the JSON outcome omits
+`gate_evaluations_command`; the run's gate verdicts stay readable in the
+existing run output and through `weft run inspect --run-id <id>`.
 
 #### The quiet-mirror interim rule
 
