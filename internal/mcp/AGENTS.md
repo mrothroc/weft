@@ -41,5 +41,8 @@ Full docs:
   `internal/app.ResolveDaemonBindings`. Surface a restart latch
   (`plugin.IsDaemonRestartRequired`) as itself: never serve a cache or partial rows
   past it.
+- **A new call in `daemon action=enqueue` must be classified** in
+  `dispatchIngressCalls` (`internal/daemon/dispatch_ingress_test.go`), with a comment
+  saying why it has no effect; effects go through `dispatch.Service`.
 - **Enqueue and redispatch select the workflow through one selector**
   (`selectTaskWorkflow`). Both placements refuse a fresh stored-task dispatch without a workflow before invoking prerequisite policy.
