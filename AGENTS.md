@@ -246,6 +246,7 @@ make verify-bundled-package   # staged bundled tree vs generator, plus the size 
 | `internal/daemon/maintenance/AGENTS.md` | the maintenance intent journal: enrollment, intents, what a coordinator may conclude |
 | `internal/sqliteguard/AGENTS.md` | storage-owner maintenance fences and migration metadata sessions |
 | `internal/process/AGENTS.md` | dispatch and the workflow resolver (ADR 0009) |
+| `tools/verification-go-test/AGENTS.md` | the verification gate's Go launcher, its build tags and the dispatch replay |
 | `internal/scripts/AGENTS.md` | the guard scripts `make check` runs — exit-code contract, seam vs target |
 | `plugins/weft-local/AGENTS.md` | the bundled plugin: required fields, parameter contracts, restaging |
 | `plugins/weft-local/internal/storeinit/AGENTS.md` | the store's one opener and lazy handle |
