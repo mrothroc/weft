@@ -208,6 +208,16 @@ func ExecuteObserved(runCtx, attemptCtx context.Context, engine RuntimeEngine, l
 	observationWorkspace.ManagedIdentity = &identity
 	ws = &observationWorkspace
 	e := effectEvidence(lease, ws, invocation)
+	precheckStarted := time.Now().UTC()
+	precheckRecorded := false
+	recordPrecheck := func() {
+		if precheckRecorded {
+			return
+		}
+		precheckRecorded = true
+		RecordStepTiming(runCtx, "external_effect_precheck", "precheck", invocation.Stage, invocation.Visit, precheckStarted, time.Now().UTC())
+	}
+	defer recordPrecheck()
 	if err := CheckRunAuthority(runCtx, nil); err != nil {
 		return gate.StageOutput{}, err
 	}
@@ -317,6 +327,7 @@ func ExecuteObserved(runCtx, attemptCtx context.Context, engine RuntimeEngine, l
 	if err := CheckRunAuthority(runCtx, nil); err != nil {
 		return gate.StageOutput{}, err
 	}
+	recordPrecheck()
 	output, engineErr := executeAttempt(runCtx, attemptCtx, engine, lease, engineWorkspace)
 	// A pending invocation must be accounted for even when the work clock
 	// expired during execution. Keep the lease fence and phase limit.
@@ -357,6 +368,16 @@ func ExecuteObserved(runCtx, attemptCtx context.Context, engine RuntimeEngine, l
 		observeEffect(runCtx, e, "unchanged")
 		return output, engineErr
 	}
+	postcheckStarted := time.Now().UTC()
+	postcheckRecorded := false
+	recordPostcheck := func() {
+		if postcheckRecorded {
+			return
+		}
+		postcheckRecorded = true
+		RecordStepTiming(runCtx, "external_effect_postcheck", "postcheck", invocation.Stage, invocation.Visit, postcheckStarted, time.Now().UTC())
+	}
+	defer recordPostcheck()
 	pendingErr := validatePendingEffectManifest(ws, ref, marker)
 	postCtx, cancelPost := context.WithTimeout(runCtx, options.Timeout)
 	defer cancelPost()

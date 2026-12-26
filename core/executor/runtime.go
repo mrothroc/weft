@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"strings"
 	"sync"
 	"time"
 
@@ -549,9 +550,13 @@ func (r *RunnerRuntime) Run(ctx context.Context) (runErr error) {
 			return err
 		}
 
-		gateStart := time.Now()
+		gateStart := time.Now().UTC()
 		gateResult, err := r.retryGate(ctx, output)
-		gateDuration := time.Since(gateStart)
+		gateFinished := time.Now().UTC()
+		gateDuration := gateFinished.Sub(gateStart)
+		if len(r.lease.Contract.GateNames) > 0 {
+			RecordGateStepTiming(ctx, strings.Join(r.lease.Contract.GateNames, ","), string(StateGate), string(StateAccept), attempt+1, gateStart, gateFinished)
+		}
 		// Capture recovery precedes loss and provider policy: no evaluator answered or audit is due.
 		var workspaceRecovery *WorkspaceResultRecoveryError
 		if errors.As(err, &workspaceRecovery) {

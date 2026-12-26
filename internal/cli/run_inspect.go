@@ -3,7 +3,10 @@ package cli
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
+	"io"
 	"path/filepath"
+	"sort"
 	"strings"
 
 	"github.com/spf13/cobra"
@@ -23,6 +26,7 @@ func newRunInspectCommand() *cobra.Command {
 	inspect := &cobra.Command{Use: "inspect", Short: "Show a run's retained terminal record and engine failure, reconciling late completions", Args: cobra.NoArgs, RunE: unboundInvocation}
 	inspect.Flags().String("root", "", "source root containing the run's daemon.db (a non-project root is resolved through adhocstate)")
 	inspect.Flags().String("run-id", "", "run ID reported by dispatch")
+	inspect.Flags().String("output-format", "json", "output format: json or text")
 	return inspect
 }
 
@@ -84,6 +88,13 @@ func runInspect(cmd *cobra.Command, _ []string, inputs runtimepath.ProcessInputs
 	if err != nil {
 		return err
 	}
+	stepTimings, err := adhoclease.InspectStepTimings(cmd.Context(), dbPath, runID)
+	if err != nil {
+		return err
+	}
+	projectedGates := projectGateEvaluations(gateEvaluations)
+	applyGateStepTimings(projectedGates, stepTimings)
+	steps := projectRunSteps(stepTimings)
 	codeReviewStatus := dispatch.CodeReviewStatus(gateEvaluations)
 	if len(gateEvaluations) == 0 {
 		codeReviewStatus = publishedCodeReviewStatus(cmd, inputs.Paths, resolved, runID)
@@ -100,7 +111,7 @@ func runInspect(cmd *cobra.Command, _ []string, inputs runtimepath.ProcessInputs
 	if inspection.Snapshot != nil && inspection.Snapshot.Ref != nil {
 		result = executor.SnapshotResultReference(*inspection.Snapshot.Ref)
 	}
-	return json.NewEncoder(cmd.OutOrStdout()).Encode(runInspection{
+	report := runInspection{
 		RunID:              runID,
 		Attempt:            inspection.Attempt,
 		TerminalConfirmed:  confirmed,
@@ -108,9 +119,22 @@ func runInspect(cmd *cobra.Command, _ []string, inputs runtimepath.ProcessInputs
 		Terminal:           terminal,
 		EnvironmentProblem: environmentProblem,
 		ResultReference:    result,
-		GateEvaluations:    projectGateEvaluations(gateEvaluations),
+		GateEvaluations:    projectedGates,
+		Steps:              steps,
 		CodeReviewStatus:   codeReviewStatus,
-	})
+	}
+	format, _ := cmd.Flags().GetString("output-format")
+	if format == "" {
+		format = "json"
+	}
+	switch format {
+	case "json":
+		return json.NewEncoder(cmd.OutOrStdout()).Encode(report)
+	case "text":
+		return writeRunInspectionText(cmd.OutOrStdout(), report)
+	default:
+		return fmt.Errorf("unsupported output format %q (want json or text)", format)
+	}
 }
 
 // publishedCodeReviewStatus reads the status the dispatch stored with its
@@ -145,12 +169,88 @@ type runInspection struct {
 	EnvironmentProblem *runInspectionEnvironmentProblem `json:"environment_problem,omitempty"`
 	ResultReference    any                              `json:"result_reference,omitempty"`
 	GateEvaluations    []gateEvaluationJSON             `json:"gate_evaluations,omitempty"`
+	Steps              []runInspectionStep              `json:"steps,omitempty"`
 	CodeReviewStatus   string                           `json:"code_review_status,omitempty"`
+}
+
+type runInspectionStep struct {
+	Name       string `json:"name"`
+	Kind       string `json:"kind"`
+	Stage      string `json:"stage,omitempty"`
+	GateName   string `json:"gate_name,omitempty"`
+	FromState  string `json:"from_state,omitempty"`
+	ToState    string `json:"to_state,omitempty"`
+	Attempt    int    `json:"attempt,omitempty"`
+	StartedAt  string `json:"started_at"`
+	FinishedAt string `json:"finished_at"`
 }
 
 type runInspectionTerminal struct {
 	Kind   string `json:"kind"`
 	Reason string `json:"reason,omitempty"`
+}
+
+func projectRunSteps(records []executor.StepTimingRecord) []runInspectionStep {
+	if len(records) == 0 {
+		return nil
+	}
+	steps := make([]runInspectionStep, 0, len(records))
+	for _, record := range records {
+		steps = append(steps, runInspectionStep{
+			Name: record.Name, Kind: record.Kind, Stage: record.Stage,
+			GateName: record.GateName, FromState: record.FromState, ToState: record.ToState, Attempt: record.Attempt,
+			StartedAt: record.StartedAt, FinishedAt: record.FinishedAt,
+		})
+	}
+	sort.SliceStable(steps, func(i, j int) bool {
+		if steps[i].StartedAt != steps[j].StartedAt {
+			return steps[i].StartedAt < steps[j].StartedAt
+		}
+		return steps[i].FinishedAt < steps[j].FinishedAt
+	})
+	return steps
+}
+
+func applyGateStepTimings(gates []gateEvaluationJSON, records []executor.StepTimingRecord) {
+	type key struct {
+		name, from, to string
+		attempt        int
+	}
+	queues := map[key][]executor.StepTimingRecord{}
+	for _, record := range records {
+		if record.Kind != "gate" || record.GateName == "" {
+			continue
+		}
+		k := key{record.GateName, record.FromState, record.ToState, record.Attempt}
+		queues[k] = append(queues[k], record)
+	}
+	for i := range gates {
+		k := key{gates[i].GateName, gates[i].FromState, gates[i].ToState, gates[i].Attempt}
+		pending := queues[k]
+		if len(pending) == 0 {
+			continue
+		}
+		gates[i].StartedAt = pending[0].StartedAt
+		gates[i].FinishedAt = pending[0].FinishedAt
+		queues[k] = pending[1:]
+	}
+}
+
+func writeRunInspectionText(w io.Writer, report runInspection) error {
+	if _, err := fmt.Fprintf(w, "run_id=%s attempt=%d terminal_confirmed=%t\n", report.RunID, report.Attempt, report.TerminalConfirmed); err != nil {
+		return err
+	}
+	if report.Terminal != nil {
+		if _, err := fmt.Fprintf(w, "terminal_kind=%s terminal_reason=%q\n", report.Terminal.Kind, report.Terminal.Reason); err != nil {
+			return err
+		}
+	}
+	for _, step := range report.Steps {
+		if _, err := fmt.Fprintf(w, "step=%s kind=%s started_at=%s finished_at=%s\n", step.Name, step.Kind, step.StartedAt, step.FinishedAt); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // Keep passive inspection available outside the original operator scope.
