@@ -161,6 +161,10 @@ func (w *WorkflowRunner) executeWorkAttempt(
 	}
 	state := def.States[workState]
 	state.Name = workState
+	hasInput := w.stageInput.matches(def, state)
+	if hasInput && len(state.Outputs) > 0 {
+		return gate.StageOutput{}, executor.ArtifactFailure("ARTIFACT_DECLARATION_INVALID", nil)
+	}
 	if w.placementProfile == (executor.PlacementExecutionProfile{}) {
 		if err := executor.CheckStageExecution(w.executionMode(), lease.Run.Placement, state); err != nil {
 			return gate.StageOutput{}, err
@@ -247,8 +251,13 @@ func (w *WorkflowRunner) executeWorkAttempt(
 			return gate.StageOutput{}, err
 		}
 	}
-	execCtx, releaseExec := executor.ExecutionLaunchAttemptContext(ctx, executor.EffectiveExecutionTimeout(*lease))
 	invocation := *lease
+	if hasInput {
+		if err := w.applyStageInput(ctx, &invocation, visit); err != nil {
+			return gate.StageOutput{}, w.artifactStageError(ctx, lease, workspace, workState, err)
+		}
+	}
+	execCtx, releaseExec := executor.ExecutionLaunchAttemptContext(ctx, executor.EffectiveExecutionTimeout(*lease))
 	if artifacts != nil {
 		instructions, _ := json.Marshal(artifacts.request.Outputs)
 		extractor := w.promptExtractor()

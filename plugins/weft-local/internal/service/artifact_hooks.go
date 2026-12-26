@@ -10,6 +10,7 @@ import (
 	"wefthq.dev/weft/core/executor"
 	"wefthq.dev/weft/core/timefmt"
 	designgate "wefthq.dev/weft/plugins/weft-local/gates/design"
+	"wefthq.dev/weft/plugins/weft-local/internal/designapproval"
 	"wefthq.dev/weft/plugins/weft-local/internal/inputvalidator"
 	"wefthq.dev/weft/plugins/weft-local/internal/model"
 	pluginreview "wefthq.dev/weft/plugins/weft-local/internal/review"
@@ -27,7 +28,7 @@ type ArtifactHookService struct {
 }
 
 func designArtifactRevision(d *model.Design) string {
-	return executor.ArtifactDigest([]string{d.ID, timefmt.Format(d.UpdatedAt), d.Content, d.Author, d.Status})
+	return designapproval.ArtifactRevision(d)
 }
 func (s ArtifactHookService) Invoke(ctx context.Context, r executor.ArtifactRequest, actor string) (executor.ArtifactAck, error) {
 	a := executor.ArtifactAck{Version: 1, Phase: r.Phase, Binding: r.Binding, OperationKey: r.OperationKey, InputDigest: r.InputDigest}
@@ -36,6 +37,9 @@ func (s ArtifactHookService) Invoke(ctx context.Context, r executor.ArtifactRequ
 	}
 	if r.Binding.Actor != actor || actor == "" {
 		return fail("ARTIFACT_IDENTITY_MISMATCH", nil)
+	}
+	if r.Hook.Handler == executor.StageInputHandler {
+		return s.implementationInput(ctx, r, a)
 	}
 	if r.Hook.Handler == "design.attest" {
 		return s.attestDesign(ctx, r, actor)

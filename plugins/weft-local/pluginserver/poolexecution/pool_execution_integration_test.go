@@ -182,9 +182,11 @@ type poolExecutionFixture struct {
 	runID       string
 	source      *poolRunSource
 	beforeCall  func(n int)
+	engine      executor.RuntimeEngine
 	taskStatus  string
 	taskID      string
 	preEnqueue  func(*poolExecutionFixture)
+	hydration   *dispatch.DispatchDeps
 	prompts     coreworker.PromptContextExtractor
 	beforeRoute func(method string, params json.RawMessage)
 	observed    coreworker.RunObservation
@@ -279,7 +281,7 @@ func (f *poolExecutionFixture) enqueue(t *testing.T, workflow string, defaults e
 	if creator.status == "" {
 		creator.status = string(model.TaskStatusTodo)
 	}
-	svc := dispatch.NewService(dispatch.Deps{ProjectRoot: f.root, ProcessResolver: resolver, Enqueuer: enqueuer, TaskCreator: creator})
+	svc := dispatch.NewService(dispatch.Deps{ProjectRoot: f.root, ProcessResolver: resolver, Enqueuer: enqueuer, TaskCreator: creator, Hydration: f.hydration})
 	prepared, err := svc.PrepareEnqueue(t.Context(), dispatch.EnqueueInput{Prompt: "pool execution fixture", ProjectID: project.ID, Executor: "native", Workflow: def.Name, ExecutorOptions: options}, dispatch.ConfigSnapshot{ExecutorDefaults: defaults})
 	if err != nil {
 		t.Fatalf("host pool preparation refused: %v", err)
@@ -340,6 +342,9 @@ func (f *poolExecutionFixture) run(t *testing.T) error {
 		calls++
 		if f.beforeCall != nil {
 			f.beforeCall(calls)
+		}
+		if f.engine != nil {
+			return f.engine, nil
 		}
 		return base(name)
 	}
