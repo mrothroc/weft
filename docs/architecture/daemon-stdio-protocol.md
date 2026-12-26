@@ -1419,6 +1419,59 @@ embedded stage binding is authorized by its admitted and observed RunState visit
 See [independent design stage](independent-design-stage.md) for the complete
 identity, revision, capability and failure contract.
 
+## Human questions on refused ad hoc publications
+
+A provider that can pause a task and list its pending decision may advertise
+`adhoc-artifact-escalation-v1` in `artifact_hook_contract.extensions`. The host
+can then select `artifact_escalation_version: 1` on the signed ad hoc
+`artifact` command for a sealed `publish`. The selector belongs beside
+`artifact` in the command. It is independent of feedback negotiation.
+
+An older host ignores the extension string. A newer host omits the selector
+for a provider without the extension. **Never send an artifact event without
+explicit selection**. An absent or zero selector preserves ordinary behavior.
+An old host will reject an unsolicited event. Inspect outstanding operations
+with their original commands and compatible readers before downgrading.
+Pool requests, prepare, read and archived receipts retain their contracts.
+
+On a selected publish the provider may return a v2 result with a v2 receipt
+from `NewAdhocEffectReceipt`. Use phase `refused`, a nonblank `refusal` and
+`artifact_reason` equal to `ARTIFACT_HOOK_FAILED`. Omit `artifact`, `claim_result`
+and `refusal_kind`. An ordinary refusal still omits `event`. For a question,
+supply this shape for `receipt.event`, using the bound task ID.
+
+```json
+{
+  "task_id": "task",
+  "reason": "HUMAN_REVIEW_REQUESTED",
+  "gate_history": null,
+  "revision_count": 0,
+  "revision_budget": 0,
+  "task_spec": null,
+  "question": "Which retention period should we use?",
+  "options": ["30 days", "90 days"],
+  "metadata": {"review_session_id": "review-42"}
+}
+```
+
+The refusal event requires exactly one metadata key, `review_session_id`.
+**No other metadata keys are allowed**, including telemetry and tracing keys.
+The ID must be a public reference, never a credential or engine session locator.
+Supply 1 to 16 ordered options. The question, each option and the ID must be
+nonblank, trimmed, free of control characters and at most 512 UTF-8 bytes each.
+Use display-safe text. Gate history may also be empty. Omit the diagnostic,
+target engine and dehydration payload.
+
+The provider retains the exact refusal for replay. After journal confirmation
+the runner builds the host event and sends one normal signed `escalate`.
+Only that terminal operation pauses the task. The provider must durably record
+the pending decision or its delivery intent before accepting, and echo the
+full terminal event. Inspection never issues a second terminal operation.
+The foreground run ends. Read the question, options and review reference with
+MCP `worker` action `escalations`. An answer does not automatically restart
+the run. Any continuation requires separate authorization and workspace evidence.
+The bundled weft-local provider does not advertise this extension.
+
 ## Workspace-root attestation extension
 
 Supporting local gates providers expose `gates.workspace_root_contract` v1 and
