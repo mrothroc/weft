@@ -27,6 +27,7 @@ const (
 
 // Policy is the compiled command plan used for evaluation and landing planning.
 type Policy struct {
+	Consumers   *consumerPolicySpec `json:",omitempty"`
 	Source      string
 	Commands    [][]string
 	GoTest      []string
@@ -52,7 +53,7 @@ func loadVerificationPolicy(root string) (Policy, error) {
 		if block != nil {
 			policy, err := compileWorkflowPolicy(workflow.Path, block)
 			policy.Source = workflowPolicyPath
-			if err == nil && policy.qualifiedPrefix() {
+			if err == nil && (policy.qualifiedPrefix() || policy.Consumers != nil) {
 				_, err = policy.rootModule(root)
 			}
 			return policy, err
@@ -132,7 +133,7 @@ func compileWorkflowPolicy(path string, block *yaml.Node) (Policy, error) {
 			return Policy{}, commandSchemaError(path, "verification", "expected a commands key")
 		}
 		keyPath := "verification." + key.Value
-		if keyPath != commandsKey && keyPath != goTestKey && keyPath != testTimeoutKey && keyPath != environmentKey {
+		if keyPath != commandsKey && keyPath != goTestKey && keyPath != testTimeoutKey && keyPath != environmentKey && keyPath != consumersKey {
 			return Policy{}, commandSchemaError(path, keyPath, "unknown key")
 		}
 		if entries[keyPath] != nil {
@@ -185,6 +186,16 @@ func compileWorkflowPolicy(path string, block *yaml.Node) (Policy, error) {
 			return Policy{}, err
 		}
 	}
+	if node := entries[consumersKey]; node != nil {
+		if commands != nil || policy.Environment != nil || policy.TestTimeout <= 0 {
+			return Policy{}, commandSchemaError(path, consumersKey, "requires test_timeout and a Go plan without commands or environment")
+		}
+		spec, err := parseConsumers(path, node, policy.TestTimeout)
+		if err != nil {
+			return Policy{}, err
+		}
+		policy.Consumers = spec
+	}
 	if err := policy.validateBudget(path, verificationbudget.Maximum); err != nil {
 		return Policy{}, err
 	}
@@ -233,6 +244,9 @@ func (p Policy) qualifiedPrefix() bool { return p.Environment != nil && len(p.Go
 
 func (p Policy) rootModule(root string) (bool, error) {
 	exists, err := rootModuleExists(root)
+	if err == nil && !exists && p.Consumers != nil {
+		return false, commandSchemaError(workflowPolicyPath, consumersKey, "requires a root go.mod")
+	}
 	if err == nil && !exists && p.qualifiedPrefix() {
 		return false, commandSchemaError(workflowPolicyPath, goTestKey, "environment requires a root go.mod")
 	}

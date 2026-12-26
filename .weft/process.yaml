@@ -497,4 +497,18 @@ params:
   claim_timeout: 30m
   max_attempts: 3
   poison_task_escalation: true
-verification: {go_test: [go, run, -tags=weft_repo_lint, ./tools/verification-go-test, --, test], test_timeout: 15m}
+verification:
+  go_test: [go, run, -tags=weft_repo_lint, ./tools/verification-go-test, --, test]
+  test_timeout: 15m
+  binary_consumers:
+    launcher: [go, run, ./tools/verification-go-test, --, pinned]
+    build: [make, -s, build]
+    rules:
+      - paths: [core/, internal/daemon/]
+        package: ./test/e2e/capstones/adhocorch
+        run: ^TestAOCapstone$/^(1|4|5|6|10)_
+        min_remaining: 2m
+      - paths: [plugins/weft-local/internal/gatecache/]
+        package: ./test/e2e/cli_singleshot
+        run: ^TestCacheRefusalAuditAndDispatch$
+        min_remaining: 2m

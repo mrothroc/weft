@@ -75,16 +75,20 @@ func generate(source []byte) ([]byte, error) {
 			return nil, errors.New("canonical workflow unexpectedly declares verification policy")
 		}
 	}
-	// Opt in on the wrapper build alone. Older base wrappers accept this
-	// prefix, and the gate retains package selection and failure comparison.
-	verification := mapping(scalar("go_test"), &yaml.Node{
-		Kind: yaml.SequenceNode, Style: yaml.FlowStyle,
-		Content: []*yaml.Node{scalar("go"), scalar("run"), scalar("-tags=weft_repo_lint"), scalar("./tools/verification-go-test"), scalar("--"), scalar("test")},
-	},
-		// Match SERIAL_TEST_TIMEOUT for internal/cli, including the build its tests require.
+	// Keep lint on ordinary packages. Consumer builds and filtered tests
+	// use separate pinned commands so the gate can observe each outcome.
+	verification := mapping(
+		scalar("go_test"), sequence("go", "run", "-tags=weft_repo_lint", "./tools/verification-go-test", "--", "test"),
 		scalar("test_timeout"), scalar("15m"),
+		scalar("binary_consumers"), mapping(
+			scalar("launcher"), sequence("go", "run", "./tools/verification-go-test", "--", "pinned"),
+			scalar("build"), sequence("make", "-s", "build"),
+			scalar("rules"), &yaml.Node{Kind: yaml.SequenceNode, Content: []*yaml.Node{
+				consumer("./test/e2e/capstones/adhocorch", "^TestAOCapstone$/^(1|4|5|6|10)_", "core/", "internal/daemon/"),
+				consumer("./test/e2e/cli_singleshot", "^TestCacheRefusalAuditAndDispatch$", "plugins/weft-local/internal/gatecache/"),
+			}},
+		),
 	)
-	verification.Style = yaml.FlowStyle
 	root.Content = append(root.Content, scalar("verification"), verification)
 
 	var encoded bytes.Buffer
@@ -220,4 +224,16 @@ func writeProcessOutput(path string, data []byte, mode os.FileMode) (result erro
 	}
 	_, err = file.Write(data)
 	return err
+}
+
+func sequence(values ...string) *yaml.Node {
+	n := &yaml.Node{Kind: yaml.SequenceNode, Style: yaml.FlowStyle}
+	for _, v := range values {
+		n.Content = append(n.Content, scalar(v))
+	}
+	return n
+}
+
+func consumer(pkg, filter string, paths ...string) *yaml.Node {
+	return mapping(scalar("paths"), sequence(paths...), scalar("package"), scalar(pkg), scalar("run"), scalar(filter), scalar("min_remaining"), scalar("2m"))
 }
