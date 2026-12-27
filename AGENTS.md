@@ -153,7 +153,9 @@ fleet-control client and there is no `weft c2` command. Full matrix:
   prompt diff without saying so, and its task reviews refuse stacked branches:
   [code-review-invocation.md](docs/architecture/code-review-invocation.md).
 - **A PR that changes `core/` or `sdlc-contract/` ships the next unpublished version,
-  tagged on its reviewed head; tags never move:**
+  but the merger assigns it.** Authors, engines included, leave the root module pins,
+  `go.sum` and `tools/wirecompat/breaks.json` alone and say in the hand-back that a
+  bump is needed; the merger pins it and tags the reviewed head. Tags never move:
   [maintainer-guide.md § modules](docs/maintainer-guide.md#the-core-and-sdlc-contract-modules).
 - **On Linux, SQLite `busy_timeout` ends early under load**; never raise a timeout to cure an early
   `SQLITE_BUSY`: [sqlite-busy-waits-on-linux.md](docs/architecture/sqlite-busy-waits-on-linux.md).

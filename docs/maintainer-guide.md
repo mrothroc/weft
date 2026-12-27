@@ -353,9 +353,15 @@ module and `plugins/weft-local` import `core` freely; `core` never imports back.
   an incompatible host change. The first cut uses the [publication runbook](publication-cutover.md).
 - **After publication, a PR that changes a nested module ships its own version.**
   `make refresh-publication-sums` refuses to rewrite a published version, so the PR
-  pins the next unpublished one. Every PR that changes `sdlc-contract/` needs its own
-  version, including one that edits only its embedded `docs/*.md`. When two such PRs
-  are split for review, each takes its own version, in merge order. Order of work:
+  pins the next unpublished one. The author changes the module; the merger assigns
+  the version. Whoever authors the change, a person or an engine, leaves the root
+  module pins, `go.sum` and `tools/wirecompat/breaks.json` alone and says in the
+  hand-back that a version bump is needed. The number is decidable only at merge:
+  PRs merge one at a time, and engines that picked "the next version" at run time
+  chose versions that another PR took first or that were already published. Every
+  PR that changes `sdlc-contract/` needs its own version, including one that edits
+  only its embedded `docs/*.md`. When two such PRs are split for review, each takes
+  its own version, in merge order. Order of work:
   - Review first, then tag the reviewed head. Before pushing the tag, check that the
     tag is absent, that it is the next version after the latest published one, that the
     PR branch on the remote still points at that head, and that the module's diff from
