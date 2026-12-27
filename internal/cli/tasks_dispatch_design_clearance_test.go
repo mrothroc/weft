@@ -12,6 +12,7 @@ import (
 	"testing"
 
 	_ "modernc.org/sqlite"
+	"wefthq.dev/weft/internal/testutil/clifixture"
 )
 
 // Pool placement runs its own claim at entry, so a design-clearance handoff
@@ -80,7 +81,7 @@ func TestDispatchRefusesDesignClearanceForPool(t *testing.T) {
 	}
 	before, historyBefore := readTask()
 
-	pool := &singleShotPoolTripwire{}
+	pool := &clifixture.PoolTripwire{}
 	previous := tasksDispatchInvokerFactory
 	tasksDispatchInvokerFactory = func() (dispatchInvoker, error) { return pool, nil }
 	t.Cleanup(func() { tasksDispatchInvokerFactory = previous })
@@ -106,8 +107,8 @@ func TestDispatchRefusesDesignClearanceForPool(t *testing.T) {
 	if !strings.Contains(err.Error(), "--placement adhoc") {
 		t.Fatalf("pool refusal does not name --placement adhoc: %v", err)
 	}
-	if pool.calls != 0 {
-		t.Fatalf("refused design clearance reached the dispatch invoker %d times", pool.calls)
+	if pool.Calls != 0 {
+		t.Fatalf("refused design clearance reached the dispatch invoker %d times", pool.Calls)
 	}
 	after, historyAfter := readTask()
 	if after != before || historyAfter != historyBefore {

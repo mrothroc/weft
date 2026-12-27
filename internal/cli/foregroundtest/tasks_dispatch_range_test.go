@@ -1,6 +1,6 @@
 //go:build darwin || linux
 
-package cli
+package foregroundtest
 
 import (
 	"bytes"
@@ -16,6 +16,7 @@ import (
 	"wefthq.dev/weft/core/gate"
 	"wefthq.dev/weft/core/worker"
 	"wefthq.dev/weft/internal/daemon/runcomposition"
+	"wefthq.dev/weft/internal/testutil/clifixture"
 )
 
 const noRangeCLIWorkflow = `process: {name: opaque-baseline}
@@ -61,9 +62,9 @@ func TestTasksDispatchNoRangeBaseline(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(root, ".weft", "process.yaml"), []byte(noRangeCLIWorkflow), 0600); err != nil {
 		t.Fatal(err)
 	}
-	cliFixtureGit(t, root, "add", ".weft/process.yaml")
-	cliFixtureGit(t, root, "-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", "commit", "-qm", "opaque baseline")
-	before := cliFixtureGit(t, root, "rev-parse", "HEAD")
+	clifixture.Git(t, root, "add", ".weft/process.yaml")
+	clifixture.Git(t, root, "-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", "commit", "-qm", "opaque baseline")
+	before := clifixture.Git(t, root, "rev-parse", "HEAD")
 	gates := &noRangeCLIGates{}
 	capabilities.Capabilities = runcomposition.Capabilities{Gates: gates, Prompts: worker.DefaultPromptContextExtractor()}
 	installCLIFixtureTool(t, deps)
@@ -117,25 +118,25 @@ func TestTasksDispatchNoRangeBaseline(t *testing.T) {
 	if want := []string{"baseline_alpha", "baseline_aux", "baseline_beta"}; !reflect.DeepEqual(gates.calls, want) {
 		t.Errorf("full-run gate calls=%q; want %q", gates.calls, want)
 	}
-	if cliTerminalCount(out.String()) != 1 || engine.calls != 2 || !reflect.DeepEqual(engine.models, []string{"baseline-model", "baseline-model"}) {
+	if clifixture.TerminalCount(out.String()) != 1 || engine.Calls != 2 || !reflect.DeepEqual(engine.Models, []string{"baseline-model", "baseline-model"}) {
 		t.Fatalf("full-run invocation/terminal changed: engine=%+v\n%s", engine, out.String())
 	}
-	if len(engine.roots) != 2 || engine.roots[0] == root || engine.roots[0] != engine.roots[1] {
-		t.Fatalf("wrong managed engine roots: %q", engine.roots)
+	if len(engine.Roots) != 2 || engine.Roots[0] == root || engine.Roots[0] != engine.Roots[1] {
+		t.Fatalf("wrong managed engine roots: %q", engine.Roots)
 	}
 	if resultFields["result"] != "validated" || resultFields["repository"] == "" || resultFields["ref"] == "" || resultFields["base"] != before || resultFields["head"] == "" || resultFields["head"] == before {
 		t.Fatalf("missing validated full-run result: %v", resultFields)
 	}
-	if got := cliFixtureGit(t, root, "rev-parse", resultFields["ref"]); got != resultFields["head"] {
+	if got := clifixture.Git(t, root, "rev-parse", resultFields["ref"]); got != resultFields["head"] {
 		t.Fatalf("retained branch head=%s; want %s", got, resultFields["head"])
 	}
-	if got := cliFixtureGit(t, root, "show", resultFields["ref"]+":result.txt"); got != "fixture stage\nfixture stage" {
+	if got := clifixture.Git(t, root, "show", resultFields["ref"]+":result.txt"); got != "fixture stage\nfixture stage" {
 		t.Fatalf("retained result=%q", got)
 	}
-	if got := cliFixtureGit(t, root, "rev-parse", "HEAD"); got != before {
+	if got := clifixture.Git(t, root, "rev-parse", "HEAD"); got != before {
 		t.Fatalf("source HEAD changed: %s", got)
 	}
-	if _, err := os.Stat(engine.roots[0]); !errors.Is(err, os.ErrNotExist) {
+	if _, err := os.Stat(engine.Roots[0]); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("full-run workspace not cleaned: %v", err)
 	}
 }
