@@ -234,6 +234,8 @@ type gateEvaluationJSON struct {
 	EvaluatedPass       *bool                    `json:"evaluated_pass,omitempty"`
 	Violations          []gate.Violation         `json:"violations"`
 	NotApplicableGates  []string                 `json:"not_applicable_gates,omitempty"`
+	StartedAt           string                   `json:"started_at,omitempty"`
+	FinishedAt          string                   `json:"finished_at,omitempty"`
 }
 
 func newGateEvaluationJSON(record executor.GateEvaluationRecord) gateEvaluationJSON {

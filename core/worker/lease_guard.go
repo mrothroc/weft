@@ -165,6 +165,23 @@ type guardedAudit struct {
 	recorder executor.GateEvaluationRecorder
 }
 
+type guardedStepTiming struct {
+	base *guardedSource
+	port executor.StepTimingRecorder
+}
+
+func (s *guardedStepTiming) RecordStepTiming(ctx context.Context, record executor.StepTimingRecord) error {
+	return s.base.handle.ordinary(ctx, func(ctx context.Context) error { return s.port.RecordStepTiming(ctx, record) })
+}
+
+func guardStepTiming(source executor.TaskSource, handle *LeaseHandle) executor.StepTimingRecorder {
+	port, ok := source.(executor.StepTimingRecorder)
+	if !ok {
+		return nil
+	}
+	return &guardedStepTiming{base: &guardedSource{source, handle}, port: port}
+}
+
 func (s *guardedAudit) RecordGateEvaluation(ctx context.Context, record executor.GateEvaluationRecord) error {
 	if record.TaskID != s.base.handle.binding.TaskID {
 		return errors.New("audit task does not match captured acquisition")

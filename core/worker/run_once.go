@@ -234,6 +234,7 @@ func (r *RunOnceExecutor) RunOnce(ctx context.Context, input RunInput) (observat
 	}
 	admitted = true
 	ctx = executor.WithRunEventSession(ctx, deps.session)
+	ctx = executor.WithStepTimingRecorder(ctx, deps.steps)
 	if versions == nil {
 		ctx = executor.WithExecutionEvidenceCollector(ctx, h.Binding(), lease.RequiredEngine, r.config.CompletionEvidenceVersions[lease.RequiredEngine])
 	} else {
