@@ -182,7 +182,9 @@ func executeAttempt(runCtx, attemptCtx context.Context, engine RuntimeEngine, le
 	// returned and drained; see ExecutionLaunchAttemptContext.
 	armExecutionAttempt(attemptCtx)
 	output, err := engine.Execute(attemptCtx, lease, ws)
+	drainStarted := time.Now().UTC()
 	WaitEngineDrains(attemptCtx)
+	RecordStepTiming(runCtx, "process_drain", "drain", "", 0, drainStarted, time.Now().UTC())
 	classificationErr := err
 	if classificationErr == nil {
 		classificationErr = attemptCtx.Err()

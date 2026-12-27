@@ -55,6 +55,13 @@ func (r *rangeReporter) RecordGateEvaluation(ctx context.Context, record executo
 	}
 	return audit.RecordGateEvaluation(ctx, record)
 }
+func (r *rangeReporter) RecordStepTiming(ctx context.Context, record executor.StepTimingRecord) error {
+	steps, ok := r.TaskSource.(executor.StepTimingRecorder)
+	if !ok {
+		return errors.New("range step timing unavailable")
+	}
+	return steps.RecordStepTiming(ctx, record)
+}
 func (r *rangeReporter) Complete(ctx context.Context, token string, result executor.RunResult) error {
 	binding, ok := executor.LeaseBindingFromContext(ctx)
 	if !ok || !binding.Equal(r.grant.Binding()) || token != r.grant.Run.Lease.Token {

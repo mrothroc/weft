@@ -364,6 +364,7 @@ func (w *WorkerLoop) resumeGateEvaluation(ctx context.Context, cp *executor.Gate
 			dispatchInput = restored.inputs[gn]
 			gateOutput.Data = input.forBinding(b.WorkflowGateBinding)
 		}
+		gateStarted := time.Now().UTC()
 		dispatchCtx, dispatch, err := invocations.BeginDispatch(ctx, executor.GateDispatchRequest{
 			Store: w.checkpointStore, TaskID: cp.TaskID, RunID: runID, State: state,
 			GateNames: []string{gn}, Input: dispatchInput,
@@ -382,6 +383,7 @@ func (w *WorkerLoop) resumeGateEvaluation(ctx context.Context, cp *executor.Gate
 			result, err = w.gateRunner.RunGates(dispatchCtx, []string{gn}, gateOutput)
 			err = dispatch.Finish(dispatchCtx, err)
 		}
+		executor.RecordGateStepTiming(ctx, gn, from, to, cp.RetryCount+1, gateStarted, time.Now().UTC())
 		var blocked *executor.GateInvocationBlockedError
 		if errors.As(err, &blocked) {
 			slog.Warn("resumed gate invocation blocked, escalating and retaining the checkpoint",

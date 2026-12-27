@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/exec"
 	"strings"
+	"time"
 
 	"wefthq.dev/weft/core/executor"
 	"wefthq.dev/weft/core/gate"
@@ -450,9 +451,11 @@ func (w *WorkflowRunner) evaluateGateSequence(
 			"to", gateTo,
 			"attempt", attempt+1,
 		)
+		gateStarted := time.Now().UTC()
 		routeCtx := observeGateRoute(ctx, gn)
 		gateCtx := w.dispute.gateContext(routeCtx, gateFrom, gateTo, gn)
 		result, gateErr := w.retryWorkflowGate(gateCtx, workState, gn, gateOutput, lease, workspace, passedGateResults, attempt, progressPct, plan)
+		executor.RecordGateStepTiming(ctx, gn, gateFrom, gateTo, attempt+1, gateStarted, time.Now().UTC())
 		if executor.RunDeadlineExceeded(ctx) {
 			return gateSequenceResult{}, errors.Join(context.DeadlineExceeded, gateErr)
 		}

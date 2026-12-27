@@ -16,6 +16,43 @@ import (
 // the plugin's SDLC store, so it is intentionally not visible here: this reader
 // reports host-recorded (ad hoc) evaluations only.
 func InspectGateEvaluations(ctx context.Context, dbPath, runID string) ([]executor.GateEvaluationRecord, error) {
+	payloads, err := inspectConfirmedOperationPayloads(ctx, dbPath, runID, "gate_evaluation")
+	if err != nil {
+		return nil, err
+	}
+	var records []executor.GateEvaluationRecord
+	for _, payload := range payloads {
+		var record executor.GateEvaluationRecord
+		if err := decodeOperationValue(payload, &record); err != nil {
+			return nil, err
+		}
+		records = append(records, record)
+	}
+	return records, nil
+}
+
+// InspectStepTimings reads the confirmed host-observed step timings recorded
+// for this run, in operation order. Like gate evaluations, task-backed runs
+// keep their provider audit elsewhere and are intentionally not visible here.
+func InspectStepTimings(ctx context.Context, dbPath, runID string) ([]executor.StepTimingRecord, error) {
+	payloads, err := inspectConfirmedOperationPayloads(ctx, dbPath, runID, "step_timing")
+	if err != nil {
+		return nil, err
+	}
+	var records []executor.StepTimingRecord
+	for _, payload := range payloads {
+		var record executor.StepTimingRecord
+		if err := decodeOperationValue(payload, &record); err != nil {
+			return nil, err
+		}
+		records = append(records, record)
+	}
+	return records, nil
+}
+
+// inspectConfirmedOperationPayloads reads the payloads of confirmed operations
+// of one kind for a run, ordered by attempt and insertion order.
+func inspectConfirmedOperationPayloads(ctx context.Context, dbPath, runID, kind string) ([][]byte, error) {
 	if _, err := os.Stat(dbPath); errors.Is(err, os.ErrNotExist) {
 		return nil, nil
 	} else if err != nil {
@@ -32,27 +69,23 @@ func InspectGateEvaluations(ctx context.Context, dbPath, runID string) ([]execut
 		return nil, err
 	}
 	rows, err := db.QueryContext(ctx, `SELECT payload FROM adhoc_operations
-WHERE run_id=? AND kind='gate_evaluation' AND state='confirmed'
-ORDER BY CAST(attempt AS INTEGER), operation_id`, runID)
+WHERE run_id=? AND kind=? AND state='confirmed'
+ORDER BY CAST(attempt AS INTEGER), rowid`, runID, kind)
 	if err != nil {
 		return nil, err
 	}
 	defer func() { _ = rows.Close() }()
 
-	var records []executor.GateEvaluationRecord
+	var payloads [][]byte
 	for rows.Next() {
 		var payload []byte
 		if err := rows.Scan(&payload); err != nil {
 			return nil, err
 		}
-		var record executor.GateEvaluationRecord
-		if err := decodeOperationValue(payload, &record); err != nil {
-			return nil, err
-		}
-		records = append(records, record)
+		payloads = append(payloads, payload)
 	}
 	if err := rows.Err(); err != nil {
 		return nil, err
 	}
-	return records, nil
+	return payloads, nil
 }

@@ -47,6 +47,7 @@ func bindRunReporting(config RunOnceConfig, h *LeaseHandle, provider executor.Pr
 		store = guardCheckpoints(config.Checkpoints, h)
 	}
 	metrics := guardRunMetrics(config.Metrics, h)
+	steps := guardStepTiming(config.Reporter, h)
 	var sink executor.EventSink = executor.NewLegacyEventSink(h.binding, executor.LegacyEventPorts{RunStates: config.RunStates, Source: source, Provisioner: provisioner, Checkpoints: store, Metrics: metrics})
 	if config.Sink != nil {
 		sink = config.Sink
@@ -64,7 +65,7 @@ func bindRunReporting(config RunOnceConfig, h *LeaseHandle, provider executor.Pr
 	if config.RunStates != nil {
 		runStates = executor.NewSinkRunStateStore(session, config.RunStates)
 	}
-	return &runExecutionDeps{runStates: runStates, source: executor.NewSinkTaskSource(session, source), provisioner: executor.NewSinkProvisioner(session, provisioner), checkpoints: executor.NewSinkCheckpointStore(session, store), gateRetryMax: config.GateRetryMax, gateRetryBaseDelay: config.GateRetryBaseDelay, metrics: executor.NewSinkMetricsCollector(session, metrics), session: session}, nil
+	return &runExecutionDeps{runStates: runStates, source: executor.NewSinkTaskSource(session, source), provisioner: executor.NewSinkProvisioner(session, provisioner), checkpoints: executor.NewSinkCheckpointStore(session, store), gateRetryMax: config.GateRetryMax, gateRetryBaseDelay: config.GateRetryBaseDelay, metrics: executor.NewSinkMetricsCollector(session, metrics), session: session, steps: steps}, nil
 }
 
 type scopedSnapshotWriter struct {
