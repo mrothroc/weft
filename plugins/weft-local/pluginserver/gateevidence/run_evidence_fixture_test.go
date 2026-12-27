@@ -168,12 +168,18 @@ type runEvidenceProtocolRunner struct {
 	evaluations []executor.GateEvaluationRecord
 }
 
+// runEvidenceWatchdog bounds a stuck fixture run at the maximum declared
+// verification evaluation budget. It is never shorter than the plan budget a
+// fixture declares for real build or test work, unlike a fixed 30-second
+// wall clock, and it excludes the gate request deadline's admission and
+// response allowances so fixture cancellation stays independent of that
+// deadline.
+const runEvidenceWatchdog = verificationbudget.Maximum
+
 func runEvidenceWorkflowContext(t *testing.T) context.Context {
-	// The fixture watchdog cancels a stuck test independently of the
-	// request deadline the gate uses to decide whether it can start.
 	ctx, cancel := context.WithCancel(t.Context())
 	t.Cleanup(cancel)
-	watchdog := time.AfterFunc(30*time.Second, cancel)
+	watchdog := time.AfterFunc(runEvidenceWatchdog, cancel)
 	t.Cleanup(func() { watchdog.Stop() })
 	return ctx
 }
@@ -187,7 +193,7 @@ func TestRunEvidenceRequestDeadline(t *testing.T) {
 			if !ok || time.Until(deadline) != want {
 				t.Fatalf("verification request deadline = %v, want %v", deadline, time.Now().Add(want))
 			}
-			time.Sleep(30 * time.Second)
+			time.Sleep(verificationbudget.Maximum)
 			synctest.Wait()
 			return nil, request.Err()
 		}}
