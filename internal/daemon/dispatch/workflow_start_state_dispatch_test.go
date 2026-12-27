@@ -10,14 +10,9 @@ import (
 	"wefthq.dev/weft/core/plugin/daemonproto"
 	hostproto "wefthq.dev/weft/internal/daemon/daemonproto"
 	"wefthq.dev/weft/internal/daemon/dispatch"
+	"wefthq.dev/weft/internal/daemon/dispatch/adhoctest"
 	"wefthq.dev/weft/internal/daemon/dispatch/admissionstore"
 )
-
-type dispatchStartResolver func(context.Context, dispatch.WorkflowStartStateRequest) (dispatch.WorkflowStartStateAnswer, error)
-
-func (f dispatchStartResolver) ResolveWorkflowStartState(ctx context.Context, req dispatch.WorkflowStartStateRequest) (dispatch.WorkflowStartStateAnswer, error) {
-	return f(ctx, req)
-}
 
 type replayStartStateQueue struct {
 	*safetyQueue
@@ -52,7 +47,7 @@ func checkEnqueueReplayStartState(t *testing.T, liveStatus string, resolverErr e
 	input := dispatch.EnqueueInput{TaskID: "task", Workflow: "simple-pipeline", Prompt: "payload", Model: "model", Executor: "engine", AdmissionKey: "replay-start-state"}
 	admitted := false
 	resolverCalls := 0
-	deps.WorkflowStartStateResolver = dispatchStartResolver(func(_ context.Context, req dispatch.WorkflowStartStateRequest) (dispatch.WorkflowStartStateAnswer, error) {
+	deps.WorkflowStartStateResolver = adhoctest.StartResolver(func(_ context.Context, req dispatch.WorkflowStartStateRequest) (dispatch.WorkflowStartStateAnswer, error) {
 		resolverCalls++
 		if req.TaskID != input.TaskID || req.Status == nil || *req.Status != probe.status || req.RecordedState != nil {
 			t.Fatalf("unexpected start-state request: %+v (live status %q)", req, probe.status)
@@ -129,7 +124,7 @@ func TestDispatchStartStateFailureHasNoSubmissionEffects(t *testing.T) {
 				case "missing":
 					failure = daemonproto.EncodeWorkflowStartStateError(&daemonproto.WorkflowStartTaskNotFoundError{Message: "missing"})
 				}
-				deps.WorkflowStartStateResolver = dispatchStartResolver(func(context.Context, dispatch.WorkflowStartStateRequest) (dispatch.WorkflowStartStateAnswer, error) {
+				deps.WorkflowStartStateResolver = adhoctest.StartResolver(func(context.Context, dispatch.WorkflowStartStateRequest) (dispatch.WorkflowStartStateAnswer, error) {
 					calls++
 					return dispatch.WorkflowStartStateAnswer{}, failure
 				})
@@ -163,7 +158,7 @@ func TestDispatchStartStateRecoverySubmitsOnce(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
-			deps.WorkflowStartStateResolver = dispatchStartResolver(func(context.Context, dispatch.WorkflowStartStateRequest) (dispatch.WorkflowStartStateAnswer, error) {
+			deps.WorkflowStartStateResolver = adhoctest.StartResolver(func(context.Context, dispatch.WorkflowStartStateRequest) (dispatch.WorkflowStartStateAnswer, error) {
 				calls++
 				if calls == 1 {
 					if probe.seen["begin"] != 0 || probe.seen["submit"] != 0 {
