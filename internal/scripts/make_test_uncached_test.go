@@ -116,6 +116,11 @@ func TestMakeTestRunsBothLegs(t *testing.T) {
 func writeMakeTestFixture(t *testing.T, dir string, data []byte) {
 	t.Helper()
 	toolchainWrite(t, filepath.Join(dir, "Makefile"), string(data))
+	toolchainWrite(t, filepath.Join(dir, "tools/check-cpu-budget/run"), `set -eu
+test -n "$WEFT_PACKAGE_TIMING_OUT"
+echo "limiter $1 $2 $3"
+exec "$@"
+`)
 	toolchainWrite(t, filepath.Join(dir, "go.mod"), "module example.test/fixture\n\ngo 1.27.0\n")
 	toolchainWrite(t, filepath.Join(dir, "internal/scripts/check-build-toolchain"), "#!/bin/sh\nexit 0\n")
 	toolchainWrite(t, filepath.Join(dir, "internal/scripts/development-go-build"), "exit 0\n")
@@ -316,6 +321,9 @@ func main(){
 	out, err := cmd.CombinedOutput()
 	if err != nil {
 		t.Fatalf("make test: %v\n%s", err, out)
+	}
+	if strings.Count(string(out), "limiter go run ./tools/cli-test-build-context") != 1 {
+		t.Errorf("expected exactly one bounded invocation: %s", out)
 	}
 	for _, operand := range []string{"--", "test", "-count=1"} {
 		if strings.Count(string(out), "operand "+operand+"\n") != 1 {

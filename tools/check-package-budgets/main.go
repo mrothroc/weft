@@ -103,7 +103,10 @@ type ledger struct {
 // measurements carries a MEASURED CI budget: max_gate must equal the rule
 // applied to the highest measured gate wall and stay under the class ceiling.
 // An entry without measurements derives max_gate as 70% of the basis. The
-// maintainer classes (m5, m4) record an alone measurement and its command; a CI
+// maintainer classes record an alone measurement and its command. Committed
+// m5 rows may await gate evidence. A measured m5 row adds the full make test
+// wall, gate_gomaxprocs and separate alone and gate citations in evidence.
+// m4 rows retain their exclusive make check measurements. A CI
 // entry records gate measurements, omits GOMAXPROCS, and leaves measured_alone
 // null (alone baselines are audited only on the pinned maintainer classes). An
 // entry whose measured gate exceeds its budget is a recorded overrun: it must
