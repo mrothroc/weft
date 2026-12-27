@@ -28,11 +28,11 @@ func TestCLIFamilyPlacement(t *testing.T) {
 		}
 		want[fields[1]] = location{fields[0], fields[2]}
 	}
-	if len(want) != 85 {
+	if len(want) != 119 {
 		t.Fatalf("incomplete CLI family inventory: %d tests", len(want))
 	}
 	seen := map[string]string{}
-	for _, pkg := range []string{"cli", "enrolltest", "recoverytest"} {
+	for _, pkg := range []string{"cli", "enrolltest", "foregroundtest", "recoverytest"} {
 		dir := "../cli"
 		if pkg != "cli" {
 			dir = path.Join(dir, pkg)
@@ -102,6 +102,8 @@ func TestCLIFixtureAccess(t *testing.T) {
 	const definition = "internal/cli/fixture_access.go"
 	names := map[string]bool{"RegisteredDispatchForTest": false, "DispatchForTest": false,
 		"RecoveryForTest": false, "BindRecoveryForTest": false, "OpenRecoveryForTest": false,
+		"BindDispatchForTest": false, "NewDispatchForTest": false,
+		"CommandExitCodeForTest": false, "ListRecoveryForTest": false,
 		"RecoveryEntryForTest": false, "RecoveryHoldForTest": false,
 	}
 	root := os.DirFS("../..")
