@@ -63,6 +63,20 @@
       "measurement_command": "go test -count=1 -json ./plugins/weft-local/pluginserver"
     },
     {
+      "package": "plugins/weft-local/pluginserver/gateevidence",
+      "host_class": "m5",
+      "timeout_seconds": 600,
+      "measured_alone_wall_seconds": 149.93,
+      "measured_gate_wall_seconds": null,
+      "max_alone_wall_seconds": 300,
+      "max_gate_wall_seconds": 420,
+      "GOMAXPROCS": 18,
+      "measurement_command": "go test -count=1 -json ./plugins/weft-local/pluginserver/gateevidence",
+      "evidence": [
+        "alone 2026-12-26 on m5 (Apple M5 Max, GOMAXPROCS=18): 149.93 s (go test reported ok 149.930s); below the 250 s entry threshold"
+      ]
+    },
+    {
       "package": "tools/check-runtime-isolation",
       "host_class": "m5",
       "timeout_seconds": 600,
