@@ -133,6 +133,16 @@ func (p *Provider) Call(ctx context.Context, method string, raw json.RawMessage)
 	if err != nil {
 		return nil, err
 	}
+	if c.Kind == "reserve" && effectErr == nil {
+		cmd, err := daemonproto.DecodeTaskAdhocCommand(request.Operation.Command)
+		if err != nil {
+			return nil, err
+		}
+		if cmd.Fix != nil {
+			receipt.ClaimResult = &daemonproto.AdhocClaimResult{Version: 1, Performed: true, Assessment: &daemonproto.ClaimAssessment{Outcome: "NOT_APPLICABLE", Reason: "fixture"}}
+			receipt.Fix = &daemonproto.FixAck{Version: 1, History: "history"}
+		}
+	}
 	if c.Kind == "artifact" && p.Artifact != nil {
 		if err = p.Artifact(request, &receipt); err != nil {
 			return nil, err

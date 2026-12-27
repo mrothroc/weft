@@ -49,6 +49,13 @@ func validAdhocReceipt(r AdhocEffectReceipt, p AdhocEffectParams) bool {
 		return false
 	}
 	command, err := DecodeAdhocOperationCommand(p.Operation)
+	if command.Fix != nil && r.Phase != "refused" {
+		if r.Phase != "reserved" || r.Fix == nil || r.Fix.Version != 1 || !adhocID(r.Fix.History) || r.ClaimResult == nil || !r.ClaimResult.Performed {
+			return false
+		}
+	} else if r.Fix != nil {
+		return false
+	}
 	if err != nil || !validClaimReceipt(command.ClaimPolicy, r) {
 		return false
 	}

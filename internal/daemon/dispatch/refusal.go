@@ -31,6 +31,16 @@ type RefusalGuidance struct {
 }
 
 var guidance = map[string]RefusalGuidance{
+	"FIX_INPUT_INVALID":                             {Cause: "Invalid fix request.", NextStep: "Supply one stored ad hoc task, --fix-base and --fix-feedback-file together."},
+	"FIX_FEEDBACK_INVALID":                          {Cause: "Review text is unavailable or invalid.", NextStep: "Supply a nonblank UTF-8 regular file up to 64 KiB."},
+	"FIX_RESUME_UNSUPPORTED":                        {Cause: "A fix starts a fresh session.", NextStep: "Remove session and continuation options."},
+	"FIX_PROVIDER_UNSUPPORTED":                      {Cause: "The active provider cannot perform an audited fix.", NextStep: "Use a provider supporting daemon:adhoc-fix-v1 and restart."},
+	"FIX_POSITION_CHANGED":                          {Cause: "The provider position or stage input changed.", NextStep: "Inspect the task and current approval before retrying."},
+	"FIX_BASE_NOT_TASK_RESULT":                      {Cause: "No matching completed delivery for this task.", NextStep: "Check the task and retained local result ref."},
+	"FIX_BASE_UNVERIFIABLE":                         {Cause: "The completion or local history cannot be verified.", NextStep: "Inspect the original run and source checkout."},
+	"FIX_BASE_MISSING":                              {Cause: "The retained branch is missing.", NextStep: "Inspect the original local delivery."},
+	"FIX_BASE_CHANGED":                              {Cause: "The retained branch or source changed.", NextStep: "Verify both tips before retrying."},
+	"FIX_BASE_MERGED":                               {Cause: "The source already contains the result.", NextStep: "Use ordinary work on the integrated source."},
 	"CLAIM_HANDOFF_INVALID":                         {Cause: "Invalid claim handoff.", NextStep: handoffUsage},
 	"CLAIM_HANDOFF_UNSUPPORTED":                     {Cause: "The daemon cannot acknowledge a claim handoff.", NextStep: "Upgrade the active provider to support daemon:adhoc-claim-v1 and restart."},
 	"claim_authorship_mismatch":                     {Cause: "The claimant differs from the approved design author.", NextStep: "Use the original author or retry an authorised handoff with a fresh admission key. " + handoffUsage},

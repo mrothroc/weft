@@ -22,8 +22,9 @@ type ManagedWorktreeConfig struct {
 	// StartCommit pins a complete commit object in the source repository.
 	StartCommit string
 	// StartResult is the immutable retained branch/head certificate for a successor.
-	StartResult *WorkspaceResultRef
-	BaseDir     string
+	StartResult        *WorkspaceResultRef
+	ExpectedSourceHead string
+	BaseDir            string
 	// SourceRoot pins a caller-selected checkout instead of ProvisionOpts.RepoURL.
 	// Empty preserves explicit per-acquisition source selection.
 	SourceRoot string
@@ -50,15 +51,16 @@ type WorkspaceRenewalRecorder interface {
 }
 
 type managedWorktreeProvisioner struct {
-	mu          sync.Mutex
-	fleet       *fleetGitManagedSource
-	lease       *ManagedWorktreeLease
-	baseDir     string
-	sourceRoot  string
-	startCommit string
-	startResult *WorkspaceResultRef
-	writeRecord func(string, WorktreeRecord) error
-	syncGroup   func(string) error
+	mu                 sync.Mutex
+	fleet              *fleetGitManagedSource
+	lease              *ManagedWorktreeLease
+	baseDir            string
+	sourceRoot         string
+	startCommit        string
+	startResult        *WorkspaceResultRef
+	expectedSourceHead string
+	writeRecord        func(string, WorktreeRecord) error
+	syncGroup          func(string) error
 }
 
 func (p *managedWorktreeProvisioner) persistRecord(path string, record WorktreeRecord) error {
@@ -84,6 +86,9 @@ func (p *managedWorktreeProvisioner) syncGroupDirectory(path string) error {
 // checked cleanup. A nil Lease configuration cannot
 // acquire a workspace; ScopeManagedLease binds it to existing admission evidence.
 func NewManagedWorktreeProvisioner(config ManagedWorktreeConfig) (Provisioner, error) {
+	if config.ExpectedSourceHead != "" && (config.StartResult == nil || !validResultObjectID(config.ExpectedSourceHead)) {
+		return nil, ErrStartChanged
+	}
 	if config.StartCommit != "" && !validResultObjectID(config.StartCommit) {
 		return nil, errors.New("managed start must be a complete commit object ID")
 	}
@@ -121,7 +126,7 @@ func NewManagedWorktreeProvisioner(config ManagedWorktreeConfig) (Provisioner, e
 			return nil, errors.New("managed start differs from certified head")
 		}
 	}
-	return &managedWorktreeProvisioner{baseDir: filepath.FromSlash(base), sourceRoot: source, startCommit: config.StartCommit, startResult: startResult, lease: lease}, nil
+	return &managedWorktreeProvisioner{baseDir: filepath.FromSlash(base), sourceRoot: source, startCommit: config.StartCommit, startResult: startResult, expectedSourceHead: config.ExpectedSourceHead, lease: lease}, nil
 }
 
 func (*managedWorktreeProvisioner) VerifiesTeardown() {}
@@ -294,13 +299,23 @@ func (p *managedWorktreeProvisioner) Provision(ctx context.Context, opts Provisi
 	if err != nil {
 		return ws, err
 	}
+	if p.expectedSourceHead != "" {
+		if _, err = ValidateUnmergedStart(ctx, opts.RepoURL, *p.startResult, p.expectedSourceHead); err != nil {
+			unlock()
+			return ws, err
+		}
+	}
 	args := []string{"worktree", "add", "-b", record.Branch, "--", root, base}
 	var addErr error
 	if p.fleet != nil {
 		_, addErr = p.fleet.adapter.read(ctx, opts.RepoURL, args...)
 	} else {
 		var out []byte
-		out, addErr = exec.CommandContext(ctx, "git", append([]string{"-C", opts.RepoURL}, args...)...).CombinedOutput()
+		cmd := exec.CommandContext(ctx, "git", append([]string{"-C", opts.RepoURL}, args...)...)
+		if p.expectedSourceHead != "" {
+			cmd.Env = append(cmd.Environ(), "GIT_NO_LAZY_FETCH=1")
+		}
+		out, addErr = cmd.CombinedOutput()
 		if addErr != nil {
 			if ctx.Err() != nil {
 				addErr = ctx.Err()
@@ -600,7 +615,7 @@ func (p *managedWorktreeProvisioner) RecordWorkspaceRenewal(ctx context.Context,
 var _ WorkspaceRenewalRecorder = (*managedWorktreeProvisioner)(nil)
 
 func (p *managedWorktreeProvisioner) ScopeManagedLease(ref LeaseRef, heartbeat time.Duration, anchor time.Time) (LeaseWorkspaceProvisioner, error) {
-	scoped, err := NewManagedWorktreeProvisioner(ManagedWorktreeConfig{BaseDir: p.baseDir, SourceRoot: p.sourceRoot, StartCommit: p.startCommit, StartResult: p.startResult, Lease: &ManagedWorktreeLease{Ref: ref, HeartbeatInterval: heartbeat, ServerTime: anchor}})
+	scoped, err := NewManagedWorktreeProvisioner(ManagedWorktreeConfig{BaseDir: p.baseDir, SourceRoot: p.sourceRoot, StartCommit: p.startCommit, StartResult: p.startResult, ExpectedSourceHead: p.expectedSourceHead, Lease: &ManagedWorktreeLease{Ref: ref, HeartbeatInterval: heartbeat, ServerTime: anchor}})
 	if err != nil {
 		return nil, err
 	}

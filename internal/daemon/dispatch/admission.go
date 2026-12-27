@@ -116,6 +116,12 @@ func (s *Service) admissionIdentity(kind, queue, key string, input any, cfg Conf
 		v.ProviderOptions = cloneOptions(v.ProviderOptions)
 		v.ExecutorOptions = cloneOptions(v.ExecutorOptions)
 		input = v
+		if v.FixBase != "" {
+			input = struct {
+				Request  DispatchInput
+				Feedback [32]byte
+			}{v, sha256.Sum256([]byte(v.FixFeedback))}
+		}
 	case RedispatchInput:
 		v.AdmissionKey = ""
 		input = v

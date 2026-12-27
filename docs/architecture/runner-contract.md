@@ -1412,6 +1412,16 @@ outcome. The host supplies guidance from the validated reason.
 | `EXECUTION_FEATURE_UNSUPPORTED` | The selected placement or provider does not support a requested execution feature. | Use a placement and provider that supports the reported feature. |
 | `EXECUTION_TIMEOUT` | An engine attempt ran past its effective execution_timeout. A clean, undelivered, unmoved branch can be removed after proven drain. | Inspect any retained result or recovery material, or the reported error after removal. Adjust the stage's execution_timeout (workflow stage execution, or the executor's execution_timeout in daemon.yaml) before redispatch. |
 | `EXECUTOR_REQUIRED` | The run needs a selected executor. | Supply --executor with one of the available executors. |
+| `FIX_BASE_CHANGED` | The retained branch or source changed. | Verify both tips before retrying. |
+| `FIX_BASE_MERGED` | The source already contains the result. | Use ordinary work on the integrated source. |
+| `FIX_BASE_MISSING` | The retained branch is missing. | Inspect the original local delivery. |
+| `FIX_BASE_NOT_TASK_RESULT` | No matching completed delivery for this task. | Check the task and retained local result ref. |
+| `FIX_BASE_UNVERIFIABLE` | The completion or local history cannot be verified. | Inspect the original run and source checkout. |
+| `FIX_FEEDBACK_INVALID` | Review text is unavailable or invalid. | Supply a nonblank UTF-8 regular file up to 64 KiB. |
+| `FIX_INPUT_INVALID` | Invalid fix request. | Supply one stored ad hoc task, --fix-base and --fix-feedback-file together. |
+| `FIX_POSITION_CHANGED` | The provider position or stage input changed. | Inspect the task and current approval before retrying. |
+| `FIX_PROVIDER_UNSUPPORTED` | The active provider cannot perform an audited fix. | Use a provider supporting daemon:adhoc-fix-v1 and restart. |
+| `FIX_RESUME_UNSUPPORTED` | A fix starts a fresh session. | Remove session and continuation options. |
 | `PROGRESS_REPORT_REFUSED` | The provider acknowledged and rejected the write. | Correct the reported precondition before redispatch. |
 | `PROGRESS_REPORT_UNAVAILABLE` | The host could not confirm the write. | Inspect the run and recovery state before redispatch. |
 | `PROMPT_EMPTY` | The supplied prompt was empty. | Supply non-empty prompt text, then retry. |

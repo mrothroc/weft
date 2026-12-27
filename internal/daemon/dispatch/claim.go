@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"wefthq.dev/weft/core/plugin/daemonproto"
+	"wefthq.dev/weft/core/plugin/transport"
 	"wefthq.dev/weft/internal/daemon/taskcoord"
 )
 
@@ -37,6 +38,10 @@ func (p *PreparedDispatch) reserveTask(ctx context.Context, coordination *taskco
 			command.ClaimPolicy.Handoff = &handoff
 		}
 	}
+	if p.fix != nil {
+		command.Fix = &p.fix.Condition
+		command.ExpectedUpdatedAt = &p.fix.Condition.Position.Updated
+	}
 	if p.rangePosition != nil {
 		command.ExpectedUpdatedAt = &p.rangePosition.UpdatedAt
 		command.RangePrecondition = &daemonproto.TaskRangePrecondition{Entry: p.rangePlan.Range.Entry, Position: *p.rangePosition}
@@ -47,6 +52,10 @@ func (p *PreparedDispatch) reserveTask(ctx context.Context, coordination *taskco
 	}
 	receipt, e := coordination.Execute(ctx, reserve)
 	if e != nil {
+		var pe *transport.ProtocolError
+		if p.fix != nil && errors.As(e, &pe) && pe.ErrorKind() == "fix_position_changed" {
+			return ClaimReport{}, fixError("FIX_POSITION_CHANGED")
+		}
 		return ClaimReport{}, e
 	}
 	switch {

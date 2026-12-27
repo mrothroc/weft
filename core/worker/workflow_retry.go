@@ -257,6 +257,9 @@ func (w *WorkflowRunner) executeWorkAttempt(
 			return gate.StageOutput{}, w.artifactStageError(ctx, lease, workspace, workState, err)
 		}
 	}
+	if err := w.applyInitialWork(ctx, &invocation, workState, visit, hasInput); err != nil {
+		return gate.StageOutput{}, w.artifactStageError(ctx, lease, workspace, workState, err)
+	}
 	execCtx, releaseExec := executor.ExecutionLaunchAttemptContext(ctx, executor.EffectiveExecutionTimeout(*lease))
 	if artifacts != nil {
 		instructions, _ := json.Marshal(artifacts.request.Outputs)

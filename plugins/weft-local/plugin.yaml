@@ -278,6 +278,10 @@ components:
         category: worker
         trust: local
         label: Report release run applicability
+      - name: daemon:adhoc-fix-v1
+        category: worker
+        trust: local
+        label: Reopen completed tasks for an audited local fix
       - name: daemon:adhoc-claim-v1
         category: worker
         trust: local

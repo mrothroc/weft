@@ -144,6 +144,9 @@ func (c *AdhocTaskCoordinator) applyWithStep(ctx context.Context, p daemonproto.
 			}
 			phase = "refused"
 			refusal = effectErr.Error()
+			if errors.Is(effectErr, errFixPositionChanged) {
+				refusalKind = "fix_position_changed"
+			}
 			var denied *shared.ClaimAuthorshipDenied
 			if errors.As(effectErr, &denied) && denied.Outcome == string(authorship.OutcomeMismatch) {
 				refusalKind = "claim_authorship_mismatch"
@@ -181,6 +184,9 @@ func (c *AdhocTaskCoordinator) applyWithStep(ctx context.Context, p daemonproto.
 		receipt.RefusalKind = refusalKind
 		receipt.ArtifactReason = artifactReason
 		if effectErr == nil {
+			if command.Fix != nil {
+				receipt.Fix = &daemonproto.FixAck{Version: 1, History: claim.fixHistory}
+			}
 			if command.ClaimPolicy != nil {
 				receipt.ClaimResult = &daemonproto.AdhocClaimResult{Version: command.ClaimPolicy.Version, Performed: claim.Authorship != nil}
 				if a := claim.Authorship; a != nil {
@@ -263,6 +269,13 @@ func (c *AdhocTaskCoordinator) step(ctx context.Context, tx storage.Store, p dae
 		}
 		if err := sqlite.ReserveAdhocReferenceGuard(ctx, tx, p); err != nil {
 			return "", err
+		}
+		if cmd.Fix != nil {
+			id, e := c.reopenFix(ctx, tx, svc, cmd.Fix, i.ActorID)
+			if e != nil {
+				return "", e
+			}
+			claim.fixHistory = id
 		}
 		task, err := tx.GetTask(ctx, taskID)
 		if err != nil {

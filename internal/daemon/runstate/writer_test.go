@@ -75,6 +75,24 @@ func TestRunStateAuthorityBarrierAndSubject(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+func TestRunStateInputReceipt(t *testing.T) {
+	c := testContext()
+	w := testWriter(t, New(filepath.Join(t.TempDir(), "daemon.db")), c)
+	apply(t, w, 0, executor.RunStateMutation{Kind: "init"})
+	apply(t, w, 1, executor.RunStateMutation{Kind: "begin_visit", Stage: "alpha"})
+	ctx := executor.WithLeaseBinding(t.Context(), executor.LeaseBinding{Run: c.Run, Lease: c.Run.Lease, TaskID: c.Subject.TaskRef, ExecutionID: c.ExecutionID})
+	m := executor.RunStateMutation{Kind: "observe_input", Visit: 1, Stage: "alpha", Input: &executor.VisitInput{Receipt: executor.StageInputAbsent}}
+	bad := m
+	bad.Stage = "beta"
+	if _, err := w.Apply(ctx, 2, bad); !errors.Is(err, ErrConflict) {
+		t.Fatal("wrong stage", err)
+	}
+	apply(t, w, 2, m)
+	if _, err := w.Apply(ctx, 3, m); !errors.Is(err, ErrConflict) {
+		t.Fatal("duplicate input", err)
+	}
+}
+
 func TestRunStateCASAndClosedVisit(t *testing.T) {
 	w := testWriter(t, New(filepath.Join(t.TempDir(), "daemon.db")), testContext())
 	apply(t, w, 0, executor.RunStateMutation{Kind: "init"})

@@ -103,6 +103,7 @@ outer request deadline has the canonical encoding described below.
 | `task_adhoc_attach` |
 | `task_adhoc_cancel` |
 | `task_adhoc_contract` |
+| `task_adhoc_fix_position` |
 | `task_adhoc_inspect` |
 | `task_adhoc_release` |
 | `task_adhoc_reserve` |
@@ -329,6 +330,25 @@ Deleting the field instead would not have closed this: `encoding/json` ignores
 unknown fields, so `force: false` would still have been accepted and still have
 force-cancelled. **The refusal is what makes the contract honest** — an ignored
 parameter and a silently-dropped one are the same defect.
+
+### Retained ad hoc fixes
+
+The pinned daemon owner advertises `daemon:adhoc-fix-v1` alongside
+`daemon:adhoc-claim-v1`. The optional `task_adhoc_fix_position` read binds
+a completed task lifetime, the historical delivery, active process and approved
+input to the proposed entry. A signed v2 reserve carries `fix_precondition`
+with this snapshot, the terminal operation ID and a feedback digest. The owner
+must revalidate the snapshot, record the reopen with the reserve actor and
+reason, and claim in one transaction. Success requires a performed claim and
+`fix_ack` v1 with the status history ID bound by the receipt's request digest.
+A stale snapshot refuses the reserve. A lost response follows normal inspection
+and settlement.
+
+weft-local implements this contract. Other owners must implement the read,
+reserve and receipt semantics before declaring support. A missing capability
+or method gives `FIX_PROVIDER_UNSUPPORTED`. Upgrade the active owner and
+restart the daemon. The host never substitutes a different store or an
+ordinary redispatch.
 
 ### Workflow start-state read failures
 

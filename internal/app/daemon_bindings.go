@@ -104,6 +104,9 @@ func ResolveDaemonBindings(projectRoot string, registry *executor.ExecutorRegist
 	}
 	if componentRouter != nil {
 		for _, capability := range componentRouter.Binding("daemon").Capabilities {
+			if capability.Name == daemonproto.CapabilityAdhocFix {
+				deps.Adhoc.FixRounds = true
+			}
 			if capability.Name == daemonproto.CapabilityAdhocClaim {
 				deps.Adhoc.ClaimReporting = true
 			}
