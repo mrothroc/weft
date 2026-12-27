@@ -93,42 +93,11 @@ the live intent before installing any owner fence. The process-evidence rules
 are in [execproc-cli-primitive.md § process census](execproc-cli-primitive.md#observed-launches-and-the-process-census).
 Maintenance keeps a fork-without-exec PID refusal fail-closed; the operator closes the named process before retrying.
 
-## M0 source inventory
+## Escalation maintenance
 
-The M0 escalation-owner migration fingerprints declarations from the immediate
-production Go files in its [input manifest](../../internal/daemon/escalation/testdata/m0-source-inputs.txt).
-The [reviewed inventory](../../internal/daemon/escalation/testdata/m0-source-reviewed.json)
-records an exclusion or a coverage class and proof revision for each definition.
-Classified definitions also carry their full digest in the native or weft-local
-provider production coverage table. The full digest binds the canonical
-declaration, package name, imports attributed to that declaration and platform
-constraints. The body digest isolates the package name and canonical
-declaration, so the guard can distinguish a changed definition from a changed
-import list. Platform changes are reported separately.
-
-The scanner matches package qualifiers throughout a declaration, including its
-signature and types. It retains matching imports in source order, even when a
-local name shadows a package. Dot, blank and cgo imports affect the whole file.
-An explicit alias supplies the qualifier. Otherwise the scanner uses the
-standard library path (dropping a final version suffix), workspace package
-clauses or the [third-party name table](../../tools/m0source/imports.go).
-For an unknown third-party import, give it an explicit alias or add the verified
-name to the table. Run `go test -count=1 ./tools/m0source` to check the table
-against dependency sources. The pre-push inventory check uses the table directly.
-
-Run `make lint-m0-source-inventory` before handing back changes to these inputs.
-For import-only changes to reviewed exclusions, run
-`make refresh-m0-source-inventory`. After reviewing body changes and confirming
-that the existing exclusions still apply, use
-`make refresh-m0-source-inventory M0_ALLOW_BODY=1`. Review the resulting digest
-diff. An import can change what an unchanged declaration resolves to.
-
-New and removed definitions and platform changes require a manual inventory
-review. Any full-digest change to a classified definition requires a review of
-its class and proof. Update the reviewed row and run
-`make generate-m0-coverage-tables` to update both production tables.
-The check prints candidate digests for these reviews where a definition exists.
-The refresh command refuses these cases and leaves the reviewed file intact.
+The operator will migrate any remaining pre-v0.10.0 escalation tables by hand.
+Automated migration for those installations is no longer planned. The journal
+still records live processes and maintenance intents for current owners.
 
 ## Cost
 
