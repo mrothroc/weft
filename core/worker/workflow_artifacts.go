@@ -238,8 +238,23 @@ type artifactRefusal struct {
 
 func (w *WorkflowRunner) refusedPublication(ctx context.Context, lease *executor.TaskLease, ws *executor.Workspace, state process.State, attempt int, pending *workStageAttemptState, r executor.ArtifactRequest, cause error) error {
 	var recovery *executor.ArtifactRecoveryError
+	if errors.As(cause, &recovery) || r.Phase != "publish" {
+		return w.artifactStageError(ctx, lease, ws, state.Name, cause)
+	}
+	// A hook can review during publication even without a separate reviewer stage.
+	var failure *executor.ArtifactError
+	if lease.Run.Placement == "adhoc" && errors.As(cause, &failure) && failure.Reason == "ARTIFACT_HOOK_FAILED" {
+		if request, ok := failure.Err.(*executor.ArtifactReviewRequest); ok && request != nil {
+			if err := w.finalizer.Check(ctx, cause); err != nil {
+				return err
+			}
+			metadata := workEscalationMetadata(state.Name, state.Name, "artifact_hook", ws)
+			metadata["review_session_id"] = request.SessionID
+			return w.escalateForHumanReview(ctx, lease, ws, state.Name, "artifact_hook", executor.EscalationReasonHumanReviewRequest, request.Question, request.Options, metadata)
+		}
+	}
 	var refusal *executor.ArtifactVerdictRefusal
-	if errors.As(cause, &recovery) || !errors.As(cause, &refusal) || r.Phase != "publish" ||
+	if !errors.As(cause, &refusal) ||
 		state.Execution == nil || state.Execution.IndependentOf == "" || len(r.Inputs) != 1 ||
 		r.Inputs[0].Binding.Stage != state.Execution.IndependentOf || len(r.Files) != 1 {
 		return w.artifactStageError(ctx, lease, ws, state.Name, cause)
