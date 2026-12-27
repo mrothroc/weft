@@ -1,6 +1,6 @@
 //go:build unix
 
-package dispatch_test
+package adhoctest
 
 import (
 	"context"
@@ -53,7 +53,7 @@ func (w *entryRefusalDispositionWitness) Deliver(ctx context.Context, event exec
 
 func TestAdhocEntryRefusalRecordsDispositionAndReleasesGrant(t *testing.T) {
 	assertSnapshotTestSourceUnchanged(t)
-	deps, engine, policy := rangedFixture(t, fullRangeBaselineWorkflow, &fullRangeBaselineGates{})
+	deps, engine, policy := Ranged(t, BaselineWorkflow, &BaselineGates{})
 	policy.stateErr = errors.New("fixture refused entry")
 	witness := &entryRefusalDispositionWitness{}
 	deps.Adhoc.WrapSink = func(base executor.EventSink) executor.EventSink {
@@ -64,8 +64,8 @@ func TestAdhocEntryRefusalRecordsDispositionAndReleasesGrant(t *testing.T) {
 	var refusal *executor.ProgressReportError
 	if !errors.As(err, &refusal) || !strings.Contains(refusal.Error(), policy.stateErr.Error()) ||
 		out.Observation == nil || !out.Observation.Terminal.Confirmed || out.Observation.Terminal.Kind != executor.TerminalReportFail ||
-		len(engine.roots) != 0 || !reflect.DeepEqual(policy.calls, []string{"reserve", "activate", "state", "fail", "release"}) || !witness.recorded {
-		t.Fatalf("entry refusal settlement: launches=%d calls=%v disposition=%t observation=%+v err=%v", len(engine.roots), policy.calls, witness.recorded, out.Observation, err)
+		len(engine.roots) != 0 || !reflect.DeepEqual(policy.Calls, []string{"reserve", "activate", "state", "fail", "release"}) || !witness.recorded {
+		t.Fatalf("entry refusal settlement: launches=%d calls=%v disposition=%t observation=%+v err=%v", len(engine.roots), policy.Calls, witness.recorded, out.Observation, err)
 	}
 	if name, code := dispatch.ClassifyOutcome(out, err); name != "refused" || code != 2 {
 		t.Fatalf("entry refusal = %s/%d", name, code)
@@ -74,7 +74,7 @@ func TestAdhocEntryRefusalRecordsDispositionAndReleasesGrant(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	terminal, err := dispatch.ReadRunOutcome(layout, policy.root, policy.root, out.RunID, func(*os.File) (bool, error) {
+	terminal, err := dispatch.ReadRunOutcome(layout, policy.Root, policy.Root, out.RunID, func(*os.File) (bool, error) {
 		t.Fatal("settled run unexpectedly busy")
 		return false, nil
 	})
@@ -82,11 +82,11 @@ func TestAdhocEntryRefusalRecordsDispositionAndReleasesGrant(t *testing.T) {
 		t.Fatalf("stored state refusal = %+v, %v", terminal, err)
 	}
 	raw, err := json.Marshal(out)
-	ref := fixtureGit(t, policy.root, "for-each-ref", "--format=%(refname)", "refs/heads/weft/lease")
+	ref := Git(t, policy.Root, "for-each-ref", "--format=%(refname)", "refs/heads/weft/lease")
 	if err != nil || ref == "" || !strings.Contains(string(raw), `"reason":"unmoved_branch_no_engine_launch"`) {
 		t.Fatalf("pre-entry refusal must disclose why its lease ref survives: ref=%q / %v", ref, err)
 	}
-	db, err := sql.Open("sqlite", filepath.Join(policy.root, ".weft", "daemon.db"))
+	db, err := sql.Open("sqlite", filepath.Join(policy.Root, ".weft", "daemon.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -95,8 +95,8 @@ func TestAdhocEntryRefusalRecordsDispositionAndReleasesGrant(t *testing.T) {
 }
 
 func TestAdhocRangeStopsAtEndBeforeEndWork(t *testing.T) {
-	gates := &fullRangeBaselineGates{}
-	deps, engine, policy := rangedFixture(t, fullRangeBaselineWorkflow, gates)
+	gates := &BaselineGates{}
+	deps, engine, policy := Ranged(t, BaselineWorkflow, gates)
 	input := dispatch.DispatchInput{Placement: "adhoc", EnqueueInput: dispatch.EnqueueInput{TaskID: "item", Executor: "fixture", Workflow: "opaque-baseline"}, StageRange: &worker.WorkflowRange{Entry: "alpha", End: "beta"}}
 	out, err := dispatch.NewService(deps).Dispatch(t.Context(), input)
 	if err != nil {
@@ -105,10 +105,10 @@ func TestAdhocRangeStopsAtEndBeforeEndWork(t *testing.T) {
 	if got, code := dispatch.ClassifyOutcome(out, err); got != "range_completed" || code != 0 {
 		t.Fatalf("outcome=%s/%d want range_completed/0", got, code)
 	}
-	if len(engine.roots) != 1 || !reflect.DeepEqual(gates.calls, []string{"baseline_alpha", "baseline_aux"}) || policy.current != "beta" {
-		t.Fatalf("roots=%v gates=%v state=%s", engine.roots, gates.calls, policy.current)
+	if len(engine.roots) != 1 || !reflect.DeepEqual(gates.calls, []string{"baseline_alpha", "baseline_aux"}) || policy.Current != "beta" {
+		t.Fatalf("roots=%v gates=%v state=%s", engine.roots, gates.calls, policy.Current)
 	}
-	if slices.Contains(policy.calls, "complete") {
+	if slices.Contains(policy.Calls, "complete") {
 		t.Fatal("range completed full provider task")
 	}
 	var states []string
@@ -131,7 +131,7 @@ func TestAdhocRangeStopsAtEndBeforeEndWork(t *testing.T) {
 	if !reflect.DeepEqual(states, []string{"alpha", "beta"}) || terminals != 1 {
 		t.Fatalf("states=%v terminals=%d", states, terminals)
 	}
-	db, err := sql.Open("sqlite", policy.root+"/.weft/daemon.db")
+	db, err := sql.Open("sqlite", policy.Root+"/.weft/daemon.db")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -156,11 +156,11 @@ func TestAdhocRangeStopsAtEndBeforeEndWork(t *testing.T) {
 	}
 }
 func TestAdhocRangeGateRefusalParity(t *testing.T) {
-	yaml := strings.Replace(fullRangeBaselineWorkflow, "gate: baseline_alpha, auto: true", "gate: baseline_alpha, auto: true, on_unavailable: fail", 1)
+	yaml := strings.Replace(BaselineWorkflow, "gate: baseline_alpha, auto: true", "gate: baseline_alpha, auto: true, on_unavailable: fail", 1)
 	for _, ranged := range []bool{false, true} {
 		t.Run(map[bool]string{false: "full", true: "range"}[ranged], func(t *testing.T) {
-			gates := &refusingRangeGate{}
-			deps, engine, _ := rangedFixture(t, yaml, gates)
+			gates := &RefusingRangeGate{}
+			deps, engine, _ := Ranged(t, yaml, gates)
 			input := dispatch.DispatchInput{Placement: "adhoc", EnqueueInput: dispatch.EnqueueInput{TaskID: "item", Executor: "fixture", Workflow: "opaque-baseline"}}
 			if ranged {
 				input.StageRange = &worker.WorkflowRange{Entry: "alpha", End: "beta"}
@@ -169,14 +169,14 @@ func TestAdhocRangeGateRefusalParity(t *testing.T) {
 			if got, code := dispatch.ClassifyOutcome(out, err); got != "gate_refused" || code != 1 {
 				t.Fatalf("outcome=%s/%d want gate_refused/1, err=%v", got, code, err)
 			}
-			if len(engine.roots) != 1 || !reflect.DeepEqual(gates.calls, []string{"baseline_alpha"}) {
-				t.Fatalf("engine=%d gates=%v", len(engine.roots), gates.calls)
+			if len(engine.roots) != 1 || !reflect.DeepEqual(gates.Calls, []string{"baseline_alpha"}) {
+				t.Fatalf("engine=%d gates=%v", len(engine.roots), gates.Calls)
 			}
 		})
 	}
 }
 func TestAdhocRangeReleaseFailureCannotClaimSuccess(t *testing.T) {
-	deps, _, policy := rangedFixture(t, fullRangeBaselineWorkflow, &fullRangeBaselineGates{})
+	deps, _, policy := Ranged(t, BaselineWorkflow, &BaselineGates{})
 	policy.releaseErr = errors.New("release receipt unavailable")
 	out, err := dispatch.NewService(deps).Dispatch(t.Context(), dispatch.DispatchInput{Placement: "adhoc", EnqueueInput: dispatch.EnqueueInput{TaskID: "item", Executor: "fixture", Workflow: "opaque-baseline"}, StageRange: &worker.WorkflowRange{Entry: "alpha", End: "beta"}})
 	if err == nil || !strings.Contains(err.Error(), "release receipt unavailable") {
@@ -196,7 +196,7 @@ func (s unavailableRangeStateSink) Deliver(ctx context.Context, event executor.R
 	return s.EventSink.Deliver(ctx, event)
 }
 func TestAdhocRangeRunStateFailureStopsBeforeEngine(t *testing.T) {
-	deps, engine, _ := rangedFixture(t, fullRangeBaselineWorkflow, &fullRangeBaselineGates{})
+	deps, engine, _ := Ranged(t, BaselineWorkflow, &BaselineGates{})
 	deps.Adhoc.WrapSink = func(s executor.EventSink) executor.EventSink { return unavailableRangeStateSink{s} }
 	out, err := dispatch.NewService(deps).Dispatch(t.Context(), dispatch.DispatchInput{Placement: "adhoc", EnqueueInput: dispatch.EnqueueInput{TaskID: "item", Executor: "fixture", Workflow: "opaque-baseline"}, StageRange: &worker.WorkflowRange{Entry: "alpha", End: "beta"}})
 	if got, code := dispatch.ClassifyOutcome(out, err); got != "recovery_required" || code != 7 {
@@ -233,15 +233,15 @@ func (s changedRangeBindingSink) Deliver(ctx context.Context, event executor.Run
 	return receipt, err
 }
 func TestAdhocRangeRechecksTaskBindingAtSeal(t *testing.T) {
-	deps, _, policy := rangedFixture(t, fullRangeBaselineWorkflow, &fullRangeBaselineGates{})
+	deps, _, policy := Ranged(t, BaselineWorkflow, &BaselineGates{})
 	deps.Adhoc.WrapSink = func(s executor.EventSink) executor.EventSink {
-		return changedRangeBindingSink{s, filepath.Join(policy.root, ".weft", "daemon.db")}
+		return changedRangeBindingSink{s, filepath.Join(policy.Root, ".weft", "daemon.db")}
 	}
 	out, err := dispatch.NewService(deps).Dispatch(t.Context(), dispatch.DispatchInput{Placement: "adhoc", EnqueueInput: dispatch.EnqueueInput{TaskID: "item", Executor: "fixture", Workflow: "opaque-baseline"}, StageRange: &worker.WorkflowRange{Entry: "alpha", End: "beta"}})
 	if err == nil || out.Observation == nil || out.Observation.Terminal.Confirmed {
 		t.Fatalf("changed binding sealed completion: err=%v", err)
 	}
-	db, openErr := sql.Open("sqlite", filepath.Join(policy.root, ".weft", "daemon.db"))
+	db, openErr := sql.Open("sqlite", filepath.Join(policy.Root, ".weft", "daemon.db"))
 	if openErr != nil {
 		t.Fatal(openErr)
 	}
@@ -252,7 +252,7 @@ func TestAdhocRangeRechecksTaskBindingAtSeal(t *testing.T) {
 	}
 }
 func TestAdhocRangeCompletionCarriesConfirmedResult(t *testing.T) {
-	deps, _, _ := rangedFixture(t, fullRangeBaselineWorkflow, &fullRangeBaselineGates{})
+	deps, _, _ := Ranged(t, BaselineWorkflow, &BaselineGates{})
 	out, err := dispatch.NewService(deps).Dispatch(t.Context(), dispatch.DispatchInput{Placement: "adhoc", EnqueueInput: dispatch.EnqueueInput{TaskID: "item", Executor: "fixture", Workflow: "opaque-baseline"}, StageRange: &worker.WorkflowRange{Entry: "alpha", End: "beta"}})
 	if err != nil {
 		t.Fatal(err)
@@ -307,12 +307,12 @@ func (s rangeSettlementFaultSink) Deliver(ctx context.Context, event executor.Ru
 func TestAdhocRangeSettlementFailuresHoldHandoff(t *testing.T) {
 	for _, fault := range []string{"seal", "release", "ready"} {
 		t.Run(fault, func(t *testing.T) {
-			deps, _, policy := rangedFixture(t, fullRangeBaselineWorkflow, &fullRangeBaselineGates{})
+			deps, _, policy := Ranged(t, BaselineWorkflow, &BaselineGates{})
 			if fault == "release" {
 				policy.releaseErr = errors.New("release refused")
 			} else {
 				deps.Adhoc.WrapSink = func(s executor.EventSink) executor.EventSink {
-					return rangeSettlementFaultSink{s, filepath.Join(policy.root, ".weft", "daemon.db"), fault}
+					return rangeSettlementFaultSink{s, filepath.Join(policy.Root, ".weft", "daemon.db"), fault}
 				}
 			}
 			out, err := dispatch.NewService(deps).Dispatch(t.Context(), dispatch.DispatchInput{Placement: "adhoc", EnqueueInput: dispatch.EnqueueInput{TaskID: "item", Executor: "fixture", Workflow: "opaque-baseline"}, StageRange: &worker.WorkflowRange{Entry: "alpha", End: "beta"}})
@@ -325,7 +325,7 @@ func TestAdhocRangeSettlementFailuresHoldHandoff(t *testing.T) {
 			if got, code := dispatch.ClassifyOutcome(out, err); fault == "ready" && (got != "recovery_required" || code != 7) {
 				t.Fatalf("ready acknowledgment uncertainty=%s/%d want recovery_required/7", got, code)
 			}
-			db, openErr := sql.Open("sqlite", filepath.Join(policy.root, ".weft", "daemon.db"))
+			db, openErr := sql.Open("sqlite", filepath.Join(policy.Root, ".weft", "daemon.db"))
 			if openErr != nil {
 				t.Fatal(openErr)
 			}
