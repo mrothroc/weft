@@ -1,6 +1,6 @@
 //go:build darwin || linux
 
-package cli
+package foregroundtest
 
 import (
 	"errors"
@@ -11,6 +11,8 @@ import (
 
 	"wefthq.dev/weft/core/execproc"
 	"wefthq.dev/weft/core/worker"
+	"wefthq.dev/weft/internal/cli"
+	"wefthq.dev/weft/internal/cli/internal/testaccess"
 	"wefthq.dev/weft/internal/daemon/dispatch"
 	"wefthq.dev/weft/internal/daemon/runcomposition"
 	"wefthq.dev/weft/internal/executor"
@@ -18,6 +20,7 @@ import (
 	"wefthq.dev/weft/internal/executor/pi"
 	"wefthq.dev/weft/internal/mcp"
 	"wefthq.dev/weft/internal/process"
+	"wefthq.dev/weft/internal/testutil/clifixture"
 	"wefthq.dev/weft/internal/worker/runtimepath"
 )
 
@@ -48,13 +51,13 @@ func adhocPromptSourceFixture(t *testing.T, script string) (root, capture string
 	if err != nil {
 		t.Fatal(err)
 	}
-	cliFixtureGit(t, root, "init", "-q", "-b", "main")
-	settingsWrite(t, filepath.Join(root, ".gitignore"), ".weft/daemon.db*\n")
+	clifixture.Git(t, root, "init", "-q", "-b", "main")
+	clifixture.SettingsWrite(t, filepath.Join(root, ".gitignore"), ".weft/daemon.db*\n")
 	if err := os.WriteFile(filepath.Join(root, "result.txt"), nil, 0600); err != nil {
 		t.Fatal(err)
 	}
-	cliFixtureGit(t, root, "add", ".")
-	cliFixtureGit(t, root, "-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", "commit", "-qm", "initial")
+	clifixture.Git(t, root, "add", ".")
+	clifixture.Git(t, root, "-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", "commit", "-qm", "initial")
 	resolver, err := process.NewProcessResolver(t.Context(), root, nil)
 	if err != nil {
 		t.Fatal(err)
@@ -72,7 +75,7 @@ func adhocPromptSourceFixture(t *testing.T, script string) (root, capture string
 		ProjectRoot: root, ProcessResolver: resolver,
 		Adhoc: &dispatch.AdhocDeps{
 			RuntimeInputs: runtimepath.Capture(),
-			Capabilities:  runcomposition.Capabilities{Gates: &cliFixtureGate{}, Prompts: worker.DefaultPromptContextExtractor()},
+			Capabilities:  runcomposition.Capabilities{Gates: &clifixture.Gate{}, Prompts: worker.DefaultPromptContextExtractor()},
 			EngineFactory: runcomposition.EngineFactoryFromRegistry(registry),
 		},
 	})
@@ -162,7 +165,7 @@ func TestTasksDispatchAdhocPromptFileStdinAndTimeout(t *testing.T) {
 		tasksDispatchCmd.SetContext(execproc.WithProcessIdentityProbe(t.Context(), deadlineProbe{}))
 		tasksDispatchCmd.SetArgs([]string{"--placement", "adhoc", "--prompt", request, "--timeout", "3s", "--executor", "fixture", "--root", root})
 		err := tasksDispatchCmd.Execute()
-		var exit *DispatchExitError
+		var exit *cli.DispatchExitError
 		if !errors.As(err, &exit) || exit.Outcome != "run_timeout" || exit.Code != 5 {
 			t.Fatalf("err = %v, want run_timeout exit 5", err)
 		}
@@ -184,14 +187,12 @@ func TestTasksDispatchAdhocFlagsRefusedForPoolAndNamed(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			singleShotCommandFixture(t)
-			pool := &singleShotPoolTripwire{}
-			previous := tasksDispatchInvokerFactory
-			tasksDispatchInvokerFactory = func() (dispatchInvoker, error) { return pool, nil }
-			t.Cleanup(func() { tasksDispatchInvokerFactory = previous })
+			pool := &clifixture.PoolTripwire{}
+			cli.BindDispatchForTest(testaccess.New(), t.Cleanup, pool)
 			tasksDispatchCmd.SetArgs(tc.args)
 			requireRefusalReason(t, tasksDispatchCmd.Execute(), dispatch.ReasonFlagUnsupported)
-			if pool.calls != 0 {
-				t.Fatalf("refused flag reached the pool invoker %d times", pool.calls)
+			if pool.Calls != 0 {
+				t.Fatalf("refused flag reached the pool invoker %d times", pool.Calls)
 			}
 		})
 	}

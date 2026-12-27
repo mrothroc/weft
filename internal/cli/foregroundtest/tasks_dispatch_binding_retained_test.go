@@ -1,6 +1,6 @@
 //go:build darwin || linux
 
-package cli
+package foregroundtest
 
 import (
 	"bytes"
@@ -14,11 +14,13 @@ import (
 	"testing"
 
 	"wefthq.dev/weft/core/plugin/daemonproto"
+	"wefthq.dev/weft/internal/cli"
 	"wefthq.dev/weft/internal/daemon/adhoclease"
 	"wefthq.dev/weft/internal/daemon/dispatch"
 	iexecutor "wefthq.dev/weft/internal/executor"
 	"wefthq.dev/weft/internal/mcp"
 	"wefthq.dev/weft/internal/testutil/adhocpolicy"
+	"wefthq.dev/weft/internal/testutil/clifixture"
 )
 
 // retainedBindingHarness wires a dispatch fixture whose provider loses the
@@ -65,7 +67,7 @@ func newRetainedBindingHarness(t *testing.T) retainedBindingHarness {
 		}
 		return provider.Call(ctx, method, raw)
 	}
-	policy := diagnosticPolicy{}
+	policy := clifixture.DiagnosticPolicy{}
 	deps.DispatchDeps = &dispatch.DispatchDeps{Lifecycle: policy, Hydrator: iexecutor.NewMapHydrator()}
 	deps.PrerequisitePolicy = func(context.Context, dispatch.DispatchTask, bool) (dispatch.PrerequisiteResult, error) {
 		return dispatch.PrerequisiteResult{MayBegin: true}, nil
@@ -105,8 +107,8 @@ func TestDispatchRetainedTaskBindingRefusesBeforeEffects(t *testing.T) {
 			if err := db.QueryRow(`SELECT b.binding_id,g.run_id FROM adhoc_task_bindings b JOIN adhoc_grants g USING(lease_token) WHERE b.phase<>'closed'`).Scan(&bindingID, &retainedRun); err != nil {
 				t.Fatalf("first dispatch did not retain a binding: %v\n%s", err, &firstOut)
 			}
-			if h.engine.calls != 0 || *h.reserveCalls != 0 {
-				t.Fatalf("first dispatch launched engine or reserve: engine=%d reserve=%d", h.engine.calls, *h.reserveCalls)
+			if h.engine.Calls != 0 || *h.reserveCalls != 0 {
+				t.Fatalf("first dispatch launched engine or reserve: engine=%d reserve=%d", h.engine.Calls, *h.reserveCalls)
 			}
 			before := adhocTableCounts(t, db)
 
@@ -114,7 +116,7 @@ func TestDispatchRetainedTaskBindingRefusesBeforeEffects(t *testing.T) {
 			tasksDispatchCmd.SetOut(&out)
 			tasksDispatchCmd.SetArgs(args)
 			err = tasksDispatchCmd.Execute()
-			var exit *DispatchExitError
+			var exit *cli.DispatchExitError
 			if !errors.As(err, &exit) || exit.Code != 2 {
 				t.Fatalf("redispatch err=%v output=%s", err, &out)
 			}
@@ -156,8 +158,8 @@ func TestDispatchRetainedTaskBindingRefusesBeforeEffects(t *testing.T) {
 			if after := adhocTableCounts(t, db); after != before {
 				t.Fatalf("refused attempt changed adhoc state: before=%v after=%v", before, after)
 			}
-			if h.engine.calls != 0 || *h.reserveCalls != 0 {
-				t.Fatalf("refused attempt launched engine or claim: engine=%d reserve=%d", h.engine.calls, *h.reserveCalls)
+			if h.engine.Calls != 0 || *h.reserveCalls != 0 {
+				t.Fatalf("refused attempt launched engine or claim: engine=%d reserve=%d", h.engine.Calls, *h.reserveCalls)
 			}
 		})
 	}
@@ -176,7 +178,7 @@ func TestDispatchRetainedTaskBindingRefusesAcrossLinkedWorktrees(t *testing.T) {
 	// treat it as a linked worktree of the main project instead of a separate
 	// project root.
 	linkedPath := filepath.Join(filepath.Dir(h.root), "linked-"+filepath.Base(h.root))
-	cliFixtureGit(t, h.root, "worktree", "add", "--detach", linkedPath, "HEAD")
+	clifixture.Git(t, h.root, "worktree", "add", "--detach", linkedPath, "HEAD")
 	if err := os.RemoveAll(filepath.Join(linkedPath, ".weft")); err != nil {
 		t.Fatal(err)
 	}
@@ -214,7 +216,7 @@ func TestDispatchRetainedTaskBindingRefusesAcrossLinkedWorktrees(t *testing.T) {
 	tasksDispatchCmd.SetOut(&out)
 	tasksDispatchCmd.SetArgs([]string{"task", "--placement", "adhoc", "--executor", "fixture", "--workflow", "cli-fixture", "--root", linkedRoot})
 	err = tasksDispatchCmd.Execute()
-	var exit *DispatchExitError
+	var exit *cli.DispatchExitError
 	if !errors.As(err, &exit) || exit.Code != 2 {
 		t.Fatalf("linked redispatch err=%v output=%s", err, &out)
 	}
@@ -238,8 +240,8 @@ func TestDispatchRetainedTaskBindingRefusesAcrossLinkedWorktrees(t *testing.T) {
 	if after := adhocTableCounts(t, db); after != before {
 		t.Fatalf("refused linked attempt changed adhoc state: before=%v after=%v", before, after)
 	}
-	if h.engine.calls != 0 || *h.reserveCalls != 0 {
-		t.Fatalf("refused linked attempt launched engine or claim: engine=%d reserve=%d", h.engine.calls, *h.reserveCalls)
+	if h.engine.Calls != 0 || *h.reserveCalls != 0 {
+		t.Fatalf("refused linked attempt launched engine or claim: engine=%d reserve=%d", h.engine.Calls, *h.reserveCalls)
 	}
 }
 
