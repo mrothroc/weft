@@ -54,7 +54,10 @@ constant-row diagnostic shape and refuses incompatible objects. An older
 initializer cannot recreate tables alongside the migrated history; its index
 creation fails on the view. Already-open old writers fail after schema reprepare.
 The historical timestamp limitation still applies before this migration commits.
-M0 must still prove process quiescence, including retained read transactions and
+
+The operator will hand-migrate any remaining pre-v0.10.0 escalation databases,
+so automated migration for those installations is no longer planned.
+Owner maintenance must still prove process quiescence, including retained read transactions and
 unproven drains; these guards are not process-drain evidence.
 
 ## Concurrent initialization

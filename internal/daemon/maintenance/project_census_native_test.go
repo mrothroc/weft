@@ -437,13 +437,6 @@ func TestM0ScopedQuiescenceComposition(t *testing.T) {
 	fixture := filepath.Join(filepath.Dir(here), "internal/profiletest/native.go")
 	checkProfileAdapterReturn(t, fixture, "CheckScopedProjectQuiescenceForTest",
 		"projectcensustest.CheckScopedProjectQuiescenceForTest(ctx, request, capture, required)")
-	raw, err := os.ReadFile(filepath.Join(filepath.Dir(here), "internal/profiletest/native.go"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if strings.Contains(string(raw), "m0Repository(t)") {
-		t.Fatal("moved fixture depends on scanner locator")
-	}
 	facade := filepath.Join(filepath.Dir(here), "project_census.go")
 	fixed := false
 	ast.Inspect(profileFunction(t, facade, "CheckProjectQuiescence").Body, func(n ast.Node) bool {
