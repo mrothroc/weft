@@ -46,6 +46,11 @@ Full docs:
 - **`weft gate run` imports no plugin code** and passes only on an explicit
   provider `passed`; its exit contract is pinned in `test/e2e/runtime/gate_test.go`.
   Do not hand-copy evidence help text into tests.
+- **A new call on the dispatch path must be classified.** The functions behind
+  `weft tasks dispatch` are listed in `dispatchIngressCalls` in
+  `internal/daemon/dispatch_ingress_test.go`, which fails on any call it has not
+  classified. Add the call there with a comment saying why it has no effect, or route
+  the effect through `dispatch.Service`.
 - **`weft workflow show` and dispatch share one loader**
   (`core/process.LoadProjectWorkflowFile`) and one tier-1 body check
   (`core/process.RejectUnsupportedProjectGateBodies`), and `workflow show` validates

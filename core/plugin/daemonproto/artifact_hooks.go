@@ -8,6 +8,13 @@ import (
 )
 
 const MethodArtifactHookContract = "artifact_hook_contract"
+const ArtifactEscalationExtension = "adhoc-artifact-escalation-v1"
+const ArtifactEscalationVersion = 1
+
+func (c ArtifactHookContract) SupportsArtifactEscalation() bool {
+	return slices.Contains(c.Extensions, ArtifactEscalationExtension)
+}
+
 const ArtifactFindingsExtension = "artifact-findings-v1"
 const ArtifactFindingIdentityExtension = "artifact-finding-identity-v1"
 const ArtifactFindingIdentityCapability = "execution:" + ArtifactFindingIdentityExtension
