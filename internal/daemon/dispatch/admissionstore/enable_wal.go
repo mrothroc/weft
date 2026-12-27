@@ -8,6 +8,7 @@ import (
 
 	"wefthq.dev/weft/internal/daemon/adhoclease"
 	"wefthq.dev/weft/internal/daemon/escalation"
+	"wefthq.dev/weft/internal/daemon/escalation/inboxschema"
 	"wefthq.dev/weft/internal/daemon/sqliteuri"
 	"wefthq.dev/weft/internal/sqliteguard"
 )
@@ -21,6 +22,9 @@ func (s *Store) EnableWAL(ctx context.Context) (mode string, err error) {
 	identity, err := os.Lstat(s.path)
 	if err != nil {
 		return "", err
+	}
+	if err = inboxschema.Probe(ctx, s.path, 0); err != nil {
+		return "", contended(err)
 	}
 	release, err := retainWALReader(ctx, s.path)
 	if err != nil {

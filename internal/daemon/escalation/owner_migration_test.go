@@ -23,19 +23,20 @@ func TestEscalationOwnerUpgradePreservesHistory(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err = db.Exec(string(ddl)); err != nil {
+	current := strings.NewReplacer("escalations", HistoryTableName, "_escalation_meta", MetadataTableName)
+	if _, err = db.Exec(current.Replace(string(ddl))); err != nil {
 		t.Fatal(err)
 	}
 	for _, q := range []string{
-		`INSERT INTO escalations(id,task_id,question,options_json,metadata_json,created_at,resolved_at,answer,resolved_by,executor_name,context_summary,worktree_path) VALUES('pending','task','choose','["yes","no"]','{"source":"original","workspace":"inspection"}','2026-11-01T00:00:00.100000000Z',NULL,'','','fixture','retained context','inspection')`,
-		`INSERT INTO escalations(id,task_id,question,options_json,metadata_json,created_at,resolved_at,answer,resolved_by,executor_name,context_summary,worktree_path) VALUES('answered','task','choose again','["yes"]','{"source":"original","workspace":"other"}','2026-11-01T00:00:00.200000000Z','2026-11-01T01:00:00.200000000Z','yes','operator','fixture','other context','other')`,
-		`INSERT INTO _escalation_meta(key,value) VALUES('timestamps_normalized','1')`,
+		`INSERT INTO decision_inbox(id,task_id,question,options_json,metadata_json,created_at,resolved_at,answer,resolved_by,executor_name,context_summary,worktree_path) VALUES('pending','task','choose','["yes","no"]','{"source":"original","workspace":"inspection"}','2026-11-01T00:00:00.100000000Z',NULL,'','','fixture','retained context','inspection')`,
+		`INSERT INTO decision_inbox(id,task_id,question,options_json,metadata_json,created_at,resolved_at,answer,resolved_by,executor_name,context_summary,worktree_path) VALUES('answered','task','choose again','["yes"]','{"source":"original","workspace":"other"}','2026-11-01T00:00:00.200000000Z','2026-11-01T01:00:00.200000000Z','yes','operator','fixture','other context','other')`,
+		`INSERT INTO _decision_inbox_meta(key,value) VALUES('timestamps_normalized','1')`,
 	} {
 		if _, err = db.Exec(q); err != nil {
 			t.Fatal(err)
 		}
 	}
-	rows, err := db.Query(`SELECT id,task_id,question,options_json,metadata_json,created_at,resolved_at,answer,resolved_by,executor_name,context_summary,worktree_path FROM escalations ORDER BY created_at,rowid`)
+	rows, err := db.Query(`SELECT id,task_id,question,options_json,metadata_json,created_at,resolved_at,answer,resolved_by,executor_name,context_summary,worktree_path FROM decision_inbox ORDER BY created_at,rowid`)
 	if err != nil {
 		t.Fatal(err)
 	}

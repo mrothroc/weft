@@ -14,6 +14,7 @@ import (
 
 	_ "modernc.org/sqlite"
 	"wefthq.dev/weft/core/executor"
+	"wefthq.dev/weft/internal/daemon/escalation/inboxschema"
 	"wefthq.dev/weft/internal/daemon/sqliteuri"
 )
 
@@ -42,6 +43,9 @@ func (s *Store) open(ctx context.Context, create bool) (*sql.DB, error) {
 	if create {
 		mode = "rwc"
 	}
+	if err := retryTransient(ctx, func() error { return inboxschema.Probe(ctx, s.path, 0) }); err != nil {
+		return nil, err
+	}
 	db, err := sql.Open("sqlite", s.connectionURI(mode))
 	if err != nil {
 		return nil, err
@@ -50,7 +54,13 @@ func (s *Store) open(ctx context.Context, create bool) (*sql.DB, error) {
 	if create {
 		bounded, cancel := context.WithTimeout(ctx, 5*time.Second)
 		defer cancel()
-		err = retryBusy(bounded, func() error { _, e := db.ExecContext(bounded, "PRAGMA journal_mode=WAL"); return e })
+		err = retryBusy(bounded, func() error {
+			if e := inboxschema.CheckCatalog(bounded, db); e != nil {
+				return e
+			}
+			_, e := db.ExecContext(bounded, "PRAGMA journal_mode=WAL")
+			return e
+		})
 		if err != nil {
 			return nil, errors.Join(err, db.Close())
 		}
@@ -117,6 +127,9 @@ func immediate(ctx context.Context, db *sql.DB, fn func(*sql.Conn) error) (err e
 			err = errors.Join(err, e)
 		}
 	}()
+	if err = inboxschema.CheckCatalog(ctx, conn); err != nil {
+		return err
+	}
 	if err = fn(conn); err != nil {
 		return err
 	}

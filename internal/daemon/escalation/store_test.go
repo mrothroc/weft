@@ -634,7 +634,7 @@ func TestEscalation_ContextSummaryAndWorktreePath_DefaultEmpty(t *testing.T) {
 }
 
 // TestNewStore_UpgradesLegacyEscalationSchema proves NewStore migrates a
-// pre-existing escalations table that predates the migrated columns: the
+// pre-existing decision_inbox table that predates the migrated columns: the
 // columns are added and an existing legacy row reads back through GetEscalation
 // with default values.
 func TestNewStore_UpgradesLegacyEscalationSchema(t *testing.T) {
@@ -645,7 +645,7 @@ func TestNewStore_UpgradesLegacyEscalationSchema(t *testing.T) {
 		t.Fatalf("open legacy db: %v", err)
 	}
 	if _, err := db.Exec(`
-CREATE TABLE escalations (
+CREATE TABLE decision_inbox (
     id            TEXT PRIMARY KEY,
     task_id       TEXT NOT NULL,
     question      TEXT NOT NULL,
@@ -655,14 +655,14 @@ CREATE TABLE escalations (
     answer        TEXT NOT NULL DEFAULT '',
     executor_name TEXT NOT NULL DEFAULT ''
 );
-CREATE INDEX IF NOT EXISTS idx_escalations_task ON escalations(task_id);
-CREATE INDEX IF NOT EXISTS idx_escalations_pending ON escalations(resolved_at) WHERE resolved_at IS NULL;
+CREATE INDEX IF NOT EXISTS idx_decision_inbox_task ON decision_inbox(task_id);
+CREATE INDEX IF NOT EXISTS idx_decision_inbox_pending ON decision_inbox(resolved_at) WHERE resolved_at IS NULL;
 `); err != nil {
 		t.Fatalf("create legacy schema: %v", err)
 	}
 	createdAt := time.Date(2026, time.June, 9, 12, 0, 0, 0, time.UTC)
 	if _, err := db.Exec(
-		`INSERT INTO escalations (id, task_id, question, options_json, created_at, resolved_at, answer, executor_name)
+		`INSERT INTO decision_inbox (id, task_id, question, options_json, created_at, resolved_at, answer, executor_name)
 		 VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
 		"legacy-1", "legacy-task", "Legacy question?", `["yes","no"]`, createdAt.Format(time.RFC3339Nano), nil, "", "agent-legacy",
 	); err != nil {

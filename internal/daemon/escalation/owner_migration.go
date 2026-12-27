@@ -8,12 +8,16 @@ import (
 	"strconv"
 
 	"wefthq.dev/weft/core/jsonstrict"
+	"wefthq.dev/weft/internal/daemon/escalation/inboxschema"
 	"wefthq.dev/weft/internal/sqliteguard"
 )
 
 // SchemaVersion versions only this store's tables in the shared daemon file.
 // Unversioned stores are version zero; unrelated store versions are not touched.
 const SchemaVersion = 1
+
+// LegacyEscalationSchemaError requires offline migration of the named table.
+type LegacyEscalationSchemaError = inboxschema.LegacyEscalationSchemaError
 
 type SchemaVersionMismatchError struct{ Have, Want int }
 
@@ -42,22 +46,18 @@ CREATE TABLE IF NOT EXISTS escalation_owner_receipts (
 func storedSchemaVersion(ctx context.Context, q interface {
 	QueryRowContext(context.Context, string, ...any) *sql.Row
 }) (int, error) {
+	if err := inboxschema.CheckCatalog(ctx, q); err != nil {
+		return 0, err
+	}
 	var exists int
 	if err := q.QueryRowContext(ctx, `SELECT count(*) FROM sqlite_master WHERE name='_decision_inbox_meta' AND type='table'`).Scan(&exists); err != nil {
 		return 0, err
 	}
-	meta := "_decision_inbox_meta"
 	if exists == 0 {
-		if err := q.QueryRowContext(ctx, `SELECT count(*) FROM sqlite_master WHERE name='_escalation_meta' AND type='table'`).Scan(&exists); err != nil {
-			return 0, err
-		}
-		if exists == 0 {
-			return 0, nil
-		}
-		meta = "_escalation_meta"
+		return 0, nil
 	}
 	var raw string
-	err := q.QueryRowContext(ctx, `SELECT value FROM `+meta+` WHERE key='schema_version'`).Scan(&raw)
+	err := q.QueryRowContext(ctx, `SELECT value FROM _decision_inbox_meta WHERE key='schema_version'`).Scan(&raw)
 	if errors.Is(err, sql.ErrNoRows) {
 		return 0, nil
 	}
@@ -124,9 +124,7 @@ func initializeOwnerSchema(ctx context.Context, db *sql.DB) error {
 			return &sqliteguard.MaintenanceError{Reason: "owner_unavailable"}
 		}
 	}
-	if err = renameInboxTables(ctx, conn); err != nil {
-		return err
-	}
+
 	if _, err = conn.ExecContext(ctx, escalationSchema); err != nil {
 		return err
 	}
@@ -135,9 +133,7 @@ func initializeOwnerSchema(ctx context.Context, db *sql.DB) error {
 			return err
 		}
 	}
-	if err = installOldNameGuards(ctx, conn); err != nil {
-		return err
-	}
+
 	if err = sqliteguard.EnsureTables(ctx, conn, ownerMigrationDDL, true); err != nil {
 		return err
 	}
@@ -195,4 +191,17 @@ func (c schemaConnection) Query(q string, args ...any) (*sql.Rows, error) {
 }
 func (c schemaConnection) Exec(q string, args ...any) (sql.Result, error) {
 	return c.conn.ExecContext(c.ctx, q, args...)
+}
+
+func verifyInboxTables(ctx context.Context, db *sql.DB) error {
+	for _, name := range []string{HistoryTableName, MetadataTableName} {
+		var kind string
+		if err := db.QueryRowContext(ctx, `SELECT type FROM sqlite_master WHERE name=?`, name).Scan(&kind); err != nil {
+			return err
+		}
+		if kind != "table" {
+			return &sqliteguard.SchemaError{Object: name}
+		}
+	}
+	return nil
 }
