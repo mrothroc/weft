@@ -560,8 +560,11 @@ func TestExternalEffectCensusTargetDeadline(t *testing.T) {
 		baselineGit(t, remote, "update-ref", "refs/tags/timeout", seed)
 		return gate.StageOutput{}, nil
 	}}
-	ctx := WithExternalEffectCheckOptions(t.Context(), ExternalEffectCheckOptions{EndpointTimeout: 2 * time.Second})
-	err := runCensusFixture(ctx, ws, engine)
+	// Keep the production endpoint budget: a 2s EndpointTimeout also bounded
+	// the baseline ref advertisement read and could expire there under host
+	// load before the postcheck target_closure blocker was reached. The
+	// postcheck sleep still exceeds the production deadline.
+	err := runCensusFixture(t.Context(), ws, engine)
 	if _, statErr := os.Stat(receipt); statErr != nil {
 		t.Fatalf("target closure blocker not reached: %v", statErr)
 	}
