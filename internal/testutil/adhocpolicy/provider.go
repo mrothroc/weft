@@ -20,6 +20,8 @@ type slot struct {
 	cancelled bool
 }
 type Provider struct {
+	// Artifact customizes the first reply before the provider freezes it for replay.
+	Artifact    func(daemonproto.AdhocEffectParams, *daemonproto.AdhocEffectReceipt) error
 	mu          sync.Mutex
 	scope       daemonproto.AdhocAttachmentScope
 	incarnation string
@@ -130,6 +132,11 @@ func (p *Provider) Call(ctx context.Context, method string, raw json.RawMessage)
 	receipt, err := daemonproto.NewAdhocEffectReceipt(request, phase, refusal)
 	if err != nil {
 		return nil, err
+	}
+	if c.Kind == "artifact" && p.Artifact != nil {
+		if err = p.Artifact(request, &receipt); err != nil {
+			return nil, err
+		}
 	}
 	if c.Kind == "escalate" && effectErr == nil {
 		command, e := daemonproto.DecodeTaskAdhocCommand(request.Operation.Command)

@@ -71,6 +71,12 @@ Full docs:
 file into this package raced a parallel scanner of the real tree and failed
 `make check`; copy what you need into `t.TempDir()` and probe the copy.
 
+**Both dispatch placements pin the local-commit prompt line.**
+`TestAdhocPromptIncludesLocalCommitRule` covers ad hoc, and
+`TestPoolNoWorkflowPromptIncludesLocalCommitRule` dispatches a no-workflow pool
+lease through the shared worker engine factory so an ad hoc-only injection
+cannot pass. Keep both assertions against the literal rule and preamble.
+
 **This package uses `GO_TEST_TIMEOUT` (10m by default).** Use the `default` key
 from `make print-test-timeouts` to see its configured limit. Put enrollment tests
 in `internal/cli/enrolltest` and workspace recovery tests in

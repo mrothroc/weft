@@ -3,7 +3,9 @@ package daemonproto
 import (
 	"encoding/json"
 	"slices"
+	"strings"
 	"time"
+	"unicode"
 
 	"wefthq.dev/weft/core/executor"
 )
@@ -52,7 +54,10 @@ func validAdhocReceipt(r AdhocEffectReceipt, p AdhocEffectParams) bool {
 	}
 	if p.Operation.Kind == "artifact" {
 		if r.Phase == "refused" {
-			return r.Artifact == nil && slices.Contains(executor.ArtifactFailureReasons(), r.ArtifactReason) && r.Event == nil
+			if r.Artifact != nil || !slices.Contains(executor.ArtifactFailureReasons(), r.ArtifactReason) {
+				return false
+			}
+			return r.Event == nil || validArtifactEscalation(command, r)
 		}
 		if command.Artifact == nil || r.Artifact == nil || r.ArtifactReason != "" || executor.ValidateArtifactAck(*command.Artifact, *r.Artifact) != nil {
 			return false
@@ -67,6 +72,25 @@ func validAdhocReceipt(r AdhocEffectReceipt, p AdhocEffectParams) bool {
 		return sameEscalationEvents(r.Event, command.Event)
 	}
 	return r.Event == nil
+}
+
+// A refusal may request review, but only the eventual terminal command
+// carries execution evidence or authority to pause the task.
+func validArtifactEscalation(c TaskAdhocCommand, r AdhocEffectReceipt) bool {
+	e := r.Event
+	if c.ArtifactEscalationVersion != ArtifactEscalationVersion || r.ArtifactReason != "ARTIFACT_HOOK_FAILED" ||
+		strings.TrimSpace(r.Refusal) == "" || r.RefusalKind != "" ||
+		e.TaskID != r.Scope.TaskRef || e.Reason != executor.EscalationReasonHumanReviewRequest ||
+		e.Diagnostic != nil || e.Dehydration != nil || e.TargetEngine != "" || len(e.GateHistory) != 0 ||
+		e.RevisionCount != 0 || e.RevisionBudget != 0 || string(e.TaskSpec) != "null" {
+		return false
+	}
+	return validReviewText(e.Question) && len(e.Metadata) == 1 && validReviewText(e.Metadata["review_session_id"]) &&
+		len(e.Options) > 0 && len(e.Options) <= 16 && !slices.ContainsFunc(e.Options, func(v string) bool { return !validReviewText(v) })
+}
+
+func validReviewText(s string) bool {
+	return s != "" && len(s) <= 512 && strings.TrimSpace(s) == s && strings.IndexFunc(s, unicode.IsControl) < 0
 }
 
 func DecodeAdhocEffectResult(raw json.RawMessage, p AdhocEffectParams) (AdhocEffectResult, error) {
