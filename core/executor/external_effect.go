@@ -16,7 +16,13 @@ const (
 	// ExternalEffectScopeAttested is the scope string for the v2 attested
 	// profile. It covers every ref the run's bound channel could update, not
 	// only refs visible in a read advertisement.
-	ExternalEffectScopeAttested          = "configured_git_refs_v2"
+	ExternalEffectScopeAttested = "configured_git_refs_v2"
+	// These defaults bound every observation phase, including baseline ref
+	// advertisement reads. Tests that want a tight postcheck deadline must not
+	// lower EndpointTimeout when baseline setup runs under the same budget: a
+	// 2s endpoint timeout can expire during the baseline read under host load.
+	// Prefer proving the phase under test from observed outcomes and strict-read
+	// logs rather than from an artificial deadline.
 	DefaultExternalEffectCheckTimeout    = 30 * time.Second
 	DefaultExternalEffectEndpointTimeout = 10 * time.Second
 )
@@ -261,6 +267,9 @@ func ExecuteObserved(runCtx, attemptCtx context.Context, engine RuntimeEngine, l
 	footprint, previousDigest, err := loadEffectFootprint(baselineCtx, reader, ws, lease)
 	if err != nil {
 		e.Reason = "baseline_unreadable"
+		if errors.Is(err, errEffectStorePlatformUnsupported) {
+			e.Reason = "platform_unsupported"
+		}
 		e.setObservationFailure("baseline", nil, err)
 		warnEffectCommandFailures(err, e.Reason)
 		return gate.StageOutput{}, &ExternalEffectCheckError{Evidence: e, Err: err}

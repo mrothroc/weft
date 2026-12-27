@@ -133,15 +133,21 @@ func authorityRoot(create bool) (string, error) {
 }
 
 func resolveAuthorityRoot(inputs Inputs, create, candidate bool) (string, error) {
+	// The HOME-derived default authority root has no environment variable, so
+	// its refusals must not suggest WEFT_RUNTIME_DIR.
+	name := "ad hoc authority root"
+	if inputs.AuthorityDir != "" {
+		name = AuthorityEnv
+	}
 	selectRoot := func(root string) (string, error) {
 		if candidate {
-			if err := privateRoot(root); err != nil {
+			if err := privateRoot(root, name); err != nil {
 				return "", err
 			}
 			physical, err := executor.CanonicalWorktreePath(root)
 			return filepath.FromSlash(physical), err
 		}
-		return selectAuthorityRoot(root, create)
+		return selectAuthorityRoot(root, create, name)
 	}
 	if override := inputs.AuthorityDir; override != "" {
 		if !filepath.IsAbs(override) {
@@ -197,24 +203,24 @@ func resolveAuthorityRoot(inputs Inputs, create, candidate bool) (string, error)
 	}
 	return selectRoot(root)
 }
-func selectAuthorityRoot(root string, create bool) (string, error) {
+func selectAuthorityRoot(root string, create bool, name string) (string, error) {
 	if create {
-		return ensureAuthorityRoot(root)
+		return ensureAuthorityRoot(root, name)
 	}
-	if err := privateRoot(root); err != nil {
+	if err := privateRoot(root, name); err != nil {
 		return "", err
 	}
 	return filepath.EvalSymlinks(root)
 }
 
-func ensureAuthorityRoot(root string) (string, error) {
-	if err := privateRoot(root); err != nil {
+func ensureAuthorityRoot(root, name string) (string, error) {
+	if err := privateRoot(root, name); err != nil {
 		return "", err
 	}
 	if err := EnsurePrivateDirectory(root); err != nil {
 		return "", err
 	}
-	if err := privateRoot(root); err != nil {
+	if err := privateRoot(root, name); err != nil {
 		return "", err
 	}
 	return filepath.EvalSymlinks(root)
@@ -314,7 +320,7 @@ func Resolve(override, home string) (Layout, error) {
 	if filepath.Dir(original) == original {
 		return Layout{}, fmt.Errorf("%s cannot be filesystem root", Env)
 	}
-	if err := privateRoot(original); err != nil {
+	if err := privateRoot(original, Env); err != nil {
 		return Layout{}, err
 	}
 	canonical, err := executor.CanonicalWorktreePath(original)
@@ -328,25 +334,25 @@ func Resolve(override, home string) (Layout, error) {
 	return layout, nil
 }
 
-func privateRoot(path string) error {
+func privateRoot(path, name string) error {
 	info, err := os.Lstat(path)
 	if os.IsNotExist(err) {
 		return nil
 	}
 	if err != nil {
-		return fmt.Errorf("inspect worker runtime root %q: %w", path, err)
+		return fmt.Errorf("inspect %s %q: %w", name, path, err)
 	}
 	if info.Mode()&os.ModeSymlink != 0 {
-		return fmt.Errorf("WEFT_RUNTIME_DIR %s has mode %04o and is a symlink; replace it with a real directory owned by you, then chmod 0700 %s", path, info.Mode().Perm(), path)
+		return fmt.Errorf("%s %s has mode %04o and is a symlink; replace it with a real directory owned by you, then chmod 0700 %s", name, path, info.Mode().Perm(), path)
 	}
 	if !info.IsDir() {
-		return fmt.Errorf("WEFT_RUNTIME_DIR %s has mode %04o and is not a directory; replace it with a real directory owned by you, then chmod 0700 %s", path, info.Mode().Perm(), path)
+		return fmt.Errorf("%s %s has mode %04o and is not a directory; replace it with a real directory owned by you, then chmod 0700 %s", name, path, info.Mode().Perm(), path)
 	}
 	if info.Mode().Perm() != 0700 {
-		return fmt.Errorf("WEFT_RUNTIME_DIR %s has mode %04o; it must be 0700 and owned by you (chmod 0700 %s)", path, info.Mode().Perm(), path)
+		return fmt.Errorf("%s %s has mode %04o; it must be 0700 and owned by you (chmod 0700 %s)", name, path, info.Mode().Perm(), path)
 	}
 	if !rootOwnedByUser(info) {
-		return fmt.Errorf("WEFT_RUNTIME_DIR %s has mode %04o but is not owned by you; it must be 0700 and owned by you (chown %d %s; chmod 0700 %s)", path, info.Mode().Perm(), os.Getuid(), path, path)
+		return fmt.Errorf("%s %s has mode %04o but is not owned by you; it must be 0700 and owned by you (chown %d %s; chmod 0700 %s)", name, path, info.Mode().Perm(), os.Getuid(), path, path)
 	}
 	return nil
 }
@@ -360,10 +366,10 @@ func ValidateLayout(l Layout) error {
 	if !filepath.IsAbs(l.Root) || l.original == "" {
 		return fmt.Errorf("invalid worker runtime layout")
 	}
-	if err := privateRoot(l.original); err != nil {
+	if err := privateRoot(l.original, Env); err != nil {
 		return err
 	}
-	if err := privateRoot(l.Root); err != nil {
+	if err := privateRoot(l.Root, Env); err != nil {
 		return err
 	}
 	canonical, err := executor.CanonicalWorktreePath(l.original)

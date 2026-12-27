@@ -408,9 +408,10 @@ exit 0`, effectShellQuote(git), effectShellQuote(entered), effectShellQuote(git)
 	if string(history) == "203001010000\n203001020000\n" {
 		last = first.AddDate(0, 0, 1)
 	}
+	sameChangeTime, changeTimeErr := sameEffectChangeTime(old, after)
 	if statErr != nil || readErr != nil || historyErr != nil || !os.SameFile(old, after) ||
 		old.Mode() != after.Mode() || old.Size() != after.Size() || !bytes.Equal(before, contents) ||
-		!after.ModTime().Equal(last) || sameEffectChangeTime(old, after) {
+		!after.ModTime().Equal(last) || changeTimeErr != nil || sameChangeTime {
 		t.Fatalf("fixture did not refresh the same loose inode without changing its bytes: history=%q stat=%v read=%v history_err=%v",
 			history, statErr, readErr, historyErr)
 	}
@@ -560,8 +561,11 @@ func TestExternalEffectCensusTargetDeadline(t *testing.T) {
 		baselineGit(t, remote, "update-ref", "refs/tags/timeout", seed)
 		return gate.StageOutput{}, nil
 	}}
-	ctx := WithExternalEffectCheckOptions(t.Context(), ExternalEffectCheckOptions{EndpointTimeout: 2 * time.Second})
-	err := runCensusFixture(ctx, ws, engine)
+	// Keep the production endpoint budget: a 2s EndpointTimeout also bounded
+	// the baseline ref advertisement read and could expire there under host
+	// load before the postcheck target_closure blocker was reached. The
+	// postcheck sleep still exceeds the production deadline.
+	err := runCensusFixture(t.Context(), ws, engine)
 	if _, statErr := os.Stat(receipt); statErr != nil {
 		t.Fatalf("target closure blocker not reached: %v", statErr)
 	}
@@ -642,7 +646,8 @@ func TestExternalEffectCensusFencesInPlaceObjectChange(t *testing.T) {
 	if statErr != nil || !os.SameFile(dir, afterDir) || !dir.ModTime().Equal(afterDir.ModTime()) {
 		t.Fatalf("writer changed the directory listing: %v", statErr)
 	}
-	if sameEffectChangeTime(file, afterFile) {
+	sameChangeTime, changeTimeErr := sameEffectChangeTime(file, afterFile)
+	if changeTimeErr != nil || sameChangeTime {
 		t.Fatal("writer did not change the loose object's ctime")
 	}
 	var unavailable *ExternalEffectCheckError
