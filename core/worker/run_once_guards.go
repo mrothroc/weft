@@ -20,6 +20,7 @@ type runExecutionDeps struct {
 	gateRetryBaseDelay time.Duration
 	metrics            executor.MetricsCollector
 	session            *executor.RunEventSession
+	steps              executor.StepTimingRecorder
 	workspace          *leaseWorkspaceProvisioner
 	workflow           *WorkflowRunner
 	// stageProvenance is this run's log, handed back by runWithFinalizer.

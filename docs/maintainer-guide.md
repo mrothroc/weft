@@ -40,6 +40,8 @@ a rebuild plus `weft docs get`. Mechanism:
   `plugins/weft-local/internal/storage/sqlite/schema.go` and bump it on every DDL change.
   The two core-owned stores version independently (`internal/quest/schema.go` and the
   `internal/daemon/escalation` store). A version quoted in a doc was once six behind the code.
+- **Handle pre-v0.10.0 escalation databases manually.** The operator will migrate
+  any remaining copies by hand because automated migration is no longer planned.
 - **Timestamps in lexically-ordered SQLite columns go through `core/timefmt.Format`, never
   `time.RFC3339Nano`**, which is variable-width, so `.1Z` sorts after `.12Z`. A `rowid`
   tiebreak does not fix it. Wire encodings may keep `RFC3339Nano`:
@@ -96,9 +98,6 @@ branches and re-measuring failures that were already understood (KB 202d85fe).
 
 - **Three gate scopes, each with one use.** A hand-back or a merge runs the scoped checks:
   the tests and targets the change can reach, plus the guards over the files it touches.
-  Run `make lint-m0-source-inventory` when a change touches an input in the
-  [M0 source inventory manifest](../internal/daemon/escalation/testdata/m0-source-inputs.txt).
-  The pre-push hook runs the same target on each relevant outgoing head.
   `make check` is the cheaper whole-tree gate, for a change whose reach is too wide to
   scope. It runs the product tests and the guards and lints outside `CHECK_FULL_ONLY_GATES`.
   It leaves out suites registered in `tools/check-selection/suites.json` unless their own
@@ -353,9 +352,15 @@ module and `plugins/weft-local` import `core` freely; `core` never imports back.
   an incompatible host change. The first cut uses the [publication runbook](publication-cutover.md).
 - **After publication, a PR that changes a nested module ships its own version.**
   `make refresh-publication-sums` refuses to rewrite a published version, so the PR
-  pins the next unpublished one. Every PR that changes `sdlc-contract/` needs its own
-  version, including one that edits only its embedded `docs/*.md`. When two such PRs
-  are split for review, each takes its own version, in merge order. Order of work:
+  pins the next unpublished one. The author changes the module; the merger assigns
+  the version. Whoever authors the change, a person or an engine, leaves the root
+  module pins, `go.sum` and `tools/wirecompat/breaks.json` alone and says in the
+  hand-back that a version bump is needed. The number is decidable only at merge:
+  PRs merge one at a time, and engines that picked "the next version" at run time
+  chose versions that another PR took first or that were already published. Every
+  PR that changes `sdlc-contract/` needs its own version, including one that edits
+  only its embedded `docs/*.md`. When two such PRs are split for review, each takes
+  its own version, in merge order. Order of work:
   - Review first, then tag the reviewed head. Before pushing the tag, check that the
     tag is absent, that it is the next version after the latest published one, that the
     PR branch on the remote still points at that head, and that the module's diff from
@@ -638,13 +643,6 @@ commit in the hold, and lift it explicitly.
   into B with `git merge -s ours`, confirm the result's tree equals the gated tree, push it
   as a fast-forward, and merge. Never resolve such conflicts by hand after the gate ran:
   the hand-resolved tree is not the one you verified.
-- **Resolve an M0 inventory conflict three-way, never as a union.**
-  `internal/daemon/escalation/testdata/m0-source-reviewed.json` conflicts whenever two
-  branches touch tracked sources. Taking both sides restores entries that the other
-  side deliberately removed, and `lint-m0-source-inventory` then fails. Merge against
-  the merge base: keep each side's additions and removals. Then run
-  `make refresh-m0-source-inventory`, and `lint-m0-source-inventory` must pass before
-  you push.
 - **Do not run `git switch` (or anything else that writes `.git/config`) in several worktrees
   at once.** The worktrees share one config file. One collision left a worktree with the new
   branch's files staged and its HEAD unmoved, which looks like an uncommitted change.

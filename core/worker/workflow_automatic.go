@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"time"
 
 	"wefthq.dev/weft/core/executor"
 	"wefthq.dev/weft/core/gate"
@@ -61,10 +62,12 @@ func (w *WorkflowRunner) automaticEdge(ctx context.Context, lease *executor.Task
 		if w.dispute.targets(from, to, b.Gate) {
 			w.dispute.targetAhead = false
 		}
+		gateStarted := time.Now().UTC()
 		route := observeGateRoute(ctx, b.Gate)
 		gc := w.dispute.gateContext(route, from, to, b.Gate)
 		out := gate.StageOutput{Data: input.forBinding(b)}
 		result, invocationID, evalErr := w.dispatchGate(gc, lease, ws, from, b.Gate, out, passed, 0, dispatchPlan)
+		executor.RecordGateStepTiming(ctx, b.Gate, from, to, 1, gateStarted, time.Now().UTC())
 		if executor.RunDeadlineExceeded(ctx) {
 			return "", errors.Join(context.DeadlineExceeded, evalErr)
 		}

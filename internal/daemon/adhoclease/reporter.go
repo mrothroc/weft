@@ -89,7 +89,14 @@ func (r *Reporter) RecordGateEvaluation(ctx context.Context, record executor.Gat
 	}
 	return r.report(ctx, "gate_evaluation", record)
 }
+func (r *Reporter) RecordStepTiming(ctx context.Context, record executor.StepTimingRecord) error {
+	if record.Name == "" || record.Kind == "" || record.StartedAt == "" || record.FinishedAt == "" {
+		return errors.New("step timing requires name, kind and timestamps")
+	}
+	return r.report(ctx, "step_timing", record)
+}
 
 var _ executor.TaskSource = (*Reporter)(nil)
 var _ executor.WorkflowStateReporter = (*Reporter)(nil)
 var _ executor.GateEvaluationRecorder = (*Reporter)(nil)
+var _ executor.StepTimingRecorder = (*Reporter)(nil)

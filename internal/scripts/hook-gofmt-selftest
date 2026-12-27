@@ -63,15 +63,9 @@ cp "$repo_root/internal/scripts/lint-gofmt" \
     "$repo_root/internal/scripts/golangci-lint-bin" \
     "$repo_root/internal/scripts/golangci-config-verify" \
     "$repo/internal/scripts/"
-# Also carry the M0 hook and its input manifest. This fixture touches no M0 input.
-m0_manifest=internal/daemon/escalation/testdata/m0-source-inputs.txt
-mkdir -p "$repo/$(dirname "$m0_manifest")"
-cp "$repo_root/$m0_manifest" "$repo/$m0_manifest"
-cp "$repo_root/internal/scripts/pre-push-m0-inventory" "$repo/internal/scripts/"
 chmod +x "$repo/.githooks/pre-commit" "$repo/.githooks/pre-push" \
     "$repo/internal/scripts/lint-gofmt" "$repo/internal/scripts/golangci-lint-bin" \
-    "$repo/internal/scripts/golangci-config-verify" \
-    "$repo/internal/scripts/pre-push-m0-inventory"
+    "$repo/internal/scripts/golangci-config-verify"
 
 # Old-history guard stub: guard-old-history-selftest proves the real guard; here
 # it only has to drain the ref lines and allow the push.
