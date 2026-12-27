@@ -677,13 +677,14 @@ PARITY_INTEGRATION_PKGS := ./test/integration/...
 # not reintroduce plugin boot flakes.
 # Keep the package split common to normal, verbose, race and coverage runs.
 # Capture go list separately so a failing discovery cannot silently select ./....
+# Only ordinary test requests the CPU limiter in argument 3. Nested checks reuse their slot.
 define test_parallel_packages
 all_pkgs="$$(go list $(ROOT_TEST_PATTERN))" || exit $$?; \
 parallel_pkgs="$$(printf '%s\n' "$$all_pkgs" | grep -vE '$(TIMING_SENSITIVE_PKG_RE)')" || exit $$?; \
-$(if $(2),parallel_pkgs="$$(printf '%s\n' "$$parallel_pkgs" | grep -vxF$(foreach p,$(2), -e $(p)))" || [ $$? -eq 1 ] || exit 2; [ -n "$$parallel_pkgs" ] || exit 0; )$(call test_parallel_command,$(1),$$parallel_pkgs)
+$(if $(2),parallel_pkgs="$$(printf '%s\n' "$$parallel_pkgs" | grep -vxF$(foreach p,$(2), -e $(p)))" || [ $$? -eq 1 ] || exit 2; [ -n "$$parallel_pkgs" ] || exit 0; )$(call test_parallel_command,$(1),$$parallel_pkgs,$(3))
 endef
 
-test_parallel_command = go run ./tools/cli-test-build-context -- test -timeout=$(GO_TEST_TIMEOUT) $(1) $(2)
+test_parallel_command = $(if $(filter bounded,$(3)),sh tools/check-cpu-budget/run )go run ./tools/cli-test-build-context -- test -timeout=$(GO_TEST_TIMEOUT) $(1) $(2)
 ROOT_TEST_FLAGS := -count=1
 
 # Keep package limits explicit for each test runner.
@@ -756,7 +757,7 @@ test: stage-bundled-binary
 	@export WEFT_PACKAGE_TIMING_OUT="$(CHECK_PACKAGE_BUDGET_FILE)"; \
 	rm -f "$(CHECK_PACKAGE_BUDGET_FILE)"; \
 	$(call test_run_legs,\
-		$(call test_parallel_packages,$(ROOT_TEST_FLAGS)$(check_skip_flag),$(check_default_packages)),\
+		$(call test_parallel_packages,$(ROOT_TEST_FLAGS)$(check_skip_flag),$(check_default_packages),bounded),\
 		$(check_serial_exclusions)$(call test_serial_command,$(strip $(check_skip_flag)$(if $(check_default_packages), $$serial_excludes)),$(TIMING_SENSITIVE_PKGS)))
 
 test-v: stage-bundled-binary
@@ -1824,6 +1825,7 @@ check-shard-inventory:
 	@$(info root_test_flags=$(ROOT_TEST_FLAGS))
 	@$(info parallel_dispatch=$(value test_parallel_packages))
 	@$(info parallel_template=$(call test_parallel_command,FLAGS,PACKAGES))
+	@$(info bounded_template=$(call test_parallel_command,FLAGS,PACKAGES,bounded))
 	@$(info serial_template=$(call test_serial_command,FLAGS,PACKAGES))
 	@$(info test_legs=$(strip $(call test_run_legs,PARALLEL,SERIAL)))
 	@:

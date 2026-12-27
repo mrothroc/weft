@@ -245,11 +245,17 @@ class InventoryTests(unittest.TestCase):
     def test_changed_plain_root_recipe_refuses(self):
         before = self.makefile.read_text()
         changed = before.replace(
-            "$(call test_parallel_packages,$(ROOT_TEST_FLAGS)$(check_skip_flag),$(check_default_packages))",
+            "$(call test_parallel_packages,$(ROOT_TEST_FLAGS)$(check_skip_flag),$(check_default_packages),bounded)",
             ":")
         self.assertNotEqual(before, changed)
         self.makefile.write_text(changed)
         with self.assertRaisesRegex(inventory.Refusal, "unsupported Make recipe for test$"):
+            self.workload()
+
+    def test_missing_cpu_wrapper_refuses(self):
+        original = self.makefile.read_text()
+        self.makefile.write_text(original.replace("bounded,$(3)),sh tools/check-cpu-budget/run ", "bounded,$(3)),"))
+        with self.assertRaisesRegex(inventory.Refusal, "unsupported CPU-bounded test command template"):
             self.workload()
 
     def test_removed_plain_worker_wrapper_refuses_old_recipe(self):
