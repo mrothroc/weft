@@ -1,12 +1,10 @@
 //go:build unix
 
-package dispatch_test
+package adhoctest
 
 import (
-	"context"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -14,63 +12,26 @@ import (
 	"testing"
 
 	"wefthq.dev/weft/core/executor"
-	"wefthq.dev/weft/core/gate"
 	"wefthq.dev/weft/core/worker"
 	"wefthq.dev/weft/internal/daemon/dispatch"
 	"wefthq.dev/weft/internal/daemon/runcomposition"
 )
-
-const fullRangeBaselineWorkflow = `process: {name: opaque-baseline}
-initial: alpha
-states:
- - {name: alpha, executor_action: transform, prompt_template: baseline alpha work}
- - {name: beta, executor_action: transform, prompt_template: baseline beta work}
- - {name: omega, terminal: true, terminal_kind: success}
-transitions:
- - {from: alpha, to: [beta]}
- - {from: beta, to: [omega]}
-gate_bindings:
- - {transition: {from: alpha, to: beta}, gate: baseline_alpha, auto: true}
- - {transition: {from: alpha, to: beta}, gate: baseline_aux, auto: true}
- - {transition: {from: beta, to: omega}, gate: baseline_beta, auto: true}
-gates: {baseline_alpha: {}, baseline_aux: {}, baseline_beta: {}}
-`
-
-type fullRangeBaselineGates struct{ calls []string }
-
-func (g *fullRangeBaselineGates) RunGates(_ context.Context, names []string, output gate.StageOutput) (*gate.RunResult, error) {
-	input, ok := output.Data.(worker.WorkflowGateInput)
-	if !ok || !input.WorkspaceManaged || input.WorkspaceSnapshot == nil {
-		return nil, errors.New("baseline gate missing managed workflow input")
-	}
-	result := &gate.RunResult{Accepted: true}
-	for _, name := range names {
-		switch name {
-		case "baseline_alpha", "baseline_aux", "baseline_beta":
-		default:
-			return nil, fmt.Errorf("unexpected baseline gate %q", name)
-		}
-		g.calls = append(g.calls, name)
-		result.Merge(gate.GateResult{GateName: name, Passed: true})
-	}
-	return result, nil
-}
 
 func TestAdhocFullWorkflowRangeBaseline(t *testing.T) {
 	t.Setenv("HOME", t.TempDir())
 	t.Setenv("WEFT_BUNDLED_PLUGIN_CACHE", t.TempDir())
 	t.Setenv("GIT_CONFIG_GLOBAL", os.DevNull)
 	t.Setenv("GIT_CONFIG_NOSYSTEM", "1")
-	root, engine, _, capabilities, deps := adhocFixture(t, true)
-	if err := os.WriteFile(filepath.Join(root, ".weft", "process.yaml"), []byte(fullRangeBaselineWorkflow), 0600); err != nil {
+	root, engine, _, capabilities, deps := New(t, true)
+	if err := os.WriteFile(filepath.Join(root, ".weft", "process.yaml"), []byte(BaselineWorkflow), 0600); err != nil {
 		t.Fatal(err)
 	}
-	fixtureGit(t, root, "add", ".weft/process.yaml")
-	fixtureGit(t, root, "commit", "-qm", "opaque baseline")
-	before := fixtureGit(t, root, "rev-parse", "HEAD")
-	gates := &fullRangeBaselineGates{}
+	Git(t, root, "add", ".weft/process.yaml")
+	Git(t, root, "commit", "-qm", "opaque baseline")
+	before := Git(t, root, "rev-parse", "HEAD")
+	gates := &BaselineGates{}
 	capabilities.Capabilities = runcomposition.Capabilities{Gates: gates, Prompts: worker.DefaultPromptContextExtractor()}
-	out, err := dispatch.NewService(deps).Dispatch(t.Context(), adhocInput())
+	out, err := dispatch.NewService(deps).Dispatch(t.Context(), Input())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -135,13 +96,13 @@ func TestAdhocFullWorkflowRangeBaseline(t *testing.T) {
 	if out.Result == nil || out.Result.Kind != "git_branch" || out.Result.RepositoryLocator == "" || out.Result.RefName == "" || out.Result.BaseCommit != before || out.Result.HeadCommit == before {
 		t.Fatalf("missing validated retained delivery: %+v", out.Result)
 	}
-	if got := fixtureGit(t, root, "rev-parse", out.Result.RefName); got != out.Result.HeadCommit {
+	if got := Git(t, root, "rev-parse", out.Result.RefName); got != out.Result.HeadCommit {
 		t.Fatalf("branch head=%s; want %s", got, out.Result.HeadCommit)
 	}
-	if got := fixtureGit(t, root, "show", out.Result.RefName+":result.txt"); got != "fixture stage\nfixture stage" {
+	if got := Git(t, root, "show", out.Result.RefName+":result.txt"); got != "fixture stage\nfixture stage" {
 		t.Fatalf("retained content=%q", got)
 	}
-	if got := fixtureGit(t, root, "rev-parse", "HEAD"); got != before {
+	if got := Git(t, root, "rev-parse", "HEAD"); got != before {
 		t.Fatalf("live checkout moved to %s", got)
 	}
 	if _, err := os.Stat(engine.roots[0]); !errors.Is(err, os.ErrNotExist) {
