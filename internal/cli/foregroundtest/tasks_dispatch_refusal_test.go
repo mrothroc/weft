@@ -1,6 +1,6 @@
 //go:build darwin || linux
 
-package cli
+package foregroundtest
 
 import (
 	"bytes"
@@ -18,6 +18,8 @@ import (
 	"wefthq.dev/weft/core/executor"
 	"wefthq.dev/weft/core/plugin/daemonproto"
 	"wefthq.dev/weft/core/plugin/transport"
+	"wefthq.dev/weft/internal/cli"
+	"wefthq.dev/weft/internal/cli/internal/testaccess"
 	"wefthq.dev/weft/internal/daemon/adhoclease"
 	"wefthq.dev/weft/internal/daemon/dispatch"
 	"wefthq.dev/weft/internal/daemon/dispatch/admissionstore"
@@ -25,13 +27,8 @@ import (
 	iexecutor "wefthq.dev/weft/internal/executor"
 	"wefthq.dev/weft/internal/mcp"
 	"wefthq.dev/weft/internal/testutil/adhocpolicy"
+	"wefthq.dev/weft/internal/testutil/clifixture"
 )
-
-type diagnosticPolicy struct{ cliRangePolicy }
-
-func (diagnosticPolicy) ResolveWorkflowStartState(_ context.Context, r dispatch.WorkflowStartStateRequest) (dispatch.WorkflowStartStateAnswer, error) {
-	return dispatch.WorkflowStartStateAnswer{StartState: "first", ProcessName: "cli-fixture", Source: "recorded_state"}, nil
-}
 
 func TestDispatchRefusalDiagnostics(t *testing.T) {
 	const providerMessage = "ad hoc reference refused"
@@ -98,7 +95,7 @@ func TestDispatchRefusalDiagnostics(t *testing.T) {
 				}
 				return provider.Call(ctx, method, raw)
 			}
-			policy := diagnosticPolicy{}
+			policy := clifixture.DiagnosticPolicy{}
 			deps.DispatchDeps = &dispatch.DispatchDeps{Lifecycle: policy, Hydrator: iexecutor.NewMapHydrator()}
 			deps.PrerequisitePolicy = func(context.Context, dispatch.DispatchTask, bool) (dispatch.PrerequisiteResult, error) {
 				return dispatch.PrerequisiteResult{MayBegin: true}, nil
@@ -144,7 +141,7 @@ func TestDispatchRefusalDiagnostics(t *testing.T) {
 						t.Fatalf("definite reserve refusal entered recovery: %v", err)
 					}
 				}
-				var exit *DispatchExitError
+				var exit *cli.DispatchExitError
 				if !errors.As(err, &exit) {
 					t.Fatalf("error=%v output=%s", err, out.String())
 				}
@@ -154,7 +151,7 @@ func TestDispatchRefusalDiagnostics(t *testing.T) {
 				}
 				if unavailable {
 					var report *executor.ProgressReportError
-					if !errors.As(err, &report) || report.Outcome != executor.ProgressReportUnavailable || exit.Outcome != "delivery_unconfirmed" || exit.Code != 8 || engine.calls != 0 || gates.calls != 0 {
+					if !errors.As(err, &report) || report.Outcome != executor.ProgressReportUnavailable || exit.Outcome != "delivery_unconfirmed" || exit.Code != 8 || engine.Calls != 0 || gates.Calls != 0 {
 						t.Errorf("lost reply: %+v", exit)
 					}
 					if !strings.Contains(out.String(), "PROGRESS_REPORT_UNAVAILABLE") || strings.Contains(out.String(), "PROGRESS_REPORT_REFUSED") ||
@@ -167,8 +164,8 @@ func TestDispatchRefusalDiagnostics(t *testing.T) {
 						t.Errorf("state receipt classified incorrectly: %v", err)
 					}
 					checkStateRefusal(t, exit, shown, reason, strings.HasPrefix(mode, "json-"))
-					if strings.Join(effectKinds, ",") != "reserve,activate,state,fail,release" || gates.calls != 0 ||
-						engine.calls != 0 || strings.Contains(out.String(), "retained_workspaces") {
+					if strings.Join(effectKinds, ",") != "reserve,activate,state,fail,release" || gates.Calls != 0 ||
+						engine.Calls != 0 || strings.Contains(out.String(), "retained_workspaces") {
 						t.Errorf("refused state should cause one Fail, without engine launch or retained workspace: %v", effectKinds)
 					}
 				} else {
@@ -199,8 +196,8 @@ func TestDispatchRefusalDiagnostics(t *testing.T) {
 				if err := db.QueryRow("SELECT (SELECT count(*) FROM adhoc_task_bindings),(SELECT count(*) FROM adhoc_issued_references),(SELECT count(*) FROM adhoc_execution_drains)").Scan(&bindings, &refs, &drains); err != nil {
 					t.Fatal(err)
 				}
-				if bindings != 0 || refs != 0 || drains != 0 || engine.calls != 0 {
-					t.Fatalf("scope refusal before binding persisted state: bindings=%d refs=%d drains=%d launches=%d", bindings, refs, drains, engine.calls)
+				if bindings != 0 || refs != 0 || drains != 0 || engine.Calls != 0 {
+					t.Fatalf("scope refusal before binding persisted state: bindings=%d refs=%d drains=%d launches=%d", bindings, refs, drains, engine.Calls)
 				}
 				return
 			}
@@ -211,14 +208,14 @@ func TestDispatchRefusalDiagnostics(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			t.Logf("phase=%s grant=%s guard_absent=%t issued=%d drains=%d launches=%d calls=%v", phase, state, absent, refs, drains, engine.calls, calls)
+			t.Logf("phase=%s grant=%s guard_absent=%t issued=%d drains=%d launches=%d calls=%v", phase, state, absent, refs, drains, engine.Calls, calls)
 			if strings.HasSuffix(mode, "-state") && (phase != "closed" || state != "revoked" || !absent || drains != 0) {
 				t.Error("confirmed refusal left an unsettled binding")
 			}
 			if unavailable && (absent || phase == "closed" || !strings.Contains(shown, "recover-binding")) {
 				t.Error("missing receipt lost binding recovery")
 			}
-			if mode == "cli-reserve-expired" && (phase != "closed" || state != "revoked" || !absent || refs != 1 || drains != 0 || engine.calls != 0) {
+			if mode == "cli-reserve-expired" && (phase != "closed" || state != "revoked" || !absent || refs != 1 || drains != 0 || engine.Calls != 0) {
 				t.Fatal("reserve refusal did not close the binding before any engine launch")
 			}
 		})
@@ -227,7 +224,7 @@ func TestDispatchRefusalDiagnostics(t *testing.T) {
 
 const recoveryHeading = "After an interrupted or failed ad hoc run"
 
-func checkStateRefusal(t *testing.T, exit *DispatchExitError, shown, reason string, asJSON bool) {
+func checkStateRefusal(t *testing.T, exit *cli.DispatchExitError, shown, reason string, asJSON bool) {
 	t.Helper()
 	var delivery *executor.SinkDeliveryError
 	var report *executor.ProgressReportError
@@ -302,13 +299,13 @@ func TestDispatchAuthorityRootRefusalDiagnostics(t *testing.T) {
 	}
 	a.RuntimeInputs.AuthorityDir = wrong
 	installCLIFixtureTool(t, deps)
-	cmd := newTasksDispatchCommand()
+	cmd := cli.NewDispatchForTest(testaccess.New())
 	var out bytes.Buffer
 	cmd.SetOut(&out)
 	cmd.SetArgs([]string{"--prompt", "fixture", "--placement", "adhoc", "--executor", "fixture", "--force", "--root", root})
 	err = cmd.ExecuteContext(t.Context())
-	var exit *DispatchExitError
-	if !errors.As(err, &exit) || exit.Code != 2 || engine.calls != 0 ||
+	var exit *cli.DispatchExitError
+	if !errors.As(err, &exit) || exit.Code != 2 || engine.Calls != 0 ||
 		!strings.Contains(out.String(), "adhoc_reference_journal_rollback") ||
 		!strings.Contains(out.String(), "Set WEFT_ADHOC_AUTHORITY_ROOT to "+recorded) {
 		t.Fatalf("missing safe authority-root advice: %v, %s", err, &out)

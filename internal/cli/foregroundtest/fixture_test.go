@@ -36,3 +36,8 @@ func installCLIFixtureTool(t *testing.T, deps mcp.DaemonToolDeps) {
 	t.Helper()
 	cli.DispatchForTest(testaccess.New(), t.Cleanup, deps, true)
 }
+
+func setDispatchParityCLI(t *testing.T, tool *mcp.DaemonTool) {
+	t.Helper()
+	cli.BindDispatchForTest(testaccess.New(), t.Cleanup, tool)
+}

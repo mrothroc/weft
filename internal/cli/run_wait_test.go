@@ -7,10 +7,8 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strings"
 	"syscall"
@@ -20,6 +18,7 @@ import (
 	"wefthq.dev/weft/core/executor"
 	"wefthq.dev/weft/core/worker"
 	"wefthq.dev/weft/internal/daemon/dispatch"
+	"wefthq.dev/weft/internal/testutil/clifixture"
 )
 
 type waitFixture struct {
@@ -42,7 +41,7 @@ func startWaitOutcome(t *testing.T, outcome, format string) *waitFixture {
 	if outcome == "" {
 		adhoc.EngineFactory = func(string) (executor.RuntimeEngine, error) { return dispatchParityEngine{}, nil }
 	} else {
-		engine.outcome = outcome
+		engine.Outcome = outcome
 	}
 	adhoc.WrapRunOnce = func(next dispatch.RunOnceFunc) dispatch.RunOnceFunc {
 		return func(ctx context.Context, in worker.RunInput) (worker.RunObservation, error) {
@@ -123,85 +122,33 @@ func (w *waitFixture) finish(t *testing.T) string {
 	return "outcome=" + line
 }
 
-type waitChild struct {
-	cmd         *exec.Cmd
-	out, stderr bytes.Buffer
-	done        chan struct{}
-	err         error
-	readyPath   string
-}
-
-func launchWait(t *testing.T, root, id string, args ...string) *waitChild {
+func launchWait(t *testing.T, root, id string, args ...string) *clifixture.WaitChild {
 	t.Helper()
 	exe, err := os.Executable()
 	if err != nil {
 		t.Fatal(err)
 	}
-	ctx, cancel := context.WithTimeout(t.Context(), 8*time.Second)
-	argv := []string{"-test.run=^TestDisabledPluginCLIChild$", "--", "--disabled-policy-cli", "run", "wait", id, "--root", root}
-	c := &waitChild{cmd: exec.CommandContext(ctx, exe, append(argv, args...)...), done: make(chan struct{}), readyPath: filepath.Join(t.TempDir(), "ready")}
-	c.cmd.Dir = root
-	c.cmd.Env = append(os.Environ(), runWaitReadyTrace+"="+c.readyPath)
-	c.cmd.Stdout = &c.out
-	c.cmd.Stderr = &c.stderr
-	if err := c.cmd.Start(); err != nil {
-		cancel()
-		t.Fatal(err)
-	}
-	go func() { c.err = c.cmd.Wait(); close(c.done) }()
-	t.Cleanup(func() { cancel(); <-c.done })
-	return c
-}
-
-// blocked waits for the child to prove its signal handler is installed. The
-// wait is bounded by the child's own lifetime: exec.CommandContext kills it at
-// its 8s context deadline, closing done, so a child that exits first fails with
-// its captured output instead of hanging.
-func (c *waitChild) blocked(t *testing.T) {
-	t.Helper()
-	tick := time.NewTicker(5 * time.Millisecond)
-	defer tick.Stop()
-	for {
-		if _, err := os.Stat(c.readyPath); err == nil {
-			return
-		} else if !errors.Is(err, os.ErrNotExist) {
-			t.Fatal(err)
-		}
-		select {
-		case <-c.done:
-			t.Fatalf("wait exited before its handler was ready: %v %s %s", c.err, c.out.String(), c.stderr.String())
-		case <-tick.C:
-		}
-	}
-}
-
-func (c *waitChild) check(t *testing.T, code int, line, reason string) {
-	t.Helper()
-	<-c.done
-	var exit *exec.ExitError
-	if c.cmd.ProcessState.ExitCode() != code || c.err != nil && !errors.As(c.err, &exit) || c.out.String() != line || !strings.Contains(c.stderr.String(), reason) {
-		t.Fatalf("want exit %d stdout %q reason %q, got %v stdout %q stderr %q", code, line, reason, c.err, c.out.String(), c.stderr.String())
-	}
+	return clifixture.LaunchWait(t, exe, root, id, args...)
 }
 
 func TestRunWaitAlreadyFinished(t *testing.T) {
 	w := startWaitFixture(t)
 	line := w.finish(t)
-	launchWait(t, w.root, w.id).check(t, 0, line, "")
-	launchWait(t, w.root, "another-run").check(t, 10, "", "run_unknown")
+	launchWait(t, w.root, w.id).Check(t, 0, line, "")
+	launchWait(t, w.root, "another-run").Check(t, 10, "", "run_unknown")
 }
 
 func TestRunWaitFinishesWhileWaiting(t *testing.T) {
 	w := startWaitFixture(t)
 	c := launchWait(t, w.root, w.id)
-	c.blocked(t)
-	c.check(t, 0, w.finish(t), "")
+	c.Blocked(t)
+	c.Check(t, 0, w.finish(t), "")
 }
 
 func TestRunWaitUnknownID(t *testing.T) {
 	isolateSingleShotRuntime(t)
 	root := readOnlyChildCwd(t)
-	launchWait(t, root, "no-such-run").check(t, 10, "", "run_unknown")
+	launchWait(t, root, "no-such-run").Check(t, 10, "", "run_unknown")
 	if err := checkInspectionRuntime(os.Getenv("WEFT_RUNTIME_DIR")); err != nil {
 		t.Fatal(err)
 	}
@@ -210,10 +157,10 @@ func TestRunWaitUnknownID(t *testing.T) {
 func TestRunWaitTimeout(t *testing.T) {
 	w := startWaitFixture(t)
 	check := w.unchanged(t)
-	launchWait(t, w.root, w.id, "--timeout", "50ms").check(t, 11, "", "wait_timeout")
+	launchWait(t, w.root, w.id, "--timeout", "50ms").Check(t, 11, "", "wait_timeout")
 	check()
 	line := w.finish(t)
-	launchWait(t, w.root, w.id).check(t, 0, line, "")
+	launchWait(t, w.root, w.id).Check(t, 0, line, "")
 }
 
 func TestRunWaitSIGINT(t *testing.T) { checkWaitSignal(t, syscall.SIGINT) }
@@ -224,15 +171,15 @@ func checkWaitSignal(t *testing.T, sig os.Signal) {
 	t.Helper()
 	w := startWaitFixture(t)
 	c := launchWait(t, w.root, w.id)
-	c.blocked(t)
+	c.Blocked(t)
 	check := w.unchanged(t)
-	if err := c.cmd.Process.Signal(sig); err != nil {
+	if err := c.Cmd.Process.Signal(sig); err != nil {
 		t.Fatal(err)
 	}
-	c.check(t, 130, "", "interrupted")
+	c.Check(t, 130, "", "interrupted")
 	check()
 	line := w.finish(t)
-	launchWait(t, w.root, w.id).check(t, 0, line, "")
+	launchWait(t, w.root, w.id).Check(t, 0, line, "")
 }
 
 func TestRunWaitNonzeroOutcome(t *testing.T) {
@@ -251,7 +198,7 @@ func TestRunWaitNonzeroOutcome(t *testing.T) {
 			if !ok || !strings.HasPrefix(line, tc.outcome+" exit_code=") || !strings.Contains(line, "error_kind=") {
 				t.Fatal(w.out.String())
 			}
-			launchWait(t, w.root, w.id).check(t, tc.code, "outcome="+line, "")
+			launchWait(t, w.root, w.id).Check(t, tc.code, "outcome="+line, "")
 		})
 	}
 }
@@ -266,14 +213,14 @@ func TestRunWaitJSONDispatch(t *testing.T) {
 	if err := json.Unmarshal(w.out.Bytes(), &view); err != nil || view.Outcome != "completed" {
 		t.Fatalf("%v: %s", err, w.out.String())
 	}
-	launchWait(t, w.root, w.id).check(t, 0, runTerminalLine(w.id, view), "")
+	launchWait(t, w.root, w.id).Check(t, 0, runTerminalLine(w.id, view), "")
 }
 
 func TestRunWaitInvalidTimeout(t *testing.T) {
 	isolateSingleShotRuntime(t)
 	root := readOnlyChildCwd(t)
 	for _, value := range []string{"", "0s", "-1s", "broken"} {
-		launchWait(t, root, "test", "--timeout="+value).check(t, 2, "", "invalid_wait_timeout")
+		launchWait(t, root, "test", "--timeout="+value).Check(t, 2, "", "invalid_wait_timeout")
 	}
 }
 
@@ -293,11 +240,11 @@ func TestRunWaitRejectsUnpublishedAndCorrupt(t *testing.T) {
 		if err := os.WriteFile(path, raw, 0600); err != nil {
 			t.Fatal(err)
 		}
-		launchWait(t, w.root, w.id).check(t, 2, "", "outcome_unavailable")
+		launchWait(t, w.root, w.id).Check(t, 2, "", "outcome_unavailable")
 	}
 	// Even a confirmed operation is insufficient to reconstruct the final exit.
 	if err := os.Remove(path); err != nil {
 		t.Fatal(err)
 	}
-	launchWait(t, w.root, w.id).check(t, 2, "", "outcome_unavailable")
+	launchWait(t, w.root, w.id).Check(t, 2, "", "outcome_unavailable")
 }
