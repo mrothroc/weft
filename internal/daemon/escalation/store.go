@@ -12,7 +12,9 @@ import (
 	"fmt"
 	"log/slog"
 	"path/filepath"
+	"strconv"
 	"time"
+	"wefthq.dev/weft/internal/daemon/escalation/inboxschema"
 	"wefthq.dev/weft/internal/daemon/sqliteuri"
 
 	_ "modernc.org/sqlite"
@@ -97,7 +99,7 @@ type escExecer interface {
 // NewStore opens (or creates) the SQLite database at dbPath and initializes
 // the escalation schema. Use ":memory:" for in-memory testing.
 func NewStore(dbPath string) (*Store, error) {
-	return openStore(context.Background(), dbPath, "5000")
+	return openStore(context.Background(), dbPath, 5000)
 }
 
 // OpenInbox opens under the caller's budget with SQLite lock waits disabled.
@@ -122,7 +124,7 @@ func OpenInbox(ctx context.Context, dbPath string, create bool) (*Store, error) 
 		if err := ctx.Err(); err != nil {
 			return nil, InboxAcquisitionError(ctx, InboxStore, errors.Join(err, last), last != nil)
 		}
-		store, err := openStore(ctx, dbPath, "0")
+		store, err := openStore(ctx, dbPath, 0)
 		if !sqliteguard.IsContention(err) {
 			if last != nil && errors.Is(err, context.DeadlineExceeded) {
 				err = errors.Join(err, last)
@@ -134,7 +136,11 @@ func OpenInbox(ctx context.Context, dbPath string, create bool) (*Store, error) 
 	}
 }
 
-func openStore(ctx context.Context, dbPath, busy string) (*Store, error) {
+func openStore(ctx context.Context, dbPath string, busyMillis int) (*Store, error) {
+	if err := inboxschema.ProbeDSN(ctx, dbPath, busyMillis); err != nil {
+		return nil, err
+	}
+	busy := strconv.Itoa(busyMillis)
 	// Every connection, including one the pool replaces (the WAL switch itself
 	// discards its native connection), gets the busy handler before preflight
 	// reads and lock-taking initialization, and enforces foreign keys.

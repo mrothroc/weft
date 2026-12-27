@@ -90,6 +90,59 @@ a rebuild plus `weft docs get`. Mechanism:
   it is still production-active" has been the wrong call before:
   [v9-entity-vertical-pattern.md](architecture/v9-entity-vertical-pattern.md).
 
+## Hand-migrating legacy escalation tables
+
+If Weft reports that `.weft/daemon.db` predates v0.10.0, **stop all
+writers and readers**, including workers, daemons, MCP sessions and older
+clients. Confirm that every process has released the store. Keep old binaries
+offline permanently. They can recreate a second history.
+
+1. Preserve the original database and its matching `-wal`, `-shm` and
+   `-journal` files, if present, together in a private offline backup. Never
+   delete a WAL to get past an open failure. From a working copy of that set,
+   use SQLite's `.backup` to produce a standalone migration copy. Work on
+   that copy only. The database also holds unrelated run and lease records.
+2. Inspect `SELECT type,name,tbl_name,sql FROM sqlite_master ORDER BY name`,
+   `PRAGMA integrity_check` and `PRAGMA foreign_key_check`. Compare the
+   physical tables with [the historical schema](../internal/daemon/escalation/testdata/schema_v0.sql)
+   and [current inbox](../internal/daemon/escalation/store.go). Record IDs,
+   pending and resolved counts, timestamps, payloads, metadata and unrelated
+   table counts. Old names that are views contain no history and need no
+   action. Stop for maintainer reconciliation on corruption, mixed current
+   and historical tables, unexpected dependencies, incompatible columns,
+   unknown versions or any maintenance in progress. If only metadata survives,
+   first recover the missing history or independently confirm it was empty.
+3. In SQLite run `BEGIN IMMEDIATE`. For a previously stamped owner layout,
+   first verify the ordinary owner state and compare the three triggers
+   `escalation_maintenance_INSERT`, `escalation_maintenance_UPDATE` and
+   `escalation_maintenance_DELETE` against the
+   [owner definitions](../internal/daemon/escalation/owner_migration.go)
+   with the historical table name. Drop only verified matching triggers on
+   the source within this transaction. Current initialization recreates them.
+   Preserve control rows, receipts and metadata. Execute only the applicable
+   statements below, each with a physical source and an absent destination.
+
+   ```sql
+   ALTER TABLE escalations RENAME TO decision_inbox;
+   ALTER TABLE _escalation_meta RENAME TO _decision_inbox_meta;
+   ```
+
+   Drop `idx_escalations_task` and `idx_escalations_pending` only if they
+   match the historical definitions on the renamed history. Check the catalog
+   and rows again. Use `ROLLBACK` on any discrepancy, otherwise `COMMIT`.
+4. In an isolated copy of the project, open that copy with the current
+   `weft worker escalations` command. Ordinary initialization completes
+   current indexes, columns, triggers and timestamp normalization. Verify
+   both inbox tables, owner fences, pending and resolved records including
+   equivalent timestamp instants, other table counts, integrity and foreign
+   keys. Close and reopen to check repeatability.
+5. After closing all clients, make a fresh standalone SQLite backup of the
+   verified result. With services still stopped, move the original set aside
+   together and install the verified database with its original ownership and
+   permissions and no stale sidecars. Restart current clients only. If checks
+   fail, stop again, set the failed files aside and restore the whole original
+   set together. Leave it offline until reconciled.
+
 ## Proportionate verification
 
 Size the proof to the decision it supports. These rules come from the 2026-11-28

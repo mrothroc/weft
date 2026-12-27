@@ -45,20 +45,11 @@ Two constraints if you extend it:
 
 ### Older writers
 
-The initial owner migration renames the historical tables to `decision_inbox`
-and `_decision_inbox_meta` without copying rows. The original names remain
-diagnostic-only views whose row reads (including bare counts and historical
-column reads) raise an explicit upgrade error. They have no write handlers;
-original index names are removed. Version-1 replay repairs the exact previous
-constant-row diagnostic shape and refuses incompatible objects. An older
-initializer cannot recreate tables alongside the migrated history; its index
-creation fails on the view. Already-open old writers fail after schema reprepare.
-The historical timestamp limitation still applies before this migration commits.
-
-The operator will hand-migrate any remaining pre-v0.10.0 escalation databases,
-so automated migration for those installations is no longer planned.
-Owner maintenance must still prove process quiescence, including retained read transactions and
-unproven drains; these guards are not process-drain evidence.
+Either historical table causes a typed refusal before initialization.
+Follow [the offline procedure](../../../docs/maintainer-guide.md#hand-migrating-legacy-escalation-tables).
+Existing historical views are left alone. Fresh stores create none, so older
+writers must stay offline. Owner maintenance still requires proof of process
+quiescence, including retained readers and unproven drains.
 
 ## Concurrent initialization
 
@@ -96,12 +87,9 @@ zero. Ordinary openers check ownership before initialization and again under
 an editable Store. Sessions fence every operation and replay by the immutable
 plan and current maintenance epoch. They cannot activate or retire ownership.
 
-Pre-versioning binaries have no schema-version refusal; the renamed namespace
-and old-name views provide structural refusal instead. Normal opening migrates
-both unversioned history and the original unshipped owner layout, keeping the
-initial owner version. Administrative opening verifies the new namespace without
-repair. No other daemon component's tables or versions are migrated here.
-Production ownership still uses the legacy path.
+The ordinary legacy ownership phase remains valid for current tables.
+Administrative opening verifies current physical tables without repair.
+No other component's schema version changes during inbox initialization.
 
 ## See also
 

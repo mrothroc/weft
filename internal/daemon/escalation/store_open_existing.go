@@ -13,6 +13,7 @@ import (
 	"strings"
 	"wefthq.dev/weft/core/jsonstrict"
 	public "wefthq.dev/weft/core/plugin/daemonproto"
+	"wefthq.dev/weft/internal/daemon/escalation/inboxschema"
 	"wefthq.dev/weft/internal/daemon/maintenance"
 	"wefthq.dev/weft/internal/daemon/sqliteuri"
 	"wefthq.dev/weft/internal/sqliteguard"
@@ -47,6 +48,9 @@ func openMigrationOwner(ctx context.Context, path string, configure func(*Store,
 	if err != nil {
 		return nil, err
 	}
+	if err := inboxschema.Probe(ctx, absolute, 5000); err != nil {
+		return nil, err
+	}
 	db, boundary, err := sqliteguard.Open(sqliteuri.File(absolute, "mode=rw"), "escalation_owner_control", []string{"PRAGMA busy_timeout=5000"})
 	if err != nil {
 		return nil, err
@@ -60,7 +64,7 @@ func openMigrationOwner(ctx context.Context, path string, configure func(*Store,
 	if version != SchemaVersion {
 		return fail(&SchemaVersionMismatchError{Have: version, Want: SchemaVersion})
 	}
-	if err = verifyInboxGuards(ctx, db); err != nil {
+	if err = verifyInboxTables(ctx, db); err != nil {
 		return fail(err)
 	}
 	if err = sqliteguard.EnsureTables(ctx, db, ownerMigrationDDL, false); err != nil {

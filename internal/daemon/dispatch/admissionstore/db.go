@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"wefthq.dev/weft/internal/daemon/escalation"
+	"wefthq.dev/weft/internal/daemon/escalation/inboxschema"
 	"wefthq.dev/weft/internal/daemon/sqliteuri"
 	"wefthq.dev/weft/internal/sqliteguard"
 )
@@ -67,6 +68,9 @@ func (s *Store) open(ctx context.Context, create bool) (*sql.DB, error) {
 	// busy_timeout is set by the DSN on every connection: database/sql replaces
 	// a connection the driver reports bad, and the WAL switch below discards
 	// its own, so a one-shot setting would leave the replacement without one.
+	if err := inboxschema.Probe(ctx, s.path, s.busyTimeoutMillis()); err != nil {
+		return nil, err
+	}
 	db, err := sql.Open("sqlite", sqliteuri.File(s.path, "mode="+mode+"&_pragma=busy_timeout("+strconv.Itoa(s.busyTimeoutMillis())+")"))
 	if err != nil {
 		return nil, err

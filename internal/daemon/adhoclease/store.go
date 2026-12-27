@@ -17,6 +17,7 @@ import (
 	"wefthq.dev/weft/core/plugin/daemonproto"
 	"wefthq.dev/weft/core/timefmt"
 	"wefthq.dev/weft/internal/daemon/escalation"
+	"wefthq.dev/weft/internal/daemon/escalation/inboxschema"
 	"wefthq.dev/weft/internal/daemon/sqliteuri"
 	"wefthq.dev/weft/internal/worker/runtimepath"
 )
@@ -243,6 +244,9 @@ func (s *Store) openRenewal(ctx context.Context, path string) error {
 	// The driver's busy wait does not promptly honor context cancellation.
 	// Return contention immediately; the worker retries within confirmed authority.
 	var err error
+	if err = inboxschema.Probe(ctx, path, 0); err != nil {
+		return err
+	}
 	s.renewalDB, err = sql.Open("sqlite", connectionURI(path, true))
 	if err == nil {
 		s.renewal, err = s.renewalDB.Conn(ctx)
@@ -451,6 +455,9 @@ func (e *JournalModeError) ErrorKind() string { return "adhoc_issuer_journal_mod
 func verifyIssuerWAL(ctx context.Context, q interface {
 	QueryRowContext(context.Context, string, ...any) *sql.Row
 }) error {
+	if err := inboxschema.CheckCatalog(ctx, q); err != nil {
+		return err
+	}
 	var mode string
 	if err := q.QueryRowContext(ctx, "PRAGMA main.journal_mode").Scan(&mode); err != nil {
 		return fmt.Errorf("verify ad hoc issuer journal mode: %w", err)
@@ -462,6 +469,9 @@ func verifyIssuerWAL(ctx context.Context, q interface {
 }
 
 func openVerifiedIssuerDB(ctx context.Context, dsn string) (*sql.DB, error) {
+	if err := inboxschema.ProbeDSN(ctx, dsn, 0); err != nil {
+		return nil, err
+	}
 	db, err := sql.Open("sqlite", dsn)
 	if err != nil {
 		return nil, err

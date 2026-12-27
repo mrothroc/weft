@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 
+	"wefthq.dev/weft/internal/daemon/escalation/inboxschema"
 	"wefthq.dev/weft/internal/sqliteguard"
 )
 
@@ -13,6 +14,9 @@ import (
 func CheckMaintenanceWriter(ctx context.Context, q interface {
 	QueryRowContext(context.Context, string, ...any) *sql.Row
 }) error {
+	if err := inboxschema.CheckCatalog(ctx, q); err != nil {
+		return err
+	}
 	var object string
 	err := q.QueryRowContext(ctx, `SELECT type FROM sqlite_master WHERE name='escalation_owner_control'`).Scan(&object)
 	if err == sql.ErrNoRows {

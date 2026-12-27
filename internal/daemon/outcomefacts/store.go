@@ -15,6 +15,7 @@ import (
 	"wefthq.dev/weft/core/executor"
 	"wefthq.dev/weft/core/plugin/daemonproto"
 	"wefthq.dev/weft/core/timefmt"
+	"wefthq.dev/weft/internal/daemon/escalation/inboxschema"
 	"wefthq.dev/weft/internal/daemon/sqliteuri"
 )
 
@@ -54,6 +55,9 @@ func (s *Store) open(ctx context.Context, create bool) (*sql.DB, error) {
 	} else if err := os.MkdirAll(filepath.Dir(s.path), 0700); err != nil {
 		return nil, err
 	}
+	if err := inboxschema.Probe(ctx, s.path, 0); err != nil {
+		return nil, err
+	}
 	if create {
 		file, err := os.OpenFile(s.path, os.O_CREATE|os.O_RDWR, 0600)
 		if err != nil {
@@ -73,7 +77,10 @@ func (s *Store) open(ctx context.Context, create bool) (*sql.DB, error) {
 	}
 	db.SetMaxOpenConns(1)
 	if create {
-		if _, err = db.ExecContext(ctx, schema); err != nil {
+		if err = write(ctx, db, func(conn *sql.Conn) error {
+			_, e := conn.ExecContext(ctx, schema)
+			return e
+		}); err != nil {
 			return nil, errors.Join(err, db.Close())
 		}
 	}
@@ -96,6 +103,9 @@ func write(ctx context.Context, db *sql.DB, fn func(*sql.Conn) error) (err error
 			err = errors.Join(err, e)
 		}
 	}()
+	if err = inboxschema.CheckCatalog(ctx, conn); err != nil {
+		return err
+	}
 	if err = fn(conn); err != nil {
 		return err
 	}
