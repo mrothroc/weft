@@ -2,12 +2,9 @@ package cli
 
 import (
 	"bytes"
-	"context"
-	"errors"
 	"strings"
 	"testing"
 
-	"wefthq.dev/weft/internal/mcp"
 	"wefthq.dev/weft/internal/testutil/clifixture"
 )
 
@@ -24,7 +21,7 @@ func TestSingleShotDispatchPlacementSyntax(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			out := singleShotCommandFixture(t)
-			pool := &singleShotPoolTripwire{}
+			pool := &clifixture.PoolTripwire{}
 			previous := tasksDispatchInvokerFactory
 			tasksDispatchInvokerFactory = func() (dispatchInvoker, error) { return pool, nil }
 			t.Cleanup(func() { tasksDispatchInvokerFactory = previous })
@@ -37,8 +34,8 @@ func TestSingleShotDispatchPlacementSyntax(t *testing.T) {
 			if err != nil && strings.Contains(err.Error(), "--project-id is required") {
 				t.Errorf("taskless foreground prompt incorrectly requires task creation: %v", err)
 			}
-			if pool.calls != 0 {
-				t.Errorf("foreground request reached legacy pool adapter %d times", pool.calls)
+			if pool.Calls != 0 {
+				t.Errorf("foreground request reached legacy pool adapter %d times", pool.Calls)
 			}
 			if err == nil {
 				t.Errorf("unconfigured source unexpectedly succeeded: %s", out.String())
@@ -61,13 +58,6 @@ func TestSingleShotDispatchHelpContract(t *testing.T) {
 			t.Errorf("dispatch help omits %q", required)
 		}
 	}
-}
-
-type singleShotPoolTripwire struct{ calls int }
-
-func (p *singleShotPoolTripwire) DispatchTask(context.Context, mcp.DispatchParams) (string, error) {
-	p.calls++
-	return "", errors.New("foreground request incorrectly entered pool")
 }
 
 func isolateSingleShotRuntime(t *testing.T) { t.Helper(); clifixture.IsolateRuntime(t) }

@@ -1,6 +1,6 @@
 //go:build darwin || linux
 
-package cli
+package foregroundtest
 
 import (
 	"bytes"
@@ -20,9 +20,12 @@ import (
 	"github.com/spf13/cobra"
 
 	"wefthq.dev/weft/core/execproc"
+	"wefthq.dev/weft/internal/cli"
+	"wefthq.dev/weft/internal/cli/internal/testaccess"
 	"wefthq.dev/weft/internal/daemon/adhoclease"
 	"wefthq.dev/weft/internal/daemon/dispatch"
 	"wefthq.dev/weft/internal/executor/executortest"
+	"wefthq.dev/weft/internal/testutil/clifixture"
 	"wefthq.dev/weft/internal/worker/runtimepath"
 )
 
@@ -55,8 +58,8 @@ git -c user.name=Fixture -c user.email=fixture@example.invalid -c commit.gpgsign
 	if err := os.MkdirAll(filepath.Join(root, ".weft"), 0700); err != nil {
 		t.Fatal(err)
 	}
-	settingsWrite(t, filepath.Join(root, ".weft", "process.yaml"), workflow)
-	settingsWrite(t, filepath.Join(root, ".weft", "project-root"), "")
+	clifixture.SettingsWrite(t, filepath.Join(root, ".weft", "process.yaml"), workflow)
+	clifixture.SettingsWrite(t, filepath.Join(root, ".weft", "project-root"), "")
 	layout, err := runtimepath.Capture().Layout()
 	if err != nil {
 		t.Fatal(err)
@@ -79,7 +82,7 @@ git -c user.name=Fixture -c user.email=fixture@example.invalid -c commit.gpgsign
 		Provider string `json:"provider_terminal"`
 		Kind     string `json:"report_kind"`
 	}
-	var exit *DispatchExitError
+	var exit *cli.DispatchExitError
 	if json.Unmarshal(out, &terminal) != nil || !errors.As(err, &exit) || exit.Code != 5 ||
 		terminal.Run == "" || terminal.Code != 5 || terminal.Outcome != "run_timeout" || terminal.Reason != "RUN_TIMEOUT" ||
 		terminal.Provider != "confirmed" || terminal.Kind != "fail" ||
@@ -116,9 +119,9 @@ git -c user.name=Fixture -c user.email=fixture@example.invalid -c commit.gpgsign
 	cmd.Flags().Int("walk-limit", 100000, "")
 	buf.Reset()
 	cmd.SetOut(&buf)
-	err = runWorkspaceRecoveryList(cmd, nil, runtimepath.CaptureProcess())
+	err = cli.ListRecoveryForTest(testaccess.New(), cmd, runtimepath.CaptureProcess())
 	raw := buf.Bytes()
-	var list struct{ Entries []workspaceRecoveryEntry }
+	var list struct{ Entries []cli.RecoveryEntryForTest }
 	cwd, _ := os.ReadFile(work)
 	if err != nil || json.Unmarshal(raw, &list) != nil || len(list.Entries) != 1 {
 		t.Fatalf("recovery: %v %s", err, raw)
