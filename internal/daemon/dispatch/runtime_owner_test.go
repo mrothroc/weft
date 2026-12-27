@@ -11,6 +11,7 @@ import (
 	"wefthq.dev/weft/core/executor"
 	"wefthq.dev/weft/core/gate"
 	"wefthq.dev/weft/internal/daemon/dispatch"
+	"wefthq.dev/weft/internal/daemon/dispatch/adhoctest"
 	"wefthq.dev/weft/internal/worker/runtimepath"
 )
 
@@ -53,14 +54,14 @@ func TestAdhocWorkspaceOwnerBeforeEngine(t *testing.T) {
 	}
 	t.Setenv("HOME", home)
 	t.Setenv(runtimepath.Env, "")
-	_, engine, _, a, deps := adhocFixture(t, false)
+	_, engine, _, a, deps := adhoctest.New(t, false)
 	layout, err := runtimepath.Current()
 	if err != nil {
 		t.Fatal(err)
 	}
 	witness := &ownerWitnessEngine{t: t, layout: layout, base: engine}
 	a.EngineFactory = func(string) (executor.RuntimeEngine, error) { return witness, nil }
-	out, err := dispatch.NewService(deps).Dispatch(t.Context(), adhocInput())
+	out, err := dispatch.NewService(deps).Dispatch(t.Context(), adhoctest.Input())
 	if err != nil {
 		t.Fatal(err)
 	}
