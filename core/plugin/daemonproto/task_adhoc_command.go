@@ -10,22 +10,27 @@ import (
 // TaskAdhocCommand carries opaque policy input, never lease permission. Event is
 // additive: older message-only escalation commands retain their original shape.
 type TaskAdhocCommand struct {
-	ClaimPolicy             *AdhocClaimPolicy              `json:"claim_policy,omitempty"`
-	ArtifactFeedbackVersion int                            `json:"artifact_feedback_version,omitempty"`
-	RangePrecondition       *TaskRangePrecondition         `json:"range_precondition,omitempty"`
-	Artifact                *executor.ArtifactRequest      `json:"artifact,omitempty"`
-	Result                  *executor.RunResult            `json:"result,omitempty"`
-	ExpectedUpdatedAt       *time.Time                     `json:"expected_updated_at,omitempty"`
-	Percentage              int                            `json:"percentage,omitempty"`
-	Message                 string                         `json:"message,omitempty"`
-	From                    string                         `json:"from,omitempty"`
-	State                   string                         `json:"state,omitempty"`
-	Gate                    *executor.GateEvaluationRecord `json:"gate,omitempty"`
-	Event                   *executor.EscalationEvent      `json:"event,omitempty"`
+	ArtifactEscalationVersion int                            `json:"artifact_escalation_version,omitempty"`
+	ClaimPolicy               *AdhocClaimPolicy              `json:"claim_policy,omitempty"`
+	ArtifactFeedbackVersion   int                            `json:"artifact_feedback_version,omitempty"`
+	RangePrecondition         *TaskRangePrecondition         `json:"range_precondition,omitempty"`
+	Artifact                  *executor.ArtifactRequest      `json:"artifact,omitempty"`
+	Result                    *executor.RunResult            `json:"result,omitempty"`
+	ExpectedUpdatedAt         *time.Time                     `json:"expected_updated_at,omitempty"`
+	Percentage                int                            `json:"percentage,omitempty"`
+	Message                   string                         `json:"message,omitempty"`
+	From                      string                         `json:"from,omitempty"`
+	State                     string                         `json:"state,omitempty"`
+	Gate                      *executor.GateEvaluationRecord `json:"gate,omitempty"`
+	Event                     *executor.EscalationEvent      `json:"event,omitempty"`
 }
 
 func DecodeTaskAdhocCommand(raw json.RawMessage) (TaskAdhocCommand, error) {
 	command, err := DecodeLifecycle[TaskAdhocCommand](raw, func(value any) (bool, bool) { _, ok := value.(TaskAdhocCommand); return ok, ok })
+	if err == nil && command.ArtifactEscalationVersion != 0 &&
+		(command.ArtifactEscalationVersion != ArtifactEscalationVersion || command.Artifact == nil || command.Artifact.Phase != "publish" || command.Event != nil) {
+		return command, executor.ArtifactFailure("ARTIFACT_HOOK_VERSION_UNSUPPORTED", nil)
+	}
 	if err == nil && (command.ArtifactFeedbackVersion < 0 || command.ArtifactFeedbackVersion > ArtifactFeedbackIdentityVersion || (command.ArtifactFeedbackVersion != 0 && command.Artifact == nil)) {
 		return command, executor.ArtifactFailure("ARTIFACT_HOOK_VERSION_UNSUPPORTED", nil)
 	}
@@ -47,6 +52,23 @@ func DecodeTaskAdhocCommand(raw json.RawMessage) (TaskAdhocCommand, error) {
 	}
 	return command, err
 }
+
+// The archive predates negotiation. Even an explicit zero was an unknown field.
+func decodeArchivedAdhocCommand(raw json.RawMessage) (TaskAdhocCommand, error) {
+	c, err := DecodeTaskAdhocCommand(raw)
+	if err != nil {
+		return c, err
+	}
+	var fields map[string]json.RawMessage
+	if err = json.Unmarshal(raw, &fields); err != nil {
+		return c, err
+	}
+	if _, ok := fields["artifact_escalation_version"]; ok {
+		return c, LifecycleInvalid("unknown_field")
+	}
+	return c, nil
+}
+
 func validateTaskAdhocReceiptEvent(r TaskAdhocReceipt, p TaskAdhocParams) error {
 	if p.Operation.Kind != "escalate" || r.Phase == "refused" {
 		if r.Event != nil {
@@ -54,7 +76,7 @@ func validateTaskAdhocReceiptEvent(r TaskAdhocReceipt, p TaskAdhocParams) error 
 		}
 		return nil
 	}
-	command, err := DecodeTaskAdhocCommand(p.Intent.Command)
+	command, err := decodeArchivedAdhocCommand(p.Intent.Command)
 	if err != nil {
 		return err
 	}

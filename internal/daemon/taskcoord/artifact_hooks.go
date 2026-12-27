@@ -85,6 +85,9 @@ func (h ArtifactHooks) Invoke(ctx context.Context, r executor.ArtifactRequest) (
 	if !slices.Contains(c.Handlers, r.Hook.Handler) {
 		return executor.ArtifactAck{}, executor.ArtifactFailure("ARTIFACT_HOOK_UNAVAILABLE", fmt.Errorf("handler unavailable"))
 	}
+	if a, ok := t.(*Adapter); ok && run.Placement == "adhoc" && r.Phase == "publish" && c.SupportsArtifactEscalation() {
+		return a.sendArtifact(ctx, r, c.ArtifactFeedbackVersion(), daemonproto.ArtifactEscalationVersion)
+	}
 	return t.SendArtifact(ctx, r, c.ArtifactFeedbackVersion())
 }
 
@@ -100,7 +103,11 @@ func (a *Adapter) Acquisition() (executor.RunBinding, string, string) {
 
 // SendArtifact journals the artifact operation and sends it exactly once.
 func (a *Adapter) SendArtifact(ctx context.Context, r executor.ArtifactRequest, feedbackVersion int) (executor.ArtifactAck, error) {
-	command := daemonproto.TaskAdhocCommand{Artifact: &r, ArtifactFeedbackVersion: feedbackVersion}
+	return a.sendArtifact(ctx, r, feedbackVersion, 0)
+}
+
+func (a *Adapter) sendArtifact(ctx context.Context, r executor.ArtifactRequest, feedbackVersion, escalationVersion int) (executor.ArtifactAck, error) {
+	command := daemonproto.TaskAdhocCommand{Artifact: &r, ArtifactFeedbackVersion: feedbackVersion, ArtifactEscalationVersion: escalationVersion}
 	p, err := a.Request("artifact", command)
 	if err != nil {
 		return executor.ArtifactAck{}, err

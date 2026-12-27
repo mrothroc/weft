@@ -125,7 +125,7 @@ func DecodeArchivedTaskAdhocReceipt(raw json.RawMessage, p TaskAdhocParams) (Tas
 		return r, Error(CodeInvalidParams, "typed artifact refusal reason required")
 	}
 	if p.Operation.Kind == "artifact" && r.Phase != "refused" {
-		command, err := DecodeTaskAdhocCommand(p.Intent.Command)
+		command, err := decodeArchivedAdhocCommand(p.Intent.Command)
 		if err != nil {
 			return r, err
 		}

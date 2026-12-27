@@ -6,6 +6,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"slices"
 	"sync/atomic"
 	"time"
 
@@ -159,6 +160,15 @@ func (a *Adapter) Execute(ctx context.Context, p daemonproto.AdhocEffectParams) 
 		return daemonproto.AdhocEffectReceipt{}, a.retainAfterTransportFailure(ctx, issued, err, publicError)
 	}
 	receipt, err := a.acknowledge(ctx, issued, response)
+	if issued.Operation.Kind == "artifact" && receipt.Phase == "refused" && receipt.Event != nil {
+		// A decoded question can accompany a failed journal write. Hold the
+		// issued reference until settled and never act on inspection alone.
+		if err != nil {
+			return daemonproto.AdhocEffectReceipt{}, a.retainAfterTransportFailure(ctx, issued, err, nil)
+		}
+		e := receipt.Event
+		return receipt, &executor.ArtifactReviewRequest{Question: e.Question, Options: slices.Clone(e.Options), SessionID: e.Metadata["review_session_id"]}
+	}
 	if err == nil && receipt.Phase == "refused" {
 		err = errors.New(receipt.Refusal)
 		if issued.Operation.Kind == "complete" {
