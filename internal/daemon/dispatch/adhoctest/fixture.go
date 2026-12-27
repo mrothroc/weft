@@ -21,7 +21,7 @@ import (
 	"wefthq.dev/weft/internal/daemon/dispatch"
 	"wefthq.dev/weft/internal/daemon/runcomposition"
 	"wefthq.dev/weft/internal/process"
-	"wefthq.dev/weft/internal/worker/runtimepath"
+	"wefthq.dev/weft/internal/testutil/runtimeinputs"
 )
 
 const Workflow = `process: {name: adhoc-fixture}
@@ -162,7 +162,7 @@ func New(t *testing.T, workflow bool) (string, *Engine, *ContentGate, *dispatch.
 	Git(t, root, "commit", "-qm", "initial")
 	engine := NewEngine(t)
 	gates := &ContentGate{}
-	a := &dispatch.AdhocDeps{RuntimeInputs: runtimepath.Capture(), Capabilities: runcomposition.Capabilities{Gates: gates, Prompts: worker.DefaultPromptContextExtractor()}, EngineFactory: func(string) (executor.RuntimeEngine, error) { return engine, nil }, GateNames: []string{"fixture_content"}, LeaseTiming: &dispatch.AdhocLeaseTiming{TTL: time.Minute, RenewalCadence: 10 * time.Second}}
+	a := &dispatch.AdhocDeps{RuntimeInputs: runtimeinputs.Capture(), Capabilities: runcomposition.Capabilities{Gates: gates, Prompts: worker.DefaultPromptContextExtractor()}, EngineFactory: func(string) (executor.RuntimeEngine, error) { return engine, nil }, GateNames: []string{"fixture_content"}, LeaseTiming: &dispatch.AdhocLeaseTiming{TTL: time.Minute, RenewalCadence: 10 * time.Second}}
 	resolver, err := process.NewProcessResolver(t.Context(), root, nil)
 	if err != nil {
 		t.Fatal(err)

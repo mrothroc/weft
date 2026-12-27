@@ -13,7 +13,7 @@ import (
 	"wefthq.dev/weft/internal/daemon/dispatch"
 	"wefthq.dev/weft/internal/daemon/runcomposition"
 	"wefthq.dev/weft/internal/process"
-	"wefthq.dev/weft/internal/worker/runtimepath"
+	"wefthq.dev/weft/internal/testutil/runtimeinputs"
 )
 
 // NonProject is a git repository with no .weft marker: the source is
@@ -39,7 +39,7 @@ func NonProject(t *testing.T) (string, dispatch.Deps) {
 
 	engine := &Engine{t: t}
 	gates := &ContentGate{}
-	a := &dispatch.AdhocDeps{RuntimeInputs: runtimepath.Capture(), Capabilities: runcomposition.Capabilities{Gates: gates, Prompts: worker.DefaultPromptContextExtractor()}, EngineFactory: func(string) (executor.RuntimeEngine, error) { return engine, nil }, LeaseTiming: &dispatch.AdhocLeaseTiming{TTL: leaseTTL(), RenewalCadence: leaseCadence()}}
+	a := &dispatch.AdhocDeps{RuntimeInputs: runtimeinputs.Capture(), Capabilities: runcomposition.Capabilities{Gates: gates, Prompts: worker.DefaultPromptContextExtractor()}, EngineFactory: func(string) (executor.RuntimeEngine, error) { return engine, nil }, LeaseTiming: &dispatch.AdhocLeaseTiming{TTL: leaseTTL(), RenewalCadence: leaseCadence()}}
 	resolver, err := process.NewProcessResolver(t.Context(), root, nil)
 	if err != nil {
 		t.Fatal(err)
