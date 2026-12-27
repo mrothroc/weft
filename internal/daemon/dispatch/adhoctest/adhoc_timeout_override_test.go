@@ -1,6 +1,6 @@
 //go:build unix
 
-package dispatch_test
+package adhoctest
 
 import (
 	"context"
@@ -45,12 +45,12 @@ func TestAdhocRunTimeoutFrozenSource(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			root, _, _, _, deps := adhocFixture(t, false)
+			root, _, _, _, deps := New(t, false)
 			cfg := dispatch.ConfigSnapshot{}
 			if tc.executorDefault != nil {
 				cfg.ExecutorDefaults = executor.ExecutionSettingsSnapshot{"fixture": {ExecutionTimeout: tc.executorDefault}}
 			}
-			input := adhocInput()
+			input := Input()
 			input.AdmissionKey = "timeout-" + tc.name
 			input.RunTimeout = tc.run
 			prepared, err := dispatch.NewService(deps).PrepareDispatch(t.Context(), input, cfg)
@@ -91,7 +91,7 @@ func TestAdhocRunTimeoutFrozenSource(t *testing.T) {
 
 // TestAdhocRunTimeoutLeaseContract proves the budget is independent of the lease attempt cap.
 func TestAdhocRunTimeoutLeaseContract(t *testing.T) {
-	_, _, _, adhoc, deps := adhocFixture(t, false)
+	_, _, _, adhoc, deps := New(t, false)
 	runTimeout := 5 * time.Minute
 	var captured time.Duration
 	adhoc.WrapRunOnce = func(next dispatch.RunOnceFunc) dispatch.RunOnceFunc {
@@ -103,7 +103,7 @@ func TestAdhocRunTimeoutLeaseContract(t *testing.T) {
 			return next(ctx, in)
 		}
 	}
-	input := adhocInput()
+	input := Input()
 	input.AdmissionKey = "timeout-lease"
 	input.RunTimeout = &runTimeout
 	if _, err := dispatch.NewService(deps).Dispatch(t.Context(), input); err != nil {
@@ -143,8 +143,8 @@ func TestAdhocDispatchInputLegacyBytesUnchanged(t *testing.T) {
 // key without --timeout. The digest must still match, so the existing admission
 // replays exactly as before and its evidence is not rewritten.
 func TestAdhocTimeoutFrozenReplayCompatibility(t *testing.T) {
-	root, _, _, _, deps := adhocFixture(t, false)
-	input := adhocInput()
+	root, _, _, _, deps := New(t, false)
+	input := Input()
 	input.AdmissionKey = "timeout-compat"
 	service := dispatch.NewService(deps)
 	cfg, err := service.SnapshotConfig()
