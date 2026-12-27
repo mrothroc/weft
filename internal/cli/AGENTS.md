@@ -79,10 +79,13 @@ cannot pass. Keep both assertions against the literal rule and preamble.
 
 **This package uses `GO_TEST_TIMEOUT` (10m by default).** Use the `default` key
 from `make print-test-timeouts` to see its configured limit. Put enrollment tests
-in `internal/cli/enrolltest` and workspace recovery tests in
-`internal/cli/recoverytest`. Keep the CLI re-exec entry and direct private-state
-checks here. Put other new tests that spawn `weft` subprocesses in
-`internal/cli/processtest`. All three use `internal/testutil/cliartifact`.
+in `internal/cli/enrolltest`, workspace recovery tests in
+`internal/cli/recoverytest` and foreground dispatch workflow and land ingress
+tests in `internal/cli/foregroundtest`. Keep foreground fixtures serial within
+their package because they replace the invoker and mutate Cobra and environment
+state. Keep the CLI re-exec entry and direct private-state checks here. Put other
+new tests that spawn `weft` subprocesses in `internal/cli/processtest`. Use
+`internal/testutil/cliartifact` for the shared CLI driver.
 When the timeout fires, the test it names was only the one still running:
 [e2e-harness.md § Known intermittent tests](../../docs/architecture/e2e-harness.md#known-intermittent-tests).
 

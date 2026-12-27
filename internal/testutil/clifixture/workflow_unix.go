@@ -61,11 +61,45 @@ func Evaluate(names []string, out gate.StageOutput, unavailable bool) (*gate.Run
 	return r, nil
 }
 
-type Gate struct{ Calls int }
+type Engine struct {
+	Calls         int
+	Roots, Models []string
+	Second        chan struct{}
+	Outcome       string
+	Cancel        context.CancelFunc
+}
+
+func (e *Engine) Execute(ctx context.Context, lease executor.TaskLease, ws *executor.Workspace) (gate.StageOutput, error) {
+	e.Calls++
+	e.Roots = append(e.Roots, ws.RootDir)
+	e.Models = append(e.Models, lease.Contract.Model)
+	if e.Calls == 2 && e.Second != nil {
+		select {
+		case <-e.Second:
+		case <-ctx.Done():
+			return gate.StageOutput{}, ctx.Err()
+		}
+	}
+	switch e.Outcome {
+	case "failed":
+		return gate.StageOutput{}, errors.New("fixture engine failure")
+	case "escalated":
+		return gate.StageOutput{}, &executor.EscalationError{Question: "fixture human decision"}
+	case "interrupted":
+		e.Cancel()
+		return gate.StageOutput{}, ctx.Err()
+	}
+	return Commit(ctx, ws)
+}
+
+type Gate struct {
+	Calls       int
+	Unavailable bool
+}
 
 func (g *Gate) RunGates(_ context.Context, names []string, out gate.StageOutput) (*gate.RunResult, error) {
 	g.Calls++
-	return Evaluate(names, out, false)
+	return Evaluate(names, out, g.Unavailable)
 }
 
 func Git(t *testing.T, root string, args ...string) string {

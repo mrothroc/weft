@@ -1,6 +1,6 @@
 //go:build darwin || linux
 
-package cli
+package foregroundtest
 
 import (
 	"bytes"
@@ -11,6 +11,7 @@ import (
 	"strings"
 	"testing"
 
+	"wefthq.dev/weft/internal/cli"
 	"wefthq.dev/weft/internal/daemon/runcomposition"
 	"wefthq.dev/weft/internal/executor"
 	"wefthq.dev/weft/internal/executor/executortest"
@@ -45,7 +46,7 @@ exit 7
 	tasksDispatchCmd.SetOut(&output)
 	tasksDispatchCmd.SetArgs([]string{"--prompt", "fixture work", "--placement", "adhoc", "--executor", "pig", "--root", root})
 	err := tasksDispatchCmd.Execute()
-	var dispatchErr *DispatchExitError
+	var dispatchErr *cli.DispatchExitError
 	if !errors.As(err, &dispatchErr) || dispatchErr.Outcome != "failed" || !strings.Contains(output.String(), "provider_terminal=confirmed") {
 		t.Fatalf("expected a confirmed failure, got %v\n%s", err, output.String())
 	}

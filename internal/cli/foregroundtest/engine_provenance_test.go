@@ -1,6 +1,6 @@
 //go:build darwin || linux
 
-package cli
+package foregroundtest
 
 import (
 	"bytes"
@@ -15,7 +15,7 @@ import (
 	coreexecutor "wefthq.dev/weft/core/executor"
 	"wefthq.dev/weft/internal/mcp"
 
-	_ "modernc.org/sqlite"
+	"wefthq.dev/weft/internal/testutil/clifixture"
 )
 
 // engineProvenanceLine is the exact single text line the ad hoc text renderer
@@ -173,7 +173,7 @@ func TestCLIAdhocEngineProvenanceTextAndJSON(t *testing.T) {
 			if outcome.Result == nil || outcome.Result.RefName == "" {
 				t.Fatalf("no retained result: %s", text)
 			}
-			if got := cliFixtureGit(t, root, "rev-parse", outcome.Result.RefName); got != outcome.Result.HeadCommit {
+			if got := clifixture.Git(t, root, "rev-parse", outcome.Result.RefName); got != outcome.Result.HeadCommit {
 				t.Fatalf("retained head %s is not the verified head %s", outcome.Result.HeadCommit, got)
 			}
 			assertRunStateProvenance(t, root, outcome.RunID, "fixture", "pi", tc.provider, tc.model)
@@ -222,7 +222,7 @@ func assertRetainedHead(t *testing.T, root, text string) {
 		if _, err := fmt.Sscanf(line, "result=validated repository=%q ref=%q base=%q head=%q", &repo, &ref, &base, &head); err != nil {
 			t.Fatalf("result line: %v: %q", err, line)
 		}
-		if got := cliFixtureGit(t, root, "rev-parse", ref); got != head {
+		if got := clifixture.Git(t, root, "rev-parse", ref); got != head {
 			t.Fatalf("retained branch %s head %s != verified head %s", ref, got, head)
 		}
 		return
@@ -256,8 +256,8 @@ func rewriteProvenanceWorkflow(t *testing.T, root, workflow string) {
 	if err := os.WriteFile(filepath.Join(root, ".weft", "process.yaml"), []byte(workflow), 0600); err != nil {
 		t.Fatal(err)
 	}
-	cliFixtureGit(t, root, "add", ".weft/process.yaml")
-	cliFixtureGit(t, root, "-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", "commit", "-qm", "stage settings")
+	clifixture.Git(t, root, "add", ".weft/process.yaml")
+	clifixture.Git(t, root, "-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", "commit", "-qm", "stage settings")
 }
 
 func addProvenanceLocalOverride(t *testing.T, root, stageModel string) {
@@ -270,8 +270,8 @@ func addProvenanceLocalOverride(t *testing.T, root, stageModel string) {
 	if err := os.WriteFile(ignore, append(raw, []byte(".weft/execution.local.yaml\n")...), 0600); err != nil {
 		t.Fatal(err)
 	}
-	cliFixtureGit(t, root, "add", ".gitignore")
-	cliFixtureGit(t, root, "-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", "commit", "-qm", "ignore local execution")
+	clifixture.Git(t, root, "add", ".gitignore")
+	clifixture.Git(t, root, "-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", "commit", "-qm", "ignore local execution")
 	if err := os.WriteFile(filepath.Join(root, ".weft", "execution.local.yaml"), []byte("stages:\n  first:\n    model: \""+stageModel+"\"\n"), 0600); err != nil {
 		t.Fatal(err)
 	}
@@ -323,7 +323,7 @@ func TestAdhocEngineProvenanceReportsEffectiveStageModel(t *testing.T) {
 		{
 			name: "stage-setting/text", format: "text",
 			setup: func(t *testing.T, root string) {
-				rewriteProvenanceWorkflow(t, root, strings.Replace(cliFixtureWorkflow,
+				rewriteProvenanceWorkflow(t, root, strings.Replace(clifixture.Workflow,
 					" - {name: first, executor_action: implement}",
 					" - {name: first, executor_action: implement, execution: {model: \""+stageModel+"\"}}", 1))
 			},
@@ -335,7 +335,7 @@ func TestAdhocEngineProvenanceReportsEffectiveStageModel(t *testing.T) {
 		{
 			name: "stage-setting/json", format: "json",
 			setup: func(t *testing.T, root string) {
-				rewriteProvenanceWorkflow(t, root, strings.Replace(cliFixtureWorkflow,
+				rewriteProvenanceWorkflow(t, root, strings.Replace(clifixture.Workflow,
 					" - {name: first, executor_action: implement}",
 					" - {name: first, executor_action: implement, execution: {model: \""+stageModel+"\"}}", 1))
 			},
@@ -404,7 +404,7 @@ func TestAdhocResultKeepsRunDefaultEngineProvenance(t *testing.T) {
 		t.Run(format, func(t *testing.T) {
 			root, deps, out := engineProvenanceFixture(t, "anthropic/claude-sonnet-4")
 			installCLIFixtureTool(t, deps)
-			rewriteProvenanceWorkflow(t, root, strings.Replace(cliFixtureWorkflow,
+			rewriteProvenanceWorkflow(t, root, strings.Replace(clifixture.Workflow,
 				" - {name: first, executor_action: implement}",
 				" - {name: first, executor_action: implement, execution: {model: \""+stageModel+"\"}}", 1))
 			runEngineProvenanceDispatch(t, root, format, runModel)

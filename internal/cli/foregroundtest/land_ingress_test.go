@@ -1,6 +1,6 @@
 //go:build darwin || linux
 
-package cli
+package foregroundtest
 
 import (
 	"bytes"
@@ -20,6 +20,8 @@ import (
 	"wefthq.dev/weft/core/gate"
 	wire "wefthq.dev/weft/core/plugin/daemonproto"
 	"wefthq.dev/weft/core/worker"
+	"wefthq.dev/weft/internal/cli"
+	"wefthq.dev/weft/internal/cli/internal/testaccess"
 	"wefthq.dev/weft/internal/daemon/adhoclease"
 	"wefthq.dev/weft/internal/daemon/dispatch"
 	"wefthq.dev/weft/internal/daemon/maintenance"
@@ -27,9 +29,11 @@ import (
 	"wefthq.dev/weft/internal/landqueue"
 	"wefthq.dev/weft/internal/landqueue/ingress"
 	"wefthq.dev/weft/internal/testutil/adhocpolicy"
+	"wefthq.dev/weft/internal/testutil/cliartifact"
+	"wefthq.dev/weft/internal/testutil/clifixture"
 )
 
-type ingressLifecycle struct{ cliRangePolicy }
+type ingressLifecycle struct{ clifixture.TaskLifecycle }
 
 func (ingressLifecycle) ResolveWorkflowStartState(context.Context, dispatch.WorkflowStartStateRequest) (dispatch.WorkflowStartStateAnswer, error) {
 	return dispatch.WorkflowStartStateAnswer{StartState: "first", ProcessName: "cli-fixture", Source: "status"}, nil
@@ -41,7 +45,7 @@ type ingressEngine struct {
 }
 
 func (e *ingressEngine) Execute(ctx context.Context, l executor.TaskLease, ws *executor.Workspace) (gate.StageOutput, error) {
-	output, err := e.cliFixtureEngine.Execute(execproc.WithProcessIdentityProbe(ctx, dirtyResultProbe{}), l, ws)
+	output, err := e.cliFixtureEngine.Execute(execproc.WithProcessIdentityProbe(ctx, clifixture.DirtyResultProbe{}), l, ws)
 	if err != nil {
 		return output, err
 	}
@@ -139,9 +143,9 @@ func newIngressFixture(t *testing.T, mode string) *ingressFixture {
 				}
 			}
 			if mode == "admission-refused" {
-				f.branch = cliFixtureGit(t, root, "for-each-ref", "--format=%(refname)", "refs/heads/weft/lease")
-				f.head = cliFixtureGit(t, root, "rev-parse", f.branch)
-				cliFixtureGit(t, root, "update-ref", f.branch, "HEAD", f.head)
+				f.branch = clifixture.Git(t, root, "for-each-ref", "--format=%(refname)", "refs/heads/weft/lease")
+				f.head = clifixture.Git(t, root, "rev-parse", f.branch)
+				clifixture.Git(t, root, "update-ref", f.branch, "HEAD", f.head)
 			}
 			return o, err
 		}
@@ -155,9 +159,7 @@ func newIngressFixture(t *testing.T, mode string) *ingressFixture {
 			return dispatch.PrerequisiteResult{MayBegin: true}, nil
 		},
 	})
-	previous := tasksDispatchInvokerFactory
-	tasksDispatchInvokerFactory = func() (dispatchInvoker, error) { return &cliRangeInvoker{service: f.service}, nil }
-	t.Cleanup(func() { tasksDispatchInvokerFactory = previous })
+	cli.BindDispatchForTest(testaccess.New(), t.Cleanup, &clifixture.ForegroundInvoker{Service: f.service})
 	return f
 }
 
@@ -169,7 +171,7 @@ func (f *ingressFixture) run(code int, outcome string) string {
 	err := tasksDispatchCmd.Execute()
 	got := 0
 	if err != nil {
-		got = commandExitCode(err)
+		got = cli.CommandExitCodeForTest(testaccess.New(), err)
 	}
 	i := strings.LastIndex(buf.String(), "outcome="+outcome+" exit_code=")
 	if got != code || i < 0 {
@@ -180,10 +182,7 @@ func (f *ingressFixture) run(code int, outcome string) string {
 
 func (f *ingressFixture) land(code int, args ...string) string {
 	f.t.Helper()
-	exe, err := os.Executable()
-	if err != nil {
-		f.t.Fatal(err)
-	}
+	exe := cliartifact.RequiredCLIExecutable(f.t)
 	cmd := exec.CommandContext(f.t.Context(), exe,
 		append([]string{"-test.run=^TestDisabledPluginCLIChild$", "--", "--disabled-policy-cli", "land", "--root", f.root}, args...)...)
 	cmd.Dir = f.root
@@ -212,8 +211,8 @@ func (f *ingressFixture) pending() []byte {
 	}
 	if err = json.Unmarshal(raw, &m); err != nil || m.State != "pending_review" || m.Key != f.key ||
 		m.RunID != f.id || m.Attempt != 1 || m.Task != "task" || m.EventID == "" ||
-		m.Source.Repository != filepath.Join(f.root, ".git") || m.Source.BaseOID != cliFixtureGit(f.t, f.root, "rev-parse", "HEAD") ||
-		m.Source.HeadOID != cliFixtureGit(f.t, f.root, "rev-parse", m.Source.Ref) {
+		m.Source.Repository != filepath.Join(f.root, ".git") || m.Source.BaseOID != clifixture.Git(f.t, f.root, "rev-parse", "HEAD") ||
+		m.Source.HeadOID != clifixture.Git(f.t, f.root, "rev-parse", m.Source.Ref) {
 		f.t.Fatalf("invalid evidence %s: %v", raw, err)
 	}
 	return raw
@@ -238,7 +237,7 @@ func TestAdhocCompletionAutoEnqueuesTaskResult(t *testing.T) {
 	if !bytes.Contains(raw, []byte("receipt_ref")) || !strings.Contains(line, "enqueue=pending_review enqueue_key="+f.key) {
 		t.Fatalf("%s %s", line, raw)
 	}
-	launchWait(t, f.root, f.id).check(t, 0, line, "")
+	clifixture.LaunchWait(t, cliartifact.RequiredCLIExecutable(t), f.root, f.id).Check(t, 0, line, "")
 	if out := f.land(0, "inbox"); !strings.Contains(out, f.key) {
 		t.Fatal(out)
 	}
@@ -255,7 +254,7 @@ func TestFailedOrRefusedRunNeverEnqueues(t *testing.T) {
 			if tc.name == "other-stop" {
 				outcome = "escalated"
 			}
-			before := cliFixtureGit(t, f.root, "rev-parse", "HEAD")
+			before := clifixture.Git(t, f.root, "rev-parse", "HEAD")
 			if line := f.run(tc.code, outcome); strings.Contains(line, "enqueue=") {
 				t.Fatal(line)
 			}
@@ -265,7 +264,7 @@ func TestFailedOrRefusedRunNeverEnqueues(t *testing.T) {
 			}
 			f.empty()
 			f.promote("--review-ref", "human-approval")
-			if cliFixtureGit(t, f.root, "rev-parse", "HEAD") != before {
+			if clifixture.Git(t, f.root, "rev-parse", "HEAD") != before {
 				t.Fatal("ineligible terminal advanced target")
 			}
 		})
@@ -280,7 +279,7 @@ func TestAutoEnqueueStoreError(t *testing.T) { checkEnqueueFailure(t, "store-err
 
 func checkEnqueueFailure(t *testing.T, reason string) {
 	f := newIngressFixture(t, reason)
-	repair := func() { cliFixtureGit(t, f.root, "update-ref", f.branch, f.head) }
+	repair := func() { clifixture.Git(t, f.root, "update-ref", f.branch, f.head) }
 	if reason == "queue-busy" {
 		dir, err := os.OpenRoot(filepath.Dir(f.path))
 		if err != nil {
@@ -312,7 +311,7 @@ func checkEnqueueFailure(t *testing.T, reason string) {
 		t.Fatal(line)
 	}
 	repair()
-	launchWait(t, f.root, f.id).check(t, 9, line, "")
+	clifixture.LaunchWait(t, cliartifact.RequiredCLIExecutable(t), f.root, f.id).Check(t, 9, line, "")
 	f.run(2, "refused")
 	f.empty()
 	f.manual(0)
@@ -321,7 +320,7 @@ func checkEnqueueFailure(t *testing.T, reason string) {
 	if !bytes.Equal(before, f.pending()) {
 		t.Fatal("manual retry replaced item")
 	}
-	launchWait(t, f.root, f.id).check(t, 9, line, "")
+	clifixture.LaunchWait(t, cliartifact.RequiredCLIExecutable(t), f.root, f.id).Check(t, 9, line, "")
 }
 
 func (f *ingressFixture) promote(extra ...string) string {
@@ -331,7 +330,7 @@ func (f *ingressFixture) promote(extra ...string) string {
 
 func TestPendingReviewCanNeverLand(t *testing.T) {
 	f := newIngressFixture(t, "")
-	before := cliFixtureGit(t, f.root, "rev-parse", "HEAD")
+	before := clifixture.Git(t, f.root, "rev-parse", "HEAD")
 	f.run(0, "completed")
 	f.pending()
 	if out := f.land(3, "--queue", f.path); !strings.Contains(out, "invalid-queue") {
@@ -343,7 +342,7 @@ func TestPendingReviewCanNeverLand(t *testing.T) {
 	if out := f.promote("--review-ref", "fabricated"); !strings.Contains(out, "missing-review-verdict") || !strings.Contains(out, "different policy provider store") {
 		t.Fatal(out)
 	}
-	if cliFixtureGit(t, f.root, "rev-parse", "HEAD") != before {
+	if clifixture.Git(t, f.root, "rev-parse", "HEAD") != before {
 		t.Fatal("unreviewed result landed")
 	}
 }
@@ -384,7 +383,7 @@ func TestAutoEnqueuePolicyAndRedelivery(t *testing.T) {
 	if !bytes.Equal(before, f.pending()) {
 		t.Fatal("duplicate delivery changed evidence")
 	}
-	launchWait(t, f.root, f.id).check(t, 0, line, "")
+	clifixture.LaunchWait(t, cliartifact.RequiredCLIExecutable(t), f.root, f.id).Check(t, 0, line, "")
 }
 
 func TestAutoEnqueueConflictingTerminalReports(t *testing.T) {
@@ -419,7 +418,7 @@ func TestAutoEnqueueDefaultOffAllowsOnlyExactManualAttempt(t *testing.T) {
 	if out := f.promote("--review-ref", "fabricated"); !strings.Contains(out, "admission-refused") {
 		t.Fatal(out)
 	}
-	launchWait(t, f.root, f.id).check(t, 0, line, "")
+	clifixture.LaunchWait(t, cliartifact.RequiredCLIExecutable(t), f.root, f.id).Check(t, 0, line, "")
 }
 
 func TestAutoEnqueueTasklessJSON(t *testing.T) {
@@ -440,7 +439,7 @@ func TestAutoEnqueueTasklessJSON(t *testing.T) {
 				t.Fatalf("%v %s", err, buf.String())
 			}
 			if broken {
-				if err == nil || commandExitCode(err) != 9 || out.Code != 9 || out.RunExitCode == nil ||
+				if err == nil || cli.CommandExitCodeForTest(testaccess.New(), err) != 9 || out.Code != 9 || out.RunExitCode == nil ||
 					*out.RunExitCode != 0 || out.Enqueue != "failed" || out.EnqueueReason != "store-error" {
 					t.Fatalf("%v %s", err, buf.String())
 				}
