@@ -26,10 +26,6 @@ const (
 // AuthorityEnv selects persistent host authority state, never disposable runtime.
 const AuthorityEnv = "WEFT_ADHOC_AUTHORITY_ROOT"
 
-// defaultAuthorityRootName labels the HOME-derived authority root, which is not
-// controlled by an environment variable. It must not suggest WEFT_RUNTIME_DIR.
-const defaultAuthorityRootName = "ad hoc authority root"
-
 // Layout is a resolved worker pool. Only Resolve constructs default paths.
 type Layout struct {
 	Root       string
@@ -137,7 +133,9 @@ func authorityRoot(create bool) (string, error) {
 }
 
 func resolveAuthorityRoot(inputs Inputs, create, candidate bool) (string, error) {
-	name := defaultAuthorityRootName
+	// The HOME-derived default authority root has no environment variable, so
+	// its refusals must not suggest WEFT_RUNTIME_DIR.
+	name := "ad hoc authority root"
 	if inputs.AuthorityDir != "" {
 		name = AuthorityEnv
 	}
@@ -342,7 +340,7 @@ func privateRoot(path, name string) error {
 		return nil
 	}
 	if err != nil {
-		return fmt.Errorf("inspect worker runtime root %q: %w", path, err)
+		return fmt.Errorf("inspect %s %q: %w", name, path, err)
 	}
 	if info.Mode()&os.ModeSymlink != 0 {
 		return fmt.Errorf("%s %s has mode %04o and is a symlink; replace it with a real directory owned by you, then chmod 0700 %s", name, path, info.Mode().Perm(), path)
