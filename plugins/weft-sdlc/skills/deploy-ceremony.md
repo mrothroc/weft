@@ -67,6 +67,11 @@ the doc wins.
 
 ## Measure The Release Diff Before The First Review Call
 
+When the active provider offers its own release review, run it and act on its
+answer. Total diff size alone is never a reason to skip that review or to
+request the audited bypass. Size goes to the operator only after the provider
+itself refuses or returns INCOMPLETE.
+
 Before the first release-scoped review call, measure the release diff (the
 release's base ref to the deploy commit) with `git diff <base> HEAD | wc -c`
 and the changed file count, and compare both with the limits named in your
@@ -162,6 +167,20 @@ The checks:
    belong to the active review and storage provider, not this generic skill.
    Follow the active provider's shipped ceremony skill when it provides one;
    that provider skill supersedes this procedure wherever they differ.
+
+   First determine whether the active review provider supports a release
+   review kind: run `weft code review --help` and check whether it lists
+   `--review-kind` with a description that accepts `release`. When it does,
+   use the release-kind command:
+   ```text
+   weft code review --review-kind release --release-id <id> \
+     --base-ref <window-base-sha> \
+     --root <absolute-deploy-root> \
+     --code-files '["path/one.go","path/two.go"]' \
+     --guidance "<what shipped + what the reviewer should scrutinize>"
+   ```
+   Otherwise, use the existing release-scoped command without
+   `--review-kind`, shown below for weft-local.
 
    For weft-local, derive the file set from the release's merged pull
    requests, confirming the task appears in each PR's title or body, then diff

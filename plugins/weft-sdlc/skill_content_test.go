@@ -148,6 +148,42 @@ func TestDeployCeremony_NormalLocalPathUsesScopedReview(t *testing.T) {
 	}
 }
 
+// Matching semantics: the body is collapsed with collapseForPhraseMatch and
+// every pattern is collapsed too through forbiddenPhraseAppears, so a re-wrap
+// cannot kill an assertion.
+//
+// This literal-phrase guard pins the capability-conditional release review
+// command and the measure-step prohibition against skipping a provider's own
+// release review on total diff size alone (ADR 0017: it pins wordings, not
+// meanings).
+func TestDeployCeremony_NamesProviderReleaseKindReview(t *testing.T) {
+	body, err := SkillsFS.ReadFile("skills/deploy-ceremony.md")
+	if err != nil {
+		t.Fatalf("read embedded deploy ceremony skill: %v", err)
+	}
+	text := collapseForPhraseMatch(string(body))
+	required := []struct {
+		phrase string
+		why    string
+	}{
+		{"weft code review --help", "the reader must be told how to discover whether the active provider offers the release review kind"},
+		{"`--review-kind` with a description that accepts `release`", "the capability check must name the flag and value that indicate support"},
+		{"weft code review --review-kind release --release-id <id>", "the release-kind command must be given for providers that advertise it"},
+		{"--base-ref <window-base-sha>", "the release-kind command must pass the release window base"},
+		{"--root <absolute-deploy-root>", "the release-kind command must pass the absolute deploy root"},
+		{"otherwise, use the existing release-scoped command without `--review-kind`", "providers without the release kind must keep the existing command"},
+		{"weft code review --project-id <p> --release-id <r>", "the existing release-scoped command must remain"},
+		{"when the active provider offers its own release review, run it and act on its answer.", "the diff-measure step must not invite skipping the provider's release review"},
+		{"total diff size alone is never a reason to skip that review or to request the audited bypass.", "total diff size alone must not justify skipping review or requesting the bypass"},
+		{"size goes to the operator only after the provider itself refuses or returns incomplete.", "size escalation must follow the provider's refusal or INCOMPLETE result"},
+	}
+	for _, r := range required {
+		if !forbiddenPhraseAppears(text, r.phrase) {
+			t.Errorf("deploy-ceremony.md missing required anchor %q: %s", r.phrase, r.why)
+		}
+	}
+}
+
 // Matching semantics: the body is collapsed with collapseForPhraseMatch; the
 // patterns are raw (all single-line literals today). A pattern entry
 // containing a newline would be permanently dead here.
