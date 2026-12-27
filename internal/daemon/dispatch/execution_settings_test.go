@@ -13,8 +13,10 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+
 	coreexecutor "wefthq.dev/weft/core/executor"
 	"wefthq.dev/weft/core/plugin/daemonproto"
+	"wefthq.dev/weft/internal/daemon/dispatch/adhoctest"
 	"wefthq.dev/weft/internal/process"
 
 	"wefthq.dev/weft/internal/daemon/dispatch"
@@ -65,7 +67,7 @@ func TestPoolExecutionCapabilityBeforeEffects(t *testing.T) {
 			// A provider that does not attest execution support cannot run the
 			// declared start; the refusal precedes every effect.
 			c := &collaborators{}
-			s := dispatch.NewService(dispatch.Deps{ProjectRoot: root, ProcessResolver: resolver, Enqueuer: c, WorkSessionBeginner: c, TaskCreator: panicTaskCreator{}})
+			s := dispatch.NewService(dispatch.Deps{ProjectRoot: root, ProcessResolver: resolver, Enqueuer: c, WorkSessionBeginner: c, TaskCreator: adhoctest.PanicTaskCreator{}})
 			prepared, err := s.PrepareEnqueue(t.Context(), dispatch.EnqueueInput{Prompt: "fixture", ProjectID: "project", Executor: "native", Workflow: "opaque"}, dispatch.ConfigSnapshot{})
 			requirePoolStageUnsupported(t, err, "alpha")
 			if prepared != nil || len(c.effects) != 0 {
@@ -111,7 +113,7 @@ func TestExecutionDefaultsSnapshotIsolation(t *testing.T) {
 }
 
 func TestExecutionDefaultsFrozenOnAdmission(t *testing.T) {
-	root, _, _, authority, deps := adhocFixture(t, true)
+	root, _, _, authority, deps := adhoctest.New(t, true)
 	authority.ExecutionSettingsVersion = 1
 	snapshot := coreexecutor.ExecutionSettingsSnapshot{"fixture": {Adapter: "codex", Model: "fixture", Options: map[string]string{"model_reasoning_effort": "high"}}}
 	reads := 0
@@ -124,7 +126,7 @@ func TestExecutionDefaultsFrozenOnAdmission(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	input := adhocInput()
+	input := adhoctest.Input()
 	input.AdmissionKey = "frozen-execution"
 	prepared, err := service.PrepareDispatch(t.Context(), input, cfg)
 	if err != nil {

@@ -1,6 +1,6 @@
 //go:build unix
 
-package dispatch_test
+package adhoctest
 
 import (
 	"context"
@@ -44,15 +44,15 @@ transitions:
 
 type chainFixture struct {
 	root, capture, binary, claimant string
-	policy                          rangeTaskPolicy
+	policy                          RangeTaskPolicy
 	refuseResume                    bool
 }
 
 func newChainFixture(t *testing.T) *chainFixture {
 	t.Helper()
-	deps, _, policy := rangedFixture(t, chainedRangeWorkflow, &fullRangeBaselineGates{})
+	deps, _, policy := Ranged(t, chainedRangeWorkflow, &BaselineGates{})
 	_ = deps
-	f := &chainFixture{root: policy.root, policy: *policy}
+	f := &chainFixture{root: policy.Root, policy: *policy}
 	f.binary, f.capture = nativecapture.NewNativeCapture(t, `i=0; while [ "$i" -lt 100000 ]; do i=$((i+1)); done
 if [ "${RANGE_RESUME_FAILURE:-}" = yes ] && [ "$2" = resume ]; then printf 'recorded session unavailable\n' >&2; exit 7; fi
 printf 'stage %s\n' "$n" >> result.txt
@@ -84,7 +84,7 @@ func (f *chainFixture) service(t *testing.T) *dispatch.Service {
 	}
 	call := func(ctx context.Context, method string, raw json.RawMessage) (json.RawMessage, error) {
 		if method == daemonproto.MethodTaskRangePosition {
-			answer, err := policy.call(ctx, method, raw)
+			answer, err := policy.Call(ctx, method, raw)
 			if err != nil {
 				return nil, err
 			}
@@ -105,11 +105,11 @@ func (f *chainFixture) service(t *testing.T) *dispatch.Service {
 			}
 			f.claimant = p.Operation.ActorID
 		}
-		answer, err := policy.call(ctx, method, raw)
+		answer, err := policy.Call(ctx, method, raw)
 		f.policy = policy
 		return answer, err
 	}
-	caps := runcomposition.Capabilities{Gates: &fullRangeBaselineGates{}, Prompts: worker.DefaultPromptContextExtractor()}
+	caps := runcomposition.Capabilities{Gates: &BaselineGates{}, Prompts: worker.DefaultPromptContextExtractor()}
 	return dispatch.NewService(dispatch.Deps{ProjectRoot: f.root, ProcessResolver: resolver, Registry: registry, BootConfig: dispatch.ConfigSnapshot{ExecutorDefaults: executor.ExecutionSettingsSnapshot{"native": {Adapter: "codex", Model: "base-model"}}}, Hydration: &dispatch.DispatchDeps{Lifecycle: &policy, Hydrator: iexecutor.NewMapHydrator()}, WorkflowStartStateResolver: &policy, PrerequisitePolicy: func(context.Context, dispatch.DispatchTask, bool) (dispatch.PrerequisiteResult, error) {
 		return dispatch.PrerequisiteResult{MayBegin: true}, nil
 	}, Adhoc: &dispatch.AdhocDeps{RuntimeInputs: runtimepath.Capture(), ExecutionSettingsVersion: executor.ExecutionSettingsVersion, Capabilities: caps, TaskOwner: "fixture-owner", TaskCall: call, ReferenceBootstrap: func(ctx context.Context, authority *adhoclease.Store) (daemonproto.AdhocIssuerBootstrap, error) {
@@ -121,21 +121,9 @@ func (f *chainFixture) input(entry, end string) dispatch.DispatchInput {
 }
 func (f *chainFixture) record(t *testing.T, id string) executor.RunState {
 	t.Helper()
-	db, err := sql.Open("sqlite", filepath.Join(f.root, ".weft", "daemon.db"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer func() { _ = db.Close() }()
-	var raw []byte
-	if err = db.QueryRow(`SELECT state_json FROM run_states WHERE run_id=?`, id).Scan(&raw); err != nil {
-		t.Fatal(err)
-	}
-	var state executor.RunState
-	if err = json.Unmarshal(raw, &state); err != nil {
-		t.Fatal(err)
-	}
-	return state
+	return ReadRunState(t, f.root, id)
 }
+
 func TestAdhocChainedRangesResumePersistedAffinity(t *testing.T) {
 	f := newChainFixture(t)
 	first, err := f.service(t).Dispatch(t.Context(), f.input("alpha", "checkpoint"))
@@ -152,9 +140,9 @@ func TestAdhocChainedRangesResumePersistedAffinity(t *testing.T) {
 	if err = os.WriteFile(filepath.Join(f.root, "later.txt"), []byte("later checkout"), 0600); err != nil {
 		t.Fatal(err)
 	}
-	fixtureGit(t, f.root, "add", "later.txt")
-	fixtureGit(t, f.root, "commit", "-qm", "later source checkout")
-	checkout := fixtureGit(t, f.root, "rev-parse", "HEAD")
+	Git(t, f.root, "add", "later.txt")
+	Git(t, f.root, "commit", "-qm", "later source checkout")
+	checkout := Git(t, f.root, "rev-parse", "HEAD")
 	second, err := f.service(t).Dispatch(t.Context(), f.input("checkpoint", "omega"))
 	if err != nil {
 		t.Fatal(err)
@@ -191,7 +179,7 @@ func TestAdhocChainedRangesResumePersistedAffinity(t *testing.T) {
 	if target.ImportedFrom != first.RunID || target.ImportedRevision != source.Revision || target.Context.AuthorRef != source.Context.AuthorRef || target.Context.ExecutionID == source.Context.ExecutionID {
 		t.Fatalf("successor binding/provenance=%+v", target)
 	}
-	if second.Result.BaseCommit != first.Result.HeadCommit || fixtureGit(t, f.root, "rev-parse", "HEAD") != checkout {
+	if second.Result.BaseCommit != first.Result.HeadCommit || Git(t, f.root, "rev-parse", "HEAD") != checkout {
 		t.Fatalf("successor started from checkout instead of result: %+v", second.Result)
 	}
 	freshGrantSnapshot := gitfixture.ReadManagedSnapshot(t, f.root, filepath.Join(f.capture, "1.git"))
@@ -227,7 +215,7 @@ func TestAdhocChainedRangesResumePersistedAffinity(t *testing.T) {
 	if string(a) == string(b) {
 		t.Fatal("separate dispatch reused a disposed worktree")
 	}
-	if fixtureGit(t, f.root, "show", second.Result.RefName+":result.txt") != "stage 1\nstage 2" {
+	if Git(t, f.root, "show", second.Result.RefName+":result.txt") != "stage 1\nstage 2" {
 		t.Fatal("predecessor workspace content lost")
 	}
 	if got := f.record(t, first.RunID).ReservedFor; got != second.RunID {
@@ -243,7 +231,7 @@ func TestAdhocChainedRangesResumePersistedAffinity(t *testing.T) {
 }
 func TestAdhocRangeMissingAffinityRefusedBeforeLease(t *testing.T) {
 	f := newChainFixture(t)
-	f.policy.current = "checkpoint"
+	f.policy.Current = "checkpoint"
 	out, err := f.service(t).Dispatch(t.Context(), f.input("checkpoint", "omega"))
 	if err == nil || !strings.Contains(err.Error(), "SESSION_AFFINITY_MISSING") || out.Observation != nil {
 		t.Fatalf("missing continuity admitted: %+v err=%v", out, err)
@@ -422,13 +410,13 @@ func TestAdhocChainedRangeEngineFailureIsNotResumeRefusal(t *testing.T) {
 	if branch == nil || branch.State != executor.LeaseBranchRemoved || branch.Ref != terminal.Result.RefName {
 		t.Fatalf("failed range did not report removal of %s: %+v", terminal.Result.RefName, branch)
 	}
-	if got := fixtureGit(t, f.root, "for-each-ref", "--format=%(refname)", branch.Ref); got != "" {
+	if got := Git(t, f.root, "for-each-ref", "--format=%(refname)", branch.Ref); got != "" {
 		t.Fatalf("failed range lease ref still exists: %s", got)
 	}
 	if first.Result == nil {
 		t.Fatal("completed predecessor has no result")
 	}
-	if got := fixtureGit(t, f.root, "rev-parse", "--verify", first.Result.RefName); got != first.Result.HeadCommit {
+	if got := Git(t, f.root, "rev-parse", "--verify", first.Result.RefName); got != first.Result.HeadCommit {
 		t.Fatalf("predecessor baseline moved: got %s, want %s", got, first.Result.HeadCommit)
 	}
 }

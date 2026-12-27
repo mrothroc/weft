@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"wefthq.dev/weft/internal/daemon/dispatch"
+	"wefthq.dev/weft/internal/daemon/dispatch/adhoctest"
 	"wefthq.dev/weft/internal/daemon/runcomposition"
 )
 
@@ -18,7 +19,7 @@ func TestBindingAdmissionReplayFrozen(t *testing.T) {
 		if err := os.MkdirAll(filepath.Join(root, ".weft"), 0700); err != nil {
 			t.Fatal(err)
 		}
-		if err := os.WriteFile(filepath.Join(root, ".weft", "process.yaml"), []byte(strings.Replace(adhocWorkflowFixture, "auto: true", "auto: true, value: "+value, 1)), 0600); err != nil {
+		if err := os.WriteFile(filepath.Join(root, ".weft", "process.yaml"), []byte(strings.Replace(adhoctest.Workflow, "auto: true", "auto: true, value: "+value, 1)), 0600); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -51,7 +52,7 @@ func TestBindingAdmissionReplayFrozen(t *testing.T) {
 		}
 	})
 	t.Run("adhoc", func(t *testing.T) {
-		root, engine, _, a, d := adhocFixture(t, true)
+		root, engine, _, a, d := adhoctest.New(t, true)
 		v := &configuredValidator{}
 		d.GateContextValidator = v
 		caps := a.Capabilities.(runcomposition.Capabilities)
@@ -59,16 +60,16 @@ func TestBindingAdmissionReplayFrozen(t *testing.T) {
 		a.Capabilities = caps
 		write(root, "original")
 		svc := dispatch.NewService(d)
-		in := adhocInput()
+		in := adhoctest.Input()
 		in.AdmissionKey = "frozen"
 		first, err := svc.Dispatch(t.Context(), in)
 		if err != nil {
 			t.Fatal(err)
 		}
-		calls := len(engine.roots)
+		calls := len(engine.Roots())
 		write(root, "changed")
 		replay, err := svc.Dispatch(t.Context(), in)
-		if !errors.Is(err, dispatch.ErrDispatchReplay) || replay.RunID != first.RunID || calls != len(engine.roots) || v.calls == 0 {
+		if !errors.Is(err, dispatch.ErrDispatchReplay) || replay.RunID != first.RunID || calls != len(engine.Roots()) || v.calls == 0 {
 			t.Fatalf("replay=%+v err=%v calls=%d", replay, err, v.calls)
 		}
 	})

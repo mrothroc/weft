@@ -17,6 +17,7 @@ import (
 	"wefthq.dev/weft/core/worker"
 	"wefthq.dev/weft/internal/daemon/adhoclease"
 	"wefthq.dev/weft/internal/daemon/dispatch"
+	"wefthq.dev/weft/internal/daemon/dispatch/adhoctest"
 	"wefthq.dev/weft/internal/daemon/escalation"
 	"wefthq.dev/weft/internal/daemon/runcomposition"
 	"wefthq.dev/weft/internal/testutil/adhocpolicy"
@@ -37,12 +38,10 @@ gate_bindings:
 gates: {fixture_content: {}}
 `
 
-type reviewWriter struct{ *adhocEngine }
+type reviewWriter struct{ *adhoctest.Engine }
 
 func (e reviewWriter) Execute(_ context.Context, _ executor.TaskLease, w *executor.Workspace) (gate.StageOutput, error) {
-	e.mu.Lock()
-	e.roots = append(e.roots, w.RootDir)
-	e.mu.Unlock()
+	e.RecordRoot(w.RootDir)
 	return gate.StageOutput{Data: "review"}, os.WriteFile(filepath.Join(w.RootDir, ".weft/artifacts/report.md"), []byte("review"), 0600)
 }
 
@@ -60,8 +59,8 @@ func TestAdhocArtifactEscalationDelivery(t *testing.T) {
 
 func runQuestionDispatch(t *testing.T, mode string) {
 	ctx := t.Context()
-	gates := &refusingRangeGate{}
-	deps, engine, policy := rangedFixture(t, questionWorkflow, gates)
+	gates := &adhoctest.RefusingRangeGate{}
+	deps, engine, policy := adhoctest.Ranged(t, questionWorkflow, gates)
 	a := deps.Adhoc
 	deps.BootConfig.ExecutorDefaults = executor.ExecutionSettingsSnapshot{"fixture": {Adapter: "fixture"}}
 	a.EngineFactory = func(string) (executor.RuntimeEngine, error) { return reviewWriter{engine}, nil }
@@ -84,18 +83,18 @@ func runQuestionDispatch(t *testing.T, mode string) {
 		keys = b.Keys
 		return b, err
 	}
-	scope := daemonproto.AdhocAttachmentScope{Audience: "fixture-owner", ProviderNamespace: "namespace", StoreID: "fixture-store", ProviderPartition: "partition", SourceRoot: policy.root}
+	scope := daemonproto.AdhocAttachmentScope{Audience: "fixture-owner", ProviderNamespace: "namespace", StoreID: "fixture-store", ProviderPartition: "partition", SourceRoot: policy.Root}
 	want := executor.EscalationEvent{TaskID: "item", Question: "Which period?", Options: []string{"30 days", "90 days"}, Reason: executor.EscalationReasonHumanReviewRequest, Metadata: map[string]string{"review_session_id": "review-42"}}
 	var terminals, attempts []string
 	var runID string
 	var selected, echo bool
 	publishes := 0
-	policy.driver = adhocpolicy.New(scope, func(ctx context.Context, p daemonproto.AdhocEffectParams) (string, error) {
+	policy.Driver = adhocpolicy.New(scope, func(ctx context.Context, p daemonproto.AdhocEffectParams) (string, error) {
 		op := p.Operation
 		if _, err := daemonproto.AuthenticateAdhocEffectReference(p, daemonproto.AdhocEffectTrust{Scope: scope.Task("item", "lifetime", "1"), Keys: keys}); err != nil {
 			return "", err
 		}
-		policy.calls = append(policy.calls, op.Kind)
+		policy.Calls = append(policy.Calls, op.Kind)
 		switch op.Kind {
 		case "reserve":
 			runID = op.Run.RunID
@@ -125,7 +124,7 @@ func runQuestionDispatch(t *testing.T, mode string) {
 		}
 		return "active", nil
 	})
-	policy.driver.Artifact = func(p daemonproto.AdhocEffectParams, r *daemonproto.AdhocEffectReceipt) error {
+	policy.Driver.Artifact = func(p daemonproto.AdhocEffectParams, r *daemonproto.AdhocEffectReceipt) error {
 		c, err := daemonproto.DecodeAdhocOperationCommand(p.Operation)
 		if err != nil {
 			return err
@@ -157,7 +156,7 @@ func runQuestionDispatch(t *testing.T, mode string) {
 				attempts = append(attempts, p.Operation.Kind)
 			}
 		}
-		result, err := policy.call(ctx, method, raw)
+		result, err := policy.Call(ctx, method, raw)
 		if decodeErr == nil && p.Operation.Kind == "escalate" && method != daemonproto.MethodTaskAdhocInspect {
 			if mode == "lost" {
 				return nil, errors.New("lost reply")
@@ -169,8 +168,8 @@ func runQuestionDispatch(t *testing.T, mode string) {
 	}
 	out, err := dispatch.NewService(deps).Dispatch(ctx, taskInput())
 	outcome, code := dispatch.ClassifyOutcome(out, err)
-	if publishes != 1 || len(engine.roots) != 1 || len(gates.calls) != 0 || out.Observation == nil {
-		t.Fatalf("publish=%d calls=%v outcome=%s err=%v", publishes, policy.calls, outcome, err)
+	if publishes != 1 || len(engine.Roots()) != 1 || len(gates.Calls) != 0 || out.Observation == nil {
+		t.Fatalf("publish=%d calls=%v outcome=%s err=%v", publishes, policy.Calls, outcome, err)
 	}
 	if !selected {
 		t.Fatalf("publish did not select escalation: terminal=%v outcome=%s err=%v", terminals, outcome, err)
@@ -187,13 +186,13 @@ func runQuestionDispatch(t *testing.T, mode string) {
 		t.Fatalf("terminal=%v attempts=%v err=%v", terminals, attempts, err)
 	}
 	confirmed := mode == "question" || mode == "plain"
-	if confirmed != out.Observation.Terminal.Confirmed || confirmed != slices.Contains(policy.calls, "release") {
-		t.Fatalf("confirmation mismatch: %v %v", policy.calls, err)
+	if confirmed != out.Observation.Terminal.Confirmed || confirmed != slices.Contains(policy.Calls, "release") {
+		t.Fatalf("confirmation mismatch: %v %v", policy.Calls, err)
 	}
 	if !confirmed && code != 8 || mode == "question" && (!echo || code != 3 || outcome != "escalated") {
 		t.Fatalf("outcome=%s code=%d echo=%v err=%v", outcome, code, echo, err)
 	}
-	state := (&chainFixture{root: policy.root}).record(t, runID)
+	state := adhoctest.ReadRunState(t, policy.Root, runID)
 	if len(state.StageVisits) != 1 {
 		t.Fatal("unexpected visit count")
 	}
@@ -230,7 +229,7 @@ func runQuestionDispatch(t *testing.T, mode string) {
 		}
 		read(0)
 		saved, e := inbox.GetEscalation(ctx, row.ID)
-		if e != nil || saved.Answer != "30 days" || len(engine.roots) != 1 {
+		if e != nil || saved.Answer != "30 days" || len(engine.Roots()) != 1 {
 			t.Fatal("answer not retained")
 		}
 	}

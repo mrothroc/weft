@@ -13,6 +13,8 @@ import (
 	"strings"
 	"testing"
 
+	"wefthq.dev/weft/internal/daemon/dispatch/adhoctest"
+
 	core "wefthq.dev/weft/core/executor"
 	"wefthq.dev/weft/core/gate"
 	"wefthq.dev/weft/internal/daemon/dispatch"
@@ -48,7 +50,7 @@ func (e *storedWorkflowEngine) Execute(_ context.Context, lease core.TaskLease, 
 
 func storedWorkflowFixture(t *testing.T) (dispatch.Deps, *collaborators, *storedWorkflowEngine) {
 	t.Helper()
-	deps, _, _ := rangedFixture(t, storedTaskWorkflow, &contentGate{})
+	deps, _, _ := adhoctest.Ranged(t, storedTaskWorkflow, &adhoctest.ContentGate{})
 	engine := &storedWorkflowEngine{}
 	deps.Adhoc.GateNames = nil
 	deps.Adhoc.EngineFactory = func(string) (core.RuntimeEngine, error) { return engine, nil }
@@ -62,8 +64,8 @@ func removeStoredWorkflow(t *testing.T, deps *dispatch.Deps) {
 	if err := os.Remove(filepath.Join(deps.ProjectRoot, ".weft", "process.yaml")); err != nil {
 		t.Fatal(err)
 	}
-	fixtureGit(t, deps.ProjectRoot, "add", "-u")
-	fixtureGit(t, deps.ProjectRoot, "commit", "-qm", "remove workflow")
+	adhoctest.Git(t, deps.ProjectRoot, "add", "-u")
+	adhoctest.Git(t, deps.ProjectRoot, "commit", "-qm", "remove workflow")
 	deps.Hydration.Lifecycle = missingProjectWorkflow{deps.Hydration.Lifecycle}
 }
 
