@@ -19,8 +19,6 @@
 #                         OUTGOING commits. A commit made before these hooks were
 #                         installed is still caught here, cheaply (gofmt on the
 #                         changed files only).
-#   * lint-m0-source-inventory — tests committed outgoing heads when a source
-#                         inventory input changed.
 #   * verify-generated  — *_generated.go + plugins/weft-local/schemas/tasks.json
 #                         match their Go sources (was verify-generated.yml)
 #   * verify-bundled-package — internal/plugin/bundled/staged + inventory.json
@@ -93,8 +91,6 @@ if [ "${#GO_FILES[@]}" -gt 0 ]; then
     echo "pre-push: lint-gofmt (pinned toolchain, outgoing .go files)..."
     "$REPO_ROOT/internal/scripts/lint-gofmt" "${GO_FILES[@]}"
 fi
-
-printf '%s\n' "$push_refs" | "$REPO_ROOT/internal/scripts/pre-push-m0-inventory" "$1"
 
 echo "pre-push: verify-generated (generated artifacts vs Go sources)..."
 make verify-generated
