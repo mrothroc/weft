@@ -1,6 +1,6 @@
 //go:build darwin || linux
 
-package dispatch_test
+package adhoctest
 
 import (
 	"context"
@@ -50,17 +50,17 @@ func TestAdhocFailedLeaseBranchDisposition(t *testing.T) {
 			}
 			scratch := t.TempDir()
 			t.Setenv("WEFT_RUNTIME_DIR", filepath.Join(scratch, "runtime"))
-			root, _, _, adhoc, deps := adhocFixture(t, false)
+			root, _, _, adhoc, deps := New(t, false)
 			t.Setenv("WEFT_BRANCH_FIXTURE_SOURCE", root)
-			common := fixtureGit(t, root, "rev-parse", "--path-format=absolute", "--git-common-dir")
+			common := Git(t, root, "rev-parse", "--path-format=absolute", "--git-common-dir")
 			quote := func(s string) string { return "'" + strings.ReplaceAll(s, "'", "'\\''") + "'" }
-			base := fixtureGit(t, root, "rev-parse", "HEAD")
+			base := Git(t, root, "rev-parse", "HEAD")
 			raceOID := ""
 			hit := filepath.Join(scratch, "shim-hit")
 			t.Setenv("WEFT_BRANCH_FIXTURE_HIT", hit)
 			switch tc.name {
 			case "ref_race":
-				raceOID = fixtureGit(t, root, "commit-tree", base+"^{tree}", "-p", base, "-m", "competing tip")
+				raceOID = Git(t, root, "commit-tree", base+"^{tree}", "-p", base, "-m", "competing tip")
 				t.Setenv("WEFT_BRANCH_FIXTURE_RACE", raceOID)
 				installTimeoutSnapshotGitShim(t, func(git string) string {
 					return `last=''
@@ -133,13 +133,13 @@ git config --get user.name >/dev/null
 						return s.Deliver(ctx, event)
 					}
 					terminal++
-					ref = fixtureGit(t, root, "for-each-ref", "--format=%(refname)", "refs/heads/weft/lease")
+					ref = Git(t, root, "for-each-ref", "--format=%(refname)", "refs/heads/weft/lease")
 					if ref == "" {
 						t.Error("lease ref disappeared before terminal delivery")
 						return executor.EventReceipt{}, errors.New("fixture observed a missing lease ref")
 					}
-					tip = fixtureGit(t, root, "rev-parse", ref)
-					for _, line := range strings.Split(fixtureGit(t, root, "worktree", "list", "--porcelain"), "\n") {
+					tip = Git(t, root, "rev-parse", ref)
+					for _, line := range strings.Split(Git(t, root, "worktree", "list", "--porcelain"), "\n") {
 						if candidate, ok := strings.CutPrefix(line, "worktree "); ok && candidate != root {
 							tree = candidate
 						}
@@ -150,12 +150,12 @@ git config --get user.name >/dev/null
 					return s.Deliver(ctx, event)
 				}}
 			}
-			var probe execproc.ProcessIdentityProbe = timeoutSnapshotDrainProbe{}
+			var probe execproc.ProcessIdentityProbe = SnapshotDrainProbe{}
 			if tc.name == "unknown_drain" {
 				probe = publicationDrainProbe{}
 			}
 			ctx := execproc.WithProcessIdentityProbe(t.Context(), probe)
-			out, runErr := dispatch.NewService(deps).Dispatch(ctx, adhocInput())
+			out, runErr := dispatch.NewService(deps).Dispatch(ctx, Input())
 			if runErr == nil || out.Observation == nil || terminal != 1 ||
 				out.Observation.Terminal.Confirmed != (tc.name != "refused_terminal") || tree == "" {
 				t.Fatalf("expected a managed Fail receipt: %+v / %v, reports=%d tree=%q", out.Observation, runErr, terminal, tree)
@@ -163,7 +163,7 @@ git config --get user.name >/dev/null
 			if (tc.name == "moved") != (tip != base) {
 				t.Fatalf("fixture tip at delivery = %s, base = %s", tip, base)
 			}
-			finalTip := fixtureGit(t, root, "for-each-ref", "--format=%(objectname)", ref)
+			finalTip := Git(t, root, "for-each-ref", "--format=%(objectname)", ref)
 			raw, err := json.Marshal(out)
 			if err != nil {
 				t.Fatal(err)
@@ -209,7 +209,7 @@ git config --get user.name >/dev/null
 				}
 			}
 			if tc.name == "dirty" {
-				if got := fixtureGit(t, tree, "show", ":result.txt"); got != "staged" {
+				if got := Git(t, tree, "show", ":result.txt"); got != "staged" {
 					t.Errorf("index content = %q", got)
 				}
 				for name, want := range map[string]string{"result.txt": "working", "untracked.txt": "untracked"} {
