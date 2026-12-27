@@ -1,6 +1,6 @@
 //go:build darwin || linux
 
-package dispatch_test
+package adhoctest
 
 import (
 	"context"
@@ -48,8 +48,8 @@ func (publicationDrainProbe) Census(context.Context) ([]execproc.ProcessIdentity
 // The publication-shaped failure uses the real plain Codex adapter, successful
 // committed work, the durable host observer, and the original release guard.
 func TestAdhocProcessObservationPreservesCauseAndReleaseHold(t *testing.T) {
-	gates := &fullRangeBaselineGates{}
-	deps, _, policy := rangedFixture(t, fullRangeBaselineWorkflow, gates)
+	gates := &BaselineGates{}
+	deps, _, policy := Ranged(t, BaselineWorkflow, gates)
 	binary := filepath.Join(t.TempDir(), "codex")
 	executortest.WriteFakeEngine(t, binary, "#!/bin/sh\nset -eu\ncat >/dev/null\nprintf 'committed result' > result.txt\ngit add result.txt\ngit commit -qm fixture\nprintf 'untrusted child stderr' >&2\necho 'fixture success'\n")
 	registry := iexecutor.NewExecutorRegistry()
@@ -80,7 +80,7 @@ func TestAdhocProcessObservationPreservesCauseAndReleaseHold(t *testing.T) {
 	if !found {
 		t.Fatal("terminal outcome omitted process diagnostic")
 	}
-	db, openErr := sql.Open("sqlite", filepath.Join(policy.root, ".weft", "daemon.db"))
+	db, openErr := sql.Open("sqlite", filepath.Join(policy.Root, ".weft", "daemon.db"))
 	if openErr != nil {
 		t.Fatal(openErr)
 	}
@@ -102,8 +102,8 @@ func TestAdhocProcessObservationPreservesCauseAndReleaseHold(t *testing.T) {
 	if err := db.QueryRow("SELECT count(*) FROM adhoc_execution_drains").Scan(&executions); err != nil {
 		t.Fatal(err)
 	}
-	if phase != "unknown" || binding != "close_pending" || releases != 0 || terminals != 1 || executions != 1 || len(gates.calls) != 0 || slices.Contains(policy.calls, "release") {
-		t.Fatalf("release guard bypass: phase=%s binding=%s releases=%d terminals=%d calls=%v", phase, binding, releases, terminals, policy.calls)
+	if phase != "unknown" || binding != "close_pending" || releases != 0 || terminals != 1 || executions != 1 || len(gates.calls) != 0 || slices.Contains(policy.Calls, "release") {
+		t.Fatalf("release guard bypass: phase=%s binding=%s releases=%d terminals=%d calls=%v", phase, binding, releases, terminals, policy.Calls)
 	}
 	if out.Result == nil || out.Result.HeadCommit == "" {
 		t.Fatal("committed partial result lost")
@@ -188,7 +188,7 @@ func (e releaseCensusExecutor) Execute(ctx context.Context, _ string, _ *iexecut
 func TestAdhocReleaseConflictOrigin(t *testing.T) {
 	for _, absence := range []bool{true, false} {
 		t.Run(map[bool]string{true: "proven_absence_releases", false: "retained_mismatch_holds"}[absence], func(t *testing.T) {
-			deps, _, policy := rangedFixture(t, fullRangeBaselineWorkflow, &fullRangeBaselineGates{})
+			deps, _, policy := Ranged(t, BaselineWorkflow, &BaselineGates{})
 			registry := iexecutor.NewExecutorRegistry()
 			registry.RegisterAdapter("fixture", func(iexecutor.ExecutorConfig) (iexecutor.Executor, error) {
 				return releaseCensusExecutor{absence: absence}, nil
@@ -201,7 +201,7 @@ func TestAdhocReleaseConflictOrigin(t *testing.T) {
 			if out.Observation == nil || !out.Observation.Terminal.Confirmed || out.Observation.Terminal.Kind != executor.TerminalReportEscalate {
 				t.Fatalf("fixture did not confirm escalation: observation=%+v err=%v", out.Observation, err)
 			}
-			db, openErr := sql.Open("sqlite", filepath.Join(policy.root, ".weft", "daemon.db"))
+			db, openErr := sql.Open("sqlite", filepath.Join(policy.Root, ".weft", "daemon.db"))
 			if openErr != nil {
 				t.Fatal(openErr)
 			}
@@ -232,11 +232,11 @@ func TestAdhocReleaseConflictOrigin(t *testing.T) {
 				t.Fatalf("other recovery hold: confirmed=%d operation_holds=%d evidence=%+v", confirmed, holds, evidence)
 			}
 			if absence {
-				if errors.Is(err, adhoclease.ErrConflict) || phase != "drained" || binding != "closed" || releases != 1 || !slices.Contains(policy.calls, "release") || !evidence.DrainKnown || len(evidence.Owned) != 1 {
-					t.Errorf("false drain hold blocked deferred release: phase=%s binding=%s release_intents=%d calls=%v evidence=%+v err=%v", phase, binding, releases, policy.calls, evidence, err)
+				if errors.Is(err, adhoclease.ErrConflict) || phase != "drained" || binding != "closed" || releases != 1 || !slices.Contains(policy.Calls, "release") || !evidence.DrainKnown || len(evidence.Owned) != 1 {
+					t.Errorf("false drain hold blocked deferred release: phase=%s binding=%s release_intents=%d calls=%v evidence=%+v err=%v", phase, binding, releases, policy.Calls, evidence, err)
 				}
-			} else if !errors.Is(err, adhoclease.ErrConflict) || phase != "unknown" || binding != "close_pending" || releases != 0 || slices.Contains(policy.calls, "release") || evidence.DrainKnown || len(evidence.Owned) != 1 || !strings.Contains(evidence.Reason, "retained_birth_mismatch") {
-				t.Errorf("unknown drain bypassed recoveryReady: phase=%s binding=%s release_intents=%d calls=%v evidence=%+v err=%v", phase, binding, releases, policy.calls, evidence, err)
+			} else if !errors.Is(err, adhoclease.ErrConflict) || phase != "unknown" || binding != "close_pending" || releases != 0 || slices.Contains(policy.Calls, "release") || evidence.DrainKnown || len(evidence.Owned) != 1 || !strings.Contains(evidence.Reason, "retained_birth_mismatch") {
+				t.Errorf("unknown drain bypassed recoveryReady: phase=%s binding=%s release_intents=%d calls=%v evidence=%+v err=%v", phase, binding, releases, policy.Calls, evidence, err)
 			}
 			t.Logf("deferred release -> Adapter.Execute(Recovery) -> RecordIntent -> recoveryReady: absence=%v drain=%s binding=%s release_intents=%d operation_holds=%d conflict=%v reason=%q", absence, phase, binding, releases, holds, errors.Is(err, adhoclease.ErrConflict), evidence.Reason)
 		})
