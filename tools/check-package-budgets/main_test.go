@@ -592,37 +592,32 @@ func TestCommittedLedgerBasesMatchSources(t *testing.T) {
 			if ceiling := *e.TimeoutSeconds * 7 / 10; *e.MaxGateWallSeconds > ceiling {
 				t.Errorf("CI entry %s max_gate=%d exceeds the class ceiling %d", e.Package, *e.MaxGateWallSeconds, ceiling)
 			}
-		case "m5":
+		case "m5", "m4":
 			if *e.TimeoutSeconds != int64(m5Timeout/time.Second) {
-				t.Errorf("m5 entry %s basis=%ds, want Makefile default %s", e.Package, *e.TimeoutSeconds, m5Timeout)
+				t.Errorf("%s entry %s basis=%ds, want Makefile default %s", e.HostClass, e.Package, *e.TimeoutSeconds, m5Timeout)
 			}
-			if e.MeasuredAloneWallSeconds == nil {
-				t.Errorf("m5 entry %s must carry an alone measurement", e.Package)
+			if e.MeasuredAloneWallSeconds == nil || e.GOMAXPROCS == nil {
+				t.Errorf("%s entry %s must record an alone measurement and GOMAXPROCS", e.HostClass, e.Package)
 			}
-			if e.MeasuredGateWallSeconds != nil {
-				t.Errorf("m5 entry %s must leave the gate measurement to the supervisor", e.Package)
-			}
-			if e.GOMAXPROCS == nil {
-				t.Errorf("m5 entry %s must record GOMAXPROCS", e.Package)
-			}
-		case "m4":
-			if *e.TimeoutSeconds != int64(m5Timeout/time.Second) {
-				t.Errorf("m4 entry %s basis=%ds, want Makefile default %s", e.Package, *e.TimeoutSeconds, m5Timeout)
+			// The foreground split ships with both maintainer measurements.
+			// Other m5 rows still reserve gate measurements for the supervisor.
+			if e.HostClass == "m5" && e.Package != "internal/cli/foregroundtest" {
+				if e.MeasuredGateWallSeconds != nil {
+					t.Errorf("m5 entry %s must leave the gate measurement to the supervisor", e.Package)
+				}
+				continue
 			}
 			if *e.MaxAloneWallSeconds != 300 || *e.MaxGateWallSeconds != 420 {
-				t.Errorf("m4 entry %s budgets=%d/%d, want 300/420", e.Package, *e.MaxAloneWallSeconds, *e.MaxGateWallSeconds)
+				t.Errorf("%s entry %s budgets=%d/%d, want 300/420", e.HostClass, e.Package, *e.MaxAloneWallSeconds, *e.MaxGateWallSeconds)
 			}
-			if e.MeasuredAloneWallSeconds == nil || e.MeasuredGateWallSeconds == nil {
-				t.Errorf("m4 entry %s must carry both measurements", e.Package)
-			}
-			if e.GOMAXPROCS == nil || e.GateGOMAXPROCS == nil {
-				t.Errorf("m4 entry %s must record logical CPUs and the gate GOMAXPROCS", e.Package)
+			if e.MeasuredGateWallSeconds == nil || e.GateGOMAXPROCS == nil {
+				t.Errorf("%s entry %s must record the gate measurement and gate GOMAXPROCS", e.HostClass, e.Package)
 			}
 			if len(e.Evidence) == 0 {
-				t.Errorf("m4 entry %s must cite the vmq jobs in evidence", e.Package)
+				t.Errorf("%s entry %s must cite the measurement jobs in evidence", e.HostClass, e.Package)
 			}
 			if e.MeasuredGateWallSeconds != nil && *e.MeasuredGateWallSeconds > float64(*e.MaxGateWallSeconds) && e.Remediation == "" {
-				t.Errorf("m4 over-budget entry %s must name a remediation", e.Package)
+				t.Errorf("%s over-budget entry %s must name a remediation", e.HostClass, e.Package)
 			}
 		default:
 			t.Errorf("unexpected host class %q", e.HostClass)

@@ -1,6 +1,6 @@
 //go:build darwin || linux
 
-package cli
+package foregroundtest
 
 import (
 	"bytes"
@@ -17,11 +17,13 @@ import (
 
 	"wefthq.dev/weft/core/executor"
 	"wefthq.dev/weft/core/plugin/daemonproto"
+	"wefthq.dev/weft/internal/cli"
 	"wefthq.dev/weft/internal/daemon/adhoclease"
 	"wefthq.dev/weft/internal/daemon/dispatch"
 	iexecutor "wefthq.dev/weft/internal/executor"
 	"wefthq.dev/weft/internal/mcp"
 	"wefthq.dev/weft/internal/testutil/adhocpolicy"
+	"wefthq.dev/weft/internal/testutil/clifixture"
 )
 
 func TestDispatchCompleteRefusalOutcome(t *testing.T) {
@@ -79,7 +81,7 @@ func TestDispatchCompleteRefusalOutcome(t *testing.T) {
 				}
 				return provider.Call(ctx, method, raw)
 			}
-			policy := diagnosticPolicy{}
+			policy := clifixture.DiagnosticPolicy{}
 			deps.DispatchDeps = &dispatch.DispatchDeps{Lifecycle: policy, Hydrator: iexecutor.NewMapHydrator()}
 			deps.PrerequisitePolicy = func(context.Context, dispatch.DispatchTask, bool) (dispatch.PrerequisiteResult, error) {
 				return dispatch.PrerequisiteResult{MayBegin: true}, nil
@@ -95,15 +97,15 @@ func TestDispatchCompleteRefusalOutcome(t *testing.T) {
 			}
 			tasksDispatchCmd.SetArgs(args)
 			err := tasksDispatchCmd.Execute()
-			var exit *DispatchExitError
+			var exit *cli.DispatchExitError
 			if !errors.As(err, &exit) {
 				t.Fatalf("error=%v output=%s", err, out.String())
 			}
 			if exit.Outcome != tc.outcome || exit.Code != tc.code {
 				t.Fatalf("exit=%s/%d want %s/%d output=%s error=%v", exit.Outcome, exit.Code, tc.outcome, tc.code, out.String(), err)
 			}
-			if engine.calls != 2 {
-				t.Fatalf("engine calls=%d want 2 (the engine work completed before Complete was refused)", engine.calls)
+			if engine.Calls != 2 {
+				t.Fatalf("engine calls=%d want 2 (the engine work completed before Complete was refused)", engine.Calls)
 			}
 			var recovery *dispatch.AdhocRecovery
 			if tc.format == "json" {
