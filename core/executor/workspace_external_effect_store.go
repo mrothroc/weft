@@ -20,7 +20,23 @@ import (
 	"strings"
 )
 
-var errEffectStoreChanged = errors.New("object store changed during observation")
+var (
+	errEffectStoreChanged             = errors.New("object store changed during observation")
+	errEffectStorePlatformUnsupported = errors.New("external effect object store fence is unsupported on this platform")
+)
+
+type effectStorePlatformSupportOverrideKey struct{}
+
+func requireEffectStorePlatform(ctx context.Context) error {
+	supported := effectStoreFencePlatformSupported
+	if override, ok := ctx.Value(effectStorePlatformSupportOverrideKey{}).(bool); ok {
+		supported = override
+	}
+	if !supported {
+		return errEffectStorePlatformUnsupported
+	}
+	return nil
+}
 
 type effectStoreView map[string]map[string]os.FileInfo
 
@@ -40,6 +56,9 @@ func effectHex(value string, width int) bool {
 // Snapshot published entries only. Git writes noncanonical temporary names
 // before renaming into the loose namespace or publishing a pack/index pair.
 func readEffectStoreView(ctx context.Context, dirs []string, width int) (effectStoreView, error) {
+	if err := requireEffectStorePlatform(ctx); err != nil {
+		return nil, err
+	}
 	view := make(effectStoreView, len(dirs))
 	count := 0
 	for _, path := range dirs {
@@ -145,7 +164,16 @@ func openEffectStoreDirectory(root *os.Root, name string, info os.FileInfo) (*os
 		return nil, errors.New("object storage directory unavailable")
 	}
 	actual, err := dir.Lstat(".")
-	if err != nil || !sameEffectStoreEntry(info, actual) {
+	if err != nil {
+		_ = dir.Close()
+		return nil, errEffectStoreChanged
+	}
+	same, err := sameEffectStoreEntry(info, actual)
+	if err != nil {
+		_ = dir.Close()
+		return nil, err
+	}
+	if !same {
 		_ = dir.Close()
 		return nil, errEffectStoreChanged
 	}
@@ -156,6 +184,9 @@ func openEffectStoreDirectory(root *os.Root, name string, info os.FileInfo) (*os
 // stat still fences in-place content changes, which do not touch the parent.
 // A nil view means the checked publication is unchanged.
 func checkEffectStoreView(ctx context.Context, before effectStoreView, dirs []string, width int) (effectStoreView, error) {
+	if err := requireEffectStorePlatform(ctx); err != nil {
+		return nil, err
+	}
 	for _, path := range dirs {
 		root, err := os.OpenRoot(path)
 		if err != nil {
@@ -170,8 +201,14 @@ func checkEffectStoreView(ctx context.Context, before effectStoreView, dirs []st
 			// A rename may have published another object, or it may only have
 			// touched a Git temporary file. Reconcile the published namespace.
 			after, err := readEffectStoreView(ctx, dirs, width)
-			if err == nil && sameEffectStore(before, after) {
-				return nil, nil
+			if err == nil {
+				same, compareErr := sameEffectStore(before, after)
+				if compareErr != nil {
+					return nil, compareErr
+				}
+				if same {
+					return nil, nil
+				}
 			}
 			return after, err
 		}
@@ -180,7 +217,11 @@ func checkEffectStoreView(ctx context.Context, before effectStoreView, dirs []st
 }
 
 func checkEffectStoreDirectory(ctx context.Context, root *os.Root, old map[string]os.FileInfo) (bool, error) {
-	if !sameEffectDirectoryStamp(root, old["."]) {
+	stable, err := sameEffectDirectoryStamp(root, old["."])
+	if err != nil {
+		return false, err
+	}
+	if !stable {
 		return false, nil
 	}
 	children := make(map[string][]string)
@@ -205,73 +246,111 @@ func checkEffectStoreDirectory(ctx context.Context, root *os.Root, old map[strin
 		if err != nil {
 			return false, err
 		}
-		stable := sameEffectDirectoryStamp(dir, old[name])
+		stable, err = sameEffectDirectoryStamp(dir, old[name])
+		if err != nil {
+			_ = dir.Close()
+			return false, err
+		}
 		for _, path := range paths {
 			if !stable || ctx.Err() != nil {
 				break
 			}
 			info, err := dir.Lstat(filepath.Base(path))
-			stable = err == nil && sameEffectStoreEntry(old[path], info)
+			if err != nil {
+				stable = false
+				break
+			}
+			stable, err = sameEffectStoreEntry(old[path], info)
+			if err != nil {
+				_ = dir.Close()
+				return false, err
+			}
 		}
-		stable = stable && sameEffectDirectoryStamp(dir, old[name])
+		if stable {
+			stable, err = sameEffectDirectoryStamp(dir, old[name])
+			if err != nil {
+				_ = dir.Close()
+				return false, err
+			}
+		}
 		_ = dir.Close()
 		if !stable || ctx.Err() != nil {
 			return false, ctx.Err()
 		}
 	}
-	return sameEffectDirectoryStamp(root, old["."]), nil
+	return sameEffectDirectoryStamp(root, old["."])
 }
 
-func sameEffectDirectoryStamp(root *os.Root, old os.FileInfo) bool {
+func sameEffectDirectoryStamp(root *os.Root, old os.FileInfo) (bool, error) {
 	if old == nil {
-		return false
+		return false, nil
 	}
 	info, err := root.Lstat(".")
-	return err == nil && sameEffectStoreEntry(old, info) &&
-		old.ModTime().Equal(info.ModTime()) && sameEffectChangeTime(old, info)
+	if err != nil {
+		return false, nil
+	}
+	same, err := sameEffectStoreEntry(old, info)
+	if err != nil || !same {
+		return false, err
+	}
+	if !old.ModTime().Equal(info.ModTime()) {
+		return false, nil
+	}
+	return sameEffectChangeTime(old, info)
 }
 
-func sameEffectStore(before, after effectStoreView) bool {
+func sameEffectStore(before, after effectStoreView) (bool, error) {
 	if len(before) != len(after) {
-		return false
+		return false, nil
 	}
 	for dir, files := range before {
 		current := after[dir]
 		if len(files) != len(current) {
-			return false
+			return false, nil
 		}
 		for path, old := range files {
-			if !sameEffectStoreEntry(old, current[path]) {
-				return false
+			same, err := sameEffectStoreEntry(old, current[path])
+			if err != nil || !same {
+				return false, err
 			}
 		}
 	}
-	return true
+	return true, nil
 }
 
 // Git can publish a loose object or freshen the mtime of one it already has.
 // Rehash either candidate. Preserve the checked directory and pack identities,
 // and leave removals, replacements and ctime-only changes to the full retry.
-func effectLooseChanges(before, after effectStoreView) effectStoreView {
+func effectLooseChanges(before, after effectStoreView) (effectStoreView, error) {
 	if len(before) != len(after) {
-		return nil
+		return nil, nil
 	}
 	changed := make(effectStoreView)
 	for dir, old := range before {
 		current := after[dir]
 		for path, info := range old {
 			next := current[path]
-			if !sameEffectStoreEntry(info, next) && !effectLooseRefresh(path, info, next) {
-				return nil
+			same, err := sameEffectStoreEntry(info, next)
+			if err != nil {
+				return nil, err
+			}
+			if !same && !effectLooseRefresh(path, info, next) {
+				return nil, nil
 			}
 		}
 		for path, info := range current {
-			if prior := old[path]; prior != nil && sameEffectStoreEntry(prior, info) {
-				continue
+			if prior := old[path]; prior != nil {
+				same, err := sameEffectStoreEntry(prior, info)
+				if err != nil {
+					return nil, err
+				}
+				if same {
+					continue
+				}
 			}
 			parent := filepath.Dir(path)
 			if path == "pack" || parent == "pack" {
-				return nil
+				return nil, nil
 			}
 			if info.IsDir() {
 				continue
@@ -283,7 +362,7 @@ func effectLooseChanges(before, after effectStoreView) effectStoreView {
 			changed[dir][path] = info
 		}
 	}
-	return changed
+	return changed, nil
 }
 
 func effectLooseRefresh(path string, before, after os.FileInfo) bool {
@@ -292,9 +371,17 @@ func effectLooseRefresh(path string, before, after os.FileInfo) bool {
 		after.ModTime().After(before.ModTime())
 }
 
-func sameEffectStoreEntry(a, b os.FileInfo) bool {
-	return b != nil && os.SameFile(a, b) && a.Mode() == b.Mode() &&
-		(a.IsDir() || (a.Size() == b.Size() && a.ModTime().Equal(b.ModTime()) && sameEffectChangeTime(a, b)))
+func sameEffectStoreEntry(a, b os.FileInfo) (bool, error) {
+	if b == nil || !os.SameFile(a, b) || a.Mode() != b.Mode() {
+		return false, nil
+	}
+	if a.IsDir() {
+		return true, nil
+	}
+	if a.Size() != b.Size() || !a.ModTime().Equal(b.ModTime()) {
+		return false, nil
+	}
+	return sameEffectChangeTime(a, b)
 }
 
 func openEffectStoreFile(root *os.Root, path string, info os.FileInfo) (*os.File, error) {
@@ -303,7 +390,16 @@ func openEffectStoreFile(root *os.Root, path string, info os.FileInfo) (*os.File
 		return nil, errors.New("published object file unavailable")
 	}
 	actual, err := file.Stat()
-	if err != nil || !sameEffectStoreEntry(info, actual) {
+	if err != nil {
+		_ = file.Close()
+		return nil, errEffectStoreChanged
+	}
+	same, err := sameEffectStoreEntry(info, actual)
+	if err != nil {
+		_ = file.Close()
+		return nil, err
+	}
+	if !same {
 		_ = file.Close()
 		return nil, errEffectStoreChanged
 	}
@@ -340,6 +436,9 @@ type effectStoreVerifier struct {
 }
 
 func (r *effectGraphReader) verifyEffectStore(ctx context.Context, root string, view effectStoreView, format string) (map[string]bool, []string, error) {
+	if err := requireEffectStorePlatform(ctx); err != nil {
+		return nil, nil, err
+	}
 	r.verifiedLoose = nil
 	v := effectStoreVerifier{format: format, known: make(map[string]bool), source: bufio.NewReader(nil), object: bufio.NewReaderSize(nil, 256), buffer: make([]byte, 64<<10)}
 	for path, files := range view {
