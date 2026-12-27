@@ -11,8 +11,10 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
+
 	"wefthq.dev/weft/core/executor"
 	"wefthq.dev/weft/core/gate"
 	"wefthq.dev/weft/core/plugin/daemonproto"
@@ -160,6 +162,7 @@ func assertDesignResumeRefusal(t *testing.T, outcome dispatch.DispatchOutcome, r
 }
 
 func TestIndependentDesignDispatchRunState(t *testing.T) {
+	slots := make(chan struct{}, 4)
 	for _, tc := range []struct {
 		name                                                       string
 		revise, unavailable, collision, stale, exhausted, repeated bool
@@ -172,9 +175,7 @@ func TestIndependentDesignDispatchRunState(t *testing.T) {
 		}
 		rejectResume := tc.name == "resume-rejected" || tc.name == "approved-reset"
 		concurrentRevision := tc.name == "concurrent-revision"
-		t.Run(tc.name, func(t *testing.T) {
-			t.Setenv("HOME", t.TempDir())
-			t.Setenv("WEFT_BUNDLED_PLUGIN_CACHE", t.TempDir())
+		runDesignCase(t, tc.name, slots, func(t *testing.T) {
 			f := newCoordFixture(t)
 			old := f.request(t, "reserve")
 			if err := f.host.RecordIntent(t.Context(), f.adapter.Grant, taskcoord.Operation(old), adhoclease.Acquiring); err != nil {
@@ -228,6 +229,10 @@ func TestIndependentDesignDispatchRunState(t *testing.T) {
 			plugin, err := weftlocal.New("", weftlocal.WithStore(f.store), weftlocal.WithProjectRoot(f.root), weftlocal.WithRuntimeInputs(f.runtimeInputs(t)))
 			if err != nil {
 				t.Fatal(err)
+			}
+			cache := "WEFT_BUNDLED_PLUGIN_CACHE=" + os.Getenv("WEFT_BUNDLED_PLUGIN_CACHE")
+			if !slices.Contains(f.runtimeInputs(t).Environment, cache) || !slices.Contains(plugin.RuntimeInputs().Environment, cache) || !slices.Contains(f.environ(t), cache) {
+				t.Fatal("design fixture did not propagate its private cache")
 			}
 			backend, err := newDaemonDispatchMCPBackend(plugin)
 			if err != nil {
