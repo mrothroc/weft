@@ -7,6 +7,9 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	"gopkg.in/yaml.v3"
+	"wefthq.dev/weft/core/process"
 	"wefthq.dev/weft/internal/plugin/bundlecatalog"
 	"wefthq.dev/weft/plugins/weft-local/internal/gatecatalog"
 	"wefthq.dev/weft/plugins/weft-local/internal/gates/plan"
@@ -43,6 +46,41 @@ func TestEmptyCatalogFails(t *testing.T) {
 	}
 }
 
+func TestBindingPolicyRegions(t *testing.T) {
+	original := acceptedOnUnavailable
+	defer func() { acceptedOnUnavailable = original }()
+	for _, extra := range []string{"", "extra"} {
+		values := process.AcceptedOnUnavailable()
+		if extra != "" {
+			values = append(values, extra)
+			acceptedOnUnavailable = func() []string { return values }
+		}
+		list := strings.Join(values, " | ")
+		want := fmt.Sprintf("`on_unavailable` accepts exactly `%s`; absent means `%s`.", list, process.DefaultOnUnavailable)
+		if got := gatePolicySentence(); got != want {
+			t.Fatalf("got %q, want %q", got, want)
+		}
+		body := gatePolicyExample()
+		snippet, ok := strings.CutPrefix(body, "```yaml\n")
+		snippet, closed := strings.CutSuffix(snippet, "```")
+		if !ok || !closed || !strings.Contains(snippet, "# default; "+list+"\n") {
+			t.Fatalf("bad example: %s", body)
+		}
+		var doc struct {
+			Bindings []map[string]any `yaml:"gate_bindings"`
+		}
+		if err := yaml.Unmarshal([]byte(snippet), &doc); err != nil {
+			t.Fatal(err)
+		}
+		if len(doc.Bindings) != 2 || doc.Bindings[0]["on_unavailable"] != process.DefaultOnUnavailable {
+			t.Fatalf("bad bindings: %v", doc.Bindings)
+		}
+		if _, set := doc.Bindings[1]["on_unavailable"]; set {
+			t.Fatal("second binding must exercise omission")
+		}
+	}
+}
+
 func TestDegenerateBindingPolicyFails(t *testing.T) {
 	if scenario := os.Getenv("WEFT_TEST_BINDING_POLICY"); scenario != "" {
 		original := acceptedOnUnavailable()
@@ -59,7 +97,7 @@ func TestDegenerateBindingPolicyFails(t *testing.T) {
 			}
 			panic("unknown test scenario")
 		}
-		os.Args = []string{"gendocregions", "gate-binding-policy"}
+		os.Args = []string{"gendocregions", os.Getenv("WEFT_TEST_POLICY_MODE")}
 		main()
 		return
 	}
@@ -67,28 +105,30 @@ func TestDegenerateBindingPolicyFails(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for scenario, diagnostic := range map[string]string{
-		"empty":           "accepted set is empty",
-		"missing-default": "is not in the accepted set",
-		"duplicate":       "contains duplicate",
-		"blank":           "contains a blank value",
-	} {
-		t.Run(scenario, func(t *testing.T) {
-			cmd := exec.Command(exe, "-test.run=^TestDegenerateBindingPolicyFails$")
-			cmd.Env = append(os.Environ(), "WEFT_TEST_BINDING_POLICY="+scenario)
-			var stdout, stderr strings.Builder
-			cmd.Stdout, cmd.Stderr = &stdout, &stderr
-			err := cmd.Run()
-			if exit, ok := err.(*exec.ExitError); !ok || exit.ExitCode() != 2 {
-				t.Fatalf("expected exit 2, got %v", err)
-			}
-			if !strings.Contains(stderr.String(), diagnostic) {
-				t.Fatalf("stderr: %s", stderr.String())
-			}
-			if stdout.Len() != 0 {
-				t.Fatalf("partial output: %s", stdout.String())
-			}
-		})
+	for _, mode := range []string{"gate-binding-policy", "gate-policy-sentence", "gate-policy-example"} {
+		for scenario, diagnostic := range map[string]string{
+			"empty":           "accepted set is empty",
+			"missing-default": "is not in the accepted set",
+			"duplicate":       "contains duplicate",
+			"blank":           "contains a blank value",
+		} {
+			t.Run(mode+"/"+scenario, func(t *testing.T) {
+				cmd := exec.Command(exe, "-test.run=^TestDegenerateBindingPolicyFails$")
+				cmd.Env = append(os.Environ(), "WEFT_TEST_BINDING_POLICY="+scenario, "WEFT_TEST_POLICY_MODE="+mode)
+				var stdout, stderr strings.Builder
+				cmd.Stdout, cmd.Stderr = &stdout, &stderr
+				err := cmd.Run()
+				if exit, ok := err.(*exec.ExitError); !ok || exit.ExitCode() != 2 {
+					t.Fatalf("expected exit 2, got %v", err)
+				}
+				if !strings.Contains(stderr.String(), diagnostic) {
+					t.Fatalf("stderr: %s", stderr.String())
+				}
+				if stdout.Len() != 0 {
+					t.Fatalf("partial output: %s", stdout.String())
+				}
+			})
+		}
 	}
 }
 
