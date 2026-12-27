@@ -12,6 +12,7 @@ import (
 	"wefthq.dev/weft/core/executor"
 	"wefthq.dev/weft/core/plugin/daemonproto"
 	"wefthq.dev/weft/internal/daemon/dispatch"
+	"wefthq.dev/weft/internal/daemon/dispatch/adhoctest"
 	"wefthq.dev/weft/internal/daemon/dispatch/admissionstore"
 )
 
@@ -27,14 +28,14 @@ func TestAdhocClaimHandoffAdmission(t *testing.T) {
 			want = "CLAIM_HANDOFF_UNSUPPORTED"
 		}
 		diagnostic := dispatch.DiagnoseAdhoc(out, err)
-		if diagnostic == nil || diagnostic.ErrorKind != want || out.RunID != "" || len(engine.roots) != 0 || *scopeCalls != 0 || len(policy.calls) != 0 {
+		if diagnostic == nil || diagnostic.ErrorKind != want || out.RunID != "" || len(engine.Roots()) != 0 || *scopeCalls != 0 || len(policy.Calls) != 0 {
 			t.Fatalf("unsupported or incomplete handoff had effects: %+v %v", out, err)
 		}
-		if _, e := os.Stat(filepath.Join(policy.root, ".weft", "daemon.db")); !errors.Is(e, os.ErrNotExist) {
+		if _, e := os.Stat(filepath.Join(policy.Root, ".weft", "daemon.db")); !errors.Is(e, os.ErrNotExist) {
 			t.Fatalf("unexpected journal: %v", e)
 		}
 	}
-	deps.Adhoc.EngineFactory = func(string) (executor.RuntimeEngine, error) { return failedAdhocEngine{}, nil }
+	deps.Adhoc.EngineFactory = func(string) (executor.RuntimeEngine, error) { return adhoctest.FailedEngine{}, nil }
 	out, err := dispatch.NewService(deps).Dispatch(t.Context(), taskInput())
 	if err == nil || out.Observation == nil || out.Observation.Terminal.Kind != executor.TerminalReportFail || out.Authorship != nil || out.AuthorshipStatus != "unavailable" {
 		t.Fatalf("legacy dispatch: %+v %v", out.ClaimReport, err)
@@ -55,7 +56,7 @@ func TestAdhocClaimHandoffSingleUse(t *testing.T) {
 	if err == nil || out.RunID == "" || *calls != 1 {
 		t.Fatalf("scope refusal: %+v %v", out, err)
 	}
-	record, err := admissionstore.New(filepath.Join(policy.root, ".weft", "daemon.db")).ParkedAdmission(ctx, out.RunID, true)
+	record, err := admissionstore.New(filepath.Join(policy.Root, ".weft", "daemon.db")).ParkedAdmission(ctx, out.RunID, true)
 	if err != nil || bytes.Contains(record.FrozenRequest, []byte("authoriser")) || bytes.Contains(record.FrozenRequest, []byte("session ended")) {
 		t.Fatalf("reusable settings must exclude waiver: %v", err)
 	}

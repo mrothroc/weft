@@ -97,7 +97,7 @@ func TestAdhocDispatchRefusesWithoutEngineAuthBeforeEffects(t *testing.T) {
 // AC1 (task-backed): the same refusal must leave the stored task unclaimed.
 func TestAdhocDispatchAuthRefusalLeavesTaskUnclaimed(t *testing.T) {
 	deps, _, engine := storedWorkflowFixture(t)
-	policy := deps.Hydration.Lifecycle.(*rangeTaskPolicy)
+	policy := deps.Hydration.Lifecycle.(*adhoctest.RangeTaskPolicy)
 	adapter := &readinessAdapter{state: iexecutor.ReadinessUnavailable}
 	deps.Registry = probeRegistry(t, "probe", adapter)
 
@@ -111,9 +111,9 @@ func TestAdhocDispatchAuthRefusalLeavesTaskUnclaimed(t *testing.T) {
 	if engine.calls != 0 {
 		t.Fatalf("refusal launched the engine: %d calls", engine.calls)
 	}
-	for _, call := range policy.calls {
+	for _, call := range policy.Calls {
 		if call == "reserve" || call == "activate" {
-			t.Fatalf("refusal claimed the task: %v", policy.calls)
+			t.Fatalf("refusal claimed the task: %v", policy.Calls)
 		}
 	}
 	if refs := adhoctest.LeaseRefs(t, deps.ProjectRoot); refs != "" {
