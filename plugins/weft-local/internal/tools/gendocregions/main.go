@@ -21,7 +21,7 @@ var acceptedOnUnavailable = process.AcceptedOnUnavailable
 
 func main() {
 	if len(os.Args) != 2 {
-		fail("usage: gendocregions <verdict-severity|git-minimum|gate-table|bundle-section-table|gate-overview|run-evidence|gate-binding-policy|plugin-env-allowlist|release-planning-size|recover-binding-flags|daemon-methods>")
+		fail("usage: gendocregions <verdict-severity|git-minimum|gate-table|bundle-section-table|gate-overview|run-evidence|gate-binding-policy|gate-policy-sentence|gate-policy-example|plugin-env-allowlist|release-planning-size|recover-binding-flags|daemon-methods>")
 	}
 	switch os.Args[1] {
 	case "verdict-severity":
@@ -36,6 +36,10 @@ func main() {
 		fmt.Printf("Aim for fewer than %d tasks per release. Weft-local plan review reports an advisory for rosters at or above that threshold.\n", plan.ReleaseSizeAdvisoryThreshold)
 	case "gate-binding-policy":
 		printGateBindingPolicy()
+	case "gate-policy-sentence":
+		fmt.Println(gatePolicySentence())
+	case "gate-policy-example":
+		fmt.Println(gatePolicyExample())
 	case "run-evidence":
 		requireGates()
 		printRunEvidence()
@@ -122,7 +126,7 @@ func fail(format string, args ...any) {
 	os.Exit(2)
 }
 
-func printGateBindingPolicy() {
+func gatePolicyValues() string {
 	values := acceptedOnUnavailable()
 	if len(values) == 0 {
 		fail("on_unavailable accepted set is empty")
@@ -140,9 +144,35 @@ func printGateBindingPolicy() {
 	if !seen[process.DefaultOnUnavailable] {
 		fail("on_unavailable default %q is not in the accepted set", process.DefaultOnUnavailable)
 	}
+	return strings.Join(values, " | ")
+}
+
+func gatePolicySentence() string {
+	return fmt.Sprintf("`on_unavailable` accepts exactly `%s`; absent means `%s`.", gatePolicyValues(), process.DefaultOnUnavailable)
+}
+
+func gatePolicyExample() string {
+	return fmt.Sprintf("```yaml\n"+`gate_bindings:
+  - transition: {from: running, to: completed}
+    gate: verification            # must resolve statically, or carry allow_unresolved
+    auto: true                    # refuse the direct transition; the runner must evaluate the gate
+    on_unavailable: %s      # default; %s
+  - transition: {from: running, to: completed}
+    gate: llm_review
+    allow_unresolved: "served by a review provider this project has not installed yet"
+    auto: true
+
+gates:
+  verification: {}                # names only at tier 1
+  llm_review: {}
+`+"```", process.DefaultOnUnavailable, gatePolicyValues())
+}
+
+func printGateBindingPolicy() {
+	sentence := gatePolicySentence()
 	fmt.Printf("On `gate_bindings`, `allow_unresolved: \"<reason>\"` requires %s\n", process.AllowUnresolvedRequirement)
 	fmt.Println("and permits a name missing from static inventory without implementing the gate.")
-	fmt.Printf("`on_unavailable` accepts exactly `%s`; absent means `%s`.\n", strings.Join(values, " | "), process.DefaultOnUnavailable)
+	fmt.Println(sentence)
 	fmt.Println("Any other value (blank, null, non-string, or unknown) is a parse error.")
 }
 

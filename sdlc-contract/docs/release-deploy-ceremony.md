@@ -316,8 +316,12 @@ releases' tasks, and keep every commit no task cites. That errs toward reviewing
 too much, never too little. Measured on one release with three releases
 interleaved on the same branch, most commits were cited by no task at all, so the
 scope came out close to the whole range. That can exceed what one review call
-reads. Use groups for diagnosis. If the full interval exceeds the review
-budget, ask the operator to split the release before deploying.
+reads. Use groups for diagnosis. When the active provider offers its own
+release review, run it and act on its answer. Total diff size alone is never a
+reason to skip that review or to request the audited bypass. Size goes to the
+operator only after the provider itself refuses or returns INCOMPLETE.
+Otherwise, if the full interval exceeds the review budget, ask the operator to
+split the release before deploying.
 
 Search `{{invoke "knowledge" "search"}}` first. If no human decision applies,
 use weft-local’s `{{invoke "decisions" "request"}}` with the project ID, options

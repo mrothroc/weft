@@ -34,6 +34,11 @@ import (
 // primer must be APPROVED before the claim. The workflow YAML settles it —
 // needs_design is a claimable state whose executor action IS design — so
 // claim-first stays and the topic changed. Both halves are pinned below.
+//
+// Matching semantics: the body is collapsed with collapseForPhraseMatch, and
+// every pattern is collapsed too (forbidden entries through
+// forbiddenPhraseAppears, required entries through collapseForPhraseMatch).
+// A pattern entry containing a hard-wrap newline stays live.
 func TestAgentDispatchBurndown_NoFalseGateEnforcementClaim(t *testing.T) {
 	body, err := SkillsFS.ReadFile("skills/agent-dispatch-burndown.md")
 	if err != nil {
@@ -42,7 +47,7 @@ func TestAgentDispatchBurndown_NoFalseGateEnforcementClaim(t *testing.T) {
 	// Collapse whitespace runs: the skill is hard-wrapped, so a phrase
 	// assertion sensitive to where the wrap lands is a false negative
 	// waiting to happen.
-	lower := strings.Join(strings.Fields(strings.ToLower(string(body))), " ")
+	lower := collapseForPhraseMatch(string(body))
 
 	forbidden := []struct {
 		phrase string
@@ -61,7 +66,7 @@ func TestAgentDispatchBurndown_NoFalseGateEnforcementClaim(t *testing.T) {
 		{"claim all tasks before spawning any agent", "ADR 0001 Amendment 4: the executor claims its own task; a coordinator pre-claim removes the authorship check's subject"},
 	}
 	for _, f := range forbidden {
-		if strings.Contains(lower, f.phrase) {
+		if forbiddenPhraseAppears(lower, f.phrase) {
 			t.Errorf("agent-dispatch-burndown.md contains retired false assurance %q: %s", f.phrase, f.why)
 		}
 	}
@@ -82,26 +87,30 @@ func TestAgentDispatchBurndown_NoFalseGateEnforcementClaim(t *testing.T) {
 		{"agent-workflow-gates", "the canonical enforcement list lives in that topic"},
 	}
 	for _, r := range required {
-		if !strings.Contains(lower, r.phrase) {
+		if !strings.Contains(lower, collapseForPhraseMatch(r.phrase)) {
 			t.Errorf("agent-dispatch-burndown.md missing required anchor %q: %s", r.phrase, r.why)
 		}
 	}
 }
 
+// Matching semantics: the body is collapsed with collapseForPhraseMatch, and
+// every pattern is collapsed too through forbiddenPhraseAppears. A re-wrap
+// cannot kill an assertion, and a pattern entry containing a newline stays
+// live.
 func TestDeployCeremony_ShowsAuditedBypassCLI(t *testing.T) {
 	body, err := SkillsFS.ReadFile("skills/deploy-ceremony.md")
 	if err != nil {
 		t.Fatalf("read embedded deploy ceremony skill: %v", err)
 	}
-	text := string(body)
+	text := collapseForPhraseMatch(string(body))
 	wantCommand := "weft releases update --release-id <id> --status deployed --allow-skip-code-review --operator <identity> --bypass-reason '<reason>'"
-	if !strings.Contains(text, wantCommand) {
+	if !forbiddenPhraseAppears(text, wantCommand) {
 		t.Errorf("embedded deploy ceremony skill does not show the complete audited bypass CLI:\n%s", wantCommand)
 	}
-	if !strings.Contains(text, "same target checkout") {
+	if !forbiddenPhraseAppears(text, "same target checkout") {
 		t.Error("embedded deploy ceremony skill does not require the bypass to run from the same target checkout")
 	}
-	if !strings.Contains(text, "rejects bare force") {
+	if !forbiddenPhraseAppears(text, "rejects bare force") {
 		t.Error("embedded deploy ceremony skill does not retain the bare-force rejection")
 	}
 }
@@ -139,13 +148,52 @@ func TestDeployCeremony_NormalLocalPathUsesScopedReview(t *testing.T) {
 	}
 }
 
+// Matching semantics: the body is collapsed with collapseForPhraseMatch and
+// every pattern is collapsed too through forbiddenPhraseAppears, so a re-wrap
+// cannot kill an assertion.
+//
+// This literal-phrase guard pins the capability-conditional release review
+// command and the measure-step prohibition against skipping a provider's own
+// release review on total diff size alone (ADR 0017: it pins wordings, not
+// meanings).
+func TestDeployCeremony_NamesProviderReleaseKindReview(t *testing.T) {
+	body, err := SkillsFS.ReadFile("skills/deploy-ceremony.md")
+	if err != nil {
+		t.Fatalf("read embedded deploy ceremony skill: %v", err)
+	}
+	text := collapseForPhraseMatch(string(body))
+	required := []struct {
+		phrase string
+		why    string
+	}{
+		{"weft code review --help", "the reader must be told how to discover whether the active provider offers the release review kind"},
+		{"`--review-kind` with a description that accepts `release`", "the capability check must name the flag and value that indicate support"},
+		{"weft code review --review-kind release --release-id <id>", "the release-kind command must be given for providers that advertise it"},
+		{"do not pass `--base-ref` with the release kind", "the release kind takes no --base-ref"},
+		{"--root <absolute-deploy-root>", "the release-kind command must pass the absolute deploy root"},
+		{"otherwise, use the existing release-scoped command without `--review-kind`", "providers without the release kind must keep the existing command"},
+		{"weft code review --project-id <p> --release-id <r>", "the existing release-scoped command must remain"},
+		{"when the active provider offers its own release review, run it and act on its answer.", "the diff-measure step must not invite skipping the provider's release review"},
+		{"total diff size alone is never a reason to skip that review or to request the audited bypass.", "total diff size alone must not justify skipping review or requesting the bypass"},
+		{"size goes to the operator only after the provider itself refuses or returns incomplete.", "size escalation must follow the provider's refusal or INCOMPLETE result"},
+	}
+	for _, r := range required {
+		if !forbiddenPhraseAppears(text, r.phrase) {
+			t.Errorf("deploy-ceremony.md missing required anchor %q: %s", r.phrase, r.why)
+		}
+	}
+}
+
+// Matching semantics: the body is collapsed with collapseForPhraseMatch; the
+// patterns are raw (all single-line literals today). A pattern entry
+// containing a newline would be permanently dead here.
 func TestDeployCeremony_RequiresCommitBoundCIVerdict(t *testing.T) {
 	body, err := SkillsFS.ReadFile("skills/deploy-ceremony.md")
 	if err != nil {
 		t.Fatalf("read embedded deploy ceremony skill: %v", err)
 	}
-	// Normalize prose as in the burndown guard: wrapping must not change
-	// whether the embedded skill retains the required operator contract.
+	// Normalize prose: wrapping must not change whether the embedded skill
+	// retains the required operator contract.
 	lower := collapseForPhraseMatch(string(body))
 	required := []struct {
 		phrase string
@@ -256,6 +304,11 @@ var coordinatorForbiddenPreClaimPhrases = []coordinatorForbiddenPhrase{
 // prose is correct and whose checklist is wrong is worse than one that is
 // uniformly wrong: a reader following the steps does the wrong thing while
 // believing the document agrees with them.
+//
+// Matching semantics: the body is collapsed with collapseForPhraseMatch;
+// forbidden patterns are collapsed on BOTH sides by forbiddenPhraseAppears,
+// while required patterns are raw. A newline-bearing forbidden entry stays
+// live; a newline-bearing required entry would be permanently dead.
 func TestCoordinatorTaskDiscipline_ExecutorClaimsItsOwnTask(t *testing.T) {
 	body, err := SkillsFS.ReadFile("skills/coordinator-task-discipline.md")
 	if err != nil {
