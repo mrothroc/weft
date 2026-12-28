@@ -1,6 +1,6 @@
 //go:build darwin || linux
 
-package dispatch_test
+package adhoctest
 
 import (
 	"encoding/json"
@@ -35,12 +35,12 @@ func TestAdhocPrivateRemoteRefusalAndEngineEnvironment(t *testing.T) {
 			for _, key := range []string{"HTTPS_PROXY", "https_proxy", "HTTP_PROXY", "http_proxy", "ALL_PROXY", "all_proxy"} {
 				t.Setenv(key, "")
 			}
-			root, _, gates, a, deps := adhocFixture(t, false)
+			root, _, gates, a, deps := New(t, false)
 			served := t.TempDir()
 			bare := filepath.Join(served, "destination.git")
-			fixtureGit(t, root, "clone", "--bare", "-q", root, bare)
+			Git(t, root, "clone", "--bare", "-q", root, bare)
 			fixtureGitDisableBackgroundMaintenance(t, bare)
-			fixtureGit(t, bare, "update-server-info")
+			Git(t, bare, "update-server-info")
 			files := http.FileServer(http.Dir(served))
 			server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				user, pass, ok := r.BasicAuth()
@@ -57,18 +57,18 @@ func TestAdhocPrivateRemoteRefusalAndEngineEnvironment(t *testing.T) {
 			if err := os.WriteFile(ca, pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: server.Certificate().Raw}), 0600); err != nil {
 				t.Fatal(err)
 			}
-			fixtureGit(t, root, "config", "--file", config, "http.sslCAInfo", ca)
+			Git(t, root, "config", "--file", config, "http.sslCAInfo", ca)
 			if enabled {
 				helper := filepath.Join(dir, "helper")
 				if err := os.WriteFile(helper, []byte("#!/bin/sh\ncat >/dev/null\nif [ \"$1\" = get ]; then printf 'username=fixture\\npassword="+secret+"\\n'; fi\n"), 0700); err != nil {
 					t.Fatal(err)
 				}
-				fixtureGit(t, root, "config", "--file", config, "credential.helper", helper)
+				Git(t, root, "config", "--file", config, "credential.helper", helper)
 			}
 			t.Setenv("GIT_CONFIG_GLOBAL", config)
-			fixtureGit(t, root, "remote", "add", "origin", server.URL+"/destination.git")
+			Git(t, root, "remote", "add", "origin", server.URL+"/destination.git")
 			configurePrivateRemoteFixtureEngine(t, a, marker)
-			out, err := dispatch.NewService(deps).Dispatch(t.Context(), adhocInput())
+			out, err := dispatch.NewService(deps).Dispatch(t.Context(), Input())
 			if enabled {
 				checkPrivateRemoteFixtureComplete(t, out, err, marker, secret)
 			} else {
@@ -118,11 +118,11 @@ func TestAdhocPrivateRemoteRefusalWithoutNetwork(t *testing.T) {
 	for _, key := range []string{"HTTPS_PROXY", "https_proxy", "HTTP_PROXY", "http_proxy", "ALL_PROXY", "all_proxy"} {
 		t.Setenv(key, "")
 	}
-	root, engine, gates, _, deps := adhocFixture(t, false)
-	fixtureGit(t, root, "remote", "add", "origin", "https://example.invalid/private.git")
+	root, engine, gates, _, deps := New(t, false)
+	Git(t, root, "remote", "add", "origin", "https://example.invalid/private.git")
 	installPrivateRemoteFixtureGit(t, `printf '%s\n' "fatal: could not read Username for 'https://example.invalid': terminal prompts disabled" >&2
 exit 128`)
-	out, err := dispatch.NewService(deps).Dispatch(t.Context(), adhocInput())
+	out, err := dispatch.NewService(deps).Dispatch(t.Context(), Input())
 	var failure *executor.ExternalEffectCheckError
 	if !errors.As(err, &failure) || out.Observation == nil || !out.Observation.Terminal.Confirmed || out.Observation.Terminal.Kind != executor.TerminalReportEscalate {
 		t.Fatalf("expected confirmed baseline escalation: %v", err)
@@ -248,12 +248,12 @@ func TestAdhocPrivateRemoteEngineEnvironmentWithoutNetwork(t *testing.T) {
 	t.Setenv("GIT_CONFIG_GLOBAL", os.DevNull)
 	t.Setenv("GIT_CONFIG_SYSTEM", os.DevNull)
 	t.Setenv("GIT_CONFIG_NOSYSTEM", "1")
-	root, _, _, a, deps := adhocFixture(t, false)
-	head := fixtureGit(t, root, "rev-parse", "HEAD")
-	fixtureGit(t, root, "remote", "add", "origin", "https://example.invalid/private.git")
+	root, _, _, a, deps := New(t, false)
+	head := Git(t, root, "rev-parse", "HEAD")
+	Git(t, root, "remote", "add", "origin", "https://example.invalid/private.git")
 	installPrivateRemoteFixtureGit(t, "printf '%s\\trefs/heads/main\\n' "+head+"; exit 0")
 	marker := filepath.Join(t.TempDir(), "engine-environment")
 	configurePrivateRemoteFixtureEngine(t, a, marker)
-	out, err := dispatch.NewService(deps).Dispatch(t.Context(), adhocInput())
+	out, err := dispatch.NewService(deps).Dispatch(t.Context(), Input())
 	checkPrivateRemoteFixtureComplete(t, out, err, marker, secret)
 }

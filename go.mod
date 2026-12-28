@@ -18,7 +18,7 @@ require (
 	gopkg.in/yaml.v3 v3.0.1
 	modernc.org/sqlite v1.45.0
 	wefthq.dev/weft/core v0.3.51
-	wefthq.dev/weft/sdlc-contract v0.3.20
+	wefthq.dev/weft/sdlc-contract v0.3.21
 )
 
 require (

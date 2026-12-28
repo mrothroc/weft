@@ -35,6 +35,21 @@ generators:
     description: Gate binding policy values, default, and unresolved-name requirement from core/process.
     target: internal/mcp/docs/custom-workflows.md
     timeout: 30s
+  gate-policy-composition:
+    command: [go, run, ./plugins/weft-local/internal/tools/gendocregions, gate-policy-sentence]
+    description: Gate binding policy values and default from core/process for composition.
+    target: docs/architecture.md
+    timeout: 30s
+  gate-policy-example:
+    command: [go, run, ./plugins/weft-local/internal/tools/gendocregions, gate-policy-example]
+    description: Gate binding YAML example from core/process for example.
+    target: docs/architecture.md
+    timeout: 30s
+  gate-policy-runtime:
+    command: [go, run, ./plugins/weft-local/internal/tools/gendocregions, gate-policy-sentence]
+    description: Gate binding policy values and default from core/process for runtime.
+    target: docs/architecture/gate-authoring-surfaces.md
+    timeout: 30s
   stale-binary-constants:
     command: [go, run, ./plugins/weft-local/internal/tools/genfreshnessregions, stale-binary-constants]
     description: Freshness states and reason codes read from the internal/freshness vocabulary package.

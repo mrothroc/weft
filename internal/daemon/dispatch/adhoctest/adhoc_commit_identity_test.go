@@ -1,6 +1,6 @@
 //go:build darwin || linux
 
-package dispatch_test
+package adhoctest
 
 import (
 	"errors"
@@ -30,11 +30,11 @@ func identityFixture(t *testing.T, workflow bool) (string, dispatch.Deps) {
 			t.Fatal(err)
 		}
 	}
-	root, _, _, _, deps := adhocFixture(t, workflow)
-	fixtureGit(t, root, "config", "user.name", "Machine Account")
-	fixtureGit(t, root, "config", "user.email", "machine@example.invalid")
-	fixtureGit(t, root, "config", "commit.gpgsign", "false")
-	fixtureGit(t, root, "commit", "--allow-empty", "-qm", "control")
+	root, _, _, _, deps := New(t, workflow)
+	Git(t, root, "config", "user.name", "Machine Account")
+	Git(t, root, "config", "user.email", "machine@example.invalid")
+	Git(t, root, "config", "commit.gpgsign", "false")
+	Git(t, root, "commit", "--allow-empty", "-qm", "control")
 	checkCommitIdentity(t, root, "HEAD", "Machine Account", "machine@example.invalid")
 	binary := filepath.Join(t.TempDir(), "pi")
 	executortest.WriteFakeEngine(t, binary, `#!/bin/sh
@@ -54,7 +54,7 @@ git commit -qam fixture
 
 func checkCommitIdentity(t *testing.T, root, head, name, email string) {
 	t.Helper()
-	got := fixtureGit(t, root, "show", "-s", "--format=%an%x00%ae%x00%cn%x00%ce", head)
+	got := Git(t, root, "show", "-s", "--format=%an%x00%ae%x00%cn%x00%ce", head)
 	want := name + "\x00" + email + "\x00" + name + "\x00" + email
 	if got != want {
 		t.Errorf("commit %s author and committer = %q, want %q", head, got, want)
@@ -73,16 +73,16 @@ func TestAdhocManagedCommitIdentity(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
-			before := fixtureGit(t, root, "rev-parse", "HEAD")
-			ctx := execproc.WithProcessIdentityProbe(t.Context(), timeoutSnapshotDrainProbe{})
-			out, err := dispatch.NewService(deps).Dispatch(ctx, adhocInput())
+			before := Git(t, root, "rev-parse", "HEAD")
+			ctx := execproc.WithProcessIdentityProbe(t.Context(), SnapshotDrainProbe{})
+			out, err := dispatch.NewService(deps).Dispatch(ctx, Input())
 			requireAdhocPushRunComplete(t, out, err)
 			head := out.Result.HeadCommit
 			if !strings.HasPrefix(out.Result.RefName, "refs/heads/weft/lease/") ||
-				fixtureGit(t, root, "rev-parse", out.Result.RefName) != head ||
-				fixtureGit(t, root, "rev-parse", head+"^") != before ||
-				fixtureGit(t, root, "rev-parse", "HEAD") != before ||
-				fixtureGit(t, root, "show", head+":result.txt") != "fixture stage" {
+				Git(t, root, "rev-parse", out.Result.RefName) != head ||
+				Git(t, root, "rev-parse", head+"^") != before ||
+				Git(t, root, "rev-parse", "HEAD") != before ||
+				Git(t, root, "show", head+":result.txt") != "fixture stage" {
 				t.Fatal("unexpected retained result or modified source")
 			}
 			checkCommitIdentity(t, root, head, tc.name, tc.email)
@@ -95,8 +95,8 @@ func TestAdhocCommitIdentityOverrideAndReplay(t *testing.T) {
 	if err := config.WriteKey(root, config.CommitIdentityKey, "Project <project@example.invalid>"); err != nil {
 		t.Fatal(err)
 	}
-	ctx := execproc.WithProcessIdentityProbe(t.Context(), timeoutSnapshotDrainProbe{})
-	input := adhocInput()
+	ctx := execproc.WithProcessIdentityProbe(t.Context(), SnapshotDrainProbe{})
+	input := Input()
 	input.AdmissionKey = "one-run"
 	id, err := config.ParseCommitIdentity("Override <override@example.invalid>")
 	if err != nil {
@@ -115,22 +115,22 @@ func TestAdhocCommitIdentityOverrideAndReplay(t *testing.T) {
 	if _, err := svc.Dispatch(ctx, input); !errors.Is(err, admissionstore.ErrConflict) {
 		t.Fatalf("changed override should conflict: %v", err)
 	}
-	next, err := svc.Dispatch(ctx, adhocInput())
+	next, err := svc.Dispatch(ctx, Input())
 	requireAdhocPushRunComplete(t, next, err)
 	checkCommitIdentity(t, root, next.Result.HeadCommit, "Project", "project@example.invalid")
-	if got := fixtureGit(t, root, "config", "user.name"); got != "Machine Account" {
+	if got := Git(t, root, "config", "user.name"); got != "Machine Account" {
 		t.Fatalf("changed repository identity: %q", got)
 	}
 }
 
 func TestAdhocCommitIdentityRefusedBeforeEffects(t *testing.T) {
-	root, engine, _, _, deps := adhocFixture(t, false)
+	root, engine, _, _, deps := New(t, false)
 	if err := os.WriteFile(config.FilePath(root), []byte(`{"managed.commit_identity":null}`), 0600); err != nil {
 		t.Fatal(err)
 	}
 	svc := dispatch.NewService(deps)
 	for _, placement := range []string{"adhoc", "pool", "named"} {
-		input := adhocInput()
+		input := Input()
 		input.Placement = placement
 		input.CommitIdentity = config.DefaultCommitIdentity()
 		_, err := svc.Dispatch(t.Context(), input)
@@ -138,7 +138,7 @@ func TestAdhocCommitIdentityRefusedBeforeEffects(t *testing.T) {
 			t.Fatalf("placement %s missing refusal: %v", placement, err)
 		}
 	}
-	if len(engine.roots) != 0 || leaseRefs(t, root) != "" || admissionRowCount(t, root) != 0 {
+	if len(engine.roots) != 0 || LeaseRefs(t, root) != "" || AdmissionRowCount(t, root) != 0 {
 		t.Fatal("invalid identity reached admission or launch")
 	}
 }
@@ -151,10 +151,10 @@ func TestAdhocCommitIdentityPerRun(t *testing.T) {
 	t.Setenv("WEFT_RUNTIME_DIR", filepath.Join(t.TempDir(), "runtime"))
 	root, deps := identityFixture(t, true)
 	t.Setenv("WEFT_RUNTIME_DIR", filepath.Join(t.TempDir(), "runtime"))
-	other, _, _, _, sibling := adhocFixture(t, true)
+	other, _, _, _, sibling := New(t, true)
 	sibling.Adhoc.EngineFactory = deps.Adhoc.EngineFactory
 	roots := [...]string{root, other}
-	ctx := execproc.WithProcessIdentityProbe(t.Context(), timeoutSnapshotDrainProbe{})
+	ctx := execproc.WithProcessIdentityProbe(t.Context(), SnapshotDrainProbe{})
 	const project = "Team A <a@example.invalid>"
 	if err := config.WriteKey(root, config.CommitIdentityKey, project); err != nil {
 		t.Fatal(err)
@@ -170,7 +170,7 @@ func TestAdhocCommitIdentityPerRun(t *testing.T) {
 	}
 	for i, d := range [...]dispatch.Deps{deps, sibling} {
 		svc := dispatch.NewService(d)
-		input := adhocInput()
+		input := Input()
 		if i == 1 {
 			input.CommitIdentity = override
 		}
@@ -196,7 +196,7 @@ func TestAdhocCommitIdentityPerRun(t *testing.T) {
 			name, email = override.Name(), override.Email()
 		}
 		ref := run.out.Result
-		commits := strings.Fields(fixtureGit(t, roots[i], "rev-list", ref.BaseCommit+".."+ref.HeadCommit))
+		commits := strings.Fields(Git(t, roots[i], "rev-list", ref.BaseCommit+".."+ref.HeadCommit))
 		if len(commits) != 2 {
 			t.Fatalf("expected two committed stages: %v", commits)
 		}

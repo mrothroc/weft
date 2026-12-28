@@ -12,6 +12,7 @@ import (
 	"wefthq.dev/weft/core/execproc"
 	"wefthq.dev/weft/core/executor"
 	"wefthq.dev/weft/internal/daemon/dispatch"
+	"wefthq.dev/weft/internal/daemon/dispatch/adhoctest"
 	iexecutor "wefthq.dev/weft/internal/executor"
 )
 
@@ -49,7 +50,7 @@ func TestAdhocReadinessProbesEffectiveStageEngines(t *testing.T) {
 }
 
 func TestAdhocReadinessProbesInheritedStageEngine(t *testing.T) {
-	workflow := strings.Replace(adhocWorkflowFixture, "name: prepare,", "name: prepare, execution: {engine: codex},", 1)
+	workflow := strings.Replace(adhoctest.Workflow, "name: prepare,", "name: prepare, execution: {engine: codex},", 1)
 	t.Run("default unavailable", func(t *testing.T) {
 		// The worker orders its preflight by state name, so finish is checked first.
 		checkStageReadiness(t, stageReadinessCase{workflow: workflow, override: true, unavailable: "codex", refused: "codex", codexCalls: 1})
@@ -67,7 +68,7 @@ func TestAdhocReadinessProbesInheritedStageEngine(t *testing.T) {
 
 func checkStageReadiness(t *testing.T, tc stageReadinessCase) {
 	t.Helper()
-	root, codex, gates, a, deps := adhocFixture(t, true)
+	root, codex, gates, a, deps := adhoctest.New(t, true)
 	write := func(path, body string) {
 		t.Helper()
 		if err := os.WriteFile(filepath.Join(root, path), []byte(body), 0600); err != nil {
@@ -76,7 +77,7 @@ func checkStageReadiness(t *testing.T, tc stageReadinessCase) {
 	}
 	write(".weft/process.yaml", tc.workflow)
 	write(".gitignore", ".weft/daemon.db*\n.weft/execution.local.yaml\n")
-	fixtureGit(t, root, "commit", "-qam", "tracked stage settings")
+	adhoctest.Git(t, root, "commit", "-qam", "tracked stage settings")
 	if tc.override {
 		write(".weft/execution.local.yaml", "stages: {prepare: {engine: pig}}\n")
 	}
@@ -97,7 +98,7 @@ func checkStageReadiness(t *testing.T, tc stageReadinessCase) {
 	}
 	deps.BootConfig.ExecutorDefaults = deps.Registry.ExecutionDefaults()
 	a.ExecutionSettingsVersion = executor.ExecutionSettingsVersion
-	engines := map[string]*adhocEngine{"codex": codex, "pig": {t: t}}
+	engines := map[string]*adhoctest.Engine{"codex": codex, "pig": adhoctest.NewEngine(t)}
 	a.EngineFactory = func(name string) (executor.RuntimeEngine, error) { return engines[name], nil }
 	if tc.refused != "" {
 		deps.MintRunID = func() string {
@@ -105,10 +106,10 @@ func checkStageReadiness(t *testing.T, tc stageReadinessCase) {
 			return "unexpected-run"
 		}
 	}
-	input := adhocInput()
+	input := adhoctest.Input()
 	input.Executor = "codex"
-	before := fixtureGit(t, root, "worktree", "list", "--porcelain")
-	ctx := execproc.WithProcessIdentityProbe(t.Context(), timeoutSnapshotDrainProbe{})
+	before := adhoctest.Git(t, root, "worktree", "list", "--porcelain")
+	ctx := execproc.WithProcessIdentityProbe(t.Context(), adhoctest.SnapshotDrainProbe{})
 	out, err := dispatch.NewService(deps).Dispatch(ctx, input)
 	if probes["codex"].calls != tc.codexCalls || probes["pig"].calls != tc.pigCalls {
 		t.Errorf("probes codex=%d pig=%d, want codex=%d pig=%d", probes["codex"].calls, probes["pig"].calls, tc.codexCalls, tc.pigCalls)
@@ -121,8 +122,8 @@ func checkStageReadiness(t *testing.T, tc stageReadinessCase) {
 		if kind, code := dispatch.ClassifyOutcome(out, err); kind != "refused" || code != 2 {
 			t.Fatalf("outcome=%s code=%d", kind, code)
 		}
-		if out.RunID != "" || out.Observation != nil || admissionRowCount(t, root) != 0 || leaseRefs(t, root) != "" ||
-			fixtureGit(t, root, "worktree", "list", "--porcelain") != before || len(gates.inputs) != 0 {
+		if out.RunID != "" || out.Observation != nil || adhoctest.AdmissionRowCount(t, root) != 0 || adhoctest.LeaseRefs(t, root) != "" ||
+			adhoctest.Git(t, root, "worktree", "list", "--porcelain") != before || len(gates.Inputs()) != 0 {
 			t.Fatal("run effects before refusal")
 		}
 	} else {
@@ -132,7 +133,7 @@ func checkStageReadiness(t *testing.T, tc stageReadinessCase) {
 		if out.Result == nil || out.Observation == nil || !out.Observation.Terminal.Confirmed {
 			t.Fatalf("incomplete run: %+v", out.Observation)
 		}
-		visits := (&chainFixture{root: root}).record(t, out.RunID).StageVisits
+		visits := adhoctest.ReadRunState(t, root, out.RunID).StageVisits
 		if len(visits) != len(tc.wantRuns) {
 			t.Fatalf("visits=%v", visits)
 		}
@@ -148,8 +149,8 @@ func checkStageReadiness(t *testing.T, tc stageReadinessCase) {
 	}
 	for name, engine := range engines {
 		count := wantCounts[name]
-		if len(engine.roots) != count {
-			t.Errorf("%s executions=%d, want %d", name, len(engine.roots), count)
+		if len(engine.Roots()) != count {
+			t.Errorf("%s executions=%d, want %d", name, len(engine.Roots()), count)
 		}
 	}
 }

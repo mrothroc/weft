@@ -1,6 +1,6 @@
 //go:build unix
 
-package dispatch_test
+package adhoctest
 
 import (
 	"crypto/sha256"
@@ -14,7 +14,6 @@ import (
 	"sort"
 	"strings"
 	"testing"
-	"time"
 
 	"wefthq.dev/weft/core/executor"
 	"wefthq.dev/weft/core/worker"
@@ -23,37 +22,6 @@ import (
 	"wefthq.dev/weft/internal/process"
 	"wefthq.dev/weft/internal/worker/runtimepath"
 )
-
-// nonProjectAdhocFixture is a git repository with no .weft marker: the source is
-// a repository but not a weft project, so run state must leave it untouched.
-func nonProjectAdhocFixture(t *testing.T) (string, dispatch.Deps) {
-	t.Helper()
-	root := t.TempDir()
-	root, err := filepath.EvalSymlinks(root)
-	if err != nil {
-		t.Fatal(err)
-	}
-	fixtureGitInit(t, root)
-	fixtureGit(t, root, "config", "user.name", "Fixture")
-	fixtureGit(t, root, "config", "user.email", "fixture@example.invalid")
-	if err := os.WriteFile(filepath.Join(root, "source.txt"), []byte("initial\n"), 0600); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(root, "result.txt"), nil, 0600); err != nil {
-		t.Fatal(err)
-	}
-	fixtureGit(t, root, "add", ".")
-	fixtureGit(t, root, "commit", "-qm", "initial")
-
-	engine := &adhocEngine{t: t}
-	gates := &contentGate{}
-	a := &dispatch.AdhocDeps{RuntimeInputs: runtimepath.Capture(), Capabilities: runcomposition.Capabilities{Gates: gates, Prompts: worker.DefaultPromptContextExtractor()}, EngineFactory: func(string) (executor.RuntimeEngine, error) { return engine, nil }, LeaseTiming: &dispatch.AdhocLeaseTiming{TTL: leaseTTL(), RenewalCadence: leaseCadence()}}
-	resolver, err := process.NewProcessResolver(t.Context(), root, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	return root, dispatch.Deps{ProjectRoot: root, ProcessResolver: resolver, Adhoc: a}
-}
 
 // TestNonProjectAdhocFixtureStartsNoBackgroundMaintenance proves the fixture
 // disables Git's background maintenance. Recent Git spawns
@@ -64,7 +32,7 @@ func TestNonProjectAdhocFixtureStartsNoBackgroundMaintenance(t *testing.T) {
 	trace := filepath.Join(t.TempDir(), "git-trace2.json")
 	t.Setenv("GIT_TRACE2_EVENT", trace)
 
-	root, _ := nonProjectAdhocFixture(t)
+	root, _ := NonProject(t)
 
 	raw, err := os.ReadFile(trace)
 	if err != nil {
@@ -87,10 +55,10 @@ func TestNonProjectAdhocFixtureStartsNoBackgroundMaintenance(t *testing.T) {
 	}
 	// Commands the code under test runs later in this repository cannot carry a
 	// `-c` flag, so the repository config is what suppresses maintenance there.
-	if got := fixtureGit(t, root, "config", "--get", "maintenance.auto"); got != "false" {
+	if got := Git(t, root, "config", "--get", "maintenance.auto"); got != "false" {
 		t.Errorf("fixture maintenance.auto = %q, want false", got)
 	}
-	if got := fixtureGit(t, root, "config", "--get", "gc.auto"); got != "0" {
+	if got := Git(t, root, "config", "--get", "gc.auto"); got != "0" {
 		t.Errorf("fixture gc.auto = %q, want 0", got)
 	}
 }
@@ -176,17 +144,14 @@ func assertGitChangesAttributable(t *testing.T, source string, before, after map
 	}
 }
 
-func leaseTTL() time.Duration     { return time.Minute }
-func leaseCadence() time.Duration { return 10 * time.Second }
-
 func TestAdhocNonProjectSourceKeepsRunStateUnderRuntimeRoot(t *testing.T) {
-	root, deps := nonProjectAdhocFixture(t)
+	root, deps := NonProject(t)
 	beforeWork := snapshotDir(t, root, func(rel string) bool {
 		return rel == ".git" || strings.HasPrefix(rel, ".git"+string(filepath.Separator))
 	})
 	beforeGit := snapshotDir(t, filepath.Join(root, ".git"), nil)
 
-	out, err := dispatch.NewService(deps).Dispatch(t.Context(), adhocInput())
+	out, err := dispatch.NewService(deps).Dispatch(t.Context(), Input())
 	if err != nil {
 		t.Fatalf("dispatch: %v", err)
 	}
@@ -229,8 +194,8 @@ func TestAdhocWorktreeUsesProjectStore(t *testing.T) {
 		t.Fatal(err)
 	}
 	fixtureGitInit(t, main)
-	fixtureGit(t, main, "config", "user.name", "Fixture")
-	fixtureGit(t, main, "config", "user.email", "fixture@example.invalid")
+	Git(t, main, "config", "user.name", "Fixture")
+	Git(t, main, "config", "user.email", "fixture@example.invalid")
 	if err := os.MkdirAll(filepath.Join(main, ".weft"), 0700); err != nil {
 		t.Fatal(err)
 	}
@@ -247,20 +212,20 @@ func TestAdhocWorktreeUsesProjectStore(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(main, ".gitignore"), []byte("/.weft/\n"), 0600); err != nil {
 		t.Fatal(err)
 	}
-	fixtureGit(t, main, "add", ".")
-	fixtureGit(t, main, "commit", "-qm", "initial")
+	Git(t, main, "add", ".")
+	Git(t, main, "commit", "-qm", "initial")
 	linked := filepath.Join(t.TempDir(), "linked")
-	fixtureGit(t, main, "worktree", "add", "--detach", linked, "HEAD")
+	Git(t, main, "worktree", "add", "--detach", linked, "HEAD")
 
-	engine := &adhocEngine{t: t}
-	gates := &contentGate{}
+	engine := &Engine{t: t}
+	gates := &ContentGate{}
 	a := &dispatch.AdhocDeps{RuntimeInputs: runtimepath.Capture(), Capabilities: runcomposition.Capabilities{Gates: gates, Prompts: worker.DefaultPromptContextExtractor()}, EngineFactory: func(string) (executor.RuntimeEngine, error) { return engine, nil }, LeaseTiming: &dispatch.AdhocLeaseTiming{TTL: leaseTTL(), RenewalCadence: leaseCadence()}}
 	resolver, err := process.NewProcessResolver(t.Context(), main, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
 	deps := dispatch.Deps{ProjectRoot: linked, ProcessResolver: resolver, Adhoc: a}
-	out, err := dispatch.NewService(deps).Dispatch(t.Context(), adhocInput())
+	out, err := dispatch.NewService(deps).Dispatch(t.Context(), Input())
 	if err != nil {
 		t.Fatalf("dispatch: %v", err)
 	}
@@ -274,7 +239,7 @@ func TestAdhocWorktreeUsesProjectStore(t *testing.T) {
 		t.Fatalf("linked worktree gained .weft run state: %v", err)
 	}
 	// The retained ref lives in the shared common directory of the linked worktree.
-	common := fixtureGit(t, main, "rev-parse", "--path-format=absolute", "--git-common-dir")
+	common := Git(t, main, "rev-parse", "--path-format=absolute", "--git-common-dir")
 	if _, err := os.Stat(filepath.Join(common, "refs", "heads", strings.TrimPrefix(out.Result.RefName, "refs/heads/"))); err != nil {
 		t.Fatalf("retained ref %q not in shared common dir %s: %v", out.Result.RefName, common, err)
 	}

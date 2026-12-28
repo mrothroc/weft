@@ -1,6 +1,6 @@
 //go:build darwin || linux
 
-package dispatch_test
+package adhoctest
 
 import (
 	"errors"
@@ -22,8 +22,8 @@ const disabledPushDiagnostic = "fatal: transport 'weft-disabled-push' not allowe
 
 func TestAdhocEnginePushesToTemporaryGitFixture(t *testing.T) {
 	evidence := newAdhocPushEvidence(t)
-	root, _, _, _, deps := adhocFixture(t, false)
-	fixtureGit(t, root, "remote", "add", "origin", newAdhocPushBareRemote(t, evidence))
+	root, _, _, _, deps := New(t, false)
+	Git(t, root, "remote", "add", "origin", newAdhocPushBareRemote(t, evidence))
 
 	out, dispatchErr := runAdhocPushEngine(t, deps, evidence, `
 temp=${TMPDIR:-/tmp}
@@ -55,11 +55,11 @@ func TestAdhocEngineRefusesWorkspacePushes(t *testing.T) {
 	for _, name := range []string{"configured_file", "configured_https", "literal_file", "late_remote"} {
 		t.Run(name, func(t *testing.T) {
 			evidence := newAdhocPushEvidence(t)
-			root, _, _, _, deps := adhocFixture(t, false)
+			root, _, _, _, deps := New(t, false)
 			target := "origin"
 			var bare, setup string
 			if name == "configured_https" {
-				fixtureGit(t, root, "remote", "add", "origin", "https://example.invalid/fixture.git")
+				Git(t, root, "remote", "add", "origin", "https://example.invalid/fixture.git")
 				installPrivateRemoteFixtureGit(t, "exit 0") // Empty, stable host ls-remote advertisement.
 				executortest.WriteFakeEngine(t, filepath.Join(evidence, "git-remote-https"), `#!/bin/sh
 : > "${0%/*}/https-invoked"
@@ -69,7 +69,7 @@ exit 99
 			} else {
 				bare = newAdhocPushBareRemote(t, evidence)
 				remote := (&url.URL{Scheme: "file", Path: bare}).String()
-				fixtureGit(t, root, "remote", "add", "origin", remote)
+				Git(t, root, "remote", "add", "origin", remote)
 				switch name {
 				case "literal_file":
 					target = remote
@@ -92,7 +92,7 @@ record_push "$FIXTURE_ADHOC_PUSH_TARGET" HEAD:refs/heads/push-attempt || :
 				t.Errorf("workspace push exited %s with %q, want exit 128 and %q", status, output, disabledPushDiagnostic)
 			}
 			if bare != "" {
-				if refs := fixtureGit(t, bare, "for-each-ref", "--format=%(refname)"); refs != "" {
+				if refs := Git(t, bare, "for-each-ref", "--format=%(refname)"); refs != "" {
 					t.Errorf("bare destination received refs: %s", refs)
 				}
 			} else if _, err := os.Stat(filepath.Join(evidence, "https-invoked")); !errors.Is(err, os.ErrNotExist) {
@@ -118,7 +118,7 @@ func newAdhocPushBareRemote(t *testing.T, evidence string) string {
 	bare := filepath.Join(evidence, "outside.git")
 	// `git init --bare` creates the repository at bare, not at the cwd, so the
 	// maintenance config is written to bare.
-	fixtureGit(t, evidence, "init", "-q", "--bare", bare)
+	Git(t, evidence, "init", "-q", "--bare", bare)
 	fixtureGitDisableBackgroundMaintenance(t, bare)
 	return bare
 }
@@ -145,7 +145,7 @@ record_push() {
 		t.Fatal(err)
 	}
 	deps.Adhoc.EngineFactory = runcomposition.EngineFactoryFromRegistry(registry)
-	return dispatch.NewService(deps).Dispatch(t.Context(), adhocInput())
+	return dispatch.NewService(deps).Dispatch(t.Context(), Input())
 }
 
 func readAdhocPushResult(t *testing.T, evidence string, dispatchErr error) (status, output string) {

@@ -1,6 +1,6 @@
 //go:build unix
 
-package dispatch_test
+package adhoctest
 
 import (
 	"encoding/json"
@@ -22,7 +22,7 @@ func TestTasklessArtifactHookPreflightStartAndCorridor(t *testing.T) {
 		t.Run(start, func(t *testing.T) {
 			t.Setenv("HOME", t.TempDir())
 			t.Setenv("WEFT_BUNDLED_PLUGIN_CACHE", t.TempDir())
-			root, _, gates, adhoc, deps := adhocFixture(t, true)
+			root, _, gates, adhoc, deps := New(t, true)
 			raw := `process: {name: opaque}
 initial: START
 states:
@@ -43,13 +43,13 @@ gates: {fixture_content: {}}
 			if err := os.WriteFile(filepath.Join(root, ".weft", "process.yaml"), []byte(raw), 0600); err != nil {
 				t.Fatal(err)
 			}
-			fixtureGit(t, root, "add", ".weft/process.yaml")
-			fixtureGit(t, root, "commit", "-qm", "preflight fixture")
+			Git(t, root, "add", ".weft/process.yaml")
+			Git(t, root, "commit", "-qm", "preflight fixture")
 			adhoc.ExecutionSettingsVersion = executor.ExecutionSettingsVersion
 			factories := 0
 			factory := adhoc.EngineFactory
 			adhoc.EngineFactory = func(name string) (executor.RuntimeEngine, error) { factories++; return factory(name) }
-			out, err := dispatch.NewService(deps).Dispatch(t.Context(), adhocInput())
+			out, err := dispatch.NewService(deps).Dispatch(t.Context(), Input())
 			var typed *executor.ArtifactError
 			if !errors.As(err, &typed) || typed.Reason != "ARTIFACT_HOOK_UNAVAILABLE" {
 				t.Fatalf("wrong refusal: %v", err)

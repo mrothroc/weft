@@ -56,10 +56,15 @@ per-gate table here.
 
 **Composition in core.** Every gate bound to a transition must allow, evaluated
 in YAML order; `RunResult.Merge` keeps a later pass from reversing an earlier
-rejection. Unavailability is resolved per binding by `on_unavailable` (default
-escalate; `allow_unresolved` tolerates an absent declaration without skipping
-the membership check). The worker's full-run automatic path and
-`transition.Run` agree on this rule after the prerequisite fix (PR #136,
+rejection. Each binding controls how to handle an unavailable gate.
+
+<!-- weft:generated id=gate-policy-composition -->
+`on_unavailable` accepts exactly `escalate | fail | pass | allow_if_unresolved`; absent means `escalate`.
+<!-- /weft:generated id=gate-policy-composition -->
+
+At validation time, `allow_unresolved` tolerates an absent declaration without
+skipping the membership check. The worker's full-run automatic path and
+`transition.Run` agree on gate composition after the prerequisite fix (PR #136,
 commit `bd1506587`), pinned by `TestFullRunAutomaticGateSequence` in
 `core/worker/workflow_automatic_test.go`. Plugins may own richer composition
 inside one gate, such as review aggregation; that is plugin policy, not core
@@ -911,12 +916,13 @@ Validate it with `weft workflow show`. Since release AE that command refuses exa
 
 The shape that validates, and the gates the bundled plugin declares, are **generated into the served docs from the runtime catalog** — read `weft docs get --topic platform-overview` (the `runtime-gates-overview` region) and `weft docs get --topic gate-authoring` rather than a copy here. The binding-level keys an author can set are:
 
+<!-- weft:generated id=gate-policy-example -->
 ```yaml
 gate_bindings:
   - transition: {from: running, to: completed}
     gate: verification            # must resolve statically, or carry allow_unresolved
     auto: true                    # refuse the direct transition; the runner must evaluate the gate
-    on_unavailable: escalate      # default; pass | fail | escalate | allow_if_unresolved
+    on_unavailable: escalate      # default; escalate | fail | pass | allow_if_unresolved
   - transition: {from: running, to: completed}
     gate: llm_review
     allow_unresolved: "served by a review provider this project has not installed yet"
@@ -926,11 +932,13 @@ gates:
   verification: {}                # names only at tier 1
   llm_review: {}
 ```
+<!-- /weft:generated id=gate-policy-example -->
 
 Worker policy `allow_if_unresolved` permits a policy pass only when neither active
 owner declares the gate (`unresolved`); declared evaluator failures (`unavailable`)
-escalate. Existing pass/fail/escalate remain reason-agnostic; omission defaults to
-escalate. Audit outcome stays unavailable, with class and effective action recorded.
+escalate. The pass, fail and escalate policies apply regardless of the reason.
+The second binding uses the default shown in the first. The audit records the
+outcome as unavailable along with the class and effective action.
 
 To exercise a gate before binding it — with no task and no SDLC store — use `weft gate run <name> --evidence '<json>'`; its `--help` lists each declared gate's evidence contract, and its exit codes distinguish pass, findings, unknown gate, malformed evidence and an unavailable provider.
 

@@ -102,5 +102,5 @@ modernc.org/token v1.1.0 h1:Xl7Ap9dKaEs5kLoOQeQmPWevfnk/DM5qcLcYlA8ys6Y=
 modernc.org/token v1.1.0/go.mod h1:UGzOrNV1mAFSEB63lOFHIpNRUVMvYTc6yu1SMY/XTDM=
 wefthq.dev/weft/core v0.3.51 h1:+ULe7c20gAXpD/oUACkT3w8QUxXShbmIsSQdZhw34lU=
 wefthq.dev/weft/core v0.3.51/go.mod h1:PoMb6N56XfHFqWnLQGlU890cTcXFl+uNkV3b6vII1zI=
-wefthq.dev/weft/sdlc-contract v0.3.20 h1:XkK/TByOrEHXo72eegwRUCLehdNvriIwP0AcrcSmR0Q=
-wefthq.dev/weft/sdlc-contract v0.3.20/go.mod h1:AohwGzi4s9Ew4nVaSpt2Fd0cZgAwJnznEszT6S5oir0=
+wefthq.dev/weft/sdlc-contract v0.3.21 h1:57tF50b6zTQVhg8oP/Gs4APEp7NoK1goVUu1Et7Ddsk=
+wefthq.dev/weft/sdlc-contract v0.3.21/go.mod h1:AohwGzi4s9Ew4nVaSpt2Fd0cZgAwJnznEszT6S5oir0=
