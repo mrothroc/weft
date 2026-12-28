@@ -19,6 +19,7 @@ import (
 	"wefthq.dev/weft/core/gate"
 	"wefthq.dev/weft/core/plugin/daemonproto"
 	"wefthq.dev/weft/internal/daemon/dispatch"
+	"wefthq.dev/weft/internal/daemon/dispatch/adhoctest"
 	"wefthq.dev/weft/internal/daemon/dispatch/admissionstore"
 	"wefthq.dev/weft/internal/daemon/runcomposition"
 	iexecutor "wefthq.dev/weft/internal/executor"
@@ -152,6 +153,58 @@ func (f *fixFixture) refuse(t *testing.T, reason string) {
 	}
 }
 
+func TestDispatchFixFeedbackBoundaries(t *testing.T) {
+	f := newFixFixture(t, false)
+	f.complete(t)
+	var taskCalls int
+	taskCall := f.Adhoc.TaskCall
+	f.Adhoc.TaskCall = func(ctx context.Context, method string, raw json.RawMessage) (json.RawMessage, error) {
+		taskCalls++
+		return taskCall(ctx, method, raw)
+	}
+	for _, tc := range []struct {
+		name, feedback, wantCode string
+	}{
+		{"exact_limit", strings.Repeat("a", dispatch.MaxFixFeedback), ""},
+		{"over_limit", strings.Repeat("a", dispatch.MaxFixFeedback+1), "FIX_FEEDBACK_INVALID"},
+		{"invalid_utf8", "review \xff text", "FIX_FEEDBACK_INVALID"},
+		{"whitespace_only", " \n\t ", "FIX_FEEDBACK_INVALID"},
+		{"nul", "review\x00text", "FIX_FEEDBACK_INVALID"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), "feedback")
+			if err := os.WriteFile(path, []byte(tc.feedback), 0600); err != nil {
+				t.Fatal(err)
+			}
+			data, err := os.ReadFile(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			in := f.in
+			in.AdmissionKey = "feedback-boundary-" + tc.name
+			in.FixFeedback = string(data)
+			beforeCalls, beforeRoots, beforeTaskCalls := len(f.policy.calls), len(f.engine.roots), taskCalls
+			out, err := dispatch.NewService(f.Deps).Dispatch(f.ctx, in)
+			if tc.wantCode == "" {
+				if err != nil {
+					t.Fatalf("accepted %d-byte feedback: %v", len(data), err)
+				}
+				if len(f.policy.calls) <= beforeCalls || len(f.engine.roots) <= beforeRoots {
+					t.Fatalf("accepted feedback did not reserve and provision: calls=%v roots=%v", f.policy.calls, f.engine.roots)
+				}
+				return
+			}
+			var typed interface{ ReasonCode() string }
+			if !errors.As(err, &typed) || typed.ReasonCode() != tc.wantCode {
+				t.Fatalf("feedback refusal = %v, want typed %s", err, tc.wantCode)
+			}
+			if len(f.policy.calls) != beforeCalls || len(f.engine.roots) != beforeRoots || taskCalls != beforeTaskCalls || out.RunID != "" {
+				t.Fatalf("refusal had effects: calls=%v roots=%v taskCalls=%d run=%q", f.policy.calls, f.engine.roots, taskCalls, out.RunID)
+			}
+		})
+	}
+}
+
 func TestAdhocFixRoundRejectsUnsupportedProvider(t *testing.T) {
 	f := newFixFixture(t, false)
 	f.complete(t)
@@ -214,8 +267,7 @@ echo '{"type":"turn.completed"}'
 	f.BootConfig.ExecutorDefaults = reg.ExecutionDefaults()
 	f.Adhoc.EngineFactory = runcomposition.EngineFactoryFromRegistry(reg)
 	f.complete(t)
-	reader := chainFixture{root: f.ProjectRoot}
-	if reader.record(t, f.prior.RunID).AffinitySessions["beta"].SessionID != "session-2" {
+	if adhoctest.ReadRunState(t, f.ProjectRoot, f.prior.RunID).AffinitySessions["beta"].SessionID != "session-2" {
 		t.Fatal("missing predecessor session")
 	}
 	out, err := dispatch.NewService(f.Deps).Dispatch(f.ctx, f.in)
@@ -241,7 +293,7 @@ echo '{"type":"turn.completed"}'
 			t.Fatal("review leaked into next stage")
 		}
 	}
-	record := reader.record(t, out.RunID)
+	record := adhoctest.ReadRunState(t, f.ProjectRoot, out.RunID)
 	if record.ImportedFrom != "" || record.AffinitySessions["beta"].SessionID != "session-4" {
 		t.Fatal("session reuse")
 	}
