@@ -1420,7 +1420,7 @@ outcome. The host supplies guidance from the validated reason.
 | `FIX_FEEDBACK_INVALID` | Review text is unavailable or invalid. | Supply a nonblank UTF-8 regular file up to 64 KiB. |
 | `FIX_INPUT_INVALID` | Invalid fix request. | Supply one stored ad hoc task, --fix-base and --fix-feedback-file together. |
 | `FIX_POSITION_CHANGED` | The provider position or stage input changed. | Inspect the task and current approval before retrying. |
-| `FIX_PROVIDER_UNSUPPORTED` | The active provider cannot perform an audited fix. | Use a provider supporting daemon:adhoc-fix-v1 and restart. |
+| `FIX_PROVIDER_UNSUPPORTED` | The active provider cannot perform an audited fix. | The active provider lacks fix-round support. Start a fresh dispatch without fix flags, or apply the reviewer feedback in a manual lane. |
 | `FIX_RESUME_UNSUPPORTED` | A fix starts a fresh session. | Remove session and continuation options. |
 | `PROGRESS_REPORT_REFUSED` | The provider acknowledged and rejected the write. | Correct the reported precondition before redispatch. |
 | `PROGRESS_REPORT_UNAVAILABLE` | The host could not confirm the write. | Inspect the run and recovery state before redispatch. |
