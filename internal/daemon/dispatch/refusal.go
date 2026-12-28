@@ -34,7 +34,7 @@ var guidance = map[string]RefusalGuidance{
 	"FIX_INPUT_INVALID":                             {Cause: "Invalid fix request.", NextStep: "Supply one stored ad hoc task, --fix-base and --fix-feedback-file together."},
 	"FIX_FEEDBACK_INVALID":                          {Cause: "Review text is unavailable or invalid.", NextStep: "Supply a nonblank UTF-8 regular file up to 64 KiB."},
 	"FIX_RESUME_UNSUPPORTED":                        {Cause: "A fix starts a fresh session.", NextStep: "Remove session and continuation options."},
-	"FIX_PROVIDER_UNSUPPORTED":                      {Cause: "The active provider cannot perform an audited fix.", NextStep: "Use a provider supporting daemon:adhoc-fix-v1 and restart."},
+	"FIX_PROVIDER_UNSUPPORTED":                      {Cause: "The active provider cannot perform an audited fix.", NextStep: "The active provider lacks fix-round support. Start a fresh dispatch without fix flags, or apply the reviewer feedback in a manual lane."},
 	"FIX_POSITION_CHANGED":                          {Cause: "The provider position or stage input changed.", NextStep: "Inspect the task and current approval before retrying."},
 	"FIX_BASE_NOT_TASK_RESULT":                      {Cause: "No matching completed delivery for this task.", NextStep: "Check the task and retained local result ref."},
 	"FIX_BASE_UNVERIFIABLE":                         {Cause: "The completion or local history cannot be verified.", NextStep: "Inspect the original run and source checkout."},
