@@ -62,7 +62,7 @@ func TestAdhocFailedLeaseBranchDisposition(t *testing.T) {
 			case "ref_race":
 				raceOID = Git(t, root, "commit-tree", base+"^{tree}", "-p", base, "-m", "competing tip")
 				t.Setenv("WEFT_BRANCH_FIXTURE_RACE", raceOID)
-				installTimeoutSnapshotGitShim(t, func(git string) string {
+				InstallGitShim(t, func(git string) string {
 					return `last=''
 for arg do
   if [ "$last" = "-d" ]; then
@@ -78,7 +78,7 @@ done
 `
 				})
 			case "marker_error":
-				installTimeoutSnapshotGitShim(t, func(string) string {
+				InstallGitShim(t, func(string) string {
 					return `for arg do
   if [ "$arg" = '--format=%(refname)%00%(objectname)%00%(symref)' ]; then
     printf hit > "$WEFT_BRANCH_FIXTURE_HIT"

@@ -299,7 +299,7 @@ printf 'private\n' > .pig-work/log
 func installTimeoutSnapshotRefRace(t *testing.T, root, base string) string {
 	t.Helper()
 	competing := Git(t, root, "commit-tree", base+"^{tree}", "-p", base, "-m", "competing ref")
-	installTimeoutSnapshotGitShim(t, func(git string) string {
+	InstallGitShim(t, func(git string) string {
 		return `previous=''
 for arg do
   if [ "$previous" = '--no-deref' ]; then
@@ -317,22 +317,11 @@ done
 func installTimeoutSnapshotWriteDeadline(t *testing.T) <-chan struct{} {
 	t.Helper()
 	ready, deadline := executortest.ReadinessTimeout(t)
-	installTimeoutSnapshotGitShim(t, func(string) string {
+	InstallGitShim(t, func(string) string {
 		return `case " $* " in
 	*' hash-object -w --no-filters --stdin ') ` + ready + ` ;;
 esac
 `
 	})
 	return deadline(0)
-}
-
-func installTimeoutSnapshotGitShim(t *testing.T, body func(string) string) {
-	t.Helper()
-	git, err := exec.LookPath("git")
-	if err != nil {
-		t.Fatal(err)
-	}
-	dir := t.TempDir()
-	executortest.WriteFakeExecutable(t, filepath.Join(dir, "git"), "#!/bin/sh\n"+body(git)+"exec '"+git+"' \"$@\"\n")
-	t.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
 }
