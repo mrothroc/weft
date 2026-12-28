@@ -1,6 +1,6 @@
 //go:build unix
 
-package dispatch_test
+package adhoctest
 
 import (
 	"context"
@@ -25,21 +25,21 @@ func TestAdhocEntryDeclineBeforeReservation(t *testing.T) {
 		{"review", "rev-a", false}, {"beta", "rev-b", true}, {"beta", "", false},
 	} {
 		t.Run(tc.entry+tc.revision, func(t *testing.T) {
-			deps, engine, policy := rangedFixture(t, fullRangeBaselineWorkflow, &fullRangeBaselineGates{})
-			policy.current = tc.entry
+			deps, engine, policy := Ranged(t, BaselineWorkflow, &BaselineGates{})
+			policy.Current = tc.entry
 			version := 1
 			var history []string
 			call := deps.Adhoc.TaskCall
 			deps.Adhoc.TaskCall = func(ctx context.Context, method string, raw json.RawMessage) (json.RawMessage, error) {
 				if method == daemonproto.MethodTaskAdhocReserve {
-					policy.current = "held"
+					policy.Current = "held"
 					version++
-					history = append(history, policy.current)
+					history = append(history, policy.Current)
 				}
 				return call(ctx, method, raw)
 			}
 			refuse := true
-			deps.WorkflowStartStateResolver = dispatchStartResolver(func(_ context.Context, req dispatch.WorkflowStartStateRequest) (dispatch.WorkflowStartStateAnswer, error) {
+			deps.WorkflowStartStateResolver = StartResolver(func(_ context.Context, req dispatch.WorkflowStartStateRequest) (dispatch.WorkflowStartStateAnswer, error) {
 				if !refuse || !req.FreshAdhoc {
 					return dispatch.WorkflowStartStateAnswer{StartState: "alpha", ProcessName: "opaque-baseline"}, nil
 				}
@@ -51,7 +51,7 @@ func TestAdhocEntryDeclineBeforeReservation(t *testing.T) {
 				}
 				return dispatch.WorkflowStartStateAnswer{}, pe
 			})
-			input := adhocInput()
+			input := Input()
 			input.Prompt = ""
 			input.Workflow = "opaque-baseline"
 			input.TaskID = "item"
@@ -59,10 +59,10 @@ func TestAdhocEntryDeclineBeforeReservation(t *testing.T) {
 			svc := dispatch.NewService(deps)
 			out, err := svc.Dispatch(t.Context(), input)
 
-			if len(policy.calls) != 0 || len(engine.roots) != 0 || policy.current != tc.entry || version != 1 || len(history) != 0 || out.RunID != "" {
-				t.Fatalf("refusal had effects: calls=%v status=%s launches=%d", policy.calls, policy.current, len(engine.roots))
+			if len(policy.Calls) != 0 || len(engine.roots) != 0 || policy.Current != tc.entry || version != 1 || len(history) != 0 || out.RunID != "" {
+				t.Fatalf("refusal had effects: calls=%v status=%s launches=%d", policy.Calls, policy.Current, len(engine.roots))
 			}
-			if _, e := os.Stat(filepath.Join(policy.root, ".weft", "daemon.db")); !errors.Is(e, os.ErrNotExist) {
+			if _, e := os.Stat(filepath.Join(policy.Root, ".weft", "daemon.db")); !errors.Is(e, os.ErrNotExist) {
 				t.Fatalf("created admission store: %v", e)
 			}
 			var entry *daemonproto.WorkflowEntryDeclinedError
@@ -74,10 +74,10 @@ func TestAdhocEntryDeclineBeforeReservation(t *testing.T) {
 			if tc.revision != "" && (d.Details["approved_revision"] != tc.revision || !strings.Contains(d.Message, tc.revision)) {
 				t.Fatalf("lost revision: %+v", d)
 			}
-			policy.current = "alpha"
+			policy.Current = "alpha"
 			refuse = false
-			if _, err = svc.Dispatch(t.Context(), input); err != nil || !slices.Contains(policy.calls, "reserve") || !slices.Contains(policy.calls, "activate") || len(engine.roots) == 0 {
-				t.Fatalf("working entry: calls=%v launches=%d err=%v", policy.calls, len(engine.roots), err)
+			if _, err = svc.Dispatch(t.Context(), input); err != nil || !slices.Contains(policy.Calls, "reserve") || !slices.Contains(policy.Calls, "activate") || len(engine.roots) == 0 {
+				t.Fatalf("working entry: calls=%v launches=%d err=%v", policy.Calls, len(engine.roots), err)
 			}
 		})
 	}

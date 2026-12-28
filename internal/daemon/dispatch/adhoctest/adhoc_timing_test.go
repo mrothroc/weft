@@ -1,6 +1,6 @@
 //go:build unix
 
-package dispatch_test
+package adhoctest
 
 import (
 	"context"
@@ -38,12 +38,12 @@ func TestAdhocLeaseTimingInvalid(t *testing.T) {
 		{"greater", time.Second, 2 * time.Second, "cadence must be less than TTL"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			_, engine, _, a, deps := adhocFixture(t, false)
+			_, engine, _, a, deps := New(t, false)
 			a.LeaseTiming = &dispatch.AdhocLeaseTiming{TTL: tc.ttl, RenewalCadence: tc.cadence}
 			if _, err := dispatch.ResolveAdhocLeaseTiming(a.LeaseTiming); err == nil || !strings.Contains(err.Error(), tc.message) {
 				t.Fatalf("resolver error = %v, want %q", err, tc.message)
 			}
-			if _, err := dispatch.NewService(deps).Dispatch(t.Context(), adhocInput()); err == nil || !strings.Contains(err.Error(), tc.message) {
+			if _, err := dispatch.NewService(deps).Dispatch(t.Context(), Input()); err == nil || !strings.Contains(err.Error(), tc.message) {
 				t.Fatalf("dispatch error = %v, want %q", err, tc.message)
 			}
 			if len(engine.roots) != 0 {
@@ -95,7 +95,7 @@ func (s renewalStageSink) Deliver(ctx context.Context, event executor.RunEvent) 
 }
 
 func TestAdhocLeaseTimingShortRenewal(t *testing.T) {
-	_, base, _, a, deps := adhocFixture(t, false)
+	_, base, _, a, deps := New(t, false)
 	timing, err := dispatch.ResolveAdhocLeaseTiming(&dispatch.AdhocLeaseTiming{TTL: 3 * time.Second, RenewalCadence: 300 * time.Millisecond})
 	if err != nil {
 		t.Fatal(err)
@@ -106,7 +106,7 @@ func TestAdhocLeaseTimingShortRenewal(t *testing.T) {
 	a.WrapSink = func(s executor.EventSink) executor.EventSink { return renewalStageSink{s, engine.renewals} }
 	ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
 	defer cancel()
-	out, err := dispatch.NewService(deps).Dispatch(ctx, adhocInput())
+	out, err := dispatch.NewService(deps).Dispatch(ctx, Input())
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -1,6 +1,6 @@
 //go:build unix
 
-package dispatch_test
+package adhoctest
 
 import (
 	"context"
@@ -8,6 +8,7 @@ import (
 	"reflect"
 	"sync/atomic"
 	"testing"
+
 	"wefthq.dev/weft/core/executor"
 	"wefthq.dev/weft/internal/daemon/dispatch"
 )
@@ -42,7 +43,7 @@ func TestAdhocDispatchWrapSink(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Setenv("WEFT_RUNTIME_DIR", runtime)
-	root, engine, gates, a, deps := adhocFixture(t, true)
+	root, engine, gates, a, deps := New(t, true)
 	field := reflect.ValueOf(a).Elem().FieldByName("WrapSink")
 	if !field.IsValid() {
 		t.Fatal("dispatch composition drops the run-once sink observer")
@@ -52,7 +53,7 @@ func TestAdhocDispatchWrapSink(t *testing.T) {
 		witness = &dispatchSinkWitness{base: base, t: t}
 		return witness
 	}))
-	out, err := dispatch.NewService(deps).Dispatch(t.Context(), adhocInput())
+	out, err := dispatch.NewService(deps).Dispatch(t.Context(), Input())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -62,7 +63,7 @@ func TestAdhocDispatchWrapSink(t *testing.T) {
 	if len(engine.roots) != 2 || len(gates.inputs) != 2 || out.Result == nil {
 		t.Fatalf("observer bypassed real workflow: %+v", out)
 	}
-	if fixtureGit(t, root, "show", out.Result.RefName+":result.txt") != "fixture stage\nfixture stage" {
+	if Git(t, root, "show", out.Result.RefName+":result.txt") != "fixture stage\nfixture stage" {
 		t.Fatal("retained result lost")
 	}
 }
