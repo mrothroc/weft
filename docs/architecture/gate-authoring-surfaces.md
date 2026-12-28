@@ -275,10 +275,14 @@ bundled plugin invokes a judge from a gate, `acceptance_check`'s stochastic
 verifier — hard-coded to pass with an INFO finding. Both are the silent quality
 loss the reporter warned about.
 
-`on_unavailable: pass | fail | escalate | allow_if_unresolved` on a gate binding declares the
-policy. **Absent means `escalate`**, proven with the key absent and with a
-zero-value binding, not merely set to `escalate` — those are different code
-paths and only the absent one is what a real author's first file exercises.
+Each gate binding declares its own policy.
+
+<!-- weft:generated id=gate-policy-runtime -->
+`on_unavailable` accepts exactly `escalate | fail | pass | allow_if_unresolved`; absent means `escalate`.
+<!-- /weft:generated id=gate-policy-runtime -->
+
+Tests cover both an omitted key in YAML and a zero-value binding. Explicitly
+setting the default would miss the path an author takes by omitting the key.
 "Unavailable" is decided by one neutral classifier in
 `core/gate.ClassifyEvaluationError`, enumerated from the transports' actual
 failure modes (dial and read failures, deadlines, stdio crash and handshake
@@ -361,8 +365,8 @@ the name. `ComponentRouter.OwnerDeclaresGate` is shared with the CLI's automatic
 surface selection, using the existing review declaration reader. Catalog requests
 and result validation use `internal/plugin/gates_evaluate.go`; evidence comes
 from marshaling the worker's `WorkflowGateInput` with its existing JSON tags.
-Each route is logged. Failures follow the binding policy (absent means escalate),
-with malformed evidence/results remaining hard errors. Two defects previously
+Each route is logged. Failures follow the [binding policy](#runtime-what-happens-when-the-judge-does-not-answer).
+Malformed evidence or results remain hard errors. Two defects previously
 hid behind provider activation:
 
 1. **`weft worker` never reconciled plugin ownership.** `loadWorkerPlugins`
@@ -379,7 +383,8 @@ hid behind provider activation:
    weft-local's active `gates` component. The stock unavailable opt-outs are
    exactly design_review and code_review, with per-binding reasons. Unserved
    names record `outcome=unavailable`, `unavailable_reason=provider_unavailable`
-   and the policy action; custom bindings without opt-outs escalate.
+   and the policy action. Custom bindings that omit the key use the
+   [default policy](#runtime-what-happens-when-the-judge-does-not-answer).
    `allow_unresolved` remains an independent authoring-time waiver. This follows
    an internal task and ruling `f08596d8` refining `c04c9e78`;
    [ADR 0010](../adr/0010-worker-no-provider-fails-closed-per-binding.md) records
