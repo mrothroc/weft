@@ -1,6 +1,6 @@
 //go:build darwin || linux
 
-package dispatch_test
+package adhoctest
 
 import (
 	"context"
@@ -47,19 +47,19 @@ func TestAdhocStdioUncertainLaunchInspectionNoWorkflow(t *testing.T) {
 }
 func testAdhocUncertainStdio(t *testing.T, workflow bool) {
 	t.Helper()
-	gates := &fullRangeBaselineGates{}
+	gates := &BaselineGates{}
 	var deps dispatch.Deps
 	var root string
-	var policy *rangeTaskPolicy
+	var policy *RangeTaskPolicy
 	if workflow {
-		deps, _, policy = rangedFixture(t, fullRangeBaselineWorkflow, gates)
-		root = policy.root
+		deps, _, policy = Ranged(t, BaselineWorkflow, gates)
+		root = policy.Root
 	} else {
 		t.Setenv("HOME", t.TempDir())
 		t.Setenv("WEFT_BUNDLED_PLUGIN_CACHE", t.TempDir())
 		t.Setenv("GIT_CONFIG_GLOBAL", os.DevNull)
 		t.Setenv("GIT_CONFIG_NOSYSTEM", "1")
-		root, _, _, _, deps = adhocFixture(t, false)
+		root, _, _, _, deps = New(t, false)
 	}
 	ready, source := executortest.ReadinessTimeout(t)
 	binary := filepath.Join(t.TempDir(), "engine")
@@ -75,7 +75,7 @@ func testAdhocUncertainStdio(t *testing.T, workflow bool) {
 	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
 	defer cancel()
 	ctx = execproc.WithProcessIdentityProbe(ctx, probe)
-	input := adhocInput()
+	input := Input()
 	if workflow {
 		input = dispatch.DispatchInput{Placement: "adhoc", EnqueueInput: dispatch.EnqueueInput{TaskID: "item", Executor: "fixture", Workflow: "opaque-baseline"}}
 	}

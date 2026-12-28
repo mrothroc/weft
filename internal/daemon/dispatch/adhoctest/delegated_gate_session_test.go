@@ -1,6 +1,6 @@
 //go:build unix
 
-package dispatch_test
+package adhoctest
 
 import (
 	"os"
@@ -41,7 +41,7 @@ func runAdhocProviderSession(t *testing.T, workflow bool, wantCalls int32) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	_, _, _, adhoc, deps := adhocFixture(t, workflow)
+	_, _, _, adhoc, deps := New(t, workflow)
 	manifest, err := plugin.ParseManifest(delegatedgate.Manifest(self, adhoc.GateNames[0]))
 	if err != nil {
 		t.Fatal(err)
@@ -54,7 +54,7 @@ func runAdhocProviderSession(t *testing.T, workflow bool, wantCalls int32) {
 		t.Fatal(err)
 	}
 	adhoc.Capabilities = runcomposition.NewCapabilities(plugin.NewComponentRouter(manager))
-	out, err := dispatch.NewService(deps).Dispatch(t.Context(), adhocInput())
+	out, err := dispatch.NewService(deps).Dispatch(t.Context(), Input())
 	if err != nil || out.Observation == nil || !out.Observation.Terminal.Confirmed || out.Observation.Terminal.Kind != executor.TerminalReportComplete {
 		t.Fatalf("ad hoc run did not complete: observation=%+v, error=%v", out.Observation, err)
 	}
