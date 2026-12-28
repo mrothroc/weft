@@ -117,6 +117,8 @@ func TestPublicWireLiterals(t *testing.T) {
 		{MethodTaskAdhocRelease, "task_adhoc_release"},
 		{MethodTaskAdhocScope, "task_adhoc_scope"},
 		{MethodTaskAdhocCancel, "task_adhoc_cancel"},
+		{MethodTaskAdhocFixPosition, "task_adhoc_fix_position"},
+		{CapabilityAdhocFix, "daemon:adhoc-fix-v1"},
 		{MethodTaskRangePosition, "task_range_position"},
 		{MethodWorkflowStartState, "workflow_start_state"},
 		{AdhocEntryCapability, "daemon:adhoc-entry-v1"},

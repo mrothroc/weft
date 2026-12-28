@@ -78,6 +78,11 @@ Each executed stage also reports its effective stage, engine, model and source
 (stage, .weft/execution.local.yaml, --model or executor-default) as
 stage_provenance entries in JSON and one stage_provenance line in text.
 
+For a completed task, use --placement adhoc --fix-base weft/lease/<id>
+--fix-feedback-file <path> to start a fresh engine at the unmerged local
+result. Both flags are required together. The provider must support audited
+reopening. This preserves the approved design and never resumes a session.
+
 Use --stage-range ENTRY..END for an ad hoc task workflow range. End-state
 work is excluded; successful bounded execution reports outcome=range_completed.
 
@@ -95,6 +100,12 @@ authorship_status=unavailable and cannot accept a handoff.`,
 		SilenceErrors: true,
 		RunE:          func(cmd *cobra.Command, args []string) error { return runTasksDispatchCommand(cmd, args) },
 	}
+	addDispatchString(cmd.Flags(), "fix-base", "unmerged local retained result ref for this task (requires --fix-feedback-file)")
+	addDispatchString(cmd.Flags(), "fix-feedback-file", "UTF-8 reviewer feedback file, up to 64 KiB (requires --fix-base)")
+	cmd.Flags().Bool("resume", false, "unsupported session resume")
+	cmd.Flags().String("resume-session", "", "unsupported session resume")
+	_ = cmd.Flags().MarkHidden("resume")
+	_ = cmd.Flags().MarkHidden("resume-session")
 	cmd.Flags().String("design-cleared-by", "", "who authorised this stored task handoff (adhoc only, requires --design-cleared-reason)")
 	cmd.Flags().String("design-cleared-reason", "", "why the design author cannot continue (adhoc only, requires --design-cleared-by)")
 	cmd.Flags().String("task-id", "", "task id to dispatch (alternative to the positional task-id)")
@@ -102,9 +113,7 @@ authorship_status=unavailable and cannot accept a handoff.`,
 	cmd.Flags().String("output-format", "text", "ad hoc output format: text or one final json object")
 	cmd.Flags().String("placement", placement.Default, "pool, adhoc, or a registered placement name")
 	cmd.Flags().String("image-selection", "", "optional image reference for a named placement")
-	rangeFlag := &stageRangeFlagValue{}
-	cmd.Flags().Var(rangeFlag, "stage-range", "adhoc task workflow range ENTRY..END; stops on arrival with outcome=range_completed")
-	rangeFlag.flag = cmd.Flags().Lookup("stage-range")
+	addDispatchString(cmd.Flags(), "stage-range", "adhoc task workflow range ENTRY..END; stops on arrival with outcome=range_completed")
 	cmd.Flags().String("admission-key", "", "producer admission key (generated when omitted; returned with run identity)")
 	cmd.Flags().String("prompt", "", "freeform input instead of task-id; adhoc stays taskless, pool requires --project-id")
 	cmd.Flags().String("prompt-file", "", "read the prompt from PATH, or from stdin with -; adhoc only, mutually exclusive with --prompt")
@@ -158,7 +167,8 @@ func selectedTaskID(cmd *cobra.Command, args []string) (string, error) {
 // is supplied before any work is dispatched.
 type dispatchCLIParams struct {
 	mcp.DispatchParams
-	handoff daemonproto.ClaimHandoff
+	handoff              daemonproto.ClaimHandoff
+	fixBase, fixFeedback string
 }
 
 func dispatchParamsFromFlags(cmd *cobra.Command, args []string) (dispatchCLIParams, error) {
@@ -169,6 +179,10 @@ func dispatchParamsFromFlags(cmd *cobra.Command, args []string) (dispatchCLIPara
 
 	var handoff daemonproto.ClaimHandoff
 	flags := cmd.Flags()
+	base, feedback, err := fixFlags(flags, taskID)
+	if err != nil {
+		return dispatchCLIParams{}, err
+	}
 	if flags.Changed("design-cleared-by") || flags.Changed("design-cleared-reason") {
 		actor, _ := flags.GetString("design-cleared-by")
 		reason, _ := flags.GetString("design-cleared-reason")
@@ -263,7 +277,7 @@ func dispatchParamsFromFlags(cmd *cobra.Command, args []string) (dispatchCLIPara
 		return dispatchCLIParams{}, fmt.Errorf("--admission-key must not be blank")
 	}
 
-	return dispatchCLIParams{handoff: handoff, DispatchParams: mcp.DispatchParams{
+	return dispatchCLIParams{fixBase: base, fixFeedback: feedback, handoff: handoff, DispatchParams: mcp.DispatchParams{
 		AdmissionKey:    admissionKey,
 		Placement:       selected,
 		ImageSelection:  imageSelection,
@@ -287,8 +301,44 @@ func dispatchParamsFromFlags(cmd *cobra.Command, args []string) (dispatchCLIPara
 // exhaust memory, matching the repository's recurring 1 MiB payload bound.
 const maxPromptBytes = 1 << 20
 
-// readPromptSource reads a prompt from PATH or, for "-", from the command's
-// stdin. It never writes to stdout and never reads more than maxPromptBytes+1.
+// fixFlags reads local review data once before admission.
+func fixFlags(flags *pflag.FlagSet, task string) (string, string, error) {
+	if flags.Changed("resume") || flags.Changed("resume-session") {
+		return "", "", dispatch.RefuseInput("FIX_RESUME_UNSUPPORTED", errors.New("ad hoc dispatch cannot resume an earlier engine session"))
+	}
+	if !flags.Changed("fix-base") && !flags.Changed("fix-feedback-file") {
+		return "", "", nil
+	}
+	base, baseOK := singleDispatchValue(flags, "fix-base")
+	file, fileOK := singleDispatchValue(flags, "fix-feedback-file")
+	placement, _ := flags.GetString("placement")
+	if !baseOK || !fileOK || base == "" || task == "" || placement != "adhoc" ||
+		flags.Changed("image-selection") || flags.Changed("stage-range") || flags.Changed("prompt") ||
+		flags.Changed("prompt-file") || flags.Changed("force") {
+		return "", "", dispatch.RefuseInput("FIX_INPUT_INVALID", errors.New("provide one --fix-base and --fix-feedback-file with a stored ad hoc task"))
+	}
+	bad := dispatch.RefuseInput("FIX_FEEDBACK_INVALID", errors.New("expected a readable regular reviewer feedback file"))
+	info, err := os.Stat(file)
+	if file == "-" || err != nil || !info.Mode().IsRegular() {
+		return "", "", bad
+	}
+	f, err := os.Open(file)
+	if err != nil {
+		return "", "", bad
+	}
+	defer func() { _ = f.Close() }()
+	data, err := io.ReadAll(io.LimitReader(f, dispatch.MaxFixFeedback+1))
+	if err != nil {
+		return "", "", bad
+	}
+	in := dispatch.DispatchInput{Placement: placement, EnqueueInput: dispatch.EnqueueInput{TaskID: task}, FixBase: base, FixFeedback: string(data)}
+	if err := in.ValidateFix(); err != nil {
+		return "", "", err
+	}
+	return in.FixBase, in.FixFeedback, nil
+}
+
+// readPromptSource reads at most maxPromptBytes+1 from a file or stdin.
 func readPromptSource(cmd *cobra.Command, source string) ([]byte, error) {
 	var reader io.Reader
 	if source == "-" {
@@ -372,11 +422,11 @@ func stageRangeFromFlags(cmd *cobra.Command) (*worker.WorkflowRange, error) {
 	if !cmd.Flags().Changed("stage-range") {
 		return nil, nil
 	}
-	value, ok := cmd.Flags().Lookup("stage-range").Value.(*stageRangeFlagValue)
-	if !ok || len(value.values) != 1 {
+	value, ok := singleDispatchValue(cmd.Flags(), "stage-range")
+	if !ok {
 		return nil, &worker.RangeError{Reason: "RANGE_SYNTAX_INVALID"}
 	}
-	parsed, err := worker.ParseWorkflowRange(value.values[0])
+	parsed, err := worker.ParseWorkflowRange(value)
 	if err != nil {
 		return nil, err
 	}
@@ -386,27 +436,45 @@ func stageRangeFromFlags(cmd *cobra.Command) (*worker.WorkflowRange, error) {
 	return &parsed, nil
 }
 
+func singleDispatchValue(flags *pflag.FlagSet, name string) (string, bool) {
+	f := flags.Lookup(name)
+	if f == nil || !f.Changed {
+		return "", false
+	}
+	v, ok := f.Value.(*dispatchStringValue)
+	if !ok || len(v.values) != 1 {
+		return "", false
+	}
+	return v.values[0], true
+}
+
+func addDispatchString(flags *pflag.FlagSet, name, usage string) {
+	v := &dispatchStringValue{}
+	flags.Var(v, name, usage)
+	v.flag = flags.Lookup(name)
+}
+
 // Keep snapshots scalar: collection values recursively quote a snapshot restored
 // through Value.Set. Flag.Changed distinguishes a new parse from repeated flags.
-type stageRangeFlagValue struct {
+type dispatchStringValue struct {
 	flag   *pflag.Flag
 	values []string
 }
 
-func (v *stageRangeFlagValue) Set(value string) error {
+func (v *dispatchStringValue) Set(value string) error {
 	if v.flag == nil || !v.flag.Changed {
 		v.values = v.values[:0]
 	}
 	v.values = append(v.values, value)
 	return nil
 }
-func (v *stageRangeFlagValue) String() string {
+func (v *dispatchStringValue) String() string {
 	if len(v.values) == 0 {
 		return ""
 	}
 	return v.values[len(v.values)-1]
 }
-func (*stageRangeFlagValue) Type() string { return "string" }
+func (*dispatchStringValue) Type() string { return "string" }
 
 func runTasksDispatchCommand(cmd *cobra.Command, args []string, supplied ...runtimepath.ProcessInputs) error {
 	selected, _ := cmd.Flags().GetString("placement")

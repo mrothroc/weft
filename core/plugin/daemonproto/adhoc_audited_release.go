@@ -72,6 +72,9 @@ func DecodeAdhocOperationCommand(op AdhocEffectOperation) (TaskAdhocCommand, err
 				return TaskAdhocCommand{}, AdhocReferenceFailure("adhoc_reference_invalid")
 			}
 		}
+		if cmd.Fix != nil && (op.Kind != "reserve" || op.Scope != cmd.Fix.Position.Scope || op.Run.PredecessorRunID != cmd.Fix.Position.RunID || op.Run.Placement != "adhoc") {
+			return TaskAdhocCommand{}, AdhocReferenceFailure("adhoc_reference_invalid")
+		}
 		if policy := cmd.ClaimPolicy; policy != nil && (op.Kind != "reserve" || policy.Version != 1 || (policy.Handoff != nil && !policy.Handoff.Valid())) {
 			return TaskAdhocCommand{}, AdhocReferenceFailure("adhoc_reference_invalid")
 		}

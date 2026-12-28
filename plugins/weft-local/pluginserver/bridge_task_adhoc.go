@@ -5,11 +5,13 @@ import (
 	"crypto/rand"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"os"
 	"sync"
 	"wefthq.dev/weft/core/plugin/daemonproto"
 	hostproto "wefthq.dev/weft/internal/daemon/daemonproto"
 	weftlocal "wefthq.dev/weft/plugins/weft-local"
+	"wefthq.dev/weft/plugins/weft-local/internal/model"
 	"wefthq.dev/weft/plugins/weft-local/internal/service"
 	"wefthq.dev/weft/plugins/weft-local/internal/storage"
 	"wefthq.dev/weft/plugins/weft-local/internal/storage/sqlite"
@@ -159,6 +161,32 @@ func registerTaskAdhocLaunchHandlers(r *Registry, p *weftlocal.Plugin, launch da
 		{daemonproto.MethodTaskAdhocContract, contract},
 		{daemonproto.MethodTaskAdhocScope, scope},
 		{daemonproto.MethodTaskAdhocCancel, cancel},
+		{daemonproto.MethodTaskAdhocFixPosition, func(ctx context.Context, raw json.RawMessage) (json.RawMessage, error) {
+			q, err := daemonproto.DecodeFixQuery(raw)
+			if err != nil {
+				return nil, err
+			}
+			c, err := coordinator(ctx)
+			if err != nil {
+				return nil, daemonproto.RedactAdhocProviderError(err)
+			}
+			var pos daemonproto.FixPosition
+			err = storage.ReadTx(ctx, c.Store, func(tx storage.Store) error {
+				var e error
+				pos, e = c.FixPosition(ctx, tx, q)
+				return e
+			})
+			if errors.Is(err, model.ErrConflict) {
+				return nil, daemonproto.ErrorWithKind("CONFLICT", "task or workflow no longer eligible", "fix_position_changed")
+			}
+			if errors.Is(err, model.ErrNotFound) {
+				return nil, daemonproto.ErrorWithKind("CONFLICT", "no matching completed result", "fix_base_not_task_result")
+			}
+			if err != nil {
+				return nil, daemonproto.RedactAdhocProviderError(err)
+			}
+			return hostproto.MarshalResult(pos, "fix position")
+		}},
 		{daemonproto.MethodTaskRangePosition, taskRangePositionHandler(p, root)},
 		{daemonproto.MethodArtifactHookContract, artifactHookContract},
 		{daemonproto.MethodTaskAdhocReserve, handler(daemonproto.MethodTaskAdhocReserve)},

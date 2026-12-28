@@ -149,6 +149,7 @@ type AdhocEffectTrust struct {
 }
 
 type AdhocEffectReceipt struct {
+	Fix                   *FixAck           `json:"fix_ack,omitempty"`
 	ClaimResult           *AdhocClaimResult `json:"claim_result,omitempty"`
 	Version               int               `json:"version"`
 	IssuerID              string            `json:"issuer_id"`

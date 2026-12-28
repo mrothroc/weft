@@ -715,6 +715,23 @@ managed worker, using a per-lease workspace and host authority in daemon.db.
 Taskless prompts create no task and require no SDLC plugin. Task-backed ad hoc
 runs coordinate plugin policy guards with host fencing before execution.
 
+For a completed task, run
+`weft tasks dispatch <task-id> --placement adhoc --fix-base weft/lease/<id> --fix-feedback-file <path>`.
+Supply one local UTF-8 file of nonblank feedback up to 64 KiB. The
+[active provider](architecture/daemon-stdio-protocol.md#retained-ad-hoc-fixes)
+must support an audited reopen. The host checks the named delivery against
+task history, local run evidence and the source checkout. Choose a recorded
+result for this task (`FIX_BASE_NOT_TASK_RESULT`). If its branch was deleted
+(`FIX_BASE_MISSING`) or moved (`FIX_BASE_CHANGED`), inspect the original
+delivery before retrying. For a tip already in source HEAD (`FIX_BASE_MERGED`),
+use a new task.
+
+A fix starts a fresh implementation session with the approved design and
+reviewer feedback. It leaves the prior branch intact. The new lease starts
+at the recorded local commit even when absent from every remote. As in
+other ad hoc runs, the external-effect guard observes configured remote
+refs. Provisioning performs no fetch or push.
+
 Ad hoc run state follows the source. A directory is a weft project when its
 `.weft` is a real directory (not a symlink) holding a regular `project-root` or
 `config.json` marker, or any other non-empty state — a plugin-only cloud project

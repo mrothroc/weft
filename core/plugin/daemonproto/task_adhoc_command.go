@@ -10,6 +10,7 @@ import (
 // TaskAdhocCommand carries opaque policy input, never lease permission. Event is
 // additive: older message-only escalation commands retain their original shape.
 type TaskAdhocCommand struct {
+	Fix                       *FixPrecondition               `json:"fix_precondition,omitempty"`
 	ArtifactEscalationVersion int                            `json:"artifact_escalation_version,omitempty"`
 	ClaimPolicy               *AdhocClaimPolicy              `json:"claim_policy,omitempty"`
 	ArtifactFeedbackVersion   int                            `json:"artifact_feedback_version,omitempty"`
@@ -27,6 +28,14 @@ type TaskAdhocCommand struct {
 
 func DecodeTaskAdhocCommand(raw json.RawMessage) (TaskAdhocCommand, error) {
 	command, err := DecodeLifecycle[TaskAdhocCommand](raw, func(value any) (bool, bool) { _, ok := value.(TaskAdhocCommand); return ok, ok })
+	if f := command.Fix; err == nil && f != nil {
+		if !f.Position.valid() || !adhocID(f.Operation) || !ValidLifecycleDigest(f.Feedback) ||
+			command.ExpectedUpdatedAt == nil || !command.ExpectedUpdatedAt.Equal(f.Position.Updated) || command.ClaimPolicy == nil ||
+			command.RangePrecondition != nil || command.Artifact != nil || command.Event != nil || command.Result != nil || command.Gate != nil ||
+			command.Message != "" || command.From != "" || command.State != "" || command.Percentage != 0 {
+			return command, LifecycleInvalid("invalid_fix")
+		}
+	}
 	if err == nil && command.ArtifactEscalationVersion != 0 &&
 		(command.ArtifactEscalationVersion != ArtifactEscalationVersion || command.Artifact == nil || command.Artifact.Phase != "publish" || command.Event != nil) {
 		return command, executor.ArtifactFailure("ARTIFACT_HOOK_VERSION_UNSUPPORTED", nil)
@@ -62,6 +71,9 @@ func decodeArchivedAdhocCommand(raw json.RawMessage) (TaskAdhocCommand, error) {
 	var fields map[string]json.RawMessage
 	if err = json.Unmarshal(raw, &fields); err != nil {
 		return c, err
+	}
+	if _, ok := fields["fix_precondition"]; ok {
+		return c, LifecycleInvalid("unknown_field")
 	}
 	if _, ok := fields["artifact_escalation_version"]; ok {
 		return c, LifecycleInvalid("unknown_field")

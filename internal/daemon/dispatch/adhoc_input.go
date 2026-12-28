@@ -12,6 +12,9 @@ import (
 // DispatchInput selects the same dispatch use case's placement. Ad hoc prompts
 // are opaque execution input and never create a task.
 type DispatchInput struct {
+	FixBase     string `json:",omitempty"`
+	FixFeedback string `json:"-"`
+
 	ClaimHandoff daemonproto.ClaimHandoff `json:",omitzero"`
 	// Foreground hands final publication to the CLI renderer. It never changes admission identity.
 	Foreground bool `json:"-"`
@@ -28,6 +31,9 @@ type DispatchInput struct {
 
 // prepareOverrides validates and freezes caller-supplied ad hoc options before admission.
 func (input *DispatchInput) prepareOverrides() error {
+	if err := input.ValidateFix(); err != nil {
+		return err
+	}
 	if input.ClaimHandoff != (daemonproto.ClaimHandoff{}) {
 		handoff, err := ValidateClaimHandoff(input.Placement, input.TaskID, input.ClaimHandoff)
 		if err != nil {

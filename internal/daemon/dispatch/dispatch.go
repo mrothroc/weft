@@ -37,6 +37,7 @@ type RunCapabilities interface {
 	Workflow(executor.TaskSource, worker.EngineFactory, executor.Provisioner) *worker.WorkflowRunner
 }
 type AdhocDeps struct {
+	FixRounds                bool
 	ClaimReporting           bool
 	Continuation             bool
 	RuntimeInputs            runtimepath.Inputs
@@ -109,6 +110,7 @@ type ResultReference struct {
 // PreparedDispatch freezes preparation, with submission ownership only for the
 // newly admitted invocation. A replay cannot acquire another attempt or engine.
 type PreparedDispatch struct {
+	fix                   *fixPlan
 	parked                *continuation
 	maintenanceContext    context.Context
 	maintenanceFinish     func() error
@@ -179,6 +181,9 @@ func (s *Service) Dispatch(ctx context.Context, input DispatchInput) (DispatchOu
 	return p.Submit(ctx)
 }
 func (s *Service) PrepareDispatch(ctx context.Context, input DispatchInput, cfg ConfigSnapshot) (*PreparedDispatch, error) {
+	if input.FixBase != "" && continuing(ctx) != nil {
+		return nil, fixError("FIX_RESUME_UNSUPPORTED")
+	}
 	if err := input.prepareOverrides(); err != nil {
 		return nil, err
 	}
@@ -282,6 +287,20 @@ func (s *Service) prepareDispatch(ctx context.Context, input DispatchInput, cfg 
 	}
 	p.input.Root = root
 	p.storeRoot = resolved.StoreRoot
+	if input.FixBase != "" && input.AdmissionKey != "" {
+		c, e := s.admissionIdentity("enqueue", "adhoc", input.AdmissionKey, input, cfg)
+		if e != nil {
+			return nil, e
+		}
+		r, e := s.journalAt(p.storeRoot).Lookup(ctx, c.Scope, c.Kind, c.Key, c.Digest)
+		if e == nil {
+			p.admission = r
+			return p, nil
+		}
+		if !errors.Is(e, admissionstore.ErrNotFound) {
+			return nil, e
+		}
+	}
 	if input.TaskID == "" && input.Prompt == "" {
 		return nil, errors.New("task_id or prompt is required")
 	}
@@ -368,7 +387,11 @@ func (s *Service) prepareDispatch(ctx context.Context, input DispatchInput, cfg 
 		if err != nil {
 			return nil, err
 		}
-		if p.workflow != nil {
+		if input.FixBase != "" {
+			if err = p.prepareFix(ctx, contract, quest); err != nil {
+				return nil, err
+			}
+		} else if p.workflow != nil {
 			if s.deps.WorkflowStartStateResolver == nil {
 				return nil, errors.New("task-backed workflow start-state resolver unavailable")
 			}
@@ -440,6 +463,9 @@ func (s *Service) prepareDispatch(ctx context.Context, input DispatchInput, cfg 
 		return nil, err
 	}
 	candidate.Placement = "adhoc"
+	if p.fix != nil {
+		candidate.PredecessorRunID = p.fix.Condition.Position.RunID
+	}
 	if p.parked != nil {
 		candidate.PredecessorRunID = p.parked.start.SourceRunID
 	}
@@ -458,8 +484,9 @@ func (s *Service) prepareDispatch(ctx context.Context, input DispatchInput, cfg 
 		RangePosition            *daemonproto.TaskRangePosition `json:",omitempty"`
 		Predecessor              *runstate.RangeHandoff         `json:",omitempty"`
 		DispatchEffectiveTimeout time.Duration
+		Fix                      *fixPlan `json:",omitempty"`
 		DispatchTimeoutSource    string
-	}{frozenInput, p.spec, p.workflow, p.frozenExecutionContract(), p.rangePlan, p.rangePosition, p.rangePredecessor, p.dispatchTimeout, string(p.dispatchTimeoutSource)})
+	}{frozenInput, p.spec, p.workflow, p.frozenExecutionContract(), p.rangePlan, p.rangePosition, p.rangePredecessor, p.dispatchTimeout, p.fix, string(p.dispatchTimeoutSource)})
 	if err != nil {
 		return nil, err
 	}
@@ -754,6 +781,9 @@ func (p *PreparedDispatch) Submit(ctx context.Context) (out DispatchOutcome, err
 		}
 		taskBinding = &binding
 		coordination = &taskcoord.Adapter{Authority: authority, Grant: grant, Binding: binding, Bootstrap: bootstrap, Call: call}
+		if e = p.checkFix(ctx); e != nil {
+			return out, e
+		}
 		out.ClaimReport, e = p.reserveTask(ctx, coordination)
 		if e != nil {
 			return out, e
@@ -769,6 +799,9 @@ func (p *PreparedDispatch) Submit(ctx context.Context) (out DispatchOutcome, err
 	if p.rangePlan != nil {
 		scoped = &rangeReporter{TaskSource: reporter, authority: authority, grant: grant, binding: *taskBinding, plan: *p.rangePlan}
 		reporter = scoped
+	}
+	if err := p.checkFix(ctx); err != nil {
+		return out, err
 	}
 	if err := p.confirmRangeSource(ctx); err != nil {
 		return out, err
@@ -791,6 +824,12 @@ func (p *PreparedDispatch) Submit(ctx context.Context) (out DispatchOutcome, err
 		builder = a.Capabilities.Workflow
 	}
 	workflow := builder(reporter, a.EngineFactory, provisioner)
+	if p.fix != nil {
+		if workflow == nil {
+			return out, fixError("FIX_PROVIDER_UNSUPPORTED")
+		}
+		workflow.SetInitialWork(p.initialWork())
+	}
 	if p.rangePlan != nil {
 		if workflow == nil {
 			return out, errors.New("range workflow runner unavailable")
@@ -939,58 +978,4 @@ func (p *PreparedDispatch) engineProvenance() *executor.EngineProvenance {
 		Provider: iexecutor.ModelProvider(stage.Adapter, stage.Model),
 		Model:    stage.Model,
 	}
-}
-
-func (p *PreparedDispatch) provisioner(layout runtimepath.Layout) (executor.Provisioner, error) {
-	var provider executor.Provisioner
-	var err error
-	if p.service.deps.Adhoc.Provisioner != nil {
-		if p.rangePredecessor != nil {
-			return nil, errors.New("certified range continuation requires checked managed provisioning")
-		}
-		provider, err = p.service.deps.Adhoc.Provisioner(p.input.Root, layout)
-	} else {
-		config := executor.ManagedWorktreeConfig{BaseDir: layout.Workspaces(), SourceRoot: p.input.Root}
-		if p.rangePredecessor != nil {
-			config.StartCommit = p.rangePredecessor.Result.HeadCommit
-			config.StartResult = &p.rangePredecessor.Result
-		}
-		provider, err = executor.NewManagedWorktreeProvisioner(config)
-	}
-	if err != nil {
-		return nil, err
-	}
-	managed, ok := provider.(executor.LeaseWorkspaceProvisioner)
-	if !ok {
-		return nil, errors.New("ad hoc execution requires a managed per-lease provisioner")
-	}
-	return runtimepath.OwnManagedProvisioner(layout, managed), nil
-}
-
-func (p *PreparedDispatch) executionContract() (executor.TaskContract, error) {
-	var def *process.ProcessDefinition
-	if p.workflow != nil && p.workflow.ProcessYAML != "" {
-		parsed, err := p.workflow.EffectiveDefinition()
-		if err != nil {
-			return executor.TaskContract{}, err
-		}
-		def = parsed
-	}
-	contract := executionSettingsContract(p.workflow, def, p.input.Executor, p.input.ExecutorOptions, p.config.ExecutorDefaults)
-	needsSettings := contract.ExecutionSettingsVersion != 0
-	_, err := executor.ExecutionModeForPlacement("adhoc", def, contract)
-	if err != nil {
-		return contract, err
-	}
-	if needsSettings && p.service.deps.Adhoc.ExecutionSettingsVersion != executor.ExecutionSettingsVersion {
-		return contract, &executor.ExecutionPlacementError{Reason: executor.ExecutionContractUnsupported, Placement: "adhoc", Capability: "execution_settings_v1"}
-	}
-	return contract, nil
-}
-func (p *PreparedDispatch) frozenExecutionContract() *executor.TaskContract {
-	contract, _ := p.executionContract()
-	if contract.ExecutionSettingsVersion == 0 {
-		return nil
-	}
-	return &contract
 }

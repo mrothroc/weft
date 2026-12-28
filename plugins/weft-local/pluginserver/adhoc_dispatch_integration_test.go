@@ -321,6 +321,8 @@ func (g *deliveryGate) RunGates(_ context.Context, names []string, output gate.S
 // and onContext hands the arm the cancel function so it can end the dispatch
 // context deterministically once the engine has entered that stage.
 type adhocDispatchControl struct {
+	fix       func(*coordFixture, dispatch.Deps, dispatch.DispatchInput, *adhocPolicyEngine)
+	process   string
 	claim     *claimDispatchCase
 	hold      func(context.Context) error
 	onContext func(context.Context, context.CancelFunc)
@@ -382,6 +384,9 @@ func testAdhocTaskBackedDispatchWithRelease(t *testing.T, control adhocDispatchC
 			check = &environmentGate{}
 			faults = nil
 		}
+	}
+	if control.process != "" {
+		body = control.process
 	}
 	if err := os.WriteFile(filepath.Join(f.root, ".weft", "process.yaml"), []byte(body), 0600); err != nil {
 		t.Fatal(err)
@@ -536,6 +541,10 @@ func testAdhocTaskBackedDispatchWithRelease(t *testing.T, control adhocDispatchC
 		}
 	}
 	input := dispatch.DispatchInput{Placement: "adhoc", EnqueueInput: dispatch.EnqueueInput{TaskID: f.task, Executor: "fixture", Force: !withWorkflow}}
+	if control.fix != nil {
+		control.fix(f, deps, input, engine)
+		return
+	}
 	if control.claim != nil {
 		control.claim.run(t, f, deps, input, engine)
 		return

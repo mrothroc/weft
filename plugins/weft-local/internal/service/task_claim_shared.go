@@ -24,6 +24,7 @@ type ClaimAuthorshipSummary = shared.ClaimAuthorshipSummary
 // ClaimReceipt carries optional response metadata out of TaskService.Claim
 // without changing its long-standing *model.Task return type.
 type ClaimReceipt struct {
+	fixHistory string
 	Authorship *ClaimAuthorshipSummary
 }
 
