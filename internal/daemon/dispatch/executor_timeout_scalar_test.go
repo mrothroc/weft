@@ -7,9 +7,11 @@ import (
 	"encoding/json"
 	"testing"
 	"time"
+
 	"wefthq.dev/weft/core/executor"
 	"wefthq.dev/weft/core/gate"
 	"wefthq.dev/weft/internal/daemon/dispatch"
+	"wefthq.dev/weft/internal/daemon/dispatch/adhoctest"
 )
 
 func TestDispatchExecutorTimeoutFrozen(t *testing.T) {
@@ -64,14 +66,14 @@ func (e *timeoutWitnessEngine) Execute(ctx context.Context, lease executor.TaskL
 	return e.base.Execute(ctx, lease, ws)
 }
 func TestAdhocExecutorTimeoutFrozen(t *testing.T) {
-	_, engine, _, adhoc, deps := adhocFixture(t, false)
+	_, engine, _, adhoc, deps := adhoctest.New(t, false)
 	witness := &timeoutWitnessEngine{t: t, base: engine}
 	adhoc.EngineFactory = func(string) (executor.RuntimeEngine, error) { return witness, nil }
 	cfg := dispatch.ConfigSnapshot{ExecutionTimeout: 30 * time.Second}
 	if err := json.Unmarshal([]byte(`{"fixture":{"execution_timeout":90000000000}}`), &cfg.ExecutorDefaults); err != nil {
 		t.Fatal(err)
 	}
-	prepared, err := dispatch.NewService(deps).PrepareDispatch(t.Context(), adhocInput(), cfg)
+	prepared, err := dispatch.NewService(deps).PrepareDispatch(t.Context(), adhoctest.Input(), cfg)
 	if err != nil {
 		t.Fatal(err)
 	}

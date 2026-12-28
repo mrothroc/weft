@@ -15,6 +15,7 @@ import (
 	"wefthq.dev/weft/core/executor"
 	"wefthq.dev/weft/core/gate"
 	"wefthq.dev/weft/internal/daemon/dispatch"
+	"wefthq.dev/weft/internal/daemon/dispatch/adhoctest"
 	"wefthq.dev/weft/internal/worker/runtimepath"
 )
 
@@ -211,12 +212,12 @@ func (e *preparationLifetimeEngine) Execute(ctx context.Context, lease executor.
 }
 
 func TestAdhocExecutionOutlivesPreparationDeadline(t *testing.T) {
-	_, base, _, a, deps := adhocFixture(t, false)
+	_, base, _, a, deps := adhoctest.New(t, false)
 	deps.PreparationTimeout = 2 * time.Second
 	a.LeaseTiming = &dispatch.AdhocLeaseTiming{TTL: 5 * time.Second, RenewalCadence: 100 * time.Millisecond}
 	engine := &preparationLifetimeEngine{base: base, started: make(chan struct{})}
 	a.EngineFactory = func(string) (executor.RuntimeEngine, error) { return engine, nil }
-	p, err := dispatch.NewService(deps).PrepareDispatch(context.Background(), adhocInput(), dispatch.ConfigSnapshot{})
+	p, err := dispatch.NewService(deps).PrepareDispatch(context.Background(), adhoctest.Input(), dispatch.ConfigSnapshot{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -324,7 +325,7 @@ func TestAdhocActivityWriteSlowerThanCadence(t *testing.T) {
 		{name: "over-budget-through-completion", throughCompletion: true, want: "stale"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			_, base, _, a, deps := adhocFixture(t, false)
+			_, base, _, a, deps := adhoctest.New(t, false)
 			deps.PreparationTimeout = time.Minute
 			a.LeaseTiming = &dispatch.AdhocLeaseTiming{TTL: 5 * time.Second, RenewalCadence: cadence}
 			armed, slow, budgets := &atomic.Bool{}, &atomic.Int64{}, make(chan time.Duration, 1)
@@ -337,7 +338,7 @@ func TestAdhocActivityWriteSlowerThanCadence(t *testing.T) {
 			}
 			engine := &releasedEngine{base: base, started: make(chan struct{}), release: make(chan struct{})}
 			a.EngineFactory = func(string) (executor.RuntimeEngine, error) { return engine, nil }
-			p, err := dispatch.NewService(deps).PrepareDispatch(context.Background(), adhocInput(), dispatch.ConfigSnapshot{})
+			p, err := dispatch.NewService(deps).PrepareDispatch(context.Background(), adhoctest.Input(), dispatch.ConfigSnapshot{})
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -407,12 +408,12 @@ func TestAdhocActivityWriteSlowerThanCadence(t *testing.T) {
 }
 
 func TestAdhocExecutionRetainsOriginalCallerCancellation(t *testing.T) {
-	_, base, _, a, deps := adhocFixture(t, false)
+	_, base, _, a, deps := adhoctest.New(t, false)
 	engine := &preparationLifetimeEngine{base: base, started: make(chan struct{}), cancel: true}
 	a.EngineFactory = func(string) (executor.RuntimeEngine, error) { return engine, nil }
 	caller, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	p, err := dispatch.NewService(deps).PrepareDispatch(caller, adhocInput(), dispatch.ConfigSnapshot{})
+	p, err := dispatch.NewService(deps).PrepareDispatch(caller, adhoctest.Input(), dispatch.ConfigSnapshot{})
 	if err != nil {
 		t.Fatal(err)
 	}

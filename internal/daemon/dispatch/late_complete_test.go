@@ -18,6 +18,7 @@ import (
 	"wefthq.dev/weft/core/worker"
 	"wefthq.dev/weft/internal/daemon/adhoclease"
 	"wefthq.dev/weft/internal/daemon/dispatch"
+	"wefthq.dev/weft/internal/daemon/dispatch/adhoctest"
 	"wefthq.dev/weft/internal/daemon/taskcoord"
 )
 
@@ -36,7 +37,7 @@ func TestLateCompleteStoredRefusal(t *testing.T)    { lateReport(t, "stored_refu
 func TestLateCompleteIndependentFailure(t *testing.T) { lateReport(t, "veto") }
 
 func lateReport(t *testing.T, mode string) {
-	deps, _, policy := rangedFixture(t, fullRangeBaselineWorkflow, &fullRangeBaselineGates{})
+	deps, _, policy := adhoctest.Ranged(t, adhoctest.BaselineWorkflow, &adhoctest.BaselineGates{})
 	a := deps.Adhoc
 	a.EngineFactory = func(string) (executor.RuntimeEngine, error) { return lateEngine{}, nil }
 	if mode == "veto" {
@@ -134,7 +135,7 @@ func lateReport(t *testing.T, mode string) {
 	if _, code := dispatch.ClassifyOutcome(out, err); code != 8 || original == nil {
 		t.Fatalf("expected deadline, got %d %v", code, err)
 	}
-	before := retainedTaskBindings(t, deps, policy.root)
+	before := retainedTaskBindings(t, deps, policy.Root)
 	if len(before) != 1 || len(before[0].Command) == 0 {
 		t.Fatal(before)
 	}
@@ -142,12 +143,12 @@ func lateReport(t *testing.T, mode string) {
 	if e != nil {
 		t.Fatal(e)
 	}
-	dir, file := dispatch.OpenOutcomeForTest(t, layout, policy.root, out.RunID)
+	dir, file := dispatch.OpenOutcomeForTest(t, layout, policy.Root, out.RunID)
 	originalOutcome, e := dir.ReadFile(file)
 	if e != nil {
 		t.Fatal(e)
 	}
-	pre, e := dispatch.ReadRunOutcome(layout, policy.root, policy.root, out.RunID, nil)
+	pre, e := dispatch.ReadRunOutcome(layout, policy.Root, policy.Root, out.RunID, nil)
 	if e != nil || pre == nil || pre.Code != 8 || pre.Recovery == nil || !strings.Contains(pre.Recovery.BindingCommand, before[0].Digest) {
 		t.Fatalf("before read: %+v %v", pre, e)
 	}
@@ -156,7 +157,7 @@ func lateReport(t *testing.T, mode string) {
 			t.Fatal(err)
 		}
 	}
-	policy.current = "alpha"
+	policy.Current = "alpha"
 	reading = true
 	_, err = s.Dispatch(ctx, taskInput())
 	wantProbes := 1
@@ -166,11 +167,11 @@ func lateReport(t *testing.T, mode string) {
 	if probes != wantProbes {
 		t.Errorf("post-deadline exact inspect count %d, want %d (%v)", probes, wantProbes, err)
 	}
-	v, e := dispatch.ReadRunOutcome(layout, policy.root, policy.root, out.RunID, nil)
+	v, e := dispatch.ReadRunOutcome(layout, policy.Root, policy.Root, out.RunID, nil)
 	if e != nil || v == nil {
 		t.Fatal(e)
 	}
-	after := retainedTaskBindings(t, deps, policy.root)
+	after := retainedTaskBindings(t, deps, policy.Root)
 	if mode == "lost_release" {
 		if len(after) != 1 || len(after[0].Unresolved) != 1 || v.Code != 8 || v.Recovery == nil || !strings.Contains(v.Recovery.BindingCommand, after[0].Digest) {
 			t.Fatalf("lost reply: %+v %+v", after, v)
@@ -179,13 +180,13 @@ func lateReport(t *testing.T, mode string) {
 		if releaseProbes != 1 || probes != 2 {
 			t.Fatalf("complete probes %d release probes %d: %v", probes, releaseProbes, err)
 		}
-		after = retainedTaskBindings(t, deps, policy.root)
-		v, e = dispatch.ReadRunOutcome(layout, policy.root, policy.root, out.RunID, nil)
+		after = retainedTaskBindings(t, deps, policy.Root)
+		v, e = dispatch.ReadRunOutcome(layout, policy.Root, policy.Root, out.RunID, nil)
 		if e != nil || v == nil {
 			t.Fatal(e)
 		}
 	}
-	terminal, e := adhoclease.InspectTerminal(ctx, filepath.Join(policy.root, ".weft", "daemon.db"), out.RunID)
+	terminal, e := adhoclease.InspectTerminal(ctx, filepath.Join(policy.Root, ".weft", "daemon.db"), out.RunID)
 	if e != nil {
 		t.Fatal(e)
 	}
@@ -205,10 +206,10 @@ func lateReport(t *testing.T, mode string) {
 			if e = dir.WriteFile(file, originalOutcome, 0600); e != nil {
 				t.Fatal(e)
 			}
-			if e = dispatch.ReconcileLateComplete(ctx, a.RuntimeInputs, policy.root, policy.root, out.RunID, nil); e != nil {
+			if e = dispatch.ReconcileLateComplete(ctx, a.RuntimeInputs, policy.Root, policy.Root, out.RunID, nil); e != nil {
 				t.Fatal(e)
 			}
-			repaired, e := dispatch.ReadRunOutcome(layout, policy.root, policy.root, out.RunID, nil)
+			repaired, e := dispatch.ReadRunOutcome(layout, policy.Root, policy.Root, out.RunID, nil)
 			if e != nil || !reflect.DeepEqual(v, repaired) {
 				t.Fatalf("durable repair %+v: %v", repaired, e)
 			}

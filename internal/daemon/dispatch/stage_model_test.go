@@ -13,6 +13,7 @@ import (
 	"wefthq.dev/weft/core/executor"
 	"wefthq.dev/weft/internal/daemon"
 	"wefthq.dev/weft/internal/daemon/dispatch"
+	"wefthq.dev/weft/internal/daemon/dispatch/adhoctest"
 	"wefthq.dev/weft/internal/process"
 	sdlccontract "wefthq.dev/weft/sdlc-contract"
 )
@@ -100,14 +101,14 @@ func TestStockCodexWithoutModelRefusedOnBothPlacements(t *testing.T) {
 	})
 	t.Run("adhoc", func(t *testing.T) {
 		for _, model := range []string{"", "fixture-model"} {
-			root, engine, gates, authority, deps := adhocFixture(t, false)
+			root, engine, gates, authority, deps := adhoctest.New(t, false)
 			authority.ExecutionSettingsVersion = executor.ExecutionSettingsVersion
 			resolver, err := process.NewProcessResolver(t.Context(), root, process.NewProcessProviderFromMap(map[string][]byte{"software-engineering": stock}))
 			if err != nil {
 				t.Fatal(err)
 			}
 			deps.ProcessResolver = resolver
-			input := adhocInput()
+			input := adhoctest.Input()
 			input.Model, input.Workflow = model, "software-engineering"
 			prepared, err := dispatch.NewService(deps).PrepareDispatch(t.Context(), input, modelless)
 			if model != "" {
@@ -118,8 +119,8 @@ func TestStockCodexWithoutModelRefusedOnBothPlacements(t *testing.T) {
 				continue
 			}
 			requireRefusal(t, err)
-			if prepared != nil || len(engine.roots) != 0 || len(gates.inputs) != 0 {
-				t.Fatalf("effects before refusal: roots=%v gates=%v", engine.roots, gates.inputs)
+			if prepared != nil || len(engine.Roots()) != 0 || len(gates.Inputs()) != 0 {
+				t.Fatalf("effects before refusal: roots=%v gates=%v", engine.Roots(), gates.Inputs())
 			}
 			requireNoAdmission(t, root)
 		}
@@ -135,7 +136,7 @@ func (capableRedispatchEnqueuer) ValidateExecutionContract(_ context.Context, r 
 func TestStageModelDefaultExecutorRefusedOnBothPlacements(t *testing.T) {
 	for _, placement := range []string{"pool", "adhoc"} {
 		t.Run(placement, func(t *testing.T) {
-			root, engine, gates, authority, deps := adhocFixture(t, false)
+			root, engine, gates, authority, deps := adhoctest.New(t, false)
 			authority.ExecutionSettingsVersion = executor.ExecutionSettingsVersion
 			if err := os.MkdirAll(filepath.Join(root, ".weft"), 0700); err != nil {
 				t.Fatal(err)
@@ -165,8 +166,8 @@ func TestStageModelDefaultExecutorRefusedOnBothPlacements(t *testing.T) {
 			if !errors.As(err, &required) || required.ReasonCode() != executor.StageModelRequired || required.Engine != "pi" || required.Adapter != "pi" || required.State != "alpha" {
 				t.Fatalf("want STAGE_MODEL_REQUIRED for inherited pi without a model, got %v", err)
 			}
-			if prepared != nil || len(c.effects) != 0 || len(c.requests) != 0 || len(engine.roots) != 0 || len(gates.inputs) != 0 {
-				t.Fatalf("effects before refusal: pool=%v requests=%v roots=%v gates=%v", c.effects, c.requests, engine.roots, gates.inputs)
+			if prepared != nil || len(c.effects) != 0 || len(c.requests) != 0 || len(engine.Roots()) != 0 || len(gates.Inputs()) != 0 {
+				t.Fatalf("effects before refusal: pool=%v requests=%v roots=%v gates=%v", c.effects, c.requests, engine.Roots(), gates.Inputs())
 			}
 			if _, err := os.Stat(filepath.Join(root, ".weft", "daemon.db")); !os.IsNotExist(err) {
 				t.Fatalf("refusal created admission state: %v", err)

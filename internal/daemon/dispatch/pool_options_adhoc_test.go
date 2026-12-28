@@ -8,10 +8,11 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+
 	"wefthq.dev/weft/core/executor"
 	"wefthq.dev/weft/core/gate"
-
 	"wefthq.dev/weft/internal/daemon/dispatch"
+	"wefthq.dev/weft/internal/daemon/dispatch/adhoctest"
 )
 
 type adhocOptionsQueue struct {
@@ -26,12 +27,12 @@ func (q *adhocOptionsQueue) ResolvePoolOptions(context.Context, json.RawMessage)
 }
 
 func TestPoolOptionsBypassAdhoc(t *testing.T) {
-	_, _, gates, a, deps := adhocFixture(t, false)
+	_, _, gates, a, deps := adhoctest.New(t, false)
 	a.EngineFactory = func(string) (executor.RuntimeEngine, error) { return optionsEngine{t}, nil }
 	q := new(adhocOptionsQueue)
 	deps.Enqueuer = q
-	out, err := dispatch.NewService(deps).Dispatch(t.Context(), adhocInput())
-	if err != nil || out.Result == nil || len(gates.inputs) != 1 || q.calls != 0 {
+	out, err := dispatch.NewService(deps).Dispatch(t.Context(), adhoctest.Input())
+	if err != nil || out.Result == nil || len(gates.Inputs()) != 1 || q.calls != 0 {
 		t.Fatalf("resolver calls=%d err=%v", q.calls, err)
 	}
 }
@@ -42,6 +43,6 @@ func (e optionsEngine) Execute(_ context.Context, _ executor.TaskLease, ws *exec
 	if err := os.WriteFile(filepath.Join(ws.RootDir, "result.txt"), []byte("fixture stage"), 0600); err != nil {
 		return gate.StageOutput{}, err
 	}
-	fixtureGit(e.t, ws.RootDir, "commit", "-qam", "fixture")
+	adhoctest.Git(e.t, ws.RootDir, "commit", "-qam", "fixture")
 	return gate.StageOutput{Stage: "work", Data: "fixture stage"}, nil
 }
