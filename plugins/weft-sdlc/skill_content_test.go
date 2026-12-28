@@ -169,7 +169,7 @@ func TestDeployCeremony_NamesProviderReleaseKindReview(t *testing.T) {
 		{"weft code review --help", "the reader must be told how to discover whether the active provider offers the release review kind"},
 		{"`--review-kind` with a description that accepts `release`", "the capability check must name the flag and value that indicate support"},
 		{"weft code review --review-kind release --release-id <id>", "the release-kind command must be given for providers that advertise it"},
-		{"--base-ref <window-base-sha>", "the release-kind command must pass the release window base"},
+		{"do not pass `--base-ref` with the release kind", "the release kind takes no --base-ref"},
 		{"--root <absolute-deploy-root>", "the release-kind command must pass the absolute deploy root"},
 		{"otherwise, use the existing release-scoped command without `--review-kind`", "providers without the release kind must keep the existing command"},
 		{"weft code review --project-id <p> --release-id <r>", "the existing release-scoped command must remain"},

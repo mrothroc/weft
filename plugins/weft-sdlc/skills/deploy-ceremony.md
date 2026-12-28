@@ -174,11 +174,12 @@ The checks:
    use the release-kind command:
    ```text
    weft code review --review-kind release --release-id <id> \
-     --base-ref <window-base-sha> \
      --root <absolute-deploy-root> \
      --code-files '["path/one.go","path/two.go"]' \
      --guidance "<what shipped + what the reviewer should scrutinize>"
    ```
+   Do not pass `--base-ref` with the release kind. Follow the provider's
+   ceremony skill for any window argument and for which paths to list.
    Otherwise, use the existing release-scoped command without
    `--review-kind`, shown below for weft-local.
 
