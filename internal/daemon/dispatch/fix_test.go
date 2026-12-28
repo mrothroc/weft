@@ -19,6 +19,7 @@ import (
 	"wefthq.dev/weft/core/gate"
 	"wefthq.dev/weft/core/plugin/daemonproto"
 	"wefthq.dev/weft/internal/daemon/dispatch"
+	"wefthq.dev/weft/internal/daemon/dispatch/adhoctest"
 	"wefthq.dev/weft/internal/daemon/dispatch/admissionstore"
 	"wefthq.dev/weft/internal/daemon/runcomposition"
 	iexecutor "wefthq.dev/weft/internal/executor"
@@ -266,8 +267,7 @@ echo '{"type":"turn.completed"}'
 	f.BootConfig.ExecutorDefaults = reg.ExecutionDefaults()
 	f.Adhoc.EngineFactory = runcomposition.EngineFactoryFromRegistry(reg)
 	f.complete(t)
-	reader := chainFixture{root: f.ProjectRoot}
-	if reader.record(t, f.prior.RunID).AffinitySessions["beta"].SessionID != "session-2" {
+	if adhoctest.ReadRunState(t, f.ProjectRoot, f.prior.RunID).AffinitySessions["beta"].SessionID != "session-2" {
 		t.Fatal("missing predecessor session")
 	}
 	out, err := dispatch.NewService(f.Deps).Dispatch(f.ctx, f.in)
@@ -293,7 +293,7 @@ echo '{"type":"turn.completed"}'
 			t.Fatal("review leaked into next stage")
 		}
 	}
-	record := reader.record(t, out.RunID)
+	record := adhoctest.ReadRunState(t, f.ProjectRoot, out.RunID)
 	if record.ImportedFrom != "" || record.AffinitySessions["beta"].SessionID != "session-4" {
 		t.Fatal("session reuse")
 	}
