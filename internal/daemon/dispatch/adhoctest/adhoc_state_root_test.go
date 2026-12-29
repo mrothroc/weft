@@ -193,7 +193,7 @@ func TestAdhocWorktreeUsesProjectStore(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	fixtureGitInit(t, main)
+	GitInit(t, main)
 	Git(t, main, "config", "user.name", "Fixture")
 	Git(t, main, "config", "user.email", "fixture@example.invalid")
 	if err := os.MkdirAll(filepath.Join(main, ".weft"), 0700); err != nil {

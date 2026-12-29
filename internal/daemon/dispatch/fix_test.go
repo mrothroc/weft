@@ -42,19 +42,19 @@ type fixFixture struct {
 	dispatch.Deps
 	in     dispatch.DispatchInput
 	prior  dispatch.DispatchOutcome
-	engine *adhocEngine
-	policy *rangeTaskPolicy
+	engine *adhoctest.Engine
+	policy *adhoctest.RangeTaskPolicy
 	ctx    context.Context
 }
 
 func newFixFixture(t *testing.T, native bool) *fixFixture {
 	t.Helper()
-	body := fullRangeBaselineWorkflow
+	body := adhoctest.BaselineWorkflow
 	if native {
 		body = strings.Replace(body, "name: beta,", "name: beta, execution: {session_affinity: beta},", 1)
 	}
-	deps, engine, p := rangedFixture(t, body, &fullRangeBaselineGates{})
-	in := adhocInput()
+	deps, engine, p := adhoctest.Ranged(t, body, &adhoctest.BaselineGates{})
+	in := adhoctest.Input()
 	in.Prompt = ""
 	in.TaskID = "item"
 	in.Workflow = "opaque-baseline"
@@ -98,17 +98,17 @@ func TestAdhocFixRoundStartsFromRetainedResultBranch(t *testing.T) {
 	f := newFixFixture(t, false)
 	root := f.ProjectRoot
 	remote := t.TempDir()
-	fixtureGit(t, remote, "init", "-q", "--bare")
-	fixtureGit(t, root, "remote", "add", "origin", remote)
+	adhoctest.Git(t, remote, "init", "-q", "--bare")
+	adhoctest.Git(t, root, "remote", "add", "origin", remote)
 	f.complete(t)
-	before := fixtureGit(t, root, "remote", "-v")
-	n := len(f.engine.prompts)
+	before := adhoctest.Git(t, root, "remote", "-v")
+	n := len(f.engine.Prompts())
 	r := f.prior.Result
 	f.observe(func(dir string) {
-		if len(f.engine.prompts) == n && fixtureGit(t, dir, "rev-parse", "HEAD") != r.HeadCommit {
+		if len(f.engine.Prompts()) == n && adhoctest.Git(t, dir, "rev-parse", "HEAD") != r.HeadCommit {
 			t.Error("wrong start")
 		}
-		if fixtureGit(t, dir, "remote", "-v") != before || fixtureGit(t, remote, "for-each-ref") != "" {
+		if adhoctest.Git(t, dir, "remote", "-v") != before || adhoctest.Git(t, remote, "for-each-ref") != "" {
 			t.Error("changed remote")
 		}
 	})
@@ -121,14 +121,14 @@ func TestAdhocFixRoundStartsFromRetainedResultBranch(t *testing.T) {
 	if e != nil {
 		t.Fatal(e)
 	}
-	if !strings.Contains(f.engine.prompts[n], "review text") {
-		t.Fatal(f.engine.prompts[n])
+	if !strings.Contains(f.engine.Prompts()[n], "review text") {
+		t.Fatal(f.engine.Prompts()[n])
 	}
 	if out.Result.BaseCommit != r.HeadCommit || out.Result.RefName == r.RefName || out.Result.HeadCommit == r.HeadCommit {
 		t.Fatalf("started at %s want retained %s", out.Result.BaseCommit, r.HeadCommit)
 	}
-	fixtureGit(t, root, "merge-base", "--is-ancestor", r.HeadCommit, out.Result.HeadCommit)
-	if fixtureGit(t, root, "rev-parse", r.RefName) != r.HeadCommit || fixtureGit(t, remote, "for-each-ref") != "" || fixtureGit(t, root, "remote", "-v") != before {
+	adhoctest.Git(t, root, "merge-base", "--is-ancestor", r.HeadCommit, out.Result.HeadCommit)
+	if adhoctest.Git(t, root, "rev-parse", r.RefName) != r.HeadCommit || adhoctest.Git(t, remote, "for-each-ref") != "" || adhoctest.Git(t, root, "remote", "-v") != before {
 		t.Fatal("delivery changed base or remote")
 	}
 	if _, err := os.Stat(log); !os.IsNotExist(err) {
@@ -145,10 +145,10 @@ func TestAdhocFixRoundStartsFromRetainedResultBranch(t *testing.T) {
 
 func (f *fixFixture) refuse(t *testing.T, reason string) {
 	t.Helper()
-	before := len(f.policy.calls)
+	before := len(f.policy.Calls)
 	_, err := dispatch.NewService(f.Deps).Dispatch(f.ctx, f.in)
 	var typed interface{ ReasonCode() string }
-	if !errors.As(err, &typed) || typed.ReasonCode() != reason || before != len(f.policy.calls) {
+	if !errors.As(err, &typed) || typed.ReasonCode() != reason || before != len(f.policy.Calls) {
 		t.Fatalf("want %s before reserve, got %v", reason, err)
 	}
 }
@@ -183,14 +183,14 @@ func TestDispatchFixFeedbackBoundaries(t *testing.T) {
 			in := f.in
 			in.AdmissionKey = "feedback-boundary-" + tc.name
 			in.FixFeedback = string(data)
-			beforeCalls, beforeRoots, beforeTaskCalls := len(f.policy.calls), len(f.engine.roots), taskCalls
+			beforeCalls, beforeRoots, beforeTaskCalls := len(f.policy.Calls), len(f.engine.Roots()), taskCalls
 			out, err := dispatch.NewService(f.Deps).Dispatch(f.ctx, in)
 			if tc.wantCode == "" {
 				if err != nil {
 					t.Fatalf("accepted %d-byte feedback: %v", len(data), err)
 				}
-				if len(f.policy.calls) <= beforeCalls || len(f.engine.roots) <= beforeRoots {
-					t.Fatalf("accepted feedback did not reserve and provision: calls=%v roots=%v", f.policy.calls, f.engine.roots)
+				if len(f.policy.Calls) <= beforeCalls || len(f.engine.Roots()) <= beforeRoots {
+					t.Fatalf("accepted feedback did not reserve and provision: calls=%v roots=%v", f.policy.Calls, f.engine.Roots())
 				}
 				return
 			}
@@ -198,8 +198,8 @@ func TestDispatchFixFeedbackBoundaries(t *testing.T) {
 			if !errors.As(err, &typed) || typed.ReasonCode() != tc.wantCode {
 				t.Fatalf("feedback refusal = %v, want typed %s", err, tc.wantCode)
 			}
-			if len(f.policy.calls) != beforeCalls || len(f.engine.roots) != beforeRoots || taskCalls != beforeTaskCalls || out.RunID != "" {
-				t.Fatalf("refusal had effects: calls=%v roots=%v taskCalls=%d run=%q", f.policy.calls, f.engine.roots, taskCalls, out.RunID)
+			if len(f.policy.Calls) != beforeCalls || len(f.engine.Roots()) != beforeRoots || taskCalls != beforeTaskCalls || out.RunID != "" {
+				t.Fatalf("refusal had effects: calls=%v roots=%v taskCalls=%d run=%q", f.policy.Calls, f.engine.Roots(), taskCalls, out.RunID)
 			}
 		})
 	}
@@ -219,16 +219,16 @@ func TestAdhocFixRoundRejectsForeignResult(t *testing.T) {
 	f.refuse(t, "FIX_BASE_NOT_TASK_RESULT")
 	f.in.TaskID = "item"
 	f.in.FixBase = "weft/lease/" + strings.Repeat("f", 32)
-	fixtureGit(t, f.ProjectRoot, "update-ref", "refs/heads/"+f.in.FixBase, f.prior.Result.HeadCommit)
+	adhoctest.Git(t, f.ProjectRoot, "update-ref", "refs/heads/"+f.in.FixBase, f.prior.Result.HeadCommit)
 	f.refuse(t, "FIX_BASE_NOT_TASK_RESULT")
 }
 
 func TestAdhocFixRoundRejectsMergedBase(t *testing.T) {
 	f := newFixFixture(t, false)
 	f.complete(t)
-	fixtureGit(t, f.ProjectRoot, "merge", "--ff-only", f.prior.Result.HeadCommit)
+	adhoctest.Git(t, f.ProjectRoot, "merge", "--ff-only", f.prior.Result.HeadCommit)
 	f.refuse(t, "FIX_BASE_MERGED")
-	fixtureGit(t, f.ProjectRoot, "commit", "--allow-empty", "-qm", "later source")
+	adhoctest.Git(t, f.ProjectRoot, "commit", "--allow-empty", "-qm", "later source")
 	f.refuse(t, "FIX_BASE_MERGED")
 }
 
@@ -236,7 +236,7 @@ func TestAdhocFixRoundRejectsChangedBase(t *testing.T) {
 	f := newFixFixture(t, false)
 	f.complete(t)
 	r := f.prior.Result
-	fixtureGit(t, f.ProjectRoot, "update-ref", r.RefName, r.BaseCommit, r.HeadCommit)
+	adhoctest.Git(t, f.ProjectRoot, "update-ref", r.RefName, r.BaseCommit, r.HeadCommit)
 	f.refuse(t, "FIX_BASE_CHANGED")
 }
 
@@ -244,8 +244,8 @@ func TestAdhocFixRoundRejectsMissingBase(t *testing.T) {
 	f := newFixFixture(t, false)
 	f.complete(t)
 	r := f.prior.Result
-	fixtureGit(t, f.ProjectRoot, "update-ref", "refs/heads/other", r.HeadCommit)
-	fixtureGit(t, f.ProjectRoot, "update-ref", "-d", r.RefName, r.HeadCommit)
+	adhoctest.Git(t, f.ProjectRoot, "update-ref", "refs/heads/other", r.HeadCommit)
+	adhoctest.Git(t, f.ProjectRoot, "update-ref", "-d", r.RefName, r.HeadCommit)
 	f.refuse(t, "FIX_BASE_MISSING")
 }
 
@@ -307,13 +307,13 @@ func TestAdhocFixRoundRemoteRefChangeRequiresRecovery(t *testing.T) {
 				f.complete(t)
 			}
 			other := t.TempDir()
-			fixtureGitInit(t, other)
-			fixtureGit(t, other, "-c", "user.name=Test", "-c", "user.email=test@example.invalid", "commit", "--allow-empty", "-qm", "unseen")
+			adhoctest.GitInit(t, other)
+			adhoctest.Git(t, other, "-c", "user.name=Test", "-c", "user.email=test@example.invalid", "commit", "--allow-empty", "-qm", "unseen")
 			ad := filepath.Join(t.TempDir(), "advertisement")
 			if err := os.WriteFile(ad, nil, 0600); err != nil {
 				t.Fatal(err)
 			}
-			fixtureGit(t, f.ProjectRoot, "remote", "add", "origin", other)
+			adhoctest.Git(t, f.ProjectRoot, "remote", "add", "origin", other)
 			git, err := exec.LookPath("git")
 			if err != nil {
 				t.Fatal(err)
@@ -325,8 +325,8 @@ func TestAdhocFixRoundRemoteRefChangeRequiresRecovery(t *testing.T) {
 			}
 			t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
 			f.observe(func(string) {
-				tip := fixtureGit(t, other, "rev-parse", "HEAD")
-				fixtureGit(t, other, "update-ref", "refs/heads/new", tip)
+				tip := adhoctest.Git(t, other, "rev-parse", "HEAD")
+				adhoctest.Git(t, other, "update-ref", "refs/heads/new", tip)
 				if err := os.WriteFile(ad, []byte(tip+"\trefs/heads/new\n"), 0600); err != nil {
 					t.Error(err)
 				}

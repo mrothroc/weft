@@ -25,7 +25,7 @@ func NonProject(t *testing.T) (string, dispatch.Deps) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	fixtureGitInit(t, root)
+	GitInit(t, root)
 	Git(t, root, "config", "user.name", "Fixture")
 	Git(t, root, "config", "user.email", "fixture@example.invalid")
 	if err := os.WriteFile(filepath.Join(root, "source.txt"), []byte("initial\n"), 0600); err != nil {
