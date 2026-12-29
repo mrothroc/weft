@@ -44,6 +44,11 @@ func TestContendedLegacyProbeRequiresWriterRefusal(t *testing.T) {
 
 func TestInitializeRefusesLegacyWithoutCheckpoint(t *testing.T) {
 	dir := t.TempDir()
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = root.Close() }()
 	source := filepath.Join(dir, "source.db")
 	db, err := sql.Open("sqlite", source)
 	if err != nil {
@@ -58,11 +63,11 @@ func TestInitializeRefusesLegacyWithoutCheckpoint(t *testing.T) {
 	path := filepath.Join(dir, "daemon.db")
 	before := make(map[string][]byte)
 	for _, suffix := range []string{"", "-wal"} {
-		data, err := os.ReadFile(source + suffix)
+		data, err := root.ReadFile("source.db" + suffix)
 		if err != nil {
 			t.Fatal(err)
 		}
-		if err := os.WriteFile(path+suffix, data, 0600); err != nil {
+		if err := root.WriteFile("daemon.db"+suffix, data, 0600); err != nil {
 			t.Fatal(err)
 		}
 		before[suffix] = data
@@ -72,7 +77,7 @@ func TestInitializeRefusesLegacyWithoutCheckpoint(t *testing.T) {
 		t.Fatalf("expected legacy metadata refusal, got %v", err)
 	}
 	for suffix, want := range before {
-		if got, err := os.ReadFile(path + suffix); err != nil || !bytes.Equal(got, want) {
+		if got, err := root.ReadFile("daemon.db" + suffix); err != nil || !bytes.Equal(got, want) {
 			t.Errorf("daemon.db%s changed on refusal: %v", suffix, err)
 		}
 	}
