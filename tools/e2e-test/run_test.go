@@ -45,6 +45,8 @@ func startWatchdog() func() { return func() {} }
 	t.Setenv("GONOPROXY", "none")
 	t.Setenv("GOSUMDB", "off")
 	t.Setenv("HOME", t.TempDir())
+	// A fixture make must not queue behind real checks for a host-wide CPU slot.
+	t.Setenv("WEFT_CHECK_NO_CPU_LIMIT", "1")
 	if out, err := fixtureCommand(copyRoot, "git", "init", "-q"); err != nil {
 		t.Fatalf("initialize fixture Git root: %v\n%s", err, out)
 	}

@@ -116,9 +116,9 @@ func fixtureGitDisableBackgroundMaintenance(t *testing.T, root string) {
 	Git(t, root, "config", "gc.auto", "0")
 }
 
-// fixtureGitInit initializes a fixture repository and immediately disables its
+// GitInit initializes a fixture repository and immediately disables its
 // background maintenance (see fixtureGitDisableBackgroundMaintenance).
-func fixtureGitInit(t *testing.T, root string, args ...string) string {
+func GitInit(t *testing.T, root string, args ...string) string {
 	t.Helper()
 	out := Git(t, root, append([]string{"init", "-q"}, args...)...)
 	fixtureGitDisableBackgroundMaintenance(t, root)
@@ -133,7 +133,7 @@ func New(t *testing.T, workflow bool) (string, *Engine, *ContentGate, *dispatch.
 	if err != nil {
 		t.Fatal(err)
 	}
-	fixtureGitInit(t, root)
+	GitInit(t, root)
 	Git(t, root, "config", "user.name", "Fixture")
 	Git(t, root, "config", "user.email", "fixture@example.invalid")
 	if err := os.WriteFile(filepath.Join(root, "source.txt"), []byte("initial\n"), 0600); err != nil {
@@ -199,6 +199,13 @@ func (e *Engine) Roots() []string {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	return append([]string(nil), e.roots...)
+}
+
+// Prompts returns the task specs the engine has received, in order.
+func (e *Engine) Prompts() []string {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	return append([]string(nil), e.prompts...)
 }
 
 func (g *ContentGate) Inputs() []worker.WorkflowGateInput {

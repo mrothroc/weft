@@ -22,7 +22,7 @@ PROBE = ".PHONY: __weft_shard_query\n__weft_shard_query:\n"
 FIELDS = {
     "gates", "root", "serial", "filter", "integration_tag", "integration",
     "nested", "timeout", "serial_timeout", "parallel_dispatch",
-    "parallel_template", "serial_template", "root_test_flags", "test_legs",
+    "parallel_template", "bounded_template", "serial_template", "root_test_flags", "test_legs",
 }
 
 # The tool projects these recipes rather than running their public targets in
@@ -30,7 +30,7 @@ FIELDS = {
 # changes and keep the read-only query independent of those recipe bodies.
 SUPPORTED_RECIPES = {
     "check-full": "6d67c553b77faee52564facbb814b54bd9c24a2d97de23378c108d0bf47e1622",
-    "test": "0bed3479136ce86f6b16bf3d093e17451a66b80ea2126b724e36bd38f53789b4",
+    "test": "8bf1d4cfb87ac5ce2361d22911ca852b1403c99da35dc4ca090e1e0090e54e77",
     "test-integration": "828a25314a8028de2f7a0c64a00f0cf1b8fb55002bcbbb579180bf1cdb2b0558",
     "check-modules": "e3d242a190fc308d28cf8d669a96a0639a2d3210eaa7ccfd823ac04bba87801a",
     ROOT_TEST: "e52dcfc74230659424df9458633233bd081a1ec8e4372b4ec843b3c582781234",
@@ -211,7 +211,7 @@ def read_selectors(root, env, goal, overrides=()):
         r'''parallel_pkgs="$$(printf '%s\n' "$$all_pkgs" | grep -vE '$(TIMING_SENSITIVE_PKG_RE)')" || exit $$?; '''
         r'''$(if $(2),parallel_pkgs="$$(printf '%s\n' "$$parallel_pkgs" | grep -vxF$(foreach p,$(2), -e $(p)))" '''
         '|| [ $$? -eq 1 ] || exit 2; [ -n "$$parallel_pkgs" ] || exit 0; )'
-        '$(call test_parallel_command,$(1),$$parallel_pkgs)'
+        '$(call test_parallel_command,$(1),$$parallel_pkgs,$(3))'
     )
     if fields["parallel_dispatch"] != dispatch:
         raise Refusal("unsupported root test package dispatcher")
@@ -227,6 +227,10 @@ def read_selectors(root, env, goal, overrides=()):
         "go", "run", "./tools/cli-test-build-context", "--", "test", timeout, "FLAGS", "PACKAGES",
     ]:
         raise Refusal("unsupported parallel test command template")
+    if shlex.split(fields["bounded_template"]) != [
+        "sh", "tools/check-cpu-budget/run", *shlex.split(fields["parallel_template"]),
+    ]:
+        raise Refusal("unsupported CPU-bounded test command template")
     if shlex.split(fields["serial_template"]) != [
         "go", "run", "./tools/e2e-test", "run", "-timeout=" + fields["serial_timeout"],
         "-count=1", "-p=1", "-parallel=1", "FLAGS", "PACKAGES",
