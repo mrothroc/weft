@@ -341,7 +341,8 @@ func (s *RunEventSession) permitsAfterFailure(ctx context.Context, e RunEvent) b
 	if e.Kind == "workspace_disposition" {
 		var disposition eventDisposition
 		return json.Unmarshal(e.Payload, &disposition) == nil &&
-			disposition.Value == WorktreeCleanupReady && preparedRetentionAllowed(ctx, s.binding)
+			(disposition.Value == WorktreeCleanupReady || disposition.Value == WorktreeInspectionOnly) &&
+			preparedRetentionAllowed(ctx, s.binding)
 	}
 	if e.Kind != "terminal_outcome" {
 		return false

@@ -6,6 +6,8 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -103,6 +105,16 @@ func runPoolStateRefusal(t *testing.T, state string, wantLaunches int, oldProvid
 		return gate.StageOutput{}, err
 	})
 	loop := newTestWorkerLoop(backend, backend, nil, func(string) (executor.RuntimeEngine, error) { return engine, nil }, provider, workerAcceptingGateRunner{}, WorkerIdentity{}, 1, time.Millisecond, time.Millisecond)
+	runErr := runRefusedAcquisition(t, loop, first, backend)
+	if launches != wantLaunches || provider.provisioned != 1 {
+		t.Fatalf("launches=%d provisioned=%d", launches, provider.provisioned)
+	}
+	return loop, backend, provider, runErr
+}
+
+func runRefusedAcquisition(t *testing.T, loop *WorkerLoop, first *executor.TaskLease, backend *entryRefusalBackend) error {
+	t.Helper()
+	state := backend.refuseState
 	// Take the one pool slot and run the first acquisition to retirement
 	// synchronously. This makes a stranded slot directly observable.
 	loop.sem <- struct{}{}
@@ -122,13 +134,13 @@ func runPoolStateRefusal(t *testing.T, state string, wantLaunches int, oldProvid
 		}
 	}
 	if !errors.As(runErr, &refusal) || refusal.Outcome != executor.ProgressReportRefused ||
-		!strings.Contains(runErr.Error(), "workflow_state "+`"`+state+`"`) || launches != wantLaunches ||
+		!strings.Contains(runErr.Error(), "workflow_state "+`"`+state+`"`) ||
 		slices.Contains(trace, "complete") || slices.Contains(trace, "escalate") || len(backend.drains) != 1 ||
-		failures != 1 || !slices.Contains(trace, "terminal:ack") || provider.provisioned != 1 {
-		t.Fatalf("fixture missed the acknowledged Fail after state refusal: launches=%d reports=%d provisioned=%d trace=%v err=%v",
-			launches, len(backend.drains), provider.provisioned, trace, runErr)
+		failures != 1 || !slices.Contains(trace, "terminal:ack") {
+		t.Fatalf("fixture missed the acknowledged Fail after state refusal: reports=%d trace=%v err=%v",
+			failures, trace, runErr)
 	}
-	return loop, backend, provider, runErr
+	return runErr
 }
 
 func TestPoolEntryRefusalSettlesEmptyDrainAndRecordsDisposition(t *testing.T) {
@@ -184,5 +196,58 @@ func TestPoolEntryRefusalOlderProviderKeepsUnknownDrainAndPermit(t *testing.T) {
 	}
 	if len(loop.sem) != 1 || len(loop.snapshotHandles()) != 0 || backend.lease == nil || provider.cleanedUp != 0 {
 		t.Fatalf("expected only the declared hold after retirement: occupied=%d handles=%d queued=%t cleanup=%d", len(loop.sem), len(loop.snapshotHandles()), backend.lease != nil, provider.cleanedUp)
+	}
+}
+
+func TestPoolRefusalAfterWork(t *testing.T) {
+	source := t.TempDir()
+	initGitRepo(t, source)
+	resumeCommit(t, source, "input")
+	provider, err := executor.NewManagedWorktreeProvisioner(executor.ManagedWorktreeConfig{BaseDir: filepath.Join(t.TempDir(), "managed"), SourceRoot: source})
+	if err != nil {
+		t.Fatal(err)
+	}
+	first := terminalLease()
+	// Enable persisted stage visits so completing work marks delivery attempted.
+	first.Workflow.ProcessYAML = strings.Replace(entryRefusalWorkflow, "executor_action: execute", "executor_action: execute, execution: {}", 1)
+	first.ExecutionID = "executor"
+	first.Contract = executor.TaskContract{ExecutionSettingsVersion: 1, ExecutorDefaults: executor.ExecutionSettingsSnapshot{"engine": {Adapter: "fixture"}}}
+	backend := &entryRefusalBackend{refuseState: "checking", drainPolicy: executor.ProcessDrainPolicy{Provider: "fixture", HoldsUnknown: true}}
+	var root string
+	engine := workerRuntimeEngineFunc(func(ctx context.Context, _ executor.TaskLease, ws *executor.Workspace) (gate.StageOutput, error) {
+		root = ws.RootDir
+		drain := executor.AttemptDrainFromContext(ctx)
+		if err := drain.Register(ctx, "launch"); err != nil {
+			return gate.StageOutput{}, err
+		}
+		return gate.StageOutput{}, drain.Finished(ctx, execproc.ProcessEvidence{Nonce: "launch", Joined: true, DrainKnown: true})
+	})
+	loop := newTestWorkerLoop(backend, backend, nil, func(string) (executor.RuntimeEngine, error) { return engine, nil }, provider, workerAcceptingGateRunner{}, WorkerIdentity{}, 1, time.Millisecond, time.Millisecond)
+	state := &isolatedRunState{artifactRunState: artifactRunState{c: executor.RunStateContext{
+		Run: first.Run, ExecutionID: first.ExecutionID, AuthorRef: "executor",
+		Subject:  executor.RunStateSubject{TaskRef: first.TaskID},
+		Workflow: executor.RunStateWorkflow{SHA256: "sha"},
+	}}}
+	loop.SetRunCapabilityFactory(func(context.Context, executor.TaskLease) (RunExecutionCapabilities, error) {
+		return RunExecutionCapabilities{ExecutionSettingsVersion: 1, RunStates: state}, nil
+	})
+	runErr := runRefusedAcquisition(t, loop, first, backend)
+	if len(state.s.StageVisits) != 1 || state.s.StageVisits[0].Status != "complete" {
+		t.Fatalf("expected completed visit, got %+v: %v", state.s.StageVisits, runErr)
+	}
+	var recovery *executor.GateEvaluationRecoveryError
+	if errors.As(runErr, &recovery) || root == "" || backend.drains[0].State != "proven_drained" || len(loop.sem) != 0 {
+		t.Fatalf("post-work refusal: trace=%v drains=%+v occupied=%d err=%v", backend.trace.snapshot(), backend.drains, len(loop.sem), runErr)
+	}
+	raw, err := os.ReadFile(filepath.Join(filepath.Dir(root), "record.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var record executor.WorktreeRecord
+	if err := json.Unmarshal(raw, &record); err != nil || record.RecoveryDisposition != executor.WorktreeInspectionOnly {
+		t.Fatalf("disposition=%q decode=%v run=%v", record.RecoveryDisposition, err, runErr)
+	}
+	if _, err := os.Stat(root); err != nil {
+		t.Fatal(err)
 	}
 }

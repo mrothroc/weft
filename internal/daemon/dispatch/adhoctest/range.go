@@ -5,6 +5,7 @@ package adhoctest
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"testing"
@@ -30,6 +31,7 @@ type RangeTaskPolicy struct {
 	Driver        *adhocpolicy.Provider
 	releaseErr    error
 	stateErr      error
+	RefuseState   string
 }
 
 func (p *RangeTaskPolicy) Get(context.Context, string) (*dispatch.DispatchTask, error) {
@@ -64,6 +66,9 @@ func (p *RangeTaskPolicy) Call(ctx context.Context, method string, raw json.RawM
 				}
 				if err := json.Unmarshal(params.Operation.Command, &command); err != nil {
 					return "", err
+				}
+				if command.State == p.RefuseState && p.RefuseState != "" {
+					return "", fmt.Errorf("fixture refused %s", command.State)
 				}
 				p.Current = command.State
 			}
