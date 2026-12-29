@@ -304,7 +304,7 @@ func TestCLIFamilyGateSelection(t *testing.T) {
 	}
 	dir := t.TempDir()
 	writeMakeTestFixture(t, dir, data)
-	packages := []string{"internal/cli", "internal/cli/enrolltest", "internal/cli/recoverytest"}
+	packages := []string{"internal/cli", "internal/cli/enrolltest", "internal/cli/foregroundtest", "internal/cli/recoverytest"}
 	for _, pkg := range packages {
 		toolchainWrite(t, filepath.Join(dir, pkg, "family_test.go"), "package fixture\n")
 	}

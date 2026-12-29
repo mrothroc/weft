@@ -51,6 +51,40 @@ enrolltest TestAdhocEnrollSupportedMarker unix
 enrolltest TestAdhocEnrollThenLazyDispatchKeepsIssuer darwin || linux
 enrolltest TestB1EnrollmentCompilerIsolation unix
 enrolltest TestB1EnrollmentInputIsolation unix
+foregroundtest TestAdhocCompletionAutoEnqueuesTaskResult darwin || linux
+foregroundtest TestAdhocDispatchRetainsRedactedEngineStderrTail darwin || linux
+foregroundtest TestAdhocEngineProvenanceReportsEffectiveStageModel darwin || linux
+cli TestAdhocPromptIncludesLocalCommitRule darwin || linux
+foregroundtest TestAdhocResultKeepsRunDefaultEngineProvenance darwin || linux
+cli TestAdhocTimeoutIsARunDeadline darwin || linux
+cli TestAdhocWorkflowPromptIncludesLocalCommitRule darwin || linux
+foregroundtest TestAutoEnqueueAdmissionRefused darwin || linux
+foregroundtest TestAutoEnqueueConflictingTerminalReports darwin || linux
+foregroundtest TestAutoEnqueueDefaultOffAllowsOnlyExactManualAttempt darwin || linux
+foregroundtest TestAutoEnqueueOnlyCleanHumanReview darwin || linux
+foregroundtest TestAutoEnqueuePolicyAndRedelivery darwin || linux
+foregroundtest TestAutoEnqueueQueueBusy darwin || linux
+foregroundtest TestAutoEnqueueStoreError darwin || linux
+foregroundtest TestAutoEnqueueTasklessJSON darwin || linux
+foregroundtest TestCLIAdhocEngineProvenanceExecutorDefaultModel darwin || linux
+foregroundtest TestCLIAdhocEngineProvenanceTextAndJSON darwin || linux
+cli TestDispatchAuthorityRootRefusalDiagnostics darwin || linux
+cli TestDispatchCompleteRefusalOutcome darwin || linux
+cli TestDispatchRefusalDiagnostics darwin || linux
+cli TestDispatchRetainedTaskBindingRefusesAcrossLinkedWorktrees darwin || linux
+cli TestDispatchRetainedTaskBindingRefusesBeforeEffects darwin || linux
+foregroundtest TestEscalatedIngressRequiresHumanAcceptance darwin || linux
+foregroundtest TestFailedOrRefusedRunNeverEnqueues darwin || linux
+foregroundtest TestLandIngressJournalOwnsRepeatImport darwin || linux
+foregroundtest TestPendingReviewCanNeverLand darwin || linux
+cli TestSingleShotWorkflowDispute darwin || linux
+cli TestSingleShotWorkflowLiveOutput darwin || linux
+cli TestSingleShotWorkflowOutcomes darwin || linux
+cli TestTasksDispatchAdhocFlagsRefusedForPoolAndNamed darwin || linux
+cli TestTasksDispatchAdhocPromptFileStdinAndTimeout darwin || linux
+cli TestTasksDispatchNoRangeBaseline darwin || linux
+cli TestTerminalPhaseBoundedByLeaseAndParentDeadline darwin || linux
+cli TestTerminalPhaseRoundTripsDelayedCompleteWithoutRetainedBinding darwin || linux
 recoverytest TestRecoveryListDispositionAgreesWithDiscard -
 recoverytest TestWorkspaceRecoveryDiscardConcurrentOperators unix
 recoverytest TestWorkspaceRecoveryDiscardDirtyResultRequiresJoinedLaunch darwin || linux
