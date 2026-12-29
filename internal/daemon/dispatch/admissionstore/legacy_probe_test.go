@@ -11,7 +11,7 @@ import (
 	"wefthq.dev/weft/internal/daemon/escalation"
 )
 
-func TestContendedLegacyProbeRequiresWriterRefusal(t *testing.T) {
+func TestContendedLegacyWriterRefusal(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "daemon.db")
 	holder, err := sql.Open("sqlite", path)
 	if err != nil {
@@ -22,7 +22,7 @@ func TestContendedLegacyProbeRequiresWriterRefusal(t *testing.T) {
 	if _, err := holder.Exec("PRAGMA journal_mode=DELETE; CREATE TABLE escalations(id TEXT); BEGIN EXCLUSIVE"); err != nil {
 		t.Fatal(err)
 	}
-	// Deny the read-only probe, then let the writer see the legacy table.
+	// Opening the pool must leave the first read to the reserved writer.
 	ctx := t.Context()
 	db, err := New(path).open(ctx, true)
 	if err != nil {
@@ -42,8 +42,11 @@ func TestContendedLegacyProbeRequiresWriterRefusal(t *testing.T) {
 	}
 }
 
-func TestInitializeRefusesLegacyWithoutCheckpoint(t *testing.T) {
-	dir := t.TempDir()
+func TestAdmissionRefusesLegacyWithoutCheckpoint(t *testing.T) {
+	dir, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
 	root, err := os.OpenRoot(dir)
 	if err != nil {
 		t.Fatal(err)
@@ -72,13 +75,35 @@ func TestInitializeRefusesLegacyWithoutCheckpoint(t *testing.T) {
 		}
 		before[suffix] = data
 	}
-	var legacy *escalation.LegacyEscalationSchemaError
-	if err := New(path).Initialize(t.Context()); !errors.As(err, &legacy) || legacy.Table != "_escalation_meta" {
-		t.Fatalf("expected legacy metadata refusal, got %v", err)
-	}
-	for suffix, want := range before {
-		if got, err := root.ReadFile("daemon.db" + suffix); err != nil || !bytes.Equal(got, want) {
-			t.Errorf("daemon.db%s changed on refusal: %v", suffix, err)
-		}
+	s := New(path)
+	ctx := t.Context()
+	for name, attempt := range map[string]func() error{
+		"initialize": func() error { return s.Initialize(ctx) },
+		"existing": func() error {
+			handle, err := s.open(ctx, false)
+			if handle != nil {
+				_ = handle.Close()
+			}
+			return err
+		},
+		"enable WAL": func() error { _, err := s.EnableWAL(ctx); return err },
+		"file effect": func() error {
+			return s.withFileEffect(ctx, true, func() error {
+				t.Error("legacy journal admitted a file effect")
+				return nil
+			})
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			var legacy *escalation.LegacyEscalationSchemaError
+			if err := attempt(); !errors.As(err, &legacy) || legacy.Table != "_escalation_meta" {
+				t.Fatalf("expected legacy metadata refusal, got %v", err)
+			}
+			for suffix, want := range before {
+				if got, err := root.ReadFile("daemon.db" + suffix); err != nil || !bytes.Equal(got, want) {
+					t.Errorf("daemon.db%s changed on refusal: %v", suffix, err)
+				}
+			}
+		})
 	}
 }

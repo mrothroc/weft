@@ -244,15 +244,18 @@ func (s *Store) openRenewal(ctx context.Context, path string) error {
 	// The driver's busy wait does not promptly honor context cancellation.
 	// Return contention immediately; the worker retries within confirmed authority.
 	var err error
-	if err = inboxschema.Probe(ctx, path, 0); err != nil {
-		return err
-	}
 	s.renewalDB, err = sql.Open("sqlite", connectionURI(path, true))
 	if err == nil {
 		s.renewal, err = s.renewalDB.Conn(ctx)
 	}
 	if err == nil {
 		err = verifyIssuerWAL(ctx, s.renewal)
+		if err != nil {
+			err = errors.Join(err, s.renewal.Close())
+			s.renewal = nil
+			err = inboxschema.CloseRejected(s.renewalDB, err)
+			s.renewalDB = nil
+		}
 	}
 	return err
 }
@@ -469,15 +472,12 @@ func verifyIssuerWAL(ctx context.Context, q interface {
 }
 
 func openVerifiedIssuerDB(ctx context.Context, dsn string) (*sql.DB, error) {
-	if err := inboxschema.ProbeDSN(ctx, dsn, 0); err != nil {
-		return nil, err
-	}
 	db, err := sql.Open("sqlite", dsn)
 	if err != nil {
 		return nil, err
 	}
 	if err = verifyIssuerWAL(ctx, db); err != nil {
-		return nil, errors.Join(err, db.Close())
+		return nil, inboxschema.CloseRejected(db, err)
 	}
 	return db, nil
 }

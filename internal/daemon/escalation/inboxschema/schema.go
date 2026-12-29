@@ -12,9 +12,7 @@ import (
 	"strconv"
 	"strings"
 
-	"modernc.org/sqlite"
-	sqlite3 "modernc.org/sqlite/lib"
-
+	_ "modernc.org/sqlite"
 	"wefthq.dev/weft/internal/daemon/sqliteuri"
 )
 
@@ -71,17 +69,6 @@ func ProbeDSN(ctx context.Context, dsn string, busyMillis int) error {
 // Probe reads committed WAL data without allowing recovery, a journal-mode
 // switch or a checkpoint on close. Creation policy stays with the real opener.
 func Probe(ctx context.Context, path string, busyMillis int) error {
-	return probe(ctx, path, busyMillis, false)
-}
-
-// ProbeBeforeWriter protects against checkpointing legacy WAL on last close.
-// Only use it when the caller checks the catalog again under its reservation:
-// a contended read leaves the wait and the decision to that writer.
-func ProbeBeforeWriter(ctx context.Context, path string) error {
-	return probe(ctx, path, 0, true)
-}
-
-func probe(ctx context.Context, path string, busyMillis int, deferBusy bool) error {
 	info, err := os.Stat(path)
 	if errors.Is(err, os.ErrNotExist) {
 		return nil
@@ -101,8 +88,33 @@ func probe(ctx context.Context, path string, busyMillis int, deferBusy bool) err
 		return err
 	}
 	err = CheckCatalog(ctx, db)
-	if busy, ok := err.(*sqlite.Error); deferBusy && ok && (busy.Code() == sqlite3.SQLITE_BUSY || busy.Code() == sqlite3.SQLITE_BUSY_RECOVERY) {
-		err = nil
-	}
 	return errors.Join(err, db.Close())
+}
+
+// CloseRejected closes an opener's private pool after its connection has
+// returned. On legacy refusal, keep a native read-only attachment through
+// writable close so SQLite cannot checkpoint committed history into main.
+// Cleanup runs even if the request was canceled after reading the catalog.
+func CloseRejected(db *sql.DB, cause error) (err error) {
+	var legacy *LegacyEscalationSchemaError
+	if !errors.As(cause, &legacy) {
+		return errors.Join(cause, db.Close())
+	}
+	var path string
+	if err = db.QueryRow("SELECT file FROM pragma_database_list WHERE name='main'").Scan(&path); err != nil || path == "" {
+		return errors.Join(cause, err, db.Close())
+	}
+	reader, err := sql.Open("sqlite", sqliteuri.File(path, "mode=ro"))
+	if err != nil {
+		return errors.Join(cause, err, db.Close())
+	}
+	defer func() { err = errors.Join(err, reader.Close()) }()
+	tx, err := reader.Begin()
+	if err != nil {
+		return errors.Join(cause, err, db.Close())
+	}
+	defer func() { err = errors.Join(err, tx.Rollback()) }()
+	var version int
+	err = tx.QueryRow("PRAGMA main.schema_version").Scan(&version)
+	return errors.Join(cause, err, db.Close())
 }
