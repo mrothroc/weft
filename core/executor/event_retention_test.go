@@ -95,9 +95,15 @@ func TestEventSessionPostConfirmationRetention(t *testing.T) {
 			f := NewRunFinalizer(ctx, RunFinalizerConfig{Lease: TaskLease{Run: binding.Run, TaskID: binding.TaskID, ExecutionID: binding.ExecutionID, LeaseToken: binding.Lease.Token, LeaseGeneration: binding.Lease.Generation}, Source: source, Provisioner: projected, Checkpoints: NewSinkCheckpointStore(session, store)})
 			f.SetWorkspace(ws)
 			request := Finalization{Payload: TerminalPayload{Kind: TerminalReportFail, Reason: "progress refused"}, AcceptedResult: &HandledRunError{Reason: "progress refused"}, CleanupErrorsFatal: true}
+			request.InspectionRequired = arm == "ordinary_positive"
 			prepared, err := f.Prepare(ctx, request)
 			if err != nil {
 				t.Fatal(err)
+			}
+			if arm == "ordinary_positive" {
+				if err := projected.(WorkspaceDispositionRecorder).RecordWorkspaceDisposition(prepared, ws, WorktreeInspectionOnly); err == nil || len(trace) != 0 {
+					t.Fatal("inspection admitted before Fail confirmation")
+				}
 			}
 			if arm == "pre_confirmation" || arm == "lost_authority" {
 				if arm == "lost_authority" {
@@ -135,15 +141,19 @@ func TestEventSessionPostConfirmationRetention(t *testing.T) {
 			if !owner.CanCleanup() {
 				t.Fatalf("Fail not confirmed: %v", result)
 			}
-			if arm == "ordinary_positive" || arm == "without_frozen_context" {
-				before := len(trace)
-				value := WorktreeInspectionOnly
-				if arm == "without_frozen_context" {
-					value = WorktreeCleanupReady
-					prepared = ctx
+			if arm == "ordinary_positive" {
+				want := []string{"fail", "clear", "disposition:" + WorktreeInspectionOnly}
+				if _, err := os.Stat(root); err != nil || !reflect.DeepEqual(trace, want) {
+					t.Fatalf("inspection retention: trace=%v stat=%v result=%v", trace, err, result)
 				}
-				if projected.(WorkspaceDispositionRecorder).RecordWorkspaceDisposition(prepared, ws, value) == nil || len(trace) != before {
-					t.Fatal("ordinary disposition bypassed required-failure barrier")
+				return
+			}
+			if arm == "without_frozen_context" {
+				for _, value := range []string{WorktreeCleanupReady, WorktreeInspectionOnly} {
+					before := len(trace)
+					if projected.(WorkspaceDispositionRecorder).RecordWorkspaceDisposition(ctx, ws, value) == nil || len(trace) != before {
+						t.Fatalf("%s admitted without prepared Fail", value)
+					}
 				}
 				return
 			}
