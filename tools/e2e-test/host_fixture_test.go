@@ -101,5 +101,9 @@ func copyHostHarness(t *testing.T, root string) {
 			}
 		}
 	}
+	// make test runs its parallel leg through the CPU limiter's entry point. The
+	// fixture sets WEFT_CHECK_NO_CPU_LIMIT, so the script runs the command directly
+	// and never waits for a host-wide slot.
+	copySource("tools/check-cpu-budget/run")
 	copySource("Makefile")
 }
