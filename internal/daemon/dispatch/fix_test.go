@@ -60,7 +60,7 @@ func newFixFixture(t *testing.T, native bool) *fixFixture {
 	in.Workflow = "opaque-baseline"
 	deps.BootConfig.ExecutorDefaults = executor.ExecutionSettingsSnapshot{"fixture": {Adapter: "fixture", Model: "local"}}
 	deps.Adhoc.ExecutionSettingsVersion = executor.ExecutionSettingsVersion
-	ctx := execproc.WithProcessIdentityProbe(t.Context(), timeoutSnapshotDrainProbe{})
+	ctx := execproc.WithProcessIdentityProbe(t.Context(), adhoctest.SnapshotDrainProbe{})
 	f := &fixFixture{Deps: deps, in: in, engine: engine, policy: p, ctx: ctx}
 	return f
 }
@@ -113,7 +113,7 @@ func TestAdhocFixRoundStartsFromRetainedResultBranch(t *testing.T) {
 		}
 	})
 	log := filepath.Join(t.TempDir(), "forbidden")
-	installTimeoutSnapshotGitShim(t, func(string) string {
+	adhoctest.InstallGitShim(t, func(string) string {
 		return "case \" $* \" in *' fetch '*|*' push '*|*' clone '*|*' pull '*) echo forbidden >> '" + log + "'; exit 91;; esac\n"
 	})
 	svc := dispatch.NewService(f.Deps)

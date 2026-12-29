@@ -11,12 +11,13 @@ import (
 
 	"wefthq.dev/weft/core/worker"
 	"wefthq.dev/weft/internal/daemon/dispatch"
+	"wefthq.dev/weft/internal/daemon/dispatch/adhoctest"
 	"wefthq.dev/weft/internal/testutil/runtimeenv"
 )
 
 func TestRunOutcomeDirectSubmitAndReplay(t *testing.T) {
 	runtimeenv.SetRuntimeRoot(t)
-	root, _, _, adhoc, deps := adhocFixture(t, false)
+	root, _, _, adhoc, deps := adhoctest.New(t, false)
 	layout, err := adhoc.RuntimeInputs.Layout()
 	if err != nil {
 		t.Fatal(err)
@@ -29,7 +30,7 @@ func TestRunOutcomeDirectSubmitAndReplay(t *testing.T) {
 		}
 	}
 	s := dispatch.NewService(deps)
-	input := adhocInput()
+	input := adhoctest.Input()
 	input.AdmissionKey = "direct"
 	out, err := s.Dispatch(t.Context(), input)
 	if !errors.Is(err, context.Canceled) {
@@ -55,13 +56,13 @@ func TestRunOutcomeDirectSubmitAndReplay(t *testing.T) {
 
 func TestRunOutcomeRegistrationFailsBeforeExecution(t *testing.T) {
 	runtime := runtimeenv.SetRuntimeRoot(t)
-	_, engine, _, _, deps := adhocFixture(t, false)
+	_, engine, _, _, deps := adhoctest.New(t, false)
 	foreign := t.TempDir()
 	if err := os.Symlink(foreign, filepath.Join(runtime, "run-outcomes")); err != nil {
 		t.Fatal(err)
 	}
-	out, err := dispatch.NewService(deps).Dispatch(t.Context(), adhocInput())
-	if err == nil || out.RunID == "" || len(engine.roots) != 0 || out.Observation != nil {
+	out, err := dispatch.NewService(deps).Dispatch(t.Context(), adhoctest.Input())
+	if err == nil || out.RunID == "" || len(engine.Roots()) != 0 || out.Observation != nil {
 		t.Fatalf("unsafe registration: %v, %+v", err, out)
 	}
 	if entries, err := os.ReadDir(foreign); err != nil || len(entries) != 0 {

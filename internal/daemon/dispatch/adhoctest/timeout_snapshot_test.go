@@ -1,6 +1,6 @@
 //go:build darwin || linux
 
-package dispatch_test
+package adhoctest
 
 import (
 	"context"
@@ -11,7 +11,6 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
-	"syscall"
 	"testing"
 	"time"
 
@@ -84,16 +83,16 @@ func testAdhocTimeoutSnapshot(t *testing.T, want string, workflow bool) {
 	t.Setenv("GIT_CONFIG_NOSYSTEM", "1")
 	var deps dispatch.Deps
 	var root string
-	input := adhocInput()
+	input := Input()
 	if workflow {
-		var policy *rangeTaskPolicy
-		deps, _, policy = rangedFixture(t, fullRangeBaselineWorkflow, &fullRangeBaselineGates{})
-		root = policy.root
+		var policy *RangeTaskPolicy
+		deps, _, policy = Ranged(t, BaselineWorkflow, &BaselineGates{})
+		root = policy.Root
 		input = dispatch.DispatchInput{Placement: "adhoc", EnqueueInput: dispatch.EnqueueInput{
 			TaskID: "item", Executor: "fixture", Workflow: "opaque-baseline",
 		}}
 	} else {
-		root, _, _, _, deps = adhocFixture(t, false)
+		root, _, _, _, deps = New(t, false)
 	}
 	adhoc := deps.Adhoc
 	ignore := filepath.Join(root, ".gitignore")
@@ -105,12 +104,12 @@ func testAdhocTimeoutSnapshot(t *testing.T, want string, workflow bool) {
 	if err := errors.Join(err, f.Close()); err != nil {
 		t.Fatal(err)
 	}
-	fixtureGit(t, root, "add", ".gitignore")
-	fixtureGit(t, root, "commit", "-qm", "fixture ignores")
-	base := fixtureGit(t, root, "rev-parse", "HEAD")
+	Git(t, root, "add", ".gitignore")
+	Git(t, root, "commit", "-qm", "fixture ignores")
+	base := Git(t, root, "rev-parse", "HEAD")
 	ready, source := executortest.ReadinessTimeout(t)
 	binary := filepath.Join(t.TempDir(), "engine")
-	common := fixtureGit(t, root, "rev-parse", "--path-format=absolute", "--git-common-dir")
+	common := Git(t, root, "rev-parse", "--path-format=absolute", "--git-common-dir")
 	quote := func(s string) string { return "'" + strings.ReplaceAll(s, "'", "'\\''") + "'" }
 	script := `#!/bin/sh
 set -eu
@@ -156,7 +155,7 @@ printf 'private\n' > .pig-work/log
 			case "terminal_outcome":
 				steps = append(steps, "terminal")
 				terminal = event.Payload
-				if want == "published" && fixtureGit(t, root, "for-each-ref", "--format=%(objectname)", "refs/heads/weft/lease") == base {
+				if want == "published" && Git(t, root, "for-each-ref", "--format=%(objectname)", "refs/heads/weft/lease") == base {
 					t.Error("terminal delivery began before the snapshot moved the ref")
 				}
 			case "workspace_disposition":
@@ -186,7 +185,7 @@ printf 'private\n' > .pig-work/log
 		}
 		return nil
 	})
-	var probe execproc.ProcessIdentityProbe = timeoutSnapshotDrainProbe{}
+	var probe execproc.ProcessIdentityProbe = SnapshotDrainProbe{}
 	if want == "drain_unproven" {
 		probe = publicationDrainProbe{}
 	}
@@ -203,7 +202,7 @@ printf 'private\n' > .pig-work/log
 		t.Fatalf("fixture engine exited before signaling readiness: %v", runErr)
 	}
 	if want == "clean" {
-		if ref := fixtureGit(t, root, "for-each-ref", "--format=%(refname)", "refs/heads/weft/lease"); ref != "" ||
+		if ref := Git(t, root, "for-each-ref", "--format=%(refname)", "refs/heads/weft/lease"); ref != "" ||
 			out.Result != nil || out.SnapshotStatus != executor.SnapshotClean || !errors.Is(runErr, executor.ErrExecutionTimeout) {
 			t.Fatalf("clean failed timeout did not dispose of the unmoved branch: %q / %+v / %v", ref, out, runErr)
 		}
@@ -212,7 +211,7 @@ printf 'private\n' > .pig-work/log
 	if out.Result == nil || out.Observation == nil {
 		t.Fatalf("timeout lost its retained result: %+v, %v", out, runErr)
 	}
-	head := fixtureGit(t, root, "rev-parse", out.Result.RefName)
+	head := Git(t, root, "rev-parse", out.Result.RefName)
 	if want == "published" && head == base {
 		if data, err := os.ReadFile(filepath.Join(retained, "new.txt")); err != nil || string(data) != "new test\n" {
 			t.Fatalf("baseline did not write the recovery-only material: %q %v, %v", data, err, runErr)
@@ -264,18 +263,18 @@ printf 'private\n' > .pig-work/log
 		!out.Observation.Terminal.Confirmed || out.Observation.Terminal.Kind != executor.TerminalReportFail {
 		t.Fatalf("snapshot changed terminal: %s %d, %+v, %v", status, exit, out.Observation.Terminal, runErr)
 	}
-	if head != out.Result.HeadCommit || fixtureGit(t, root, "rev-list", "--parents", "-n", "1", head) != head+" "+base ||
-		!strings.Contains(fixtureGit(t, root, "show", "-s", "--format=%B", head), "\nWeft-Result-Kind: uncommitted_snapshot/v1") ||
+	if head != out.Result.HeadCommit || Git(t, root, "rev-list", "--parents", "-n", "1", head) != head+" "+base ||
+		!strings.Contains(Git(t, root, "show", "-s", "--format=%B", head), "\nWeft-Result-Kind: uncommitted_snapshot/v1") ||
 		!strings.Contains(string(raw), `"result_kind":"uncommitted_snapshot"`) {
 		t.Fatalf("missing retained marked snapshot: head=%s outcome=%s", head, raw)
 	}
-	if names := fixtureGit(t, root, "diff", "--name-only", base, head); names != "new.txt\nresult.txt\nsource.txt" {
+	if names := Git(t, root, "diff", "--name-only", base, head); names != "new.txt\nresult.txt\nsource.txt" {
 		t.Fatalf("snapshot paths = %q", names)
 	}
-	if got := fixtureGit(t, root, "show", head+":result.txt"); got != "engine content\nworking copy" {
+	if got := Git(t, root, "show", head+":result.txt"); got != "engine content\nworking copy" {
 		t.Fatalf("snapshot did not take working bytes: %q", got)
 	}
-	if got := fixtureGit(t, retained, "show", ":result.txt"); got != "engine content" {
+	if got := Git(t, retained, "show", ":result.txt"); got != "engine content" {
 		t.Fatalf("snapshot changed the real index: %q", got)
 	}
 	record, err := os.ReadFile(filepath.Join(filepath.Dir(retained), "record.json"))
@@ -299,8 +298,8 @@ printf 'private\n' > .pig-work/log
 
 func installTimeoutSnapshotRefRace(t *testing.T, root, base string) string {
 	t.Helper()
-	competing := fixtureGit(t, root, "commit-tree", base+"^{tree}", "-p", base, "-m", "competing ref")
-	installTimeoutSnapshotGitShim(t, func(git string) string {
+	competing := Git(t, root, "commit-tree", base+"^{tree}", "-p", base, "-m", "competing ref")
+	InstallGitShim(t, func(git string) string {
 		return `previous=''
 for arg do
   if [ "$previous" = '--no-deref' ]; then
@@ -318,43 +317,11 @@ done
 func installTimeoutSnapshotWriteDeadline(t *testing.T) <-chan struct{} {
 	t.Helper()
 	ready, deadline := executortest.ReadinessTimeout(t)
-	installTimeoutSnapshotGitShim(t, func(string) string {
+	InstallGitShim(t, func(string) string {
 		return `case " $* " in
 	*' hash-object -w --no-filters --stdin ') ` + ready + ` ;;
 esac
 `
 	})
 	return deadline(0)
-}
-
-func installTimeoutSnapshotGitShim(t *testing.T, body func(string) string) {
-	t.Helper()
-	git, err := exec.LookPath("git")
-	if err != nil {
-		t.Fatal(err)
-	}
-	dir := t.TempDir()
-	executortest.WriteFakeExecutable(t, filepath.Join(dir, "git"), "#!/bin/sh\n"+body(git)+"exec '"+git+"' \"$@\"\n")
-	t.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
-}
-
-type timeoutSnapshotDrainProbe struct{}
-
-func (timeoutSnapshotDrainProbe) Capture(_ context.Context, pid int) (execproc.ProcessIdentity, error) {
-	return execproc.ProcessIdentity{PID: pid, Group: pid, Birth: "snapshot fixture"}, nil
-}
-
-func (timeoutSnapshotDrainProbe) Census(ctx context.Context) ([]execproc.ProcessIdentity, error) {
-	scope, ok := execproc.CensusScopeFromContext(ctx)
-	if !ok {
-		return nil, errors.New("fixture census lacks leader")
-	}
-	err := syscall.Kill(scope.Leader.PID, 0)
-	if errors.Is(err, syscall.ESRCH) {
-		return nil, nil
-	}
-	if err != nil {
-		return nil, err
-	}
-	return []execproc.ProcessIdentity{scope.Leader}, nil
 }
