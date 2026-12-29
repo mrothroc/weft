@@ -12,7 +12,9 @@ import (
 	"strconv"
 	"strings"
 
-	_ "modernc.org/sqlite"
+	"modernc.org/sqlite"
+	sqlite3 "modernc.org/sqlite/lib"
+
 	"wefthq.dev/weft/internal/daemon/sqliteuri"
 )
 
@@ -69,6 +71,17 @@ func ProbeDSN(ctx context.Context, dsn string, busyMillis int) error {
 // Probe reads committed WAL data without allowing recovery, a journal-mode
 // switch or a checkpoint on close. Creation policy stays with the real opener.
 func Probe(ctx context.Context, path string, busyMillis int) error {
+	return probe(ctx, path, busyMillis, false)
+}
+
+// ProbeBeforeWriter protects against checkpointing legacy WAL on last close.
+// Only use it when the caller checks the catalog again under its reservation:
+// a contended read leaves the wait and the decision to that writer.
+func ProbeBeforeWriter(ctx context.Context, path string) error {
+	return probe(ctx, path, 0, true)
+}
+
+func probe(ctx context.Context, path string, busyMillis int, deferBusy bool) error {
 	info, err := os.Stat(path)
 	if errors.Is(err, os.ErrNotExist) {
 		return nil
@@ -88,5 +101,8 @@ func Probe(ctx context.Context, path string, busyMillis int) error {
 		return err
 	}
 	err = CheckCatalog(ctx, db)
+	if busy, ok := err.(*sqlite.Error); deferBusy && ok && (busy.Code() == sqlite3.SQLITE_BUSY || busy.Code() == sqlite3.SQLITE_BUSY_RECOVERY) {
+		err = nil
+	}
 	return errors.Join(err, db.Close())
 }

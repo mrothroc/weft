@@ -64,13 +64,18 @@ func (s *Store) open(ctx context.Context, create bool) (*sql.DB, error) {
 	mode := "rw"
 	if create {
 		mode = "rwc"
+		// Leave contention to BEGIN IMMEDIATE during enrollment bootstrap.
+		// All creation paths check the catalog under CheckMaintenanceWriter
+		// before initialization, WAL conversion or file effects.
+		if err := inboxschema.ProbeBeforeWriter(ctx, s.path); err != nil {
+			return nil, err
+		}
+	} else if err := inboxschema.Probe(ctx, s.path, s.busyTimeoutMillis()); err != nil {
+		return nil, err
 	}
 	// busy_timeout is set by the DSN on every connection: database/sql replaces
 	// a connection the driver reports bad, and the WAL switch below discards
 	// its own, so a one-shot setting would leave the replacement without one.
-	if err := inboxschema.Probe(ctx, s.path, s.busyTimeoutMillis()); err != nil {
-		return nil, err
-	}
 	db, err := sql.Open("sqlite", sqliteuri.File(s.path, "mode="+mode+"&_pragma=busy_timeout("+strconv.Itoa(s.busyTimeoutMillis())+")"))
 	if err != nil {
 		return nil, err
