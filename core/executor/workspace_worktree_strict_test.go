@@ -89,13 +89,22 @@ func TestWorktreeRecordPrivateStoreSchema(t *testing.T) {
 	if err != nil || !record.Equal(previous) {
 		t.Fatalf("v8 changed: %v", err)
 	}
-	raw, err := os.ReadFile(path)
+	root, err := os.OpenRoot(filepath.Dir(path))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() {
+		if err := root.Close(); err != nil {
+			t.Error(err)
+		}
+	}()
+	raw, err := root.ReadFile(worktreeRecordFileName)
 	if err != nil {
 		t.Fatal(err)
 	}
 	for _, field := range []string{"store_id", "execution_id", "private_store"} {
 		changed := strings.Replace(string(raw), "{", "{"+strconv.Quote(field)+":null,", 1)
-		if err := os.WriteFile(path, []byte(changed), 0600); err != nil {
+		if err := root.WriteFile(worktreeRecordFileName, []byte(changed), 0600); err != nil {
 			t.Fatal(err)
 		}
 		if _, err := readWorktreeRecord(path); err == nil {

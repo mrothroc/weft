@@ -240,12 +240,12 @@ func (w *Workspace) BindPrivateDelivery(guard func(context.Context, func(context
 	}
 }
 
-func (r *WorktreeRecord) removePrivateRepos(dir string) error {
+func (r *WorktreeRecord) removePrivateRepos(dir string) (err error) {
 	root, err := os.OpenRoot(dir)
 	if err != nil {
 		return err
 	}
-	defer root.Close()
+	defer func() { err = errors.Join(err, root.Close()) }()
 	for _, repo := range r.privatePaths() {
 		name := filepath.Base(repo.path)
 		id, err := privateDirectoryID(repo.path)

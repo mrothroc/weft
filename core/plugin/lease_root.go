@@ -49,7 +49,7 @@ type LeaseRootContext struct {
 }
 
 func (c LeaseRootContext) Validate() error {
-	if c.Version != 1 || !leaseRootRandomValid(c.Reference) || !leaseRootRandomValid(c.HostIncarnation) || c.Audience == "" || !c.LeaseRootCorrelation.Valid() {
+	if c.Version != 1 || !leaseRootRandomValid(c.Reference) || !leaseRootRandomValid(c.HostIncarnation) || c.Audience == "" || !c.Valid() {
 		return errors.New("lease_root_context_invalid")
 	}
 	return nil

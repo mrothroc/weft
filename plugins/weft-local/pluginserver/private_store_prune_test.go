@@ -69,7 +69,11 @@ func TestAdhocPrivateStoreKilledRunPrune(t *testing.T) {
 	pruneGit(t, f.source, "-c", "user.name=Test", "-c", "user.email=test@example.invalid", "commit", "-qm", "seed")
 	ctx, cancel := context.WithTimeout(t.Context(), 45*time.Second)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, os.Args[0], "-test.run=^TestAdhocPrivateStoreKilledRunPrune$")
+	executable, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	cmd := exec.CommandContext(ctx, executable, "-test.run=^TestAdhocPrivateStoreKilledRunPrune$")
 	cmd.Env = append(os.Environ(), childKey+"="+f.base, "WEFT_TEST_PRIVATE_SOURCE="+f.source)
 	cmd.Stdout, cmd.Stderr = os.Stdout, os.Stderr
 	if err := cmd.Start(); err != nil {
@@ -92,7 +96,20 @@ func TestAdhocPrivateStoreKilledRunPrune(t *testing.T) {
 		case <-time.After(20 * time.Millisecond):
 		}
 	}
-	if _, err := os.Stat(filepath.Join(slot, "private.git", "HEAD")); err != nil {
+	root, err := os.OpenRoot(f.base)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() {
+		if err := root.Close(); err != nil {
+			t.Error(err)
+		}
+	}()
+	relative, err := filepath.Rel(f.base, slot)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := root.Stat(filepath.Join(relative, "private.git", "HEAD")); err != nil {
 		t.Fatal(err)
 	}
 	if err := cmd.Process.Kill(); err != nil {
@@ -106,7 +123,7 @@ func TestAdhocPrivateStoreKilledRunPrune(t *testing.T) {
 		t.Fatalf("discovery: %+v %v", entries, err)
 	}
 	f.start(t)
-	if _, err := os.Lstat(slot); !os.IsNotExist(err) {
+	if _, err := root.Lstat(relative); !os.IsNotExist(err) {
 		t.Fatalf("private allocation survived prune: %v", err)
 	}
 }
