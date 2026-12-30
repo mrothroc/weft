@@ -126,7 +126,11 @@ func (id *ManagedWorkspaceIdentity) verifyPrivateLayout(ctx context.Context) err
 		return err
 	}
 	store := filepath.Join(filepath.Dir(id.RootDir), "private.git")
-	if bare, err := privateGit(ctx, store, "rev-parse", "--is-bare-repository", "--absolute-git-dir"); err != nil || bare != "true\n"+store {
+	gitDir, common, err := inspectCheckoutGitDirectories(ctx, store, privateGit)
+	if err != nil || gitDir != store || common != store {
+		return errors.Join(errors.New("private store Git directory mismatch"), err)
+	}
+	if bare, err := privateGit(ctx, store, "rev-parse", "--is-bare-repository"); err != nil || bare != "true" {
 		return errors.New("private store is not a bare repository")
 	}
 	return nil

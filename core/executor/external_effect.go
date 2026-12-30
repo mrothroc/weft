@@ -522,11 +522,10 @@ func ExecuteObserved(runCtx, attemptCtx context.Context, engine RuntimeEngine, l
 	if identity.privateStore {
 		// Gate snapshots, park and failed-run evidence all name source refs.
 		// Only a settled observation can advance one from this private checkout.
-		if ProcessObservationFailure(engineErr) != nil {
-			return output, engineErr
-		}
-		if identity.syncTip == nil || AttemptDrainFromContext(runCtx).Unknown() {
-			return gate.StageOutput{}, ErrInvalidRunBinding
+		// Retain the inspected commit even on a process observation failure.
+		// Propagate that failure so the workspace and capacity stay held.
+		if identity.syncTip == nil || (AttemptDrainFromContext(runCtx).Unknown() && ProcessObservationFailure(engineErr) == nil) {
+			return gate.StageOutput{}, errors.Join(ErrInvalidRunBinding, engineErr)
 		}
 		if err := identity.syncTip(runCtx); err != nil {
 			return gate.StageOutput{}, &WorkspaceResultRecoveryError{RootDir: ws.RootDir, Err: errors.Join(err, engineErr)}

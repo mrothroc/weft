@@ -217,7 +217,7 @@ func inspectManagedCheckout(ctx context.Context, root, common, branch, base stri
 	return managedCheckout{head: head, branch: symbolic}, nil
 }
 
-// Called only while inspectManagedWorkspace holds the common-directory lock.
+// Resolve both administration paths together for linked checkouts and bare stores.
 func inspectCheckoutGitDirectories(ctx context.Context, root string, read func(context.Context, string, ...string) (string, error)) (gitDir, common string, err error) {
 	output, err := read(ctx, root, "rev-parse", "--path-format=absolute", "--absolute-git-dir", "--git-common-dir")
 	if err != nil {
