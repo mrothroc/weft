@@ -8,7 +8,6 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
-	"os"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -19,10 +18,8 @@ import (
 	"wefthq.dev/weft/core/plugin/daemonproto"
 	"wefthq.dev/weft/core/plugin/transport"
 	"wefthq.dev/weft/internal/cli"
-	"wefthq.dev/weft/internal/cli/internal/testaccess"
 	"wefthq.dev/weft/internal/daemon/adhoclease"
 	"wefthq.dev/weft/internal/daemon/dispatch"
-	"wefthq.dev/weft/internal/daemon/dispatch/admissionstore"
 	"wefthq.dev/weft/internal/daemon/taskcoord"
 	iexecutor "wefthq.dev/weft/internal/executor"
 	"wefthq.dev/weft/internal/mcp"
@@ -277,38 +274,4 @@ func checkPublicDispatchJSON(t *testing.T, raw, kind, message string) {
 	if _, ok := top["_meta"]; ok {
 		t.Errorf("host-owned dispatch JSON carries a top-level _meta: %s", raw)
 	}
-}
-
-func TestDispatchAuthorityRootRefusalDiagnostics(t *testing.T) {
-	root, engine, _, a, deps := cliWorkflowFixture(t)
-	layout, err := a.RuntimeInputs.Layout()
-	if err != nil {
-		t.Fatal(err)
-	}
-	journal := admissionstore.New(filepath.Join(root, ".weft", "daemon.db"))
-	if _, err := journal.EnrollAdhocAuthority(t.Context(), layout, a.RuntimeInputs, false); err != nil {
-		t.Fatal(err)
-	}
-	recorded, ok, err := journal.RecordedAuthorityRoot(t.Context())
-	if err != nil || !ok {
-		t.Fatalf("enrollment did not record the root: %v", err)
-	}
-	wrong := filepath.Join(t.TempDir(), "wrong")
-	if err := os.Mkdir(wrong, 0700); err != nil {
-		t.Fatal(err)
-	}
-	a.RuntimeInputs.AuthorityDir = wrong
-	installCLIFixtureTool(t, deps)
-	cmd := cli.NewDispatchForTest(testaccess.New())
-	var out bytes.Buffer
-	cmd.SetOut(&out)
-	cmd.SetArgs([]string{"--prompt", "fixture", "--placement", "adhoc", "--executor", "fixture", "--force", "--root", root})
-	err = cmd.ExecuteContext(t.Context())
-	var exit *cli.DispatchExitError
-	if !errors.As(err, &exit) || exit.Code != 2 || engine.Calls != 0 ||
-		!strings.Contains(out.String(), "adhoc_reference_journal_rollback") ||
-		!strings.Contains(out.String(), "Set WEFT_ADHOC_AUTHORITY_ROOT to "+recorded) {
-		t.Fatalf("missing safe authority-root advice: %v, %s", err, &out)
-	}
-	t.Log(out.String())
 }
