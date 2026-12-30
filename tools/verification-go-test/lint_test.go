@@ -122,7 +122,8 @@ exec "`+real+`" "$@"
 	}
 }
 
-func TestLintWholeTreeLength(t *testing.T) {
+func lengthFixture(t *testing.T) string {
+	t.Helper()
 	source := repoRoot(t)
 	root := t.TempDir()
 	gitfixture.Init(t, root, gitfixture.InitOptions{})
@@ -140,6 +141,42 @@ func TestLintWholeTreeLength(t *testing.T) {
 	}
 	writeFixture(t, filepath.Join(bin, "go"), script.String(), 0700)
 	t.Setenv("PATH", bin+":"+os.Getenv("PATH"))
+	return root
+}
+
+func TestRepositoryLintPrecheckRecord(t *testing.T) {
+	lengthFixture(t)
+	args := []string{"-timeout=14m0s", "-count=1", "-v", "./other"}
+	run := func(fail bool) string {
+		t.Helper()
+		var stderr strings.Builder
+		if err := runRepositoryLint(args, &stderr); (err != nil) != fail {
+			t.Fatalf("want failure=%t, got %v", fail, err)
+		}
+		return stderr.String()
+	}
+	const prefix = "WEFT_GO_TEST_PRECHECK/"
+	if strings.Contains(run(false), prefix) {
+		t.Fatal("reported clean lint")
+	}
+	for _, name := range []string{"a.go", "b.go"} {
+		writeFixture(t, name, "package fixture\n"+strings.Repeat("// padding\n", 1000), 0600)
+	}
+	got := run(true)
+	const want = `WEFT_GO_TEST_PRECHECK/v1 lint ["OVER_CAP: a.go (1001 lines, cap 1000)","OVER_CAP: b.go (1001 lines, cap 1000)"]`
+	if strings.Count(got, prefix) != 1 || !strings.Contains(got, "\n"+want+"\n") {
+		t.Fatal(got)
+	}
+	if err := os.Remove("internal/scripts/lint-file-length"); err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(run(true), prefix) {
+		t.Fatal("misreported launch failure")
+	}
+}
+
+func TestLintWholeTreeLength(t *testing.T) {
+	root := lengthFixture(t)
 	args := []string{"-timeout=14m0s", "-count=1", "-v", "./other"}
 	for _, tc := range []struct {
 		file string

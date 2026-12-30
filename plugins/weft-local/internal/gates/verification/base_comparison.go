@@ -69,6 +69,11 @@ func (g *BuildTestGate) compareBaseTestFailures(ctx context.Context, input Verif
 	}
 	if !policy.qualifiedPrefix() && len(labels) > 0 {
 		failure.diagnostic = reportDiagnostic(ctx, input.Root, pkgs, env, labels)
+	} else if len(policy.GoTest) > 0 && !policy.qualifiedPrefix() && comparableExit(raw) && raw.StderrComplete &&
+		ctx.Err() == nil && drained(ctx) && !candidate.incomplete && len(candidate.packages) == 0 && len(candidate.failures) == 0 {
+		if lines, ok := lintPrecheck(raw.Stderr); ok {
+			failure.diagnostic = lintDiagnostic(input.Root, env, lines)
+		}
 	}
 	switch {
 	case len(unmatched) > 0 && !policy.qualifiedPrefix():
