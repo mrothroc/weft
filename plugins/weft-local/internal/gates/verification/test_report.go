@@ -28,14 +28,7 @@ func goTestReport(stdout, stderr string) testReport {
 	for _, stream := range []string{stdout, stderr} {
 		lines := strings.Split(strings.ReplaceAll(stream, "\r\n", "\n"), "\n")
 		start := 0
-		pending, hasFailure := false, false
 		for i, line := range lines {
-			if strings.HasPrefix(strings.TrimSpace(line), "--- FAIL:") || strings.HasPrefix(line, "panic:") || strings.HasPrefix(line, "fatal error:") {
-				hasFailure = true
-			}
-			if hasFailure || strings.HasPrefix(line, "=== RUN") {
-				pending = true
-			}
 			status, summary, ok := strings.Cut(line, "\t")
 			status = strings.TrimRight(status, " ")
 			if !ok || (status != "FAIL" && status != "ok" && status != "?") {
@@ -54,23 +47,62 @@ func goTestReport(stdout, stderr string) testReport {
 			}
 			pkg := fields[0]
 			r.packages[pkg] = struct{}{}
+			block := lines[start:i]
 			if status == "FAIL" {
-				r.addFailures(pkg, lines[start:i], summary)
-			} else if hasFailure {
+				r.addFailures(pkg, block, summary)
+			} else if blockHasFailure(block, status == "ok") {
 				r.incomplete = true
 			}
-			hasFailure = false
-			pending = false
 			start = i + 1
 		}
-		r.incomplete = r.incomplete || pending
-		if hasFailure {
+		tail := lines[start:]
+		tailFailure := blockHasFailure(tail, false)
+		if tailFailure || tailHasRun(tail) {
+			r.incomplete = true
+		}
+		if tailFailure {
 			// A wrapper may exit before Go prints its summary. Keep the
 			// assertion available for revision, never as a rerun selector.
-			r.addFailures("[unknown package]", lines[start:], "missing package summary")
+			r.addFailures("[unknown package]", tail, "missing package summary")
 		}
 	}
 	return r
+}
+
+func isTestEvent(line string) bool {
+	return strings.HasPrefix(line, "=== ") || strings.HasPrefix(line, "--- ")
+}
+
+func tailHasRun(lines []string) bool {
+	for _, line := range lines {
+		if strings.HasPrefix(line, "=== RUN") {
+			return true
+		}
+	}
+	return false
+}
+
+// A passing package can log failure markers emitted by a child process. Only a
+// marker after the package's first test event and inside an ok summary is log
+// output; markers before the event or under any other summary remain failures.
+func blockHasFailure(lines []string, summaryOK bool) bool {
+	started := false
+	for _, line := range lines {
+		if isTestEvent(line) {
+			started = true
+		}
+		trimmed := strings.TrimSpace(line)
+		switch {
+		case strings.HasPrefix(trimmed, "--- FAIL:"):
+			if summaryOK && started {
+				continue
+			}
+			return true
+		case strings.HasPrefix(line, "panic:"), strings.HasPrefix(line, "fatal error:"):
+			return true
+		}
+	}
+	return false
 }
 
 // Verbose Go output can switch between parallel tests and print a parent's
