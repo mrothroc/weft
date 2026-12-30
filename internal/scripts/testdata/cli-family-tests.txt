@@ -68,6 +68,7 @@ foregroundtest TestAutoEnqueueStoreError darwin || linux
 foregroundtest TestAutoEnqueueTasklessJSON darwin || linux
 foregroundtest TestCLIAdhocEngineProvenanceExecutorDefaultModel darwin || linux
 foregroundtest TestCLIAdhocEngineProvenanceTextAndJSON darwin || linux
+cli TestDispatchAuthorityRootRefusalDiagnostics darwin || linux
 foregroundtest TestDispatchCompleteRefusalOutcome darwin || linux
 foregroundtest TestDispatchRefusalDiagnostics darwin || linux
 foregroundtest TestDispatchRetainedTaskBindingRefusesAcrossLinkedWorktrees darwin || linux

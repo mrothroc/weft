@@ -28,7 +28,7 @@ func TestCLIFamilyPlacement(t *testing.T) {
 		}
 		want[fields[1]] = location{fields[0], fields[2]}
 	}
-	if len(want) != 126 {
+	if len(want) != 127 {
 		t.Fatalf("incomplete CLI family inventory: %d tests", len(want))
 	}
 	seen := map[string]string{}
