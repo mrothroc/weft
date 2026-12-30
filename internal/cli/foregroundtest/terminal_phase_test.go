@@ -1,6 +1,6 @@
 //go:build darwin || linux
 
-package cli
+package foregroundtest
 
 import (
 	"bytes"
@@ -16,6 +16,8 @@ import (
 
 	"wefthq.dev/weft/core/execproc"
 	"wefthq.dev/weft/core/plugin/daemonproto"
+	"wefthq.dev/weft/internal/cli"
+	"wefthq.dev/weft/internal/cli/internal/testaccess"
 	"wefthq.dev/weft/internal/daemon/adhoclease"
 	"wefthq.dev/weft/internal/daemon/dispatch"
 	iexecutor "wefthq.dev/weft/internal/executor"
@@ -33,9 +35,9 @@ func TestTerminalPhaseBoundedByLeaseAndParentDeadline(t *testing.T) {
 
 func testTerminalProvider(t *testing.T, stall bool) {
 	// Cobra forwards Execute to the root when the shared command has a parent.
-	cmd := newTasksDispatchCommand()
+	cmd := cli.NewDispatchForTest(testaccess.New())
 	out := clifixture.PrepareCommand(t, cmd)
-	root, a, deps := clifixture.SetupWorkflow(t, &cliFixtureEngine{}, &cliFixtureGate{})
+	root, a, deps := clifixture.SetupWorkflow(t, &cliFixtureEngine{}, &clifixture.Gate{})
 	scope := daemonproto.AdhocAttachmentScope{Audience: "fixture", ProviderNamespace: "ns", StoreID: "store", ProviderPartition: "partition", SourceRoot: root}
 	provider := adhocpolicy.New(scope, func(_ context.Context, p daemonproto.AdhocEffectParams) (string, error) {
 		switch p.Operation.Kind {
@@ -87,14 +89,14 @@ func testTerminalProvider(t *testing.T, stall bool) {
 		}
 		return provider.Call(ctx, method, raw)
 	}
-	policy := diagnosticPolicy{}
+	policy := clifixture.DiagnosticPolicy{}
 	deps.DispatchDeps = &dispatch.DispatchDeps{Lifecycle: policy, Hydrator: iexecutor.NewMapHydrator()}
 	deps.PrerequisitePolicy = func(context.Context, dispatch.DispatchTask, bool) (dispatch.PrerequisiteResult, error) {
 		return dispatch.PrerequisiteResult{MayBegin: true}, nil
 	}
 	deps.WorkflowStartStateResolver = policy
 	installCLIFixtureTool(t, deps)
-	cmd.SetContext(execproc.WithProcessIdentityProbe(t.Context(), dirtyResultProbe{}))
+	cmd.SetContext(execproc.WithProcessIdentityProbe(t.Context(), clifixture.DirtyResultProbe{}))
 	cmd.SetArgs([]string{"task", "--placement", "adhoc", "--executor", "fixture", "--workflow", "cli-fixture", "--root", root, "--output-format", "json"})
 	t.Setenv("WEFT_LOG_LEVEL", "")
 	logfile, err := os.CreateTemp(t.TempDir(), "stderr")
@@ -133,7 +135,7 @@ func testTerminalProvider(t *testing.T, stall bool) {
 		t.Fatal(e)
 	}
 	if stall {
-		var exit *DispatchExitError
+		var exit *cli.DispatchExitError
 		if !errors.As(err, &exit) || exit.Code != 8 || phase == "closed" || absent || !strings.Contains(out.String(), "recover-binding "+id) || !strings.Contains(out.String(), "--expected-record") {
 			t.Fatalf("missing recovery: %v %s", err, out)
 		}

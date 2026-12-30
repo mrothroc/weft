@@ -21,9 +21,9 @@ import (
 	"wefthq.dev/weft/internal/daemon/dispatch"
 	"wefthq.dev/weft/internal/daemon/runcomposition"
 	iexecutor "wefthq.dev/weft/internal/executor"
-	"wefthq.dev/weft/internal/mcp"
 	"wefthq.dev/weft/internal/process"
 	"wefthq.dev/weft/internal/testutil/adhocpolicy"
+	"wefthq.dev/weft/internal/testutil/clifixture"
 	"wefthq.dev/weft/internal/worker/runtimepath"
 )
 
@@ -144,7 +144,7 @@ func TestTasksDispatchRangeReachesForegroundService(t *testing.T) {
 				}
 			}}})
 			previous := tasksDispatchInvokerFactory
-			tasksDispatchInvokerFactory = func() (dispatchInvoker, error) { return &cliRangeInvoker{service: svc}, nil }
+			tasksDispatchInvokerFactory = func() (dispatchInvoker, error) { return &clifixture.ForegroundInvoker{Service: svc}, nil }
 			t.Cleanup(func() { tasksDispatchInvokerFactory = previous })
 			tasksDispatchCmd.SetArgs([]string{"task", "--placement", "adhoc", "--executor", "fixture", "--workflow", "opaque", "--root", root, "--stage-range", tc.token, "--design-cleared-by", " X ", "--design-cleared-reason", " Y "})
 			err = tasksDispatchCmd.Execute()
@@ -173,12 +173,8 @@ transitions:
 `
 
 type cliRangePolicy struct {
-	dispatch.DispatchLifecycle
+	clifixture.TaskLifecycle
 	current string
-}
-
-func (cliRangePolicy) Get(context.Context, string) (*dispatch.DispatchTask, error) {
-	return &dispatch.DispatchTask{ID: "task", Status: "opaque-status"}, nil
 }
 
 func (p cliRangePolicy) ResolveWorkflowStartState(_ context.Context, r dispatch.WorkflowStartStateRequest) (dispatch.WorkflowStartStateAnswer, error) {
@@ -193,16 +189,6 @@ type cliRangeGates struct{ calls int }
 func (g *cliRangeGates) RunGates(context.Context, []string, gate.StageOutput) (*gate.RunResult, error) {
 	g.calls++
 	return nil, fmt.Errorf("unexpected gate")
-}
-
-type cliRangeInvoker struct{ service *dispatch.Service }
-
-func (*cliRangeInvoker) DispatchTask(context.Context, mcp.DispatchParams) (string, error) {
-	return "", fmt.Errorf("foreground request reached pool")
-}
-
-func (i *cliRangeInvoker) ForegroundDispatchService(func(executor.EventSink) executor.EventSink) *dispatch.Service {
-	return i.service
 }
 
 func TestTasksDispatchRangeFlagFixtureRoundTrip(t *testing.T) {

@@ -1,6 +1,6 @@
 //go:build darwin || linux
 
-package cli
+package foregroundtest
 
 import (
 	"os"
@@ -16,6 +16,7 @@ import (
 	"wefthq.dev/weft/internal/executor/pi"
 	"wefthq.dev/weft/internal/mcp"
 	"wefthq.dev/weft/internal/process"
+	"wefthq.dev/weft/internal/testutil/clifixture"
 	"wefthq.dev/weft/internal/worker/runtimepath"
 )
 
@@ -63,16 +64,16 @@ func testAdhocPromptIncludesLocalCommitRule(t *testing.T, workflow string) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	cliFixtureGit(t, root, "init", "-q", "-b", "main")
-	settingsWrite(t, filepath.Join(root, ".gitignore"), ".weft/daemon.db*\n")
+	clifixture.Git(t, root, "init", "-q", "-b", "main")
+	clifixture.SettingsWrite(t, filepath.Join(root, ".gitignore"), ".weft/daemon.db*\n")
 	if workflow != "" {
 		if err := os.Mkdir(filepath.Join(root, ".weft"), 0700); err != nil {
 			t.Fatal(err)
 		}
-		settingsWrite(t, filepath.Join(root, ".weft", "process.yaml"), workflow)
+		clifixture.SettingsWrite(t, filepath.Join(root, ".weft", "process.yaml"), workflow)
 	}
-	cliFixtureGit(t, root, "add", ".")
-	cliFixtureGit(t, root, "-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", "commit", "-qm", "initial")
+	clifixture.Git(t, root, "add", ".")
+	clifixture.Git(t, root, "-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", "commit", "-qm", "initial")
 	resolver, err := process.NewProcessResolver(t.Context(), root, nil)
 	if err != nil {
 		t.Fatal(err)
@@ -98,7 +99,7 @@ git -c user.name=Fixture -c user.email=fixture@example.invalid -c commit.gpgsign
 		ProjectRoot: root, ProcessResolver: resolver,
 		Adhoc: &dispatch.AdhocDeps{
 			RuntimeInputs: runtimepath.Capture(),
-			Capabilities:  runcomposition.Capabilities{Gates: &cliFixtureGate{}, Prompts: worker.DefaultPromptContextExtractor()},
+			Capabilities:  runcomposition.Capabilities{Gates: &clifixture.Gate{}, Prompts: worker.DefaultPromptContextExtractor()},
 			EngineFactory: runcomposition.EngineFactoryFromRegistry(registry),
 		},
 	})

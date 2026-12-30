@@ -54,10 +54,10 @@ enrolltest TestB1EnrollmentInputIsolation unix
 foregroundtest TestAdhocCompletionAutoEnqueuesTaskResult darwin || linux
 foregroundtest TestAdhocDispatchRetainsRedactedEngineStderrTail darwin || linux
 foregroundtest TestAdhocEngineProvenanceReportsEffectiveStageModel darwin || linux
-cli TestAdhocPromptIncludesLocalCommitRule darwin || linux
+foregroundtest TestAdhocPromptIncludesLocalCommitRule darwin || linux
 foregroundtest TestAdhocResultKeepsRunDefaultEngineProvenance darwin || linux
-cli TestAdhocTimeoutIsARunDeadline darwin || linux
-cli TestAdhocWorkflowPromptIncludesLocalCommitRule darwin || linux
+foregroundtest TestAdhocTimeoutIsARunDeadline darwin || linux
+foregroundtest TestAdhocWorkflowPromptIncludesLocalCommitRule darwin || linux
 foregroundtest TestAutoEnqueueAdmissionRefused darwin || linux
 foregroundtest TestAutoEnqueueConflictingTerminalReports darwin || linux
 foregroundtest TestAutoEnqueueDefaultOffAllowsOnlyExactManualAttempt darwin || linux
@@ -71,8 +71,8 @@ foregroundtest TestCLIAdhocEngineProvenanceTextAndJSON darwin || linux
 cli TestDispatchAuthorityRootRefusalDiagnostics darwin || linux
 cli TestDispatchCompleteRefusalOutcome darwin || linux
 cli TestDispatchRefusalDiagnostics darwin || linux
-cli TestDispatchRetainedTaskBindingRefusesAcrossLinkedWorktrees darwin || linux
-cli TestDispatchRetainedTaskBindingRefusesBeforeEffects darwin || linux
+foregroundtest TestDispatchRetainedTaskBindingRefusesAcrossLinkedWorktrees darwin || linux
+foregroundtest TestDispatchRetainedTaskBindingRefusesBeforeEffects darwin || linux
 foregroundtest TestEscalatedIngressRequiresHumanAcceptance darwin || linux
 foregroundtest TestFailedOrRefusedRunNeverEnqueues darwin || linux
 foregroundtest TestLandIngressJournalOwnsRepeatImport darwin || linux
@@ -80,11 +80,11 @@ foregroundtest TestPendingReviewCanNeverLand darwin || linux
 cli TestSingleShotWorkflowDispute darwin || linux
 cli TestSingleShotWorkflowLiveOutput darwin || linux
 cli TestSingleShotWorkflowOutcomes darwin || linux
-cli TestTasksDispatchAdhocFlagsRefusedForPoolAndNamed darwin || linux
-cli TestTasksDispatchAdhocPromptFileStdinAndTimeout darwin || linux
-cli TestTasksDispatchNoRangeBaseline darwin || linux
-cli TestTerminalPhaseBoundedByLeaseAndParentDeadline darwin || linux
-cli TestTerminalPhaseRoundTripsDelayedCompleteWithoutRetainedBinding darwin || linux
+foregroundtest TestTasksDispatchAdhocFlagsRefusedForPoolAndNamed darwin || linux
+foregroundtest TestTasksDispatchAdhocPromptFileStdinAndTimeout darwin || linux
+foregroundtest TestTasksDispatchNoRangeBaseline darwin || linux
+foregroundtest TestTerminalPhaseBoundedByLeaseAndParentDeadline darwin || linux
+foregroundtest TestTerminalPhaseRoundTripsDelayedCompleteWithoutRetainedBinding darwin || linux
 recoverytest TestRecoveryListDispositionAgreesWithDiscard -
 recoverytest TestWorkspaceRecoveryDiscardConcurrentOperators unix
 recoverytest TestWorkspaceRecoveryDiscardDirtyResultRequiresJoinedLaunch darwin || linux
