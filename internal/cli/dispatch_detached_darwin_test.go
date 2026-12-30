@@ -31,7 +31,7 @@ type detachedFixtureEngine struct {
 
 func (e detachedFixtureEngine) Execute(ctx context.Context, lease executor.TaskLease, ws *executor.Workspace) (gate.StageOutput, error) {
 	out, err := e.cliFixtureEngine.Execute(ctx, lease, ws)
-	if err == nil && e.calls == 1 {
+	if err == nil && e.Calls == 1 {
 		err = e.start()
 	}
 	return out, err

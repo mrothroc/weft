@@ -125,7 +125,7 @@ func TestSingleShotOutputCancellationDrain(t *testing.T) {
 	root, engine, _, _, deps := cliWorkflowFixture(t)
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
-	engine.second = make(chan struct{})
+	engine.Second = make(chan struct{})
 	queued := make(chan struct{})
 	installCLIDrainFixtureTool(t, deps, queued)
 	writer := &cliDrainWriter{requests: make(chan cliDrainWrite, 512), release: make(chan struct{})}
@@ -205,7 +205,7 @@ func TestSingleShotOutputOutcomeDeadline(t *testing.T) {
 	root, engine, _, _, deps := cliWorkflowFixture(t)
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
-	engine.outcome, engine.cancel = "interrupted", cancel
+	engine.Outcome, engine.Cancel = "interrupted", cancel
 	installCLIFixtureTool(t, deps)
 	writer := &cliDrainWriter{requests: make(chan cliDrainWrite, 512), release: make(chan struct{}), blockOutcome: true}
 	tasksDispatchCmd.SetOut(writer)
@@ -278,7 +278,7 @@ func TestSingleShotOutputQueuedDeadline(t *testing.T) {
 	root, engine, _, _, deps := cliWorkflowFixture(t)
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
-	engine.second = make(chan struct{})
+	engine.Second = make(chan struct{})
 	queued := make(chan struct{})
 	installCLIDrainFixtureTool(t, deps, queued)
 	writer := &cliDrainWriter{requests: make(chan cliDrainWrite, 512), release: make(chan struct{})}
