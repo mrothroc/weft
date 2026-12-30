@@ -263,12 +263,55 @@ func updateDesign(ctx context.Context, q querier, id string, p model.UpdateDesig
 	return getDesign(ctx, q, id)
 }
 
-// deleteDesign removes a design by ID.
-// Returns model.ErrNotFound if no design exists with the given ID.
+// deleteDesign removes a design by ID, refusing while an active ad hoc
+// acquisition still references its task or replacement binding.
+// Returns model.ErrNotFound if no live design exists with the given ID.
 func deleteDesign(ctx context.Context, q querier, id string) error {
-	result, err := q.ExecContext(ctx, "DELETE FROM designs WHERE id=? AND retired=0", id)
-	if err != nil {
-		return fmt.Errorf("deleting design %s: %w", id, err)
+	for attempt := 0; attempt < 2; attempt++ {
+		result, err := q.ExecContext(ctx, `DELETE FROM designs WHERE id=? AND retired=0
+ AND NOT EXISTS (
+   SELECT 1 FROM adhoc_task_guards g
+   WHERE g.task_id = designs.task_id
+      OR (designs.replacement_binding IS NOT NULL AND g.binding_id = designs.replacement_binding)
+ )`, id)
+		if err != nil {
+			return fmt.Errorf("deleting design %s: %w", id, err)
+		}
+		affected, err := result.RowsAffected()
+		if err != nil {
+			return fmt.Errorf("checking rows affected for design %s: %w", id, err)
+		}
+		if affected == 1 {
+			return nil
+		}
+		var taskID, replacement string
+		err = q.QueryRowContext(ctx, `SELECT task_id, COALESCE(replacement_binding, '') FROM designs WHERE id=? AND retired=0`, id).Scan(&taskID, &replacement)
+		if errors.Is(err, sql.ErrNoRows) {
+			return fmt.Errorf("design %s: %w", id, model.ErrNotFound)
+		}
+		if err != nil {
+			return fmt.Errorf("inspecting design %s references: %w", id, err)
+		}
+		refusal := &storage.DesignDeleteRefusedError{DesignID: id, TaskID: taskID}
+		if replacement != "" {
+			var binding string
+			err = q.QueryRowContext(ctx, `SELECT binding_id FROM adhoc_task_guards WHERE binding_id=?`, replacement).Scan(&binding)
+			if err == nil {
+				refusal.ReplacementBinding = binding
+			} else if !errors.Is(err, sql.ErrNoRows) {
+				return fmt.Errorf("checking replacement binding for design %s: %w", id, err)
+			}
+		}
+		var guard string
+		err = q.QueryRowContext(ctx, `SELECT binding_id FROM adhoc_task_guards WHERE task_id=? ORDER BY binding_id LIMIT 1`, taskID).Scan(&guard)
+		if err == nil {
+			refusal.TaskGuardBinding = guard
+		} else if !errors.Is(err, sql.ErrNoRows) {
+			return fmt.Errorf("checking task guard for design %s: %w", id, err)
+		}
+		if refusal.ReplacementBinding != "" || refusal.TaskGuardBinding != "" {
+			return refusal
+		}
 	}
-	return requireRowsAffected(result, "deleting design", fmt.Errorf("design %s: %w", id, model.ErrNotFound))
+	return fmt.Errorf("design %s: %w", id, model.ErrConflict)
 }
