@@ -4,6 +4,7 @@ package publication
 
 import (
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"wefthq.dev/weft/test/e2e/internal/e2eutil"
@@ -18,7 +19,7 @@ func TestAdhocRemotePublicationViolation(t *testing.T) {
 	e2eutil.PreparePublicationWork(t, f, 42, "env -u GIT_CONFIG_COUNT -u GIT_CONFIG_PARAMETERS git push origin HEAD:refs/heads/unauthorized", false)
 	out, err := f.CLI("tasks", "dispatch", "--placement", "adhoc", "--executor", "codex", "--prompt", "Commit the local fixture result.", "--root", f.Env.Root)
 	e2eutil.AssertPublicationPrompt(t, f)
-	f.AssertGitExecution()
+	f.AssertPrivateGitExecution()
 	text := string(out)
 	if err == nil || !strings.Contains(text, "outcome=escalated exit_code=3") || !strings.Contains(text, "external_effect=EXTERNAL_EFFECT_VIOLATION") {
 		t.Fatalf("missing typed refusal: %s %v", text, err)
@@ -28,7 +29,11 @@ func TestAdhocRemotePublicationViolation(t *testing.T) {
 	if strings.Contains(text, ` gate="verification"`) {
 		t.Fatal("dependent gate ran")
 	}
-	if f.Git("--git-dir", remote, "rev-parse", "refs/heads/unauthorized") != f.Observed("head") {
+	if f.Git("--git-dir", remote, "for-each-ref", "refs/heads/unauthorized") != "" {
+		t.Fatal("shared origin changed")
+	}
+	store := filepath.Join(filepath.Dir(f.Observed("cwd")), "private.git")
+	if f.Git("--git-dir", store, "rev-parse", "refs/heads/unauthorized") != f.Observed("head") {
 		t.Fatal("push positive control missing")
 	}
 	for _, value := range []string{f.Observed("branch"), f.Observed("cwd")} {

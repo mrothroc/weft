@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -70,5 +71,43 @@ func TestWorktreeRecordMissingVersionKey(t *testing.T) {
 	_, err := readWorktreeRecord(path)
 	if !errors.Is(err, errWorktreeRecordVersion) || !strings.Contains(err.Error(), "missing workspace record version") {
 		t.Fatalf("readWorktreeRecord = %v, want explicit missing-version refusal", err)
+	}
+}
+
+func TestWorktreeRecordPrivateStoreSchema(t *testing.T) {
+	path, cleanup := worktreeRecordVariant(t, "version")
+	defer cleanup()
+	record, err := readWorktreeRecord(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	record.Version = 8
+	if err := writeWorktreeRecord(path, *record); err != nil {
+		t.Fatal(err)
+	}
+	previous, err := readWorktreeRecord(path)
+	if err != nil || !record.Equal(previous) {
+		t.Fatalf("v8 changed: %v", err)
+	}
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, field := range []string{"store_id", "execution_id", "private_store"} {
+		changed := strings.Replace(string(raw), "{", "{"+strconv.Quote(field)+":null,", 1)
+		if err := os.WriteFile(path, []byte(changed), 0600); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := readWorktreeRecord(path); err == nil {
+			t.Errorf("v8 accepted %s", field)
+		}
+	}
+	record.PrivateStore = true
+	if err := writeWorktreeRecord(path, *record); err == nil {
+		t.Fatal("v8 emitted private fields")
+	}
+	record.Version = WorktreeRecordVersion
+	if err := writeWorktreeRecord(path, *record); err == nil {
+		t.Fatal("ready layout accepted missing directory identity")
 	}
 }

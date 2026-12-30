@@ -12,6 +12,17 @@ import (
 	"golang.org/x/sys/unix"
 )
 
+func privateDirectoryID(path string) (string, error) {
+	var st unix.Stat_t
+	if err := unix.Lstat(path, &st); err != nil {
+		return "", err
+	}
+	if st.Mode&unix.S_IFMT != unix.S_IFDIR {
+		return "", errors.New("private Git path is not a directory")
+	}
+	return fmt.Sprintf("%d:%d", st.Dev, st.Ino), nil
+}
+
 // MeasureWorkspaceAllocation counts allocated 512-byte blocks with a finite
 // entry/depth/context budget. Every directory is opened relative to its pinned
 // parent without following symlinks. Partial observations are never totals.

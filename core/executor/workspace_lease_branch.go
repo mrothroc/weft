@@ -177,7 +177,7 @@ func leaseBranchCheckoutReason(ctx context.Context, record WorktreeRecord, ref W
 	if err != nil {
 		return leaseBranchEvidenceUnavailable
 	}
-	list, err := snapshotGitOutput(ctx, ref.RepositoryCommonDir, "worktree", "list", "--porcelain", "-z")
+	list, err := snapshotGitOutput(ctx, record.executionDir(), "worktree", "list", "--porcelain", "-z")
 	if err != nil {
 		return leaseBranchEvidenceUnavailable
 	}
@@ -243,6 +243,9 @@ func (p *managedWorktreeProvisioner) deleteUnmovedLeaseBranchLocked(ctx context.
 		branch.outcome.Reason = leaseBranchDispositionBlocked
 		return errLeaseBranchRetained
 	}
+	if err := record.verifyPrivateDirs(); err != nil {
+		return errors.Join(errLeaseBranchRetained, err)
+	}
 	if err := p.recordLeaseBranchRetention(ctx, path, record, branch, WorktreeInspectionOnly, leaseBranchDeleteUnconfirmed); err != nil {
 		return errors.Join(errLeaseBranchRetained, err)
 	}
@@ -250,18 +253,23 @@ func (p *managedWorktreeProvisioner) deleteUnmovedLeaseBranchLocked(ctx context.
 	if !branch.authorized(ctx) || branch.blocker() != "" {
 		return errLeaseBranchRetained
 	}
-	if _, err := snapshotGitOutput(ctx, filepath.FromSlash(record.SourceRoot), "worktree", "remove", "--", ws.RootDir); err != nil {
+	if _, err := snapshotGitOutput(ctx, record.executionDir(), "worktree", "remove", "--", ws.RootDir); err != nil {
 		return errors.Join(errLeaseBranchRetained, err)
 	}
 	if err := VerifyTeardown(ws.RootDir); err != nil {
 		return errors.Join(errLeaseBranchRetained, err)
 	}
 	ref := WorkspaceResultRef{RepositoryCommonDir: record.CommonDir, Branch: branch.identity.Branch, BaseCommit: record.BaseCommit}
-	list, err := snapshotGitOutput(ctx, ref.RepositoryCommonDir, "worktree", "list", "--porcelain", "-z")
+	list, err := snapshotGitOutput(ctx, record.executionDir(), "worktree", "list", "--porcelain", "-z")
 	if err != nil || countLeaseBranchCheckouts(list, ref.Branch) != 0 ||
 		bytes.Contains(list, []byte("worktree "+ws.RootDir+"\x00")) ||
 		!branch.authorized(ctx) || branch.blocker() != "" {
 		return errors.Join(errLeaseBranchRetained, err)
+	}
+	if record.PrivateStore {
+		if err := verifyPrivateSourceRef(ctx, ref.RepositoryCommonDir, ref.Branch, ref.BaseCommit); err != nil {
+			return errors.Join(errLeaseBranchRetained, err)
+		}
 	}
 	_, deleteErr := snapshotGitOutput(ctx, ref.RepositoryCommonDir, "update-ref", "--no-deref", "-d", ref.Branch, ref.BaseCommit)
 	head, readErr := readDirectLeaseTip(ctx, ref)

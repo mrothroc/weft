@@ -13,12 +13,14 @@ import (
 	"github.com/spf13/cobra"
 	"github.com/spf13/pflag"
 	"wefthq.dev/weft/core/executor"
+	coreplugin "wefthq.dev/weft/core/plugin"
 	"wefthq.dev/weft/core/worker"
 	"wefthq.dev/weft/internal/adhocstate"
 	"wefthq.dev/weft/internal/app"
 	"wefthq.dev/weft/internal/capability"
 	"wefthq.dev/weft/internal/config"
 	"wefthq.dev/weft/internal/daemon/dispatch"
+	"wefthq.dev/weft/internal/plugin"
 	"wefthq.dev/weft/internal/storepaths"
 	"wefthq.dev/weft/internal/worker/runtimepath"
 )
@@ -76,6 +78,13 @@ func runTasksForeground(cmd *cobra.Command, args []string, supplied ...runtimepa
 	var closeApp func() error
 	var foregroundApp *app.App
 	if errors.Is(err, errDispatchAppUninitialized) {
+		roots, rootErr := plugin.NewLeaseRootRegistry()
+		if rootErr != nil {
+			return rootErr
+		}
+		defer roots.Close()
+		ctx = coreplugin.WithLeaseRootRegistrar(ctx, roots)
+
 		foregroundApp, err = newForegroundApp(ctx, root, supplied...)
 		if err == nil {
 			invoker = foregroundApp.DaemonTool()

@@ -198,7 +198,7 @@ func inspectManagedWorktreeDiscard(ctx context.Context, record WorktreeRecord, d
 	if err := checkEffectManifest(&record); err != nil {
 		return nil, err
 	}
-	listing, err := managedGitRead(ctx, ws.RepoURL, "worktree", "list", "--porcelain", "-z")
+	listing, err := managedGitRead(ctx, record.executionDir(), "worktree", "list", "--porcelain", "-z")
 	if err != nil {
 		return nil, err
 	}

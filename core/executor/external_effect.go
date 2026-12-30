@@ -233,6 +233,9 @@ func ExecuteObserved(runCtx, attemptCtx context.Context, engine RuntimeEngine, l
 	options := effectOptions(runCtx)
 	baselineCtx, cancelBaseline := context.WithTimeout(runCtx, options.Timeout)
 	defer cancelBaseline()
+	if identity.privateStore {
+		baselineCtx = context.WithValue(baselineCtx, privateObservationKey{}, &identity)
+	}
 	before, err := newEffectSnapshot(baselineCtx, ws.RootDir, options)
 	if err != nil {
 		e.Reason = "baseline_unreadable"
@@ -390,6 +393,9 @@ func ExecuteObserved(runCtx, attemptCtx context.Context, engine RuntimeEngine, l
 	pendingErr := validatePendingEffectManifest(ws, ref, marker)
 	postCtx, cancelPost := context.WithTimeout(runCtx, options.Timeout)
 	defer cancelPost()
+	if identity.privateStore {
+		postCtx = context.WithValue(postCtx, privateObservationKey{}, &identity)
+	}
 	after, postErr := before.postcheck(postCtx, ws.RootDir, options)
 	configuration, _, configErr := effectDestinations(postCtx, before.git, ws.RootDir)
 	deltas := effectChanges(before.refs, after)
@@ -512,6 +518,19 @@ func ExecuteObserved(runCtx, attemptCtx context.Context, engine RuntimeEngine, l
 	observeEffect(runCtx, e, status)
 	if violation != nil {
 		return gate.StageOutput{}, violation
+	}
+	if identity.privateStore {
+		// Gate snapshots, park and failed-run evidence all name source refs.
+		// Only a settled observation can advance one from this private checkout.
+		if ProcessObservationFailure(engineErr) != nil {
+			return output, engineErr
+		}
+		if identity.syncTip == nil || AttemptDrainFromContext(runCtx).Unknown() {
+			return gate.StageOutput{}, ErrInvalidRunBinding
+		}
+		if err := identity.syncTip(runCtx); err != nil {
+			return gate.StageOutput{}, &WorkspaceResultRecoveryError{RootDir: ws.RootDir, Err: errors.Join(err, engineErr)}
+		}
 	}
 	return output, engineErr
 }
