@@ -60,17 +60,20 @@ message='%s'
 					t.Fatal(err)
 				}
 				_, entered := os.Stat(marker)
-				inspection := environmentProblemInspect(t, f, runID)
 				inbox := environmentProblemInboxFor(t, f)
-				if inspection.Terminal == nil || (placement == "adhoc" && !inspection.TerminalConfirmed) || len(inbox.Escalations) != 0 {
-					t.Fatalf("unexpected settlement: %+v %+v", inspection, inbox)
+				if len(inbox.Escalations) != 0 {
+					t.Fatalf("unexpected escalation: %+v", inbox)
 				}
 				if report {
+					inspection := environmentProblemInspect(t, f, runID)
 					if !os.IsNotExist(entered) || len(rows) != 0 {
 						t.Fatalf("verification reached: marker=%v rows=%+v", entered, rows)
 					}
-					if f.TaskObject()["status"] != "blocked" || f.TerminalReason("blocked") == "" || inspection.Terminal.Kind != "fail" {
+					if inspection.Terminal == nil || inspection.Terminal.Kind != "fail" || (placement == "adhoc" && !inspection.TerminalConfirmed) {
 						t.Fatalf("expected blocked failure: %+v", inspection)
+					}
+					if f.TaskObject()["status"] != "blocked" || f.TerminalReason("blocked") == "" {
+						t.Fatalf("missing blocked task history: %+v", f.History())
 					}
 					p := inspection.EnvironmentProblem
 					if p == nil || p.Kind != "other" || p.RunID != runID || p.TaskID != f.Task || len(inbox.EnvironmentProblems) != 1 || inbox.EnvironmentProblems[0].RunID != runID {
@@ -81,8 +84,20 @@ message='%s'
 				if entered != nil || len(rows) != 1 || rows[0].GateName != "verification" || rows[0].EvaluatedPass == nil || !*rows[0].EvaluatedPass {
 					t.Fatalf("control did not pass verification: marker=%v rows=%+v", entered, rows)
 				}
-				if inspection.Terminal.Kind != "complete" || inspection.EnvironmentProblem != nil || len(inbox.EnvironmentProblems) != 0 {
-					t.Fatalf("control settlement: %+v %+v", inspection, inbox)
+				if len(inbox.EnvironmentProblems) != 0 {
+					t.Fatalf("summary created an environment report: %+v", inbox)
+				}
+				if placement == "pool" {
+					// run inspect only sees prepared failures and escalations in
+					// pool run state. The task provider records successful delivery.
+					if f.TaskObject()["status"] != "delivered" || f.TerminalReason("delivered") == "" {
+						t.Fatalf("missing pool delivery: %+v", f.History())
+					}
+					return
+				}
+				inspection := environmentProblemInspect(t, f, runID)
+				if !inspection.TerminalConfirmed || inspection.Terminal == nil || inspection.Terminal.Kind != "complete" || inspection.EnvironmentProblem != nil {
+					t.Fatalf("control settlement: %+v", inspection)
 				}
 			})
 		}
