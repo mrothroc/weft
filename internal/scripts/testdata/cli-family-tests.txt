@@ -77,6 +77,8 @@ foregroundtest TestEscalatedIngressRequiresHumanAcceptance darwin || linux
 foregroundtest TestFailedOrRefusedRunNeverEnqueues darwin || linux
 foregroundtest TestLandIngressJournalOwnsRepeatImport darwin || linux
 foregroundtest TestPendingReviewCanNeverLand darwin || linux
+cli TestRunWaitUnknownID darwin || linux
+cli TestRunWaitJSONDispatch darwin || linux
 foregroundtest TestRunWaitAlreadyFinished darwin || linux
 foregroundtest TestRunWaitFinishesWhileWaiting darwin || linux
 foregroundtest TestRunWaitInvalidTimeout darwin || linux
