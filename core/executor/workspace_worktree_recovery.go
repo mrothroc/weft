@@ -131,16 +131,16 @@ func discoverManagedWorktrees(ctx context.Context, base, source string, quaranti
 // RemoveManagedWorktreeTree performs checked, locked Git removal but leaves the
 // record durable. The caller must retain its own authorization until it commits.
 func RemoveManagedWorktreeTree(ctx context.Context, base string, record WorktreeRecord, result ...*WorkspaceResultRef) error {
-	return removeManagedWorktreeTree(ctx, base, record, nil, result...)
+	return removeManagedWorktreeTree(ctx, base, record, nil, nil, result...)
 }
 
 // RemoveManagedWorktreeTreeWithEvidence verifies the archived bytes and the
 // current checkout under the same locks as checked Git removal.
 func RemoveManagedWorktreeTreeWithEvidence(ctx context.Context, base string, record WorktreeRecord, result *WorkspaceResultRef, evidence WorkspaceDiscardEvidence) error {
-	return removeManagedWorktreeTree(ctx, base, record, &evidence, result)
+	return removeManagedWorktreeTree(ctx, base, record, &evidence, nil, result)
 }
 
-func removeManagedWorktreeTree(ctx context.Context, base string, record WorktreeRecord, evidence *WorkspaceDiscardEvidence, result ...*WorkspaceResultRef) error {
+func removeManagedWorktreeTree(ctx context.Context, base string, record WorktreeRecord, evidence *WorkspaceDiscardEvidence, emptyAttempt *uint64, result ...*WorkspaceResultRef) error {
 	if _, ok := record.LeaseReference(); !ok {
 		return errors.New("tree removal requires recorded acquisition identity")
 	}
@@ -159,7 +159,7 @@ func removeManagedWorktreeTree(ctx context.Context, base string, record Worktree
 	if adapter, ok := ctx.Value(fleetWorktreeGitKey{}).(*FleetGitAdapter); ok {
 		managed.fleet = &fleetGitManagedSource{adapter: adapter}
 	}
-	return managed.cleanup(ctx, ws, true, &record, evidence)
+	return managed.cleanup(ctx, ws, true, &record, evidence, emptyAttempt)
 }
 
 // InspectManagedWorktreeDiscard validates the retained Git reference and workspace
@@ -387,5 +387,72 @@ func clearWorktreeActivityStale(root string) error {
 		return err
 	}
 	staleWorktreeActivity.Delete(root)
+	return nil
+}
+
+// InspectManagedWorktreeEmptyDiscard checks the checkout of a failed acquisition.
+// Its caller owns terminal and process evidence. The record digest alone cannot
+// establish that no files or commits were added since discovery.
+func InspectManagedWorktreeEmptyDiscard(ctx context.Context, record WorktreeRecord, attempt uint64) (*WorkspaceResultRef, error) {
+	if _, ok := record.LeaseReference(); !ok || !validManagedWorkspaceID(record.WorkspaceID) {
+		return nil, errors.New("missing managed identity")
+	}
+	common, err := worktreeCommonDirectory(ctx, filepath.FromSlash(record.SourceRoot))
+	if err != nil || common != record.CommonDir {
+		return nil, errors.New("managed source changed")
+	}
+	unlock, err := lockWorktreeCommonDirectory(ctx, common)
+	if err != nil {
+		return nil, err
+	}
+	defer unlock()
+	fresh, err := readWorktreeRecord(filepath.Join(filepath.Dir(record.RootDir), worktreeRecordFileName))
+	if err != nil || !record.Equal(fresh) {
+		return nil, errors.New("workspace record changed")
+	}
+	ref := &WorkspaceResultRef{RepositoryCommonDir: common, Branch: "refs/heads/" + record.Branch, BaseCommit: record.BaseCommit, HeadCommit: record.BaseCommit}
+	if err := checkEmptyDiscardLocked(ctx, record, *ref, attempt); err != nil {
+		return nil, err
+	}
+	return ref, nil
+}
+
+// RemoveEmptyManagedWorktreeTree repeats the proof under the cleanup locks.
+// As with RemoveManagedWorktreeTree, the caller retains removal authority.
+func RemoveEmptyManagedWorktreeTree(ctx context.Context, base string, record WorktreeRecord, ref *WorkspaceResultRef, attempt uint64) error {
+	return removeManagedWorktreeTree(ctx, base, record, nil, &attempt, ref)
+}
+
+func checkEmptyDiscardLocked(ctx context.Context, r WorktreeRecord, ref WorkspaceResultRef, attempt uint64) error {
+	if r.State != worktreeRecordReady || r.RecoveryDisposition != WorktreeRecoveryUnsettled ||
+		r.FleetPublication != nil || r.FleetRetentionReason != "" || r.LeaseBranchRetentionReason == UncommittedSnapshotReason ||
+		r.ExternalEffectHeld() || r.ExternalEffect == nil || r.ExternalEffect.Status != "unchanged" ||
+		WorktreeRecordActivityStale(r.RootDir) {
+		return errors.New("workspace lacks settled empty discard evidence")
+	}
+	if _, err := os.Lstat(filepath.Join(filepath.Dir(r.RootDir), worktreeQuarantineFileName)); !os.IsNotExist(err) {
+		return errors.New("workspace quarantine status unsafe")
+	}
+	root, err := canonicalWorktreePath(r.RootDir)
+	if err != nil || root != filepath.ToSlash(r.RootDir) || r.Branch != "weft/lease/"+r.WorkspaceID || ref.HeadCommit != r.BaseCommit {
+		return errors.New("empty checkout identity changed")
+	}
+	m, err := readEffectManifest(&r)
+	if err != nil || m.Incomplete || len(m.UnverifiedPacks) != 0 || m.Attempt != attempt {
+		return errors.New("incomplete workspace attribution")
+	}
+	tip, err := readDirectLeaseTip(ctx, ref)
+	if err != nil || tip != r.BaseCommit {
+		return errors.New("lease branch moved")
+	}
+	if err := validateResultRef(ctx, &ref); err != nil {
+		return err
+	}
+	if reason := leaseBranchHistoryReason(ctx, r, ref); reason != "" {
+		return errors.New(string(reason))
+	}
+	if reason := inspectLeaseCheckout(ctx, r, ref, true); reason != "" {
+		return errors.New(string(reason))
+	}
 	return nil
 }

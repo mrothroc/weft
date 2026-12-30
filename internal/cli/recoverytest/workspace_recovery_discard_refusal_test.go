@@ -282,3 +282,37 @@ func TestRecoveryListDispositionAgreesWithDiscard(t *testing.T) {
 		}
 	}
 }
+
+func TestRecoveryListEmptyUnsettled(t *testing.T) {
+	// Empty discard refuses while any Git clean or process filter is
+	// configured, and a host-wide Git LFS install configures both.
+	t.Setenv("GIT_CONFIG_NOSYSTEM", "1")
+	t.Setenv("GIT_CONFIG_GLOBAL", os.DevNull)
+	f := newRecoveryCommandFixture(t)
+	r, digest := f.workspace(t, "empty", "empty-fail")
+	row := settledWorkspaceListRow(t, f.source, r.WorkspaceID)
+	if row.InventoryStatus != "complete" || row.EffectStatus != "unchanged" || !row.Discardable || row.Reclaimable || row.DiscardRefusal != "" || row.RecordDigest != digest {
+		t.Fatalf("empty: %+v", row)
+	}
+	path := filepath.Join(r.RootDir, "notes")
+	if err := os.WriteFile(path, []byte("keep"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	requireWorkspaceDiscardRefusal(t, f, r, digest, adhoclease.WorkspaceDiscardUnsettledIneligible)
+	row = settledWorkspaceListRow(t, f.source, r.WorkspaceID)
+	if row.Discardable || row.Reclaimable || row.DiscardRefusal != adhoclease.WorkspaceDiscardUnsettledIneligible {
+		t.Fatalf("dirty: %+v", row)
+	}
+	if err := os.Remove(path); err != nil {
+		t.Fatal(err)
+	}
+	out, err := callRecoveryCommand(t, recoveryCommand(t, "recovery-discard"), r.WorkspaceID, "--root", f.source, "--expected-record", digest, "--reason", "empty checkout")
+	var result adhoclease.WorkspaceDiscardResult
+	_, body, _ := strings.Cut(out, "\n")
+	if err != nil || json.Unmarshal([]byte(body), &result) != nil || !result.Discarded || result.Receipt.OperationID == "" {
+		t.Fatalf("discard %v %s", err, out)
+	}
+	if _, err := os.Stat(filepath.Dir(r.RootDir)); !errors.Is(err, os.ErrNotExist) {
+		t.Fatal("slot survived")
+	}
+}
