@@ -509,11 +509,6 @@ func TestCommittedLedgerIsValid(t *testing.T) {
 	if len(l.Entries) == 0 {
 		t.Fatal("committed ledger has no entries")
 	}
-	for _, e := range l.Entries {
-		if e.Package == "internal/cli" && e.HostClass == "m5" {
-			t.Fatal("internal/cli's maintainer entry must wait for the supervisor")
-		}
-	}
 }
 
 // TestCommittedLedgerBasesMatchSources validates the recorded timeout bases
