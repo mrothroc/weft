@@ -13,6 +13,7 @@ import (
 
 	"wefthq.dev/weft/core/apperrors"
 	"wefthq.dev/weft/internal/daemon/escalation"
+	"wefthq.dev/weft/internal/daemon/escalation/inboxschema"
 	"wefthq.dev/weft/internal/daemon/sqliteuri"
 	"wefthq.dev/weft/internal/sqliteguard"
 )
@@ -76,6 +77,11 @@ func Open(ctx context.Context, canonicalRoot string, now func() time.Time) (*Sto
 		fresh = info.Size() == 0
 	}
 
+	bounded, cancel := context.WithTimeout(ctx, writerTimeout)
+	defer cancel()
+	if err := retryBusy(bounded, func() error { return inboxschema.Probe(bounded, path, 0) }); err != nil {
+		return nil, err
+	}
 	db, err := sql.Open("sqlite", sqliteuri.File(path, "mode="+mode+"&_pragma=busy_timeout(0)&_pragma=foreign_keys(1)"))
 	if err != nil {
 		return nil, err
@@ -85,8 +91,7 @@ func Open(ctx context.Context, canonicalRoot string, now func() time.Time) (*Sto
 		now = time.Now
 	}
 	s := &Store{db: db, now: now, root: root}
-	bounded, cancel := context.WithTimeout(ctx, writerTimeout)
-	defer cancel()
+
 	if fresh {
 		// Shared files keep the journal mode selected by their existing owner.
 		err := sqliteguard.WithSourceWAL(bounded, db, func(ctx context.Context, conn *sql.Conn) error {

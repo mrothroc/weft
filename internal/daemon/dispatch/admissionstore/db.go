@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"wefthq.dev/weft/internal/daemon/escalation"
+	"wefthq.dev/weft/internal/daemon/escalation/inboxschema"
 	"wefthq.dev/weft/internal/daemon/sqliteuri"
 	"wefthq.dev/weft/internal/sqliteguard"
 )
@@ -72,6 +73,13 @@ func (s *Store) open(ctx context.Context, create bool) (*sql.DB, error) {
 		return nil, err
 	}
 	db.SetMaxOpenConns(1)
+	// Bootstrap must reach BEGIN IMMEDIATE before any catalog read. Its
+	// writer fence checks the catalog on the reserved connection.
+	if !create {
+		if err := inboxschema.CheckCatalog(ctx, db); err != nil {
+			return nil, inboxschema.CloseRejected(db, err)
+		}
+	}
 	// Existing shared attachments retain their owner-selected journal mode.
 	// Do not perform an autocommit mode change before the writer fence.
 	if create && fresh {
@@ -116,9 +124,15 @@ func (s *Store) immediate(ctx context.Context, fn func(*sql.Conn) error) (err er
 }
 
 // immediateOn borrows a handle while preserving the store's writer and cleanup
-// contract. Its caller owns the handle's lifetime, not the transaction's.
+// contract. A legacy refusal retires the handle under a read lock.
 func immediateOn(ctx context.Context, db *sql.DB, fn func(*sql.Conn) error) (err error) {
-	defer func() { err = contended(err) }()
+	defer func() {
+		var legacy *inboxschema.LegacyEscalationSchemaError
+		if errors.As(err, &legacy) {
+			err = inboxschema.CloseRejected(db, err)
+		}
+		err = contended(err)
+	}()
 	conn, err := db.Conn(ctx)
 	if err != nil {
 		return err
@@ -207,7 +221,7 @@ func (s *Store) withFileEffect(ctx context.Context, create bool, effect func() e
 	if err != nil {
 		return err
 	}
-	defer func() { err = errors.Join(err, db.Close()) }()
+	defer func() { err = inboxschema.CloseRejected(db, err) }()
 	// A source reservation held by another owner can exhaust cleanup's deadline
 	// before reaching the occurrence file lock. Report busy only on that
 	// contention evidence and only if no file effect began; the caller's own

@@ -139,7 +139,7 @@ func TestWorktreePruneNativeOwnerWithoutLegacyTables(t *testing.T) {
 				t.Fatal(err)
 			}
 			var legacy int
-			if err = daemon.QueryRow(`SELECT count(*) FROM sqlite_master WHERE name IN ('escalations','_escalation_meta')`).Scan(&legacy); err != nil {
+			if err = daemon.QueryRow(`SELECT count(*) FROM sqlite_master WHERE name IN ('escalations','_escalation_meta','decision_inbox','_decision_inbox_meta')`).Scan(&legacy); err != nil {
 				t.Fatal(err)
 			}
 			if err = daemon.Close(); err != nil {
