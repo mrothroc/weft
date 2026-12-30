@@ -8,12 +8,15 @@ import (
 	"crypto/sha256"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"syscall"
 	"testing"
 	"time"
 
+	"wefthq.dev/weft/core/executor"
+	"wefthq.dev/weft/core/gate"
 	"wefthq.dev/weft/core/worker"
 	"wefthq.dev/weft/internal/cli"
 	"wefthq.dev/weft/internal/cli/internal/testaccess"
@@ -21,6 +24,27 @@ import (
 	"wefthq.dev/weft/internal/testutil/cliartifact"
 	"wefthq.dev/weft/internal/testutil/clifixture"
 )
+
+// The parity probe supplies a result in the managed fixture worktree.
+type dispatchParityEngine struct{}
+
+func (dispatchParityEngine) Execute(ctx context.Context, _ executor.TaskLease, workspace *executor.Workspace) (gate.StageOutput, error) {
+	path := filepath.Join(workspace.RootDir, "result.txt")
+	body, err := os.ReadFile(path)
+	if err != nil {
+		return gate.StageOutput{}, err
+	}
+	if err := os.WriteFile(path, append(body, "fixture stage\n"...), 0600); err != nil { // #nosec G703 -- The managed workspace is under the test runtime directory created by t.TempDir, with a fixed basename.
+		return gate.StageOutput{}, err
+	}
+	cmd := exec.CommandContext(ctx, "git", "-c", "maintenance.auto=false", "-c", "commit.gpgsign=false",
+		"-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", "commit", "-qam", "fixture")
+	cmd.Dir = workspace.RootDir
+	if output, err := cmd.CombinedOutput(); err != nil {
+		return gate.StageOutput{}, fmt.Errorf("commit parity fixture: %w: %s", err, output)
+	}
+	return gate.StageOutput{Stage: "work", Data: "fixture committed"}, nil
+}
 
 type waitFixture struct {
 	root, id string
@@ -39,7 +63,9 @@ func startWaitOutcome(t *testing.T, outcome, format string) *waitFixture {
 	root, engine, _, adhoc, deps := cliWorkflowFixture(t)
 	w := &waitFixture{root: root, release: make(chan struct{}), done: make(chan error, 1)}
 	started := make(chan string, 1)
-	if outcome != "" {
+	if outcome == "" {
+		adhoc.EngineFactory = func(string) (executor.RuntimeEngine, error) { return dispatchParityEngine{}, nil }
+	} else {
 		engine.Outcome = outcome
 	}
 	adhoc.WrapRunOnce = func(next dispatch.RunOnceFunc) dispatch.RunOnceFunc {
