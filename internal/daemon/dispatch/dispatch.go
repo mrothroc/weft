@@ -72,6 +72,7 @@ type DispatchOutcome struct {
 	ClaimReport
 	DetachedWarning *DetachedWarning `json:"detached_process_warning,omitempty"`
 	EnqueueResult
+	previousStatus  string
 	publisher       *outcomeWriter
 	RangeCompletion *RangeCompletion       `json:"range_completion,omitempty"`
 	Placement       string                 `json:"placement"`
@@ -134,6 +135,7 @@ type PreparedDispatch struct {
 	commitIdentity        config.CommitIdentity
 	dispatchTimeout       time.Duration
 	dispatchTimeoutSource executor.TimeoutSource
+	previousStatus        string
 	runTimeout            adhocRunTimeout
 	rangePlan             *worker.WorkflowRangePlan
 	rangePosition         *daemonproto.TaskRangePosition
@@ -339,6 +341,11 @@ func (s *Service) prepareDispatch(ctx context.Context, input DispatchInput, cfg 
 		}
 		if task == nil {
 			return nil, errors.New("task not found")
+		}
+		// Recovery advice may refer to the provider's original status only
+		// for ordinary dispatch. A fix or continuation has its own entry rules.
+		if input.FixBase == "" && p.parked == nil && input.StageRange == nil {
+			p.previousStatus = task.Status
 		}
 		name, spec, processName, err := s.resolveRequiredTaskWorkflow(ctx, input.TaskID, input.Workflow)
 		if collectInputs && (missingEngine != nil || err != nil) {
@@ -632,6 +639,7 @@ func (p *PreparedDispatch) Submit(ctx context.Context) (out DispatchOutcome, err
 	}
 	out = DispatchOutcome{Placement: "adhoc", AdmissionKey: p.admission.Key, RunID: p.admission.Run.RunID, TaskID: p.input.TaskID, DispatchedAt: p.admission.Run.DispatchedAt}
 	out.EngineProvenance = p.engineProvenance()
+	out.previousStatus = p.previousStatus
 	out.RunTimeout = p.runTimeout.report()
 	if !p.owner {
 		if p.input.TaskID != "" {

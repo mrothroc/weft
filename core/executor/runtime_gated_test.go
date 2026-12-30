@@ -903,3 +903,14 @@ func (s *progressCapturingTaskSource) RecordGateEvaluation(_ context.Context, re
 	s.auditRecords = append(s.auditRecords, record)
 	return nil
 }
+
+func TestRunnerGateRunBudget(t *testing.T) {
+	budget := &GateRunBudgetError{Gate: "check", Effective: time.Hour, Required: time.Hour, Remaining: time.Minute}
+	ts := &progressCapturingTaskSource{}
+	rt := NewRunnerRuntime(newTestLease(), &stubProvisioner{}, &stubEngine{}, &stubGateRunner{err: budget}, ts)
+	err := rt.Run(t.Context())
+	var handled *HandledRunError
+	if !ts.failed || !errors.Is(err, budget) || !errors.As(err, &handled) || handled.Reason != GateRunBudgetReason || len(ts.auditRecords) != 1 || ts.auditRecords[0].Outcome != GateEvaluationOutcomeError {
+		t.Fatalf("failed=%t err=%v audits=%+v", ts.failed, err, ts.auditRecords)
+	}
+}

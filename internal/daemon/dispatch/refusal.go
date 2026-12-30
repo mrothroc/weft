@@ -71,7 +71,7 @@ var guidance = map[string]RefusalGuidance{
 	"PROGRESS_REPORT_REFUSED":                   {Cause: "The provider acknowledged and rejected the write.", NextStep: "Correct the reported precondition before redispatch."},
 	"PROGRESS_REPORT_UNAVAILABLE":               {Cause: "The host could not confirm the write.", NextStep: "Inspect the run and recovery state before redispatch."},
 	"adhoc_dispatch_invalid_input":              {Cause: "The command arguments failed validation.", NextStep: "Correct the reported flag or argument with `weft tasks dispatch --help`."},
-	ErrorKindAdhocDispatchTimeoutBelowGateLimit: {Cause: "The explicit ad hoc run timeout is shorter than a gate the run will evaluate requires.", NextStep: "Pass a --timeout at or above the named minimum (the required gate limit), or omit --timeout so the run derives its default from the gate, then retry."},
+	ErrorKindAdhocDispatchTimeoutBelowGateLimit: {Cause: "The explicit ad hoc run timeout is shorter than a gate the run will evaluate requires.", NextStep: "The named minimum covers one gate request. Allow additional time in --timeout for all preceding work, including revisions, or omit --timeout to use the derived default."},
 	"PROMPT_SOURCE_CONFLICT":                    {Cause: "More than one prompt source was supplied.", NextStep: "Supply exactly one of --prompt, --prompt-file PATH, or --prompt-file - and retry."},
 	"PROMPT_FILE_UNREADABLE":                    {Cause: "The prompt file could not be read.", NextStep: "Correct the path or permissions, then retry."},
 	"PROMPT_EMPTY":                              {Cause: "The supplied prompt was empty.", NextStep: "Supply non-empty prompt text, then retry."},
@@ -101,6 +101,7 @@ var guidance = map[string]RefusalGuidance{
 	"EXECUTION_FEATURE_UNSUPPORTED":             {Cause: "The selected placement or provider does not support a requested execution feature.", NextStep: "Use a placement and provider that supports the reported feature."},
 	"EXECUTION_CONTRACT_UNSUPPORTED":            {Cause: "The execution contract or its version is unsupported.", NextStep: "Check the host and provider execution contract versions."},
 	"adhoc_dispatch_run_failed":                 {Cause: "The foreground run did not complete successfully.", NextStep: "Inspect the reported run error and any recovery evidence before redispatch."},
+	executor.GateRunBudgetReason:                {Cause: "The run budget ran out for starting the gate.", NextStep: "Increase --timeout to cover work before each gate and its full request limit."},
 	executor.RunTimeoutReason:                   {Cause: "The ad hoc run exhausted its wall-clock budget across stages, attempts and gates.", NextStep: "Inspect retained work with weft workspace recovery-list before redispatching with a longer --timeout."},
 	executor.ExecutionTimeoutReason:             {Cause: "An engine attempt ran past its effective execution_timeout. A clean, undelivered, unmoved branch can be removed after proven drain.", NextStep: "Inspect any retained result or recovery material, or the reported error after removal. Adjust the stage's execution_timeout (workflow stage execution, or the executor's execution_timeout in daemon.yaml) before redispatch."},
 	executor.EngineUnauthenticated:              {Cause: "The engine could not authenticate with its model provider: no credential is configured, or the provider rejected it.", NextStep: "Log in to the engine's model provider, or supply its API key, in the environment you dispatch from; then redispatch. The engine_failure line quotes the engine's own message."},
@@ -250,7 +251,7 @@ func DiagnoseAdhoc(out DispatchOutcome, err error) *AdhocDiagnostic {
 		// A typed run reason with its own guidance row names a specific remedy.
 		var handled *executor.HandledRunError
 		var timeout *executor.ExecutionTimeoutError
-		if errors.As(err, &handled) && guidance[handled.Reason].Cause != "" {
+		if errors.As(err, &handled) && handled.Reason != executor.GateRunBudgetReason && guidance[handled.Reason].Cause != "" {
 			d.ReasonCode = handled.Reason
 		} else if errors.As(err, &timeout) {
 			d.ReasonCode = executor.ExecutionTimeoutReason
@@ -290,6 +291,9 @@ func DiagnoseAdhoc(out DispatchOutcome, err error) *AdhocDiagnostic {
 	}
 	if protocol == nil {
 		d.Message = err.Error()
+	}
+	if budget, ok := gateBudgetFailure(out, err); ok {
+		d.setGateBudget(out, budget)
 	}
 	if d.ReasonCode == executor.ExecutionTimeoutReason {
 		d.NextStep = executionTimeoutNextStep(out.Result, err)

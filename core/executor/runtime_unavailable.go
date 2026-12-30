@@ -2,6 +2,7 @@ package executor
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strings"
 
@@ -30,6 +31,15 @@ func (r *RunnerRuntime) handleUnavailableGate(ctx context.Context, cause error, 
 		return false, err
 	}
 	if !eligible {
+		var budget *GateRunBudgetError
+		if errors.As(cause, &budget) {
+			r.ensureFinalizer(ctx)
+			r.transition(StateFailed)
+			return false, r.finalizer.Finalize(ctx, Finalization{
+				Payload:        TerminalPayload{Kind: TerminalReportFail, Reason: fmt.Sprintf("%s: %s", EscalationReasonGateError, cause)},
+				AcceptedResult: budget.AcceptedResult(),
+			})
+		}
 		reason := EscalationReasonGateError
 		if coreplugin.IsPluginCrash(cause) {
 			reason = "PLUGIN_CRASH"
