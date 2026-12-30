@@ -103,6 +103,22 @@ A non-terminal notification would require a separately named operation; `Escalat
 is not that notification. Cancellation, ownership loss, audit recovery or refused
 preparation can end execution without a submitted terminal report.
 
+### Environment reports after a commit
+
+In both pool and ad hoc workflows, a valid engine environment report selected
+by the runner leads to one Fail even if the engine committed and exited zero.
+On acceptance, weft-local blocks the task. No gate on that attempt's outgoing
+transition runs. Earlier gate evidence stands and the usual failed-result
+retention rules apply. A commit can contain partial work. Neither a clean tree
+nor the report detail establishes that only verification remained. Continuing
+could silently discard a genuine request to stop for a missing host prerequisite.
+
+An implementing engine runs scoped checks for its changes. For sandbox-only
+denials, describe the unavailable checks in ordinary output and finish normally
+when the work is complete. This lets the runner evaluate the configured gates
+outside the engine sandbox. The active verification policy determines test
+selection. See `TestEnvironmentProblemAfterCommitSettlement` for both paths.
+
 ### Disposable tmpdir completion
 
 Before either runner prepares Complete, the workspace result owner checks the
@@ -1398,6 +1414,9 @@ For a pool admission policy refusal, the CLI prints a refusal line and the
 MCP error result includes `error_kind`, `reason_code`, `cause` and
 `next_step`. A guarded submission also carries its recorded submission
 outcome. The host supplies guidance from the validated reason.
+
+For a retained commit with `ENVIRONMENT_PROBLEM`, see
+[environment reports after a commit](#environment-reports-after-a-commit).
 
 <!-- weft:generated id=adhoc-troubleshooting -->
 | Reason code | Cause | Next step |
