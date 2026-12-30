@@ -14,8 +14,11 @@ import (
 	"slices"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"golang.org/x/mod/modfile"
+	"wefthq.dev/weft/core/execproc"
+	"wefthq.dev/weft/internal/redaction"
 )
 
 // Keep the override local to lint, including subprocesses launched by the
@@ -135,6 +138,10 @@ func lintRevision(branch, head string) (string, bool, error) {
 var checks = []string{"TestRepositoryLintEvaluation", "TestRepositoryLintErrcheckUncheckedError", "TestRepositoryLintGosec", "TestRepositoryLintOther"}
 
 func repositoryLint(args []string) error {
+	return runRepositoryLint(args, os.Stderr)
+}
+
+func runRepositoryLint(args []string, stderr io.Writer) error {
 	pkgs, comparison, err := lintPackages(args)
 	if err != nil {
 		return err
@@ -158,7 +165,7 @@ func repositoryLint(args []string) error {
 		return err
 	}
 	if base == "" {
-		fmt.Fprintln(os.Stderr, "lint: no creation commit, checking all issues in selected packages")
+		_, _ = fmt.Fprintln(stderr, "lint: no creation commit, checking all issues in selected packages")
 	}
 	if _, err = gitRead("status", "--porcelain"); err != nil {
 		return err
@@ -181,7 +188,7 @@ func repositoryLint(args []string) error {
 	if os.Getenv("XDG_CACHE_HOME") == "" {
 		cmd.Env = append(cmd.Env, "XDG_CACHE_HOME="+filepath.Join(os.Getenv("HOME"), ".cache"))
 	}
-	cmd.Stderr = os.Stderr
+	cmd.Stderr = stderr
 	stream, err := cmd.StdoutPipe()
 	if err != nil {
 		return err
@@ -193,7 +200,7 @@ func repositoryLint(args []string) error {
 	reportErr := checkEvents(stream, &report)
 	_ = stream.Close()
 	if err = cmd.Wait(); err != nil {
-		_, _ = io.WriteString(os.Stderr, report.String())
+		_, _ = io.WriteString(stderr, report.String())
 		return fmt.Errorf("analyzer checks: %w", err)
 	}
 	if reportErr != nil {
@@ -201,9 +208,50 @@ func repositoryLint(args []string) error {
 	}
 	length := exec.Command("internal/scripts/lint-file-length")
 	length.Env = append(lintEnv(), "LINT_FILE_LENGTH_EXTRA_FILES="+strings.ReplaceAll(extra, "\x00", "\n"))
-	length.Stdout = os.Stderr
-	length.Stderr = os.Stderr
-	return length.Run()
+	length.Stdout = stderr
+	reportCapture := execproc.NewCapture(64<<10, stderr)
+	length.Stderr = reportCapture
+	err = length.Run()
+	if length.ProcessState != nil && length.ProcessState.ExitCode() == 1 && reportCapture.Complete() {
+		writeLengthPrecheck(stderr, reportCapture.String())
+	}
+	return err
+}
+
+// Only the guard's violation block describes a lint rejection. Keep complete
+// lines from the retained prefix even when the rest of the report was large.
+func writeLengthPrecheck(w io.Writer, report string) {
+	const header = "WEFT_GO_TEST_PRECHECK/v1 lint "
+	var count int
+	first, report, ok := strings.Cut(report, "\n")
+	if !ok {
+		return
+	}
+	const banner = "ERROR: lint-file-length found %d violation(s):"
+	if _, err := fmt.Sscanf(first, banner, &count); err != nil || count <= 0 || first != fmt.Sprintf(banner, count) {
+		return
+	}
+	lines := []string{}
+	body := []byte("[]")
+	for count > 0 && len(lines) < 8 {
+		count--
+		line, rest, complete := strings.Cut(report, "\n")
+		if !complete || !strings.HasPrefix(line, "  ") {
+			break
+		}
+		report = rest
+		line = line[2:]
+		if len(line) > 4096 || !utf8.ValidString(line) || redaction.SanitizeDiagnostic(line) != line {
+			continue
+		}
+		lines = append(lines, line)
+		next, err := json.Marshal(lines)
+		if err != nil || len(header)+len(next) > 16<<10 {
+			break
+		}
+		body = next
+	}
+	_, _ = fmt.Fprintf(w, "%s%s\n", header, body)
 }
 
 func checkEvents(r io.Reader, w io.Writer) error {
