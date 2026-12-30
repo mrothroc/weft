@@ -18,6 +18,10 @@ import (
 
 func emptyFailure(t *testing.T, fault string) (*recoveryfixture.Fixture, *adhoclease.EffectAttachment, executor.WorktreeRecord, adhoclease.WorkspaceDiscardRequest) {
 	t.Helper()
+	// Empty discard refuses while any Git clean or process filter is
+	// configured, and a host-wide Git LFS install configures both.
+	t.Setenv("GIT_CONFIG_NOSYSTEM", "1")
+	t.Setenv("GIT_CONFIG_GLOBAL", os.DevNull)
 	f := recoveryfixture.New(t, admissionstore.New, nil)
 	r, digest := f.Workspace(t, "empty", fault)
 	entries, err := executor.InspectManagedWorktrees(t.Context(), f.Layout.Workspaces(), f.Source)
@@ -161,5 +165,23 @@ func TestEmptyDiscardRequiresJoinedLaunch(t *testing.T) {
 		if _, err := os.Stat(r.RootDir); err != nil {
 			t.Fatal(err)
 		}
+	}
+}
+
+func TestEmptyDiscardRefusesHostGitFilter(t *testing.T) {
+	system := filepath.Join(t.TempDir(), "gitconfig")
+	if err := os.WriteFile(system, []byte("[filter \"lfs\"]\n\tclean = git-lfs clean -- %f\n\tprocess = git-lfs filter-process\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	_, a, r, req := emptyFailure(t, "empty-fail")
+	t.Setenv("GIT_CONFIG_SYSTEM", system)
+	t.Setenv("GIT_CONFIG_NOSYSTEM", "0")
+	_, err := a.DiscardInspectionWorkspace(t.Context(), req)
+	var refusal *adhoclease.WorkspaceDiscardRefusal
+	if !errors.As(err, &refusal) || refusal.Code != adhoclease.WorkspaceDiscardUnsettledIneligible {
+		t.Fatalf("expected unsettled refusal, got %v", err)
+	}
+	if _, err := os.Stat(r.RootDir); err != nil {
+		t.Fatal(err)
 	}
 }

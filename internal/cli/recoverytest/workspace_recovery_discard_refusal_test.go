@@ -284,6 +284,10 @@ func TestRecoveryListDispositionAgreesWithDiscard(t *testing.T) {
 }
 
 func TestRecoveryListEmptyUnsettled(t *testing.T) {
+	// Empty discard refuses while any Git clean or process filter is
+	// configured, and a host-wide Git LFS install configures both.
+	t.Setenv("GIT_CONFIG_NOSYSTEM", "1")
+	t.Setenv("GIT_CONFIG_GLOBAL", os.DevNull)
 	f := newRecoveryCommandFixture(t)
 	r, digest := f.workspace(t, "empty", "empty-fail")
 	row := settledWorkspaceListRow(t, f.source, r.WorkspaceID)
