@@ -119,6 +119,22 @@
       ]
     },
     {
+      "package": "internal/cli/foregroundtest",
+      "host_class": "m5",
+      "timeout_seconds": 600,
+      "measured_alone_wall_seconds": 163.487,
+      "measured_gate_wall_seconds": 293.073,
+      "max_alone_wall_seconds": 300,
+      "max_gate_wall_seconds": 420,
+      "GOMAXPROCS": 18,
+      "gate_gomaxprocs": 8,
+      "measurement_command": "go run ./tools/cli-test-build-context -- test -count=1 -json ./internal/cli/foregroundtest",
+      "evidence": [
+        "alone 20261230T032921Z-alone-foregroundtest (branch 515eb5a94): 2026-12-30T03:29:21Z..03:32:07Z, run-isolated go run ./tools/cli-test-build-context -- test -count=1 -json ./internal/cli/foregroundtest, 1-min load 4.30 at start, 2.63 at end, PASS, 163.487 s",
+        "gate 20261230T033638Z-make-test-515e (branch 515eb5a94): 2026-12-30T03:36:38Z..04:18:50Z, run-isolated make test (exit 0, 42m12s), 1-min load 2.05 at start, 10 or higher from 03:41:43Z to 03:46:13Z, peak 12.25 at 03:46:13Z, 3.42 at end, limiter GOMAXPROCS=8 -p=8: 293.073 s (PASS)"
+      ]
+    },
+    {
       "package": "internal/cli",
       "host_class": "m4",
       "timeout_seconds": 600,
