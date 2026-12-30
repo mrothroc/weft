@@ -639,7 +639,13 @@ func (w *WorkflowRunner) handleGateRejection(
 
 	// Check omega-based early escalation only when human policy did not end the lease.
 	if w.omegaQuerier != nil {
-		omega, stable := w.omegaQuerier.GetEngineOmegaAtGate(ctx, lease.RequiredEngine, rejectedGate)
+		var omega float64
+		var stable bool
+		if q, ok := w.omegaQuerier.(ScopedOmegaQuerier); ok {
+			omega, stable = q.GetOmega(ctx, OmegaQuery{TaskID: lease.TaskID, Engine: lease.RequiredEngine, Model: lease.Contract.Model, GateName: rejectedGate})
+		} else {
+			omega, stable = w.omegaQuerier.GetEngineOmegaAtGate(ctx, lease.RequiredEngine, rejectedGate)
+		}
 		if stable && omega > w.getOmegaThreshold() {
 			slog.Info("omega exceeds threshold, escalating",
 				"task_id", lease.TaskID,

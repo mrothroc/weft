@@ -388,6 +388,42 @@ Current startup recovery is gate-only; legacy checkpoints may keep that recovery
 without a revision budget. Engine continuation must not reset an unknown saved
 budget. This document adds no checkpoint fields or resume behavior.
 
+### WEAK_ENGINE on work gate rejection
+
+After the audit is acknowledged and human policy has had first refusal,
+both pool and ad hoc workflows consult the active daemon before spending
+another revision. Only a stable omega **strictly above** the runner's threshold
+ends the lease with `WEAK_ENGINE`. A missing source or unusable answer leaves
+the existing retry policy in control.
+
+<!-- weft:generated id=engine-omega -->
+Weft-local defaults to the last 30 days. A score is stable at 5 or more usable rejections. The default escalation threshold is 0.5.
+
+An engine with no matching verdicts has this value before any selector echoes.
+
+`{"omega":0,"stable":false,"sample_size":0,"pairs":0,"verdict_count":0,"first_attempt_count":0,"first_attempt_pass_rate":null}`
+<!-- /weft:generated id=engine-omega -->
+
+Weft-local reads committed gate evaluation receipts from task progress in
+one snapshot, after the cutoff through the time of the query. This can include
+the current rejection. The task's project, effective stage engine and model,
+and rejected gate select the population. An unknown model uses that project's
+engine rollup across models and gates. Missing task scope gives no local
+signal. An exact group with too little evidence stays unstable.
+
+Each rejected evaluation contributes a set of trimmed, lowercased violation
+types, including distinct provider codes. Blank and unclassified types drop
+out. Omega averages intersection size divided by union size across all
+unordered pairs of nonempty sets, including revisions. `sample_size` counts
+those sets. With fewer than two sets omega is zero. Below the stability floor
+a measurable score is still returned with `stable=false`. The floor limits
+the influence of a single matching pair. Multiple attempts can be correlated.
+
+`first_attempt_pass_rate` divides evaluated passes by verdicts at recorded
+gate attempt one, including rejections without usable types in the denominator.
+It is null without first attempts. Errors, unavailable and not-applicable
+outcomes contribute to neither metric.
+
 ## Provisioning projection and audit ordering
 
 `core/executor/provision_opts.go`, `ProvisionOptsFromLease`, remains the sole

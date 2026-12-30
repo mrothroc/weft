@@ -40,6 +40,20 @@ as the internal runtime the two commands drive:
 
 Both runtimes were drained to zero plugin imports.
 
+## Engine metrics
+
+Weft-local declares `daemon:omega-by-model-gate-v1`. The `metrics` request
+accepts optional `since` (RFC3339, positive duration or whole days such as
+`7d`), `project_id` and `engine`. Supply `model` and `gate_name` together with
+an engine for an exact score. Omitting the project spans the provider store.
+Results remain keyed by engine and echo supplied project, model and gate
+selectors in each value. See [runner scoring](runner-contract.md#weak_engine-on-work-gate-rejection).
+
+Workflow lookups obtain scope from `task_get` on the same pinned provider.
+Providers without the declaration receive the legacy empty request and
+control their own window and stability. The reader prefers a matching engine
+entry, then the highest omega among legacy `engine:model` keys.
+
 ## Protocol surface (component `daemon`)
 
 The table lists the methods registered on the `daemon` component by
@@ -66,6 +80,7 @@ outer request deadline has the canonical encoding described below.
 | `lifecycle_workflow_state` |
 | `list_queue` |
 | `local_pending_escalations` |
+| `metrics` |
 | `pool_task_apply` |
 | `pool_task_cancel` |
 | `pool_task_contract` |

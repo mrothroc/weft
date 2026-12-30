@@ -209,20 +209,6 @@ func runWorkerMode(cmd *cobra.Command, cfg *daemon.Config, root string, verbosit
 		loop.SetClassifier(classifier)
 	}
 
-	// Register the omega data source so the runner's WEAK_ENGINE escalation
-	// path can consult real per-engine omega (mean pairwise Jaccard similarity
-	// of gate violation categories): an engine whose omega exceeds the
-	// threshold fails the same way at every gate and is escalated on the first
-	// gate rejection. Omega lives in the remote daemon provider, so the host
-	// stays domain-neutral by routing over the daemon.metrics stdio protocol
-	// (NewPluginOmegaQuerier, TTL-cached) rather than reaching into the remote
-	// provider from core. When no daemon
-	// provider is active the runner has no omega source and never triggers
-	// WEAK_ENGINE — the "core has no domain" baseline.
-	if omega := buildOmegaQuerier(pluginMgr); omega != nil {
-		loop.SetOmegaQuerier(omega)
-	}
-
 	ctx, cancel := signal.NotifyContext(ctx, syscall.SIGINT, syscall.SIGTERM)
 	defer cancel()
 
@@ -304,27 +290,6 @@ func buildViolationClassifier(pluginMgr *plugin.PluginManager) gate.ViolationCla
 	}
 	slog.Warn("no daemon plugin provider; violations recorded without categories",
 		"effect", "gate evaluation records carry no violation categories")
-	return nil
-}
-
-// buildOmegaQuerier returns the omega data source the worker loop installs on
-// its WorkflowRunner, or nil when no omega source is available. When the plugin
-// manager has an active daemon provider, the host routes omega lookups over the
-// daemon.metrics stdio protocol via a domain-neutral, TTL-cached,
-// protocol-backed querier — keeping internal/cli free of any remote-provider
-// client or plugins/weft-local dependency. When no daemon provider is active it returns
-// nil so the runner never triggers WEAK_ENGINE escalation (core/worker's
-// omega-absent baseline), matching the "core has no domain" rule.
-func buildOmegaQuerier(pluginMgr *plugin.PluginManager) coreworker.OmegaQuerier {
-	if pluginMgr != nil {
-		router := workerDaemonRouter(pluginMgr)
-		if router.HasDaemonProvider() {
-			slog.Info("omega querier initialized", "source", "daemon-plugin-protocol")
-			return NewPluginOmegaQuerier(router)
-		}
-	}
-	slog.Warn("no daemon plugin provider; WEAK_ENGINE escalation disabled",
-		"effect", "the workflow runner has no engine omega source")
 	return nil
 }
 

@@ -278,6 +278,10 @@ components:
         category: worker
         trust: local
         label: Report release run applicability
+      - name: daemon:omega-by-model-gate-v1
+        category: worker
+        trust: local
+        label: Project-scoped engine, model and gate metrics
       - name: daemon:adhoc-fix-v1
         category: worker
         trust: local
