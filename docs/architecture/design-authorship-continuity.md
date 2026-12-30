@@ -30,7 +30,10 @@ Prepare must reserve the exact revision for one acquisition before launch.
 Publish must check that reservation, authority and revision again, preserve
 the old design and reviews by ID, and submit the new design to fresh review.
 A release without publication relinquishes the reservation. An implementation
-handoff waiver confers no permission to replace a design.
+handoff waiver confers no permission to replace a design. A run stopped by an
+executor timeout qualifies only when its completion was recorded as a failure
+and the acquisition was then released; a timeout alone, or a failed run that
+was never released, leaves the draft protected at prepare.
 
 This is a provider requirement. Until the provider supports that transaction,
 it must refuse a foreign draft at prepare. See the [local storage owner's

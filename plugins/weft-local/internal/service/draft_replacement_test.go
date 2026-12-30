@@ -22,10 +22,11 @@ import (
 )
 
 type draftRun struct {
-	issuer *conformancetest.AdhocIssuer
-	coord  *service.AdhocTaskCoordinator
-	scope  daemonproto.AdhocEffectScope
-	actor  string
+	issuer     *conformancetest.AdhocIssuer
+	coord      *service.AdhocTaskCoordinator
+	scope      daemonproto.AdhocEffectScope
+	actor      string
+	failReason string
 }
 
 func (d draftRun) request(t *testing.T, kind string, r *executor.ArtifactRequest) daemonproto.AdhocEffectParams {
@@ -39,6 +40,9 @@ func (d draftRun) request(t *testing.T, kind string, r *executor.ArtifactRequest
 	cmd := daemonproto.TaskAdhocCommand{Artifact: r}
 	if kind == "fail" {
 		cmd.Message = "review failed"
+		if d.failReason != "" {
+			cmd.Message = d.failReason
+		}
 	}
 	if r != nil {
 		op.OperationID += r.Phase
@@ -92,7 +96,7 @@ func releasedDraft(t *testing.T) (draftRun, *executor.ArtifactAck) {
 	t.Helper()
 	i := conformancetest.NewAdhocIssuer(t)
 	f, c := nativeAdhocFixture(t, i)
-	d := draftRun{i, c, f.Scope, "first"}
+	d := draftRun{issuer: i, coord: c, scope: f.Scope, actor: "first"}
 	d.start(t)
 	old := d.publish(t)
 	d.apply(t, "fail", nil)
@@ -267,6 +271,99 @@ func TestDraftReplacementAbandonedReservation(t *testing.T) {
 	d.actor = "third"
 	d.start(t)
 	d.publish(t)
+}
+
+func timedOutDraft(t *testing.T, release bool) (draftRun, *executor.ArtifactAck) {
+	t.Helper()
+	i := conformancetest.NewAdhocIssuer(t)
+	f, c := nativeAdhocFixture(t, i)
+	d := draftRun{issuer: i, coord: c, scope: f.Scope, actor: "first", failReason: executor.ExecutionTimeoutReason}
+	d.start(t)
+	old := d.publish(t)
+	d.apply(t, "fail", nil)
+	if release {
+		d.apply(t, "release", nil)
+	}
+	return d, old
+}
+
+func TestDraftReplacementAfterTimedOutRunRecordedAsFail(t *testing.T) {
+	d, old := timedOutDraft(t, true)
+	s := d.coord.Store
+	beforeDesign, err := s.GetDesign(t.Context(), old.StoredRef)
+	if err != nil {
+		t.Fatal(err)
+	}
+	beforeReview, err := s.GetReviewResult(t.Context(), old.Receipt)
+	if err != nil {
+		t.Fatal(err)
+	}
+	task, err := s.GetTask(t.Context(), d.scope.TaskRef)
+	if err != nil || task.Status != model.TaskStatusBlocked || task.LockedBy != "" || task.ClaimedBy != "" {
+		t.Fatal(task, err)
+	}
+
+	d.actor = "second"
+	d.failReason = ""
+	d.start(t)
+	a := d.publish(t)
+	task, err = s.GetTask(t.Context(), d.scope.TaskRef)
+	if err != nil || task.Status != model.TaskStatusDesignReady || a.Receipt == "" || a.Receipt == old.Receipt {
+		t.Fatal(task, a, err)
+	}
+	current, err := s.GetDesignByTaskID(t.Context(), task.ID)
+	if err != nil || current.Author != d.actor || current.ID == old.StoredRef || current.ID != a.StoredRef {
+		t.Fatal(current, err)
+	}
+	afterDesign, err := s.GetDesign(t.Context(), old.StoredRef)
+	if err != nil || !reflect.DeepEqual(beforeDesign, afterDesign) {
+		t.Fatal(afterDesign, err)
+	}
+	afterReview, err := s.GetReviewResult(t.Context(), old.Receipt)
+	if err != nil || !reflect.DeepEqual(beforeReview, afterReview) {
+		t.Fatal(afterReview, err)
+	}
+	newReview, err := s.GetReviewResult(t.Context(), a.Receipt)
+	if err != nil || newReview.ID != a.Receipt {
+		t.Fatal(newReview, err)
+	}
+
+	// Control: the same timeout fail without the acquisition release must not
+	// permit a different acquisition to replace the draft at prepare.
+	control, oldControl := timedOutDraft(t, false)
+	controlTask, err := control.coord.Store.GetTask(t.Context(), control.scope.TaskRef)
+	if err != nil {
+		t.Fatal(err)
+	}
+	prepare := executor.ArtifactRequest{
+		Version: 1, Phase: "prepare",
+		Hook: process.ArtifactHook{Version: 1, Handler: "design.store_review"},
+		Binding: executor.ArtifactBinding{
+			Actor: "second", TaskRef: control.scope.TaskRef, RunID: "second-run", Attempt: 1, Generation: "1", Stage: "needs_design", Visit: 1, WorkflowDigest: "sha",
+		},
+	}
+	executor.SealArtifactRequest(&prepare)
+	ctx := sqlite.AdhocMutationContext(t.Context(), "second-binding")
+	err = control.coord.Store.WithTx(ctx, func(tx storage.Store) error {
+		_, e := (service.ArtifactHookService{Store: tx}).Invoke(ctx, prepare, "second")
+		return e
+	})
+	var conflict *executor.ArtifactError
+	if !errors.As(err, &conflict) || conflict.Reason != "ARTIFACT_REVISION_CONFLICT" {
+		t.Fatalf("unreleased timeout prepare: %v", err)
+	}
+	controlDesign, err := control.coord.Store.GetDesign(t.Context(), oldControl.StoredRef)
+	if err != nil || controlDesign.ID != oldControl.StoredRef {
+		t.Fatal(controlDesign, err)
+	}
+	currentControl, err := control.coord.Store.GetDesignByTaskID(t.Context(), control.scope.TaskRef)
+	if err != nil || currentControl.ID != oldControl.StoredRef {
+		t.Fatal(currentControl, err)
+	}
+	unchangedTask, err := control.coord.Store.GetTask(t.Context(), control.scope.TaskRef)
+	if err != nil || !reflect.DeepEqual(controlTask, unchangedTask) {
+		t.Fatal(unchangedTask, err)
+	}
 }
 
 func TestDraftReplacementPublishRollback(t *testing.T) {
