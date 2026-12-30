@@ -79,12 +79,17 @@
       "package": "tools/check-runtime-isolation",
       "host_class": "m5",
       "timeout_seconds": 600,
-      "measured_alone_wall_seconds": 117.5,
-      "measured_gate_wall_seconds": null,
+      "measured_alone_wall_seconds": 41.974,
+      "measured_gate_wall_seconds": 87.166,
       "max_alone_wall_seconds": 300,
       "max_gate_wall_seconds": 420,
       "GOMAXPROCS": 18,
-      "measurement_command": "go test -count=1 -json ./tools/check-runtime-isolation"
+      "gate_gomaxprocs": 8,
+      "measurement_command": "go test -count=1 -json ./tools/check-runtime-isolation",
+      "evidence": [
+        "alone 20261230T065448Z-alone-check-runtime-isolation (main f0f19aee6): 2026-12-30T06:54:48Z..06:55:31Z, run-isolated go test -count=1 -json ./tools/check-runtime-isolation, 1-min load 4.40 at start, 4.95 at end, PASS, 41.974 s",
+        "gate 20261230T065531Z-make-test-f0f1 (main f0f19aee6): 2026-12-30T06:55:31Z..07:38:46Z, run-isolated make test (exit 0, 43m15s), 1-min load 4.95 at start, 10 or higher from 07:00:01Z to 07:06:31Z, peak 23.29 at 07:00:31Z, 2.84 at end, limiter GOMAXPROCS=8 -p=8: 87.166 s (PASS)"
+      ]
     },
     {
       "package": "internal/daemon/dispatch",
@@ -132,6 +137,54 @@
       "evidence": [
         "alone 20261230T032921Z-alone-foregroundtest (branch 515eb5a94): 2026-12-30T03:29:21Z..03:32:07Z, run-isolated go run ./tools/cli-test-build-context -- test -count=1 -json ./internal/cli/foregroundtest, 1-min load 4.30 at start, 2.63 at end, PASS, 163.487 s",
         "gate 20261230T033638Z-make-test-515e (branch 515eb5a94): 2026-12-30T03:36:38Z..04:18:50Z, run-isolated make test (exit 0, 42m12s), 1-min load 2.05 at start, 10 or higher from 03:41:43Z to 03:46:13Z, peak 12.25 at 03:46:13Z, 3.42 at end, limiter GOMAXPROCS=8 -p=8: 293.073 s (PASS)"
+      ]
+    },
+    {
+      "package": "internal/cli",
+      "host_class": "m5",
+      "timeout_seconds": 600,
+      "measured_alone_wall_seconds": 183.452,
+      "measured_gate_wall_seconds": 363.911,
+      "max_alone_wall_seconds": 300,
+      "max_gate_wall_seconds": 420,
+      "GOMAXPROCS": 18,
+      "gate_gomaxprocs": 8,
+      "measurement_command": "go run ./tools/cli-test-build-context -- test -count=1 -json ./internal/cli",
+      "evidence": [
+        "alone 20261230T064935Z-alone-cli (main f0f19aee6): 2026-12-30T06:49:35Z..06:52:42Z, run-isolated go run ./tools/cli-test-build-context -- test -count=1 -json ./internal/cli, 1-min load 6.00 at start, 7.08 at end, PASS, 183.452 s",
+        "gate 20261230T065531Z-make-test-f0f1 (main f0f19aee6): 2026-12-30T06:55:31Z..07:38:46Z, run-isolated make test (exit 0, 43m15s), 1-min load 4.95 at start, 10 or higher from 07:00:01Z to 07:06:31Z, peak 23.29 at 07:00:31Z, 2.84 at end, limiter GOMAXPROCS=8 -p=8: 363.911 s (PASS)"
+      ]
+    },
+    {
+      "package": "internal/cli/enrolltest",
+      "host_class": "m5",
+      "timeout_seconds": 600,
+      "measured_alone_wall_seconds": 57.851,
+      "measured_gate_wall_seconds": 95.773,
+      "max_alone_wall_seconds": 300,
+      "max_gate_wall_seconds": 420,
+      "GOMAXPROCS": 18,
+      "gate_gomaxprocs": 8,
+      "measurement_command": "go run ./tools/cli-test-build-context -- test -count=1 -json ./internal/cli/enrolltest",
+      "evidence": [
+        "alone 20261230T065242Z-alone-enrolltest (main f0f19aee6): 2026-12-30T06:52:42Z..06:53:42Z, run-isolated go run ./tools/cli-test-build-context -- test -count=1 -json ./internal/cli/enrolltest, 1-min load 7.08 at start, 5.82 at end, PASS, 57.851 s",
+        "gate 20261230T065531Z-make-test-f0f1 (main f0f19aee6): 2026-12-30T06:55:31Z..07:38:46Z, run-isolated make test (exit 0, 43m15s), 1-min load 4.95 at start, 10 or higher from 07:00:01Z to 07:06:31Z, peak 23.29 at 07:00:31Z, 2.84 at end, limiter GOMAXPROCS=8 -p=8: 95.773 s (PASS)"
+      ]
+    },
+    {
+      "package": "internal/cli/recoverytest",
+      "host_class": "m5",
+      "timeout_seconds": 600,
+      "measured_alone_wall_seconds": 64.626,
+      "measured_gate_wall_seconds": 156.277,
+      "max_alone_wall_seconds": 300,
+      "max_gate_wall_seconds": 420,
+      "GOMAXPROCS": 18,
+      "gate_gomaxprocs": 8,
+      "measurement_command": "go run ./tools/cli-test-build-context -- test -count=1 -json ./internal/cli/recoverytest",
+      "evidence": [
+        "alone 20261230T065342Z-alone-recoverytest (main f0f19aee6): 2026-12-30T06:53:42Z..06:54:48Z, run-isolated go run ./tools/cli-test-build-context -- test -count=1 -json ./internal/cli/recoverytest, 1-min load 5.82 at start, 4.40 at end, PASS, 64.626 s",
+        "gate 20261230T065531Z-make-test-f0f1 (main f0f19aee6): 2026-12-30T06:55:31Z..07:38:46Z, run-isolated make test (exit 0, 43m15s), 1-min load 4.95 at start, 10 or higher from 07:00:01Z to 07:06:31Z, peak 23.29 at 07:00:31Z, 2.84 at end, limiter GOMAXPROCS=8 -p=8: 156.277 s (PASS)"
       ]
     },
     {
