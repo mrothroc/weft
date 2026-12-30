@@ -348,7 +348,12 @@ func runWorkspaceRecoveryList(cmd *cobra.Command, _ []string, inputs runtimepath
 						if d != nil {
 							row.Stage = d.Stage
 						}
-						discardErr := authority.InspectWorkspaceDiscard(ctx, *r)
+						empty, discardErr := authority.InspectEmptyDiscard(ctx, *r)
+						if empty && readErr == nil {
+							row.Discardable = true
+							row.Reason = "empty failed workspace: use weft workspace recovery-discard"
+							break
+						}
 						if checkErr == nil {
 							row.Reclaimable = true
 							row.Reason = ""

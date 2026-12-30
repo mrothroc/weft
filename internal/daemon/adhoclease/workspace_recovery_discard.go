@@ -47,7 +47,13 @@ type discardInspectionIntent struct {
 	TerminalKind   string               `json:"terminal_kind"`
 	BindingAuditID string               `json:"binding_recovery_operation_id,omitempty"`
 	Drain          discardDrainEvidence `json:"drain"`
+	Empty          *emptyUnsettledProof `json:"empty_unsettled,omitempty"`
 	Evidence       *discardEvidence     `json:"evidence,omitempty"`
+}
+
+type emptyUnsettledProof struct {
+	Base   string `json:"base_commit"`
+	Joined int    `json:"joined"`
 }
 
 type discardEvidence struct {
@@ -160,7 +166,7 @@ func (a *EffectAttachment) DiscardInspectionWorkspace(ctx context.Context, req W
 		return zero, err
 	}
 	err = s.WithGrantEffect(ctx, g, op, Recovery, func() error {
-		if dirtyResult || intent.BindingAuditID != "" {
+		if intent.Empty != nil || dirtyResult || intent.BindingAuditID != "" {
 			if dirtyResult && intent.Evidence == nil {
 				return &WorkspaceEvidenceIncomplete{Root: record.RootDir, Err: errors.New("no evidence archive was recorded")}
 			}
@@ -169,7 +175,9 @@ func (a *EffectAttachment) DiscardInspectionWorkspace(ctx context.Context, req W
 			if err != nil {
 				return err
 			}
-			if dirty != dirtyResult || current.TerminalID != intent.TerminalID || current.BindingAuditID != intent.BindingAuditID ||
+			if (current.Empty != nil) != (intent.Empty != nil) || (intent.Empty != nil && *current.Empty != *intent.Empty) ||
+				current.TerminalKind != intent.TerminalKind || current.TerminalID != intent.TerminalID ||
+				dirty != dirtyResult || current.BindingAuditID != intent.BindingAuditID ||
 				current.Drain != intent.Drain || *ref != *resultRef {
 				return ErrConflict
 			}
@@ -180,8 +188,14 @@ func (a *EffectAttachment) DiscardInspectionWorkspace(ctx context.Context, req W
 			if _, err := privateDirectory(filepath.Dir(record.RootDir)); err != nil {
 				return err
 			}
-			if err := s.removeInspectionDiscardTree(ctx, base, op.ID, record, resultRef, intent.Evidence); err != nil {
-				return err
+			var removeErr error
+			if intent.Empty != nil {
+				removeErr = executor.RemoveEmptyManagedWorktreeTree(ctx, base, record, resultRef, g.Run.Attempt)
+			} else {
+				removeErr = s.removeInspectionDiscardTree(ctx, base, op.ID, record, resultRef, intent.Evidence)
+			}
+			if removeErr != nil {
+				return removeErr
 			}
 			if _, err := os.Lstat(record.RootDir); !os.IsNotExist(err) {
 				return errors.New("managed worktree absence could not be verified")
@@ -210,18 +224,27 @@ func (a *EffectAttachment) DiscardInspectionWorkspace(ctx context.Context, req W
 // nothing: no intent, no evidence, no filesystem effect and no row change. The
 // returned error is a *WorkspaceDiscardRefusal when a classified rule refuses.
 func (a *EffectAttachment) InspectWorkspaceDiscard(ctx context.Context, record executor.WorktreeRecord) error {
+	_, err := a.InspectEmptyDiscard(ctx, record)
+	return err
+}
+
+// InspectEmptyDiscard returns whether a successful discard preflight used
+// the empty unsettled route. Other routes retain their normal preflight errors.
+func (a *EffectAttachment) InspectEmptyDiscard(ctx context.Context, record executor.WorktreeRecord) (bool, error) {
 	s := a.store
 	g, err := historicalGrant(ctx, s.db, record.LeaseToken)
 	if err != nil {
-		return err
+		return false, err
 	}
 	if !inspectionDiscardGrantMatches(g, record) {
-		return ErrConflict
+		return false, ErrConflict
 	}
-	return s.withGate(ctx, g.Run.RunID, false, func() error {
-		_, _, err := s.inspectDiscardTarget(ctx, g, Operation{}, record, &discardInspectionIntent{})
+	var intent discardInspectionIntent
+	err = s.withGate(ctx, g.Run.RunID, false, func() error {
+		_, _, err := s.inspectDiscardTarget(ctx, g, Operation{}, record, &intent)
 		return err
 	})
+	return err == nil && intent.Empty != nil, err
 }
 
 func inspectionDiscardGrantMatches(g Grant, r executor.WorktreeRecord) bool {
@@ -267,18 +290,33 @@ func (s *Store) inspectDiscardTarget(ctx context.Context, g Grant, op Operation,
 		return nil, dirty, err
 	}
 	settled := intent.BindingAuditID != ""
-	if !dirty && !settled && record.RecoveryDisposition != executor.WorktreeInspectionOnly {
+	emptyCandidate := !dirty && !settled && record.RecoveryDisposition == executor.WorktreeRecoveryUnsettled
+	if emptyCandidate {
 		if terminal.Kind == "complete" {
 			return nil, false, s.discardRefusal(WorkspaceDiscardCompletedRun, g, record)
 		}
-		// No artifact-recovery claim reached here (those refuse earlier in
-		// inspectionDiscardTerminal), so recovery-reclaim would itself refuse.
-		return nil, false, s.discardRefusal(WorkspaceDiscardUnsettledIneligible, g, record)
+		if terminal.Kind != "fail" || g.Run.Placement != "adhoc" || record.ExternalEffect == nil || record.ExternalEffect.Status != "unchanged" {
+			return nil, false, s.discardRefusal(WorkspaceDiscardUnsettledIneligible, g, record)
+		}
 	}
 	intent.TerminalID, intent.TerminalKind = terminal.ID, terminal.Kind
 	intent.Drain, err = s.inspectionDiscardDrain(ctx, g, record, settled)
 	if err != nil {
 		return nil, dirty, err
+	}
+	if emptyCandidate {
+		if intent.Drain.joined == 0 {
+			return nil, false, s.discardRefusal(WorkspaceDiscardUnsettledIneligible, g, record)
+		}
+		ref, err := executor.InspectManagedWorktreeEmptyDiscard(ctx, record, g.Run.Attempt)
+		if ctx.Err() != nil {
+			return nil, false, ctx.Err()
+		}
+		if err != nil || reportedRef != nil && *reportedRef != *ref {
+			return nil, false, s.discardRefusal(WorkspaceDiscardUnsettledIneligible, g, record)
+		}
+		intent.Empty = &emptyUnsettledProof{Base: ref.BaseCommit, Joined: intent.Drain.joined}
+		return ref, false, nil
 	}
 	if dirty && intent.Drain.joined == 0 {
 		return nil, true, errors.New("dirty result requires a durable joined and drained launch")

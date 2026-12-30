@@ -883,7 +883,24 @@ its confirmed terminal receipt, independent execution drain and closed
 attachments. A task-backed run also needs the provider's accepted terminal
 receipt. Unresolved effects, retained checkpoint or artifact evidence, and locked
 or mismatched worktrees remain held. Unsettled records can use the dirty-result
-receipt described below or the settled-binding disposition.
+receipt described below, the settled-binding disposition or the empty failed
+checkout rule.
+
+For a `recovery-unsettled` checkout after an ordinary confirmed ad hoc Fail,
+look for `discardable: true` in `recovery-list`. Discard requires complete
+workspace inventory, verified unchanged external effects and a joined and
+drained execution. The checkout and direct lease branch must remain at the
+recorded base with no evidence of prior movement. Staged, unstaged, untracked
+and ignored files with changes block this route. Partial disk size estimates
+do not determine eligibility.
+
+Even a one-line README edit counts as work. Inspect and preserve it outside
+the workspace, verify the copy and restore only that file if you decide to
+give up the local edit. List again and use the current digest only if discard
+is offered. Keep external writers stopped throughout removal. Weft rechecks
+the checkout under its locks and removes the worktree without force.
+The audit records the base commit and joined launch count in
+`empty_unsettled`. The branch survives.
 
 The explicit discard records a local operator audit in the source's
 `.weft/daemon.db` before checked Git removal. It prints the operation ID and
