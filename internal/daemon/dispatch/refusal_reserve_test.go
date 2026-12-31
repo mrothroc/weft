@@ -14,7 +14,7 @@ import (
 	"wefthq.dev/weft/internal/testutil/adhocpolicy"
 )
 
-const dependencyRefusalReason = "implementation_dependencies_blocked_unfinished_direct_dependencies_2161818083893659443_remove_dep_task_id_432301087142724241_dep"
+const dependencyRefusalReason = "implementation_dependencies_blocked_unfinished_direct_dependencies_9001_remove_dep_task_id_9002_dep"
 
 func TestAdhocProviderDependencyRefusalIsTypedPolicyRefusal(t *testing.T) {
 	deps, engine, policy := adhoctest.Ranged(t, adhoctest.BaselineWorkflow, &adhoctest.BaselineGates{})
@@ -51,7 +51,7 @@ func TestAdhocProviderDependencyRefusalIsTypedPolicyRefusal(t *testing.T) {
 	if strings.Contains(err.Error(), "ad hoc authority conflict") || strings.Contains(d.Message, "ad hoc authority conflict") {
 		t.Fatalf("provider policy refusal appended authority conflict: err=%q message=%q", err, d.Message)
 	}
-	if !strings.Contains(d.Message, "2161818083893659443") {
+	if !strings.Contains(d.Message, "9001") {
 		t.Fatalf("diagnostic message lost the blocker id: %q", d.Message)
 	}
 	if len(engine.Roots()) != 0 {
