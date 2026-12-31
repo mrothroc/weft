@@ -529,6 +529,34 @@ A missing method or mismatched capability
 refuses before preparation with `provider_lifecycle_receipts_required`; an affected
 retained occurrence names `weft dispatch-recovery inspect|begin|complete`.
 
+A provider that advertises the contract but cannot answer a preflight probe for a
+transient, credential, namespace or attestation reason returns a typed refusal
+instead. The host renders only the bounded fields below and never copies provider
+message text or raw error text into the dispatch error:
+
+- `run_contract` unavailability uses a `ProtocolError` with
+  `details.error_kind="run_contract_unavailable"`, a bounded lower-case
+  `details.step` label (for example `run_contract dedup namespace`) and
+  `details.cause_class` from the closed set `auth`, `network`, `namespace`,
+  `state`, `census`, `attestation`, `config`.
+- `dispatch_lifecycle_contract` attestation refusal uses a `ProtocolError` with
+  `details.error_kind="dispatch_lifecycle_attestation_refused"`, a
+  `details.reason` from the closed dispatch-enablement admission set
+  `provider_not_ready`, `build_unstamped`, `census_record_missing`,
+  `census_record_unreadable`, `census_record_malformed`,
+  `census_service_set_stale`, `census_failed`, `census_foreign_commit`,
+  `census_foreign_revision`, or the explicit census binding mismatch spellings
+  `census_binding_mismatch`, `census_mismatch`,
+  `attestation_census_mismatch`, and an optional bounded `details.step` label
+  such as `dispatch_lifecycle_contract`. The same closed reason may be carried
+  under `details.reason` on a `provider_lifecycle_receipts_required` error or
+  after the fixed `dispatch lifecycle not enabled: ` prefix.
+- A provider with no daemon component or whose `run_contract` method is
+  `METHOD_NOT_SUPPORTED` without a typed refusal still renders
+  `provider <name> requires provider_lifecycle_receipts_required (...);
+  upgrade/restart before retrying`. Unknown or untyped errors fail closed to
+  that capability diagnostic with no provider text.
+
 Fresh `--target remote` dispatch and its `cloud` alias require advertised
 `push`. Fresh redispatch of a retained tarball also requires `push`.
 If the provider omits `push`, the host refuses before creating a task,

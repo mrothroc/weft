@@ -21,16 +21,22 @@ import (
 )
 
 func TestLifecycleRefusalFormattingIsSafe(t *testing.T) {
-	err := NewProviderLifecycleUnavailable("provider", "contract", errors.New("private-provider-diagnostic"))
-	var typed *ProviderLifecycleUnavailableError
-	if !errors.As(err, &typed) {
-		t.Fatal("missing typed lifecycle refusal")
-	}
-	for _, value := range []any{typed, *typed} {
-		for _, format := range []string{"%v", "%+v", "%#v"} {
-			if strings.Contains(fmt.Sprintf(format, value), "private-provider-diagnostic") {
-				t.Fatal("private cause escaped lifecycle refusal formatting")
+	typedCause := &transport.ProtocolError{Code: transport.ProtocolCodeInternal, Message: "private-provider-diagnostic", Details: map[string]any{"error_kind": "run_contract_unavailable", "step": "run_contract dedup namespace", "cause_class": "auth"}}
+	for _, cause := range []error{errors.New("private-provider-diagnostic"), typedCause} {
+		err := NewProviderLifecycleUnavailable("provider", "contract", cause)
+		var typed *ProviderLifecycleUnavailableError
+		if !errors.As(err, &typed) {
+			t.Fatal("missing typed lifecycle refusal")
+		}
+		for _, value := range []any{typed, *typed} {
+			for _, format := range []string{"%v", "%+v", "%#v"} {
+				if strings.Contains(fmt.Sprintf(format, value), "private-provider-diagnostic") {
+					t.Fatalf("private cause escaped lifecycle refusal formatting (%s)", format)
+				}
 			}
+		}
+		if strings.Contains(err.Error(), "private-provider-diagnostic") {
+			t.Fatal("private cause escaped rendered refusal")
 		}
 	}
 }

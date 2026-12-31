@@ -393,7 +393,7 @@ func (q *ProtocolCostsQuerier) GetCostsSummary(ctx context.Context, groupBy, gro
 // ValidateRunContract negotiates with the pinned provider before preparation writes.
 func (e *ProtocolEnqueuer) ValidateRunContract(ctx context.Context) error {
 	if e == nil || e.invoke == nil {
-		return fmt.Errorf("run_contract unavailable: no daemon component")
+		return dispatch.NewProviderLifecycleUnavailable(e.ProviderName(), daemonproto.MethodRunContract, nil)
 	}
 	raw, err := e.invoke(plugin.WithPrivateDiagnostics(ctx), daemonproto.MethodRunContract, nil)
 	if err != nil {
