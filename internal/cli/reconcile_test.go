@@ -54,8 +54,8 @@ func TestReconcileReleaseApplyTextAndJSON(t *testing.T) {
 }
 func reconcileReportWithDiagnostic(diagnostic string) *reconcile.Report {
 	return &reconcile.Report{
-		Version: 1,
-		Request: reconcile.Request{Entity: entity.Ref{Kind: "release", ID: "r1"}, Target: "ready"},
+		Version:     1,
+		Request:     reconcile.Request{Entity: entity.Ref{Kind: "release", ID: "r1"}, Target: "ready"},
 		ProcessName: "flow",
 		Current:     "cold",
 		Status:      "ok",
