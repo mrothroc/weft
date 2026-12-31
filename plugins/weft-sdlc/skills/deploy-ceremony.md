@@ -80,6 +80,16 @@ the provider itself, for example from an INCOMPLETE result, which names the
 files it covered and the ones it did not; never from a number copied into a
 doc. One complete release review must cover the release.
 
+**Size by the subset the provider actually reviews.** When the review
+provider's release review selects and reports a subset of the release diff,
+size the release by that reported subset and the provider's limits for it. The
+whole-diff comparison remains for providers that review every file, including
+weft-local's default static pass. Subset sizing helps only the release review:
+each task's change review still covers its whole change, so a large task still
+needs splitting. At planning time the subset is an estimate of the files
+several tasks will touch, so related tasks are still grouped and a release of
+unrelated tasks risks a full read.
+
 If the cumulative diff exceeds the provider's limits, move unstarted tasks to a
 follow-up release before crossing them, and bring the scope decision to the
 operator up front, before spending any review calls. Follow Operator decisions
