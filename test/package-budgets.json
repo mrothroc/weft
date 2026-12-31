@@ -95,7 +95,7 @@
       "package": "internal/daemon/dispatch",
       "host_class": "m5",
       "timeout_seconds": 600,
-      "measured_alone_wall_seconds": 208.978,
+      "measured_alone_wall_seconds": 222.652,
       "measured_gate_wall_seconds": 362.955,
       "max_alone_wall_seconds": 300,
       "max_gate_wall_seconds": 420,
@@ -103,7 +103,7 @@
       "gate_gomaxprocs": 8,
       "measurement_command": "go test -count=1 -json ./internal/daemon/dispatch",
       "evidence": [
-        "alone 20261229T012907Z-alone-dispatch (main 17b7aa031): 2026-12-29T01:29:07Z..01:32:40Z, run-isolated go test -count=1 -json ./internal/daemon/dispatch, 1-min load 6.38 at start, 6.08 at end, PASS, 208.978 s",
+        "alone 20261231T062653Z-alone-dispatch (branch c1e4dbab): 2026-12-31T06:26:53Z..06:30:41Z, run-isolated go test -count=1 -json ./internal/daemon/dispatch, 1-min load 16.61 at start, 11.73 at end, PASS, 222.652 s",
         "gate 20261229T025639Z-make-test-17b7 (main 17b7aa031): 2026-12-29T02:56:39Z..03:40:19Z, run-isolated make test (exit 0, 43m40s), 1-min load 5.99 at start, 10 or higher from 02:58:09Z to 03:21:40Z, peak 20.45 at 03:19:10Z, 3.16 at end, limiter GOMAXPROCS=8 -p=8: 362.955 s (PASS)"
       ]
     },
