@@ -14,6 +14,53 @@ esac
 for weft_git_key in $(env | sed -n 's/^\(GIT_[A-Za-z0-9_]*\)=.*/\1/p'); do
     unset "$weft_git_key"
 done
+# Keep raw path and ref bytes out of the linker argument grammar.
+hex_field() {
+    bytes=$(printf '%s' "$1" | od -An -v -tx1) || return 1
+    printf '%s' "$bytes" | tr -d ' \n'
+}
+
+head_field() {
+    if ref=$(git --git-dir="$1" symbolic-ref -q HEAD); then
+        case "$ref" in refs/heads/*) hex_field "$ref" ;; *) return 1 ;; esac
+    else
+        [ "$?" = 1 ] || return 1
+        git --git-dir="$1" rev-parse --verify HEAD >/dev/null || return 1
+        printf '%s' -
+    fi
+}
+
+linked_source() {
+    root=$(pwd -P) || return 1
+    top=$(git rev-parse --show-toplevel) || return 1
+    [ "$top" = "$root" ] || return 1
+    private=$(git rev-parse --absolute-git-dir) || return 1
+    common=$(git rev-parse --path-format=absolute --git-common-dir) || return 1
+    [ "${private%/*}" = "$common/worktrees" ] || return 1
+    case "$root$private$common" in *'
+'*) return 1 ;; esac
+    case "$(uname -s)" in
+        Darwin|FreeBSD) identity=$(stat -f '%d.%i' "$common") || return 1 ;;
+        *) identity=$(stat -c '%d.%i' "$common") || return 1 ;;
+    esac
+    linked=$(head_field "$private") || return 1
+    primary=$(head_field "$common") || return 1
+    root_hex=$(hex_field "$root") || return 1
+    private_hex=$(hex_field "$private") || return 1
+    common_hex=$(hex_field "$common") || return 1
+    if [ "$(git rev-parse --verify HEAD)" != "$1" ]; then
+        echo 'Build HEAD changed during linked source capture' >&2
+        exit 1
+    fi
+    printf 'v1.%s.%s.%s.%s.%s.%s\n' "$root_hex" "$private_hex" "$common_hex" "$identity" "$linked" "$primary"
+}
+
+if [ "${1-}" = --linked-source ]; then
+    cd "$weft_build_root"
+    linked_source "$2" || echo 'Linked source unavailable. MCP will require the build checkout.' >&2
+    exit 0
+fi
+
 # Go 1.24.4 recognizes Git roots only by a .git directory. A .git file in a
 # nested linked worktree otherwise makes Go stamp the enclosing checkout.
 weft_build_vcs=false
