@@ -120,7 +120,7 @@ func (c *AdhocTaskCoordinator) applyWithStep(ctx context.Context, p daemonproto.
 		if e != nil {
 			return daemonproto.AdhocReferenceFailure("adhoc_reference_invalid")
 		}
-		if command.RangePrecondition != nil && p.Operation.Kind != "reserve" || command.Event != nil && p.Operation.Kind != "escalate" || command.Artifact != nil && p.Operation.Kind != "artifact" {
+		if (command.Reconcile != nil || command.RangePrecondition != nil) && p.Operation.Kind != "reserve" || command.Event != nil && p.Operation.Kind != "escalate" || command.Artifact != nil && p.Operation.Kind != "artifact" {
 			return daemonproto.AdhocReferenceFailure("adhoc_reference_invalid")
 		}
 		scoped := sqlite.AdhocMutationContext(ctx, p.Operation.BindingID)
@@ -252,6 +252,11 @@ func (c *AdhocTaskCoordinator) step(ctx context.Context, tx storage.Store, p dae
 	taskID := i.Scope.TaskRef
 	svc := c.TaskService(tx).InTransaction(tx)
 	if p.Operation.Kind == "reserve" {
+		if cmd.Reconcile != nil {
+			if err := checkReconcileReserve(ctx, tx, c.Root, taskID, cmd.Reconcile); err != nil {
+				return "", err
+			}
+		}
 		if err := svc.checkRangeReserve(ctx, tx, taskID, c.StoreID, cmd); err != nil {
 			return "", err
 		}

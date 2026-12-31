@@ -40,6 +40,26 @@ Never answer for them. Empty results, failures and timeouts stay silent.
 To inspect pending requests directly use
 `{{invoke "decisions" "list" "view" "\"requests\"" "state" "\"pending\""}}`.
 
+## Dispatch ready work from a release
+
+With weft-local, inspect the release before committing to foreground work.
+
+    weft reconcile --kind release --id RID --target deployed
+    weft reconcile --kind release --id RID --target deployed --apply --json
+
+The first command is report-only. With `--apply`, eligible stored tasks from
+the original report run serially through ad hoc placement using the checkout's
+workflow and executor defaults. Use the enrollment and execution setup below.
+Start the release first. Incomplete blockers, active claims and missing required
+design approval produce skips. The report preserves the original gate findings.
+Each dispatch has a run ID and admission key. Repeating an unchanged occurrence
+cannot launch another run. Inspect an uncertain run before trying again.
+
+Apply exits 0 for all performed or no items, 2 for skips including confirmed
+replays, and 1 for failures. A definite individual placement failure allows
+other ready tasks to continue. Lost authority or uncertain delivery stops work.
+Reconciliation never deploys a release or executes suggested commands.
+
 ## Prefer foreground ad hoc dispatch
 
 Run `weft tasks dispatch --help` to see the placement options and exit table.

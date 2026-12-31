@@ -697,6 +697,16 @@ Weft supports declarative process definitions that control task state machines, 
 
 ### Dispatch and placement
 
+`weft reconcile --kind release --id RID --target deployed` is report-only.
+An explicit `--apply` requests weft-local's typed decisions for the unfinished
+members of an in-progress release over the negotiated action protocol.
+The host preserves the gate report, preflights the batch and dispatches stored
+subjects synchronously through the same ad hoc Service below. The admission
+key covers the observed revision and subject. A signed reserve condition
+checks readiness inside the claim transaction. Replays require settled
+completion evidence. See [ADR 0029](adr/0029-owner-declared-reconciliation-actions.md)
+for exits and failure handling. Suggested commands never authorize dispatch.
+
 Host-only `weft adhoc enroll --root <absolute-source-root>` is the preferred
 issuer enrollment path; taskless dispatch retains lazy enrollment through the
 same host bootstrap. See [issuer provisioning](architecture/adhoc-issuer-context.md)
