@@ -30,7 +30,7 @@ var providerRunContractCauseClasses = map[string]bool{
 }
 
 // Closed reasons a provider can give for refusing to attest the guarded
-// dispatch lifecycle contract. The first nine are the C2 dispatch-enablement
+// dispatch lifecycle contract. The first nine are a hosted provider's dispatch-enablement
 // admission reasons; census_binding_mismatch is the explicit pre-contract
 // spelling for a stale service-set census binding.
 var providerAttestationRefusalReasons = map[string]bool{
@@ -69,7 +69,7 @@ func decodeProviderRefusal(pe *transport.ProtocolError) *providerRefusal {
 	if reason == "" && providerAttestationRefusalReasons[class] {
 		reason, class = class, ""
 	}
-	// C2's legacy fixed prefix carries the closed admission reason as its only
+	// That provider's legacy fixed prefix carries the closed admission reason as its only
 	// free token. Accept that token only when it is in the closed set; never
 	// copy any other provider message text.
 	if reason == "" && strings.HasPrefix(pe.Message, dispatchLifecycleNotEnabledPrefix) {
