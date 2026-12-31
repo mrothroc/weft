@@ -187,7 +187,7 @@ func (t *txStore) RecordProcessLaunch(ctx context.Context, p public.WorkerProces
 	}
 	if p.Record.Phase == "launch_pending" {
 		var active bool
-		if err = t.tx.QueryRowContext(ctx, "SELECT lease_expires_at IS NOT NULL AND lease_expires_at>? FROM task_queue WHERE id=?", formatTime(at), queue).Scan(&active); err != nil {
+		if err = t.tx.QueryRowContext(ctx, "SELECT lease_expires_at IS NOT NULL AND "+normalizedQueueExpiry("lease_expires_at")+">? FROM task_queue WHERE id=?", formatTime(at), queue).Scan(&active); err != nil {
 			return result, err
 		}
 		if !active {

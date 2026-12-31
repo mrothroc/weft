@@ -63,6 +63,7 @@ func newStaleBinaryWatcherWithDeps(d stalenessDeps) *staleBinaryWatcher {
 }
 
 type stalenessStatus struct {
+	commonDir, sourceRef                                                     string
 	freshness, reason, mode, path, sourceRoot, buildRevision, sourceRevision string
 	buildModified                                                            bool
 	diskMod, startTime, checkedAt                                            time.Time
@@ -144,6 +145,14 @@ const genericStalenessRemedy = "Rebuild with Git provenance or install an affirm
 // when the reason has no specific remedy, which is what
 // TestStalenessRemedyExhaustiveOverVocabulary asserts against the vocabulary.
 func stalenessRemedyFor(s stalenessStatus, r freshness.Reason) (string, bool) {
+	if s.commonDir != "" {
+		switch r {
+		case freshness.ReasonSourceRevisionMismatch:
+			return fmt.Sprintf("The removed worktree's repository %q differs at %q. Rebuild/update executable %q from a clean checkout before restarting.", s.commonDir, s.sourceRef, s.path), true
+		case freshness.ReasonSourceProbeFailed, freshness.ReasonSourceRepositoryInvalid:
+			return fmt.Sprintf("Verify Git access, repository identity and recorded branches at %q after removal of %q, or reinstall %q from a clean checkout.", s.commonDir, s.sourceRoot, s.path), true
+		}
+	}
 	switch r {
 	case freshness.ReasonBuildProvenanceMissing:
 		return "Build provenance is missing: likely built outside a Git checkout, in a linked worktree with a toolchain that does not stamp worktrees (measured with Go 1.24.4), or with -buildvcs=false. Rebuild from a clean committed checkout (including a linked worktree) with make build, or set WEFT_MCP_DISABLE_STALENESS_CHECK=1 for a deliberately unverifiable dev session.", true
@@ -157,7 +166,13 @@ func stalenessRemedyFor(s stalenessStatus, r freshness.Reason) (string, bool) {
 		return fmt.Sprintf("Rebuild/update executable %q from source %q before restarting.", s.path, s.sourceRoot), true
 	case freshness.ReasonDirtyBuild:
 		return "Rebuild from a clean committed tree before restarting.", true
-	case freshness.ReasonSourceMissing, freshness.ReasonSourceRepositoryInvalid:
+	case freshness.ReasonSourceMissing:
+		repo := ""
+		if s.commonDir != "" {
+			repo = fmt.Sprintf(" at %q", s.commonDir)
+		}
+		return fmt.Sprintf("Source checkout %q is missing. Removed linked worktrees require a recorded repository%s whose HEAD and recorded branches match the build. Restore the source or run make install from a clean checkout to replace %q. A distribution build does not track main.", s.sourceRoot, repo, s.path), true
+	case freshness.ReasonSourceRepositoryInvalid:
 		return fmt.Sprintf("Restore the recorded source checkout %q or rebuild from its intended checkout; use a distribution build when source is unavailable.", s.sourceRoot), true
 	case freshness.ReasonSourceRootUnknown:
 		// sourceRoot is empty BY CONSTRUCTION here, so the shared arm above used to
