@@ -408,9 +408,12 @@ budget. This document adds no checkpoint fields or resume behavior.
 
 After the audit is acknowledged and human policy has had first refusal,
 both pool and ad hoc workflows consult the active daemon before spending
-another revision. Only a stable omega **strictly above** the runner's threshold
-ends the lease with `WEAK_ENGINE`. A missing source or unusable answer leaves
-the existing retry policy in control.
+another revision. Only a scoped, echoed answer can escalate: the daemon provider
+must declare the scoped omega capability, and its answer must echo the requested
+project, model and gate. Only a stable omega **strictly above** the runner's
+threshold in such an answer ends the lease with `WEAK_ENGINE`. An unscoped,
+legacy engine-only, missing, un-echoed or otherwise unusable answer leaves the
+existing retry policy in control.
 
 <!-- weft:generated id=engine-omega -->
 Weft-local defaults to the last 30 days. A score is stable at 5 or more usable rejections. The default escalation threshold is 0.5.

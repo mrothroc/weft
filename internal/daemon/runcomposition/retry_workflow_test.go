@@ -227,6 +227,9 @@ func (d *humanDecisionDaemon) Send(_ context.Context, req *plugin.Request) (*plu
 					entry[k] = v
 				}
 			}
+		} else {
+			entry["sample_size"], entry["model"], entry["gates"] = 80, "sonnet", []any{}
+			entry["pairs"] = []any{map[string]any{"gate1": "a", "gate2": "b", "omega": d.score, "intersection_size": 1, "union_size": 2}}
 		}
 		result = map[string]any{"fixture": entry, "native": entry}
 
@@ -254,12 +257,11 @@ func (*humanDecisionDaemon) Close() error                                 { retu
 func TestWorkerLoop_PoolConsultsOmega(t *testing.T) {
 	for _, tc := range []struct {
 		name, model string
-		scoped      bool
 	}{
-		{"ResolvedModel", "M", true}, {"UnknownModelUsesEngineOnly", "", true}, {"LegacyEngineOnlyFallback", "M", false},
+		{"ResolvedModel", "M"}, {"UnknownModelUsesEngineOnly", ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			caps, d := metricsCapabilities(t, tc.scoped)
+			caps, d := metricsCapabilities(t, true)
 			d.score, d.stable = .75, true
 			caps.Gates = &nativeCompositionGates{rejectFirst: true}
 			lease := retryWorkflowLease()
@@ -268,14 +270,10 @@ func TestWorkerLoop_PoolConsultsOmega(t *testing.T) {
 			if len(d.metrics) != 1 || engine.turns != 1 || len(source.escalations) != 1 || source.escalations[0].Reason != "WEAK_ENGINE" || len(source.evaluations) != 1 {
 				t.Fatalf("metrics=%s turns=%d events=%v", d.metrics, engine.turns, source.escalations)
 			}
-			want := map[string]string{}
-			if tc.scoped {
-				want["engine"] = "fixture"
-				want["project_id"] = "project"
-				if tc.model != "" {
-					want["model"] = tc.model
-					want["gate_name"] = "verification"
-				}
+			want := map[string]string{"engine": "fixture", "project_id": "project"}
+			if tc.model != "" {
+				want["model"] = tc.model
+				want["gate_name"] = "verification"
 			}
 			var got map[string]string
 			if err := json.Unmarshal(d.metrics[0], &got); err != nil || !maps.Equal(got, want) || source.evaluations[0].Model != tc.model {
@@ -285,38 +283,60 @@ func TestWorkerLoop_PoolConsultsOmega(t *testing.T) {
 	}
 }
 
-func TestAdhocDispatch_ConsultsOmegaAndEscalatesWeakEngine(t *testing.T) {
-	for _, tc := range []struct {
-		name         string
-		score        float64
-		stable, weak bool
-	}{
-		{"high", .7, true, true}, {"equal", .5, true, false}, {"low", .4, true, false}, {"unstable", 1, false, false},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			f := nativeComposition(t, executionTwoStates+"gate_bindings:\n - {transition: {from: alpha, to: beta}, gate: inspect, auto: true}\ngates: {inspect: {}}\n")
-			f.gates.rejectFirst = true
-			caps, d := retryWorkflowCapabilities(t)
-			capture := &limitsCapture{}
-			f.deps.Registry.RegisterAdapter("codex", func(cfg iexecutor.ExecutorConfig) (iexecutor.Executor, error) {
-				return limitsSessionAdapter{capture: capture, cfg: cfg}, nil
-			})
-			caps.Gates = f.gates
-			caps.Prompts = worker.DefaultPromptContextExtractor()
-			d.score, d.stable = tc.score, tc.stable
-			f.deps.Adhoc.Capabilities = caps
-			out, err := f.run(t)
-			if len(d.metrics) != 1 || string(d.metrics[0]) != "{}" {
-				t.Fatalf("expected legacy metrics read, got %s, err=%v", d.metrics, err)
-			}
-			if tc.weak {
-				assertSessionEscalation(t, out, err, "WEAK_ENGINE")
-				if f.gates.calls != 1 || len(capture.snapshot()) != 1 {
-					t.Fatal("retried after escalation")
-				}
-			} else if err != nil || len(capture.snapshot()) != 3 || f.gates.calls != 2 || out.Observation.Terminal.Kind != executor.TerminalReportComplete {
-				t.Fatalf("calls=%d err=%v outcome=%+v", f.gates.calls, err, out.Observation)
-			}
-		})
+func TestPoolLegacyOmegaDoesNotEscalate(t *testing.T) {
+	caps, d := metricsCapabilities(t, false)
+	d.score, d.stable = .75, true
+	caps.Gates = &nativeCompositionGates{rejectFirst: true}
+	lease := retryWorkflowLease()
+	lease.Contract.Model = "M"
+	source, engine := runPoolFixture(t, caps, lease)
+	if len(source.escalations) != 0 || engine.turns != 2 || len(source.evaluations) != 2 {
+		t.Fatalf("legacy omega escalated or skipped retry: metrics=%s turns=%d evaluations=%v escalations=%v",
+			d.metrics, engine.turns, source.evaluations, source.escalations)
+	}
+	if len(d.metrics) != 0 {
+		t.Fatalf("unscoped provider queried metrics %s, want no query", d.metrics)
+	}
+}
+
+func TestAdhocDispatch_TasklessScopedOmegaReturnsNoSignal(t *testing.T) {
+	f := nativeComposition(t, executionTwoStates+"gate_bindings:\n - {transition: {from: alpha, to: beta}, gate: inspect, auto: true}\ngates: {inspect: {}}\n")
+	f.gates.rejectFirst = true
+	caps, d := metricsCapabilities(t, true)
+	capture := &limitsCapture{}
+	f.deps.Registry.RegisterAdapter("codex", func(cfg iexecutor.ExecutorConfig) (iexecutor.Executor, error) {
+		return limitsSessionAdapter{capture: capture, cfg: cfg}, nil
+	})
+	caps.Gates = f.gates
+	caps.Prompts = worker.DefaultPromptContextExtractor()
+	d.score, d.stable = .75, true
+	f.deps.Adhoc.Capabilities = caps
+	out, err := f.run(t)
+	if len(d.metrics) != 0 {
+		t.Fatalf("taskless scoped query read metrics %s, want no signal", d.metrics)
+	}
+	if err != nil || len(capture.snapshot()) != 3 || f.gates.calls != 2 || out.Observation.Terminal.Kind != executor.TerminalReportComplete {
+		t.Fatalf("taskless scoped omega did not follow retry policy: calls=%d err=%v outcome=%+v", f.gates.calls, err, out.Observation)
+	}
+}
+
+func TestAdhocDispatch_LegacyOmegaDoesNotEscalate(t *testing.T) {
+	f := nativeComposition(t, executionTwoStates+"gate_bindings:\n - {transition: {from: alpha, to: beta}, gate: inspect, auto: true}\ngates: {inspect: {}}\n")
+	f.gates.rejectFirst = true
+	caps, d := metricsCapabilities(t, false)
+	capture := &limitsCapture{}
+	f.deps.Registry.RegisterAdapter("codex", func(cfg iexecutor.ExecutorConfig) (iexecutor.Executor, error) {
+		return limitsSessionAdapter{capture: capture, cfg: cfg}, nil
+	})
+	caps.Gates = f.gates
+	caps.Prompts = worker.DefaultPromptContextExtractor()
+	d.score, d.stable = .75, true
+	f.deps.Adhoc.Capabilities = caps
+	out, err := f.run(t)
+	if len(d.metrics) != 0 {
+		t.Fatalf("unscoped provider queried metrics %s, want no query", d.metrics)
+	}
+	if err != nil || len(capture.snapshot()) != 3 || f.gates.calls != 2 || out.Observation.Terminal.Kind != executor.TerminalReportComplete {
+		t.Fatalf("legacy omega did not follow retry policy: calls=%d err=%v outcome=%+v", f.gates.calls, err, out.Observation)
 	}
 }
