@@ -137,16 +137,9 @@ func (s *Service) observeAdhocGateLimit(ctx context.Context, wf *executor.Workfl
 	if wf == nil || s.deps.GateContextValidator == nil {
 		return "", 0, nil
 	}
-	def, err := wf.EffectiveDefinition()
-	if err != nil {
-		return "", 0, err
-	}
-	mode, err := executor.ExecutionModeForPlacement(placement, def, contract, wf.StartState, wf.TargetState)
-	if err != nil {
-		return "", 0, err
-	}
 	capture := &gateContextCapture{inner: s.deps.GateContextValidator}
-	if err := worker.ValidateWorkerGateContext(ctx, def, wf.StartState, wf.TargetState, mode, plan, capture); err != nil {
+	def, err := s.validateGateContext(ctx, wf, placement, contract, plan, capture)
+	if err != nil {
 		return "", 0, err
 	}
 	names := adhocBoundGateNames(def)
