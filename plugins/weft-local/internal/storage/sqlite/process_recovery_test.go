@@ -592,3 +592,95 @@ func TestProcessRecoveryRejectsIncompatibleLaunchOrigins(t *testing.T) {
 		t.Fatalf("refusal changed launch inventory: %d, %v", phaseCount, err)
 	}
 }
+
+// TestProcessRecoveryLeaseExpiryComparesInstantAcrossLegacySpellings covers the
+// two legacy spellings task_queue.lease_expires_at can still hold in a migrated
+// store. The schema (schema.go) and migrateV22ToV23 declare it as an
+// unconstrained DATETIME; migrateV40ToV41 explicitly excludes task_queue, and no
+// later migration rewrites or constrains the column. Both spellings are the
+// whole-second forms accepted by normalizedQueueExpiry and parseQueueReadTime.
+// Each subtest chooses an instant whose chronological order disagrees with the
+// raw text comparison.
+func TestProcessRecoveryLeaseExpiryComparesInstantAcrossLegacySpellings(t *testing.T) {
+	host := recoveryTestHost()
+	expiry := time.Date(2026, 12, 21, 8, 20, 0, 0, time.UTC)
+	for _, tc := range []struct {
+		name       string
+		spelling   string
+		source     string
+		at         time.Time
+		wantActive bool
+	}{
+		{
+			name:     "sqlite_datetime_space_seconds",
+			spelling: "2026-12-21 08:20:00",
+			// schema.go / migrateV22ToV23 DATETIME, excluded by migrateV40ToV41;
+			// SQLite's datetime('now', ...) whole-second representation.
+			source:     "schema task_queue DATETIME / migrateV22ToV23; migrateV40ToV41 excludes task_queue; SQLite datetime('now') space-separated whole seconds",
+			at:         expiry.Add(-time.Second), // live in instant order, but ' ' < 'T' makes raw text sort before the bound
+			wantActive: true,
+		},
+		{
+			name:     "rfc3339_whole_second_z",
+			spelling: "2026-12-21T08:20:00Z",
+			// schema.go / migrateV22ToV23 DATETIME, excluded by migrateV40ToV41;
+			// whole-second RFC3339 spelling decoded by queue_read.go and normalizedQueueExpiry.
+			source:     "schema task_queue DATETIME / migrateV22ToV23; migrateV40ToV41 excludes task_queue; whole-second RFC3339 form accepted by parseQueueReadTime and normalizedQueueExpiry",
+			at:         expiry.Add(500 * time.Millisecond), // expired in instant order, but 'Z' > '.' makes raw text sort after the bound
+			wantActive: false,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s, _, h := processHoldFixture(t)
+			rawHost, err := json.Marshal(host)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err := s.DB().Exec(
+				"UPDATE task_queue SET process_drain_version=1,process_host_json=?,lease_expires_at=? WHERE id=?",
+				string(rawHost), tc.spelling, h.QueueID,
+			); err != nil {
+				t.Fatal(err)
+			}
+			var stored string
+			if err := s.DB().QueryRow("SELECT CAST(lease_expires_at AS TEXT) FROM task_queue WHERE id=?", h.QueueID).Scan(&stored); err != nil {
+				t.Fatal(err)
+			}
+			if stored != tc.spelling {
+				t.Fatalf("stored spelling = %q, want %q", stored, tc.spelling)
+			}
+			bound := formatTime(tc.at)
+			var rawActive, normalizedActive bool
+			if err := s.DB().QueryRow(
+				"SELECT CAST(lease_expires_at AS TEXT)>?, "+normalizedQueueExpiry("lease_expires_at")+">? FROM task_queue WHERE id=?",
+				bound, bound, h.QueueID,
+			).Scan(&rawActive, &normalizedActive); err != nil {
+				t.Fatal(err)
+			}
+			if rawActive == tc.wantActive || normalizedActive != tc.wantActive {
+				t.Fatalf("fixture did not separate raw (%t) and normalized (%t) from instant (%t)", rawActive, normalizedActive, tc.wantActive)
+			}
+			run := poolidentity.Binding(h.Lease.Token, h.Lease.Generation)
+			run.RunID, run.Attempt = h.RunID, h.Attempt
+			p := public.WorkerProcessRecordParams{
+				Version: public.ProcessDrainRecoveryVersion, Host: host,
+				Binding: executor.LeaseBinding{TaskID: h.TaskID, ExecutionID: h.ExecutionID, Lease: h.Lease, Run: run},
+				Record:  public.ProcessLaunchRecord{Nonce: "launch", Phase: "launch_pending"},
+			}
+			ctx := executor.WithLeaseBinding(t.Context(), p.Binding)
+			err = s.WithTx(ctx, func(tx storage.Store) error {
+				_, err := tx.(testedProcessRecovery).RecordProcessLaunch(ctx, p, h.QueueID, h.WorkerID, h.Root, tc.at)
+				return err
+			})
+			if tc.wantActive {
+				if err != nil {
+					t.Fatalf("live legacy lease %q (%s) refused launch: %v", tc.spelling, tc.source, err)
+				}
+				return
+			}
+			if !errors.Is(err, storage.ErrProcessHoldFence) {
+				t.Fatalf("expired legacy lease %q (%s) admitted launch: %v", tc.spelling, tc.source, err)
+			}
+		})
+	}
+}
