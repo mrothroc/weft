@@ -75,7 +75,7 @@ func readEffectManifest(record *WorktreeRecord) (*effectManifest, error) {
 	if err := jsonstrict.Decode(data, &m, jsonstrict.WithMaxBytes(effectAggregateLimit)); err != nil {
 		return nil, errors.New("attribution manifest invalid")
 	}
-	if effectDigest(m) != e.ManifestDigest || m.Version != e.AttributionVersion || m.RunID != record.RunID || m.WorkspaceID != record.WorkspaceID || m.CommonDir != record.CommonDir || m.Branch != record.Branch || m.Identity == "" || (m.Format != "sha1" && m.Format != "sha256") {
+	if effectDigest(m) != e.ManifestDigest || m.Version != e.AttributionVersion || m.RunID != record.RunID || m.WorkspaceID != record.WorkspaceID || m.CommonDir != record.executionDir() || m.Branch != record.Branch || m.Identity == "" || (m.Format != "sha1" && m.Format != "sha256") {
 		return nil, errors.New("attribution manifest identity mismatch")
 	}
 	if err := validateEffectAuthority(record, &m); err != nil {
@@ -160,12 +160,12 @@ func writeEffectManifest(root string, m *effectManifest) (string, error) {
 }
 
 func (r *effectGraphReader) footprint(ctx context.Context, ws *Workspace, lease TaskLease, previous *effectManifest) (*effectManifest, error) {
-	r.expectedRoot, r.expectedCommon = ws.RootDir, ws.ManagedIdentity.RepositoryCommonDir
+	r.expectedRoot, r.expectedCommon = ws.RootDir, ws.ManagedIdentity.executionDir()
 	observed, err := r.census(ctx, ws)
 	if err != nil {
 		return nil, err
 	}
-	m := &effectManifest{Version: effectAttributionVersionV1, RunID: ws.RunID, WorkspaceID: ws.ID, CommonDir: ws.ManagedIdentity.RepositoryCommonDir, Branch: strings.TrimPrefix(ws.ManagedIdentity.Branch, "refs/heads/"), Identity: observed.identity, Format: observed.format, Attempt: lease.Run.Attempt, Baseline: observed.ids}
+	m := &effectManifest{Version: effectAttributionVersionV1, RunID: ws.RunID, WorkspaceID: ws.ID, CommonDir: ws.ManagedIdentity.executionDir(), Branch: strings.TrimPrefix(ws.ManagedIdentity.Branch, "refs/heads/"), Identity: observed.identity, Format: observed.format, Attempt: lease.Run.Attempt, Baseline: observed.ids}
 	var previousPacks []string
 	if previous != nil {
 		if previous.Identity != observed.identity || previous.Format != observed.format || previous.Attempt != m.Attempt {

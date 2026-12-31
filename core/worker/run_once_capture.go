@@ -55,7 +55,7 @@ func captureRunExecution(parent context.Context, lease *executor.TaskLease, rele
 	}
 	h.taskToken = copy.TaskToken
 	captured.Store(h)
-	h.ctx = coreplugin.WithLeaseRootAuthority(h.ctx, h, coreplugin.LeaseRootCorrelation{RunID: binding.Run.RunID, ExecutionID: binding.ExecutionID, TaskID: binding.TaskID})
+	h.ctx = coreplugin.WithLeaseRootAuthority(h.ctx, h, coreplugin.LeaseRootCorrelation{RunID: binding.Run.RunID, ExecutionID: binding.ExecutionID, TaskID: binding.TaskID, Taskless: binding.Run.Placement == "adhoc" && binding.TaskID == ""})
 	h.ctx = executor.WithLeaseLossGuard(context.WithValue(h.ctx, leaseHandleKey{}, h), h)
 	return &copy, h, nil
 }

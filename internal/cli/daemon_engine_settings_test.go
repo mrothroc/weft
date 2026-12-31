@@ -110,7 +110,7 @@ func TestCLIAppDaemonOptionsReachAdhocAdapter(t *testing.T) {
 		if reads != turn+1 {
 			t.Fatalf("config reads=%d; want %d", reads, turn+1)
 		}
-		grantSnapshot := gitfixture.ReadManagedSnapshot(t, root, nativecapture.CaptureFile(capture, turn+1, "git"))
+		grantSnapshot := gitfixture.ReadPrivateManagedSnapshot(t, root, nativecapture.CaptureFile(capture, turn+1, "git"))
 		grantRoots, grantErr := json.Marshal(grantSnapshot.LeaseWriteDirectories())
 		if grantErr != nil {
 			t.Fatal(grantErr)

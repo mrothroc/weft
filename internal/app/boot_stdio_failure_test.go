@@ -23,7 +23,7 @@ func TestBootStdio_MissingBinary(t *testing.T) {
 	writeStdioPluginManifest(t, projectRoot, pluginName, "/tmp/does-not-exist-weft-test-binary")
 
 	dbPath := filepath.Join(t.TempDir(), "weft.db")
-	pr := initPlugins(dbPath, projectRoot, bootStdioTestConfig(), "", capability.New(), nil)
+	pr := initPlugins(t.Context(), dbPath, projectRoot, bootStdioTestConfig(), "", capability.New(), nil)
 	cleanupPluginResult(t, pr)
 
 	mp, ok := pr.pluginMgr.GetPlugin(pluginName)
@@ -46,7 +46,7 @@ func TestBootStdio_HandshakeTimeout(t *testing.T) {
 	writeStdioPluginManifest(t, projectRoot, pluginName, bin)
 
 	dbPath := filepath.Join(t.TempDir(), "weft.db")
-	pr := initPlugins(dbPath, projectRoot, bootStdioTestConfig(), "", capability.New(), nil)
+	pr := initPlugins(t.Context(), dbPath, projectRoot, bootStdioTestConfig(), "", capability.New(), nil)
 	cleanupPluginResult(t, pr)
 
 	mp, ok := pr.pluginMgr.GetPlugin(pluginName)
@@ -69,7 +69,7 @@ func TestBootStdio_CrashDuringHandshake(t *testing.T) {
 	writeStdioPluginManifest(t, projectRoot, pluginName, bin)
 
 	dbPath := filepath.Join(t.TempDir(), "weft.db")
-	pr := initPlugins(dbPath, projectRoot, bootStdioTestConfig(), "", capability.New(), nil)
+	pr := initPlugins(t.Context(), dbPath, projectRoot, bootStdioTestConfig(), "", capability.New(), nil)
 	cleanupPluginResult(t, pr)
 
 	mp, ok := pr.pluginMgr.GetPlugin(pluginName)
@@ -99,7 +99,7 @@ func TestBootStdio_UsesMaterializedBundledPlugin(t *testing.T) {
 
 	dbPath := filepath.Join(t.TempDir(), "weft.db")
 	reg := capability.New()
-	pr := initPlugins(dbPath, projectRoot, &config.Config{}, "", reg, nil)
+	pr := initPlugins(t.Context(), dbPath, projectRoot, &config.Config{}, "", reg, nil)
 	cleanupPluginResult(t, pr)
 
 	if err := registerManifestCapabilitiesByOwnership(pr.pluginMgr, reg); err != nil {

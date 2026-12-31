@@ -358,7 +358,11 @@ func (f *PublicationFixture) Observed(name string) string {
 	}
 	return strings.TrimSpace(string(data))
 }
-func (f *PublicationFixture) AssertGitExecution() {
+func (f *PublicationFixture) AssertGitExecution() { f.assertGitExecution(false) }
+
+func (f *PublicationFixture) AssertPrivateGitExecution() { f.assertGitExecution(true) }
+
+func (f *PublicationFixture) assertGitExecution(private bool) {
 	f.t.Helper()
 	// Cleanup can remove the tree before this assertion; resolve its surviving ancestor.
 	cwd, err := executor.CanonicalWorktreePath(f.Observed("cwd"))
@@ -379,7 +383,11 @@ func (f *PublicationFixture) AssertGitExecution() {
 	if base := f.Observed("base"); base != f.Git("rev-parse", "HEAD") {
 		f.t.Errorf("run base differs from fixture source: %s", base)
 	}
-	if f.Observed("common") != f.Git("rev-parse", "--path-format=absolute", "--git-common-dir") {
+	want := f.Git("rev-parse", "--path-format=absolute", "--git-common-dir")
+	if private {
+		want = filepath.Join(filepath.Dir(cwd), "execution.git")
+	}
+	if f.Observed("common") != want {
 		f.t.Error("executor Git checkout belongs to a different repository")
 	}
 	if _, err := os.Stat(filepath.Join(f.Observation, "push-attempted")); !os.IsNotExist(err) {

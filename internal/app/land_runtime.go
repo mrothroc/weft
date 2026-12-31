@@ -28,7 +28,7 @@ func OpenLandRuntime(j *landqueue.Journal, stop ReviewStopLoader) (landqueue.Coo
 		return coordinator, nil, err
 	}
 	reg := capability.New()
-	pr := initPlugins(storepaths.ForProjectStore("", m.Scope.Project).ProjectDB(), m.Scope.Project, cfg.Config, "", reg, nil)
+	pr := initPlugins(context.Background(), storepaths.ForProjectStore("", m.Scope.Project).ProjectDB(), m.Scope.Project, cfg.Config, "", reg, nil)
 	closeRuntime := func() error {
 		for _, heartbeat := range pr.heartbeats {
 			heartbeat.Stop()

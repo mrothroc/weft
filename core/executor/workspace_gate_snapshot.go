@@ -8,9 +8,11 @@ import (
 // WorkspaceGateSnapshot records neutral workspace facts immediately before gates.
 // Unlike terminal delivery it can describe a dirty tree and is never cached for cleanup.
 type WorkspaceGateSnapshot struct {
-	Managed   bool               `json:"managed"`
-	ResultRef WorkspaceResultRef `json:"result_ref"`
-	Dirty     bool               `json:"dirty"`
+	// CheckoutCommonDir pins a private checkout. ResultRef always names the retained branch.
+	CheckoutCommonDir string             `json:"checkout_common_dir,omitempty"`
+	Managed           bool               `json:"managed"`
+	ResultRef         WorkspaceResultRef `json:"result_ref"`
+	Dirty             bool               `json:"dirty"`
 }
 
 // CaptureWorkspaceGateSnapshot cannot downgrade a known managed acquisition when
@@ -38,5 +40,9 @@ func CaptureWorkspaceGateSnapshot(ctx context.Context, ws *Workspace, lease Leas
 	if err != nil {
 		return nil, err
 	}
-	return &WorkspaceGateSnapshot{Managed: true, ResultRef: *evidence.candidate, Dirty: evidence.candidateDirty}, nil
+	snapshot := &WorkspaceGateSnapshot{Managed: true, ResultRef: *evidence.candidate, Dirty: evidence.candidateDirty}
+	if ws.ManagedIdentity.privateStore {
+		snapshot.CheckoutCommonDir = ws.ManagedIdentity.executionDir()
+	}
+	return snapshot, nil
 }

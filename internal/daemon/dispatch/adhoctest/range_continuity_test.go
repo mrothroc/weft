@@ -182,7 +182,7 @@ func TestAdhocChainedRangesResumePersistedAffinity(t *testing.T) {
 	if second.Result.BaseCommit != first.Result.HeadCommit || Git(t, f.root, "rev-parse", "HEAD") != checkout {
 		t.Fatalf("successor started from checkout instead of result: %+v", second.Result)
 	}
-	freshGrantSnapshot := gitfixture.ReadManagedSnapshot(t, f.root, filepath.Join(f.capture, "1.git"))
+	freshGrantSnapshot := gitfixture.ReadPrivateManagedSnapshot(t, f.root, filepath.Join(f.capture, "1.git"))
 	freshGrantRoots, freshGrantErr := json.Marshal(freshGrantSnapshot.LeaseWriteDirectories())
 	if freshGrantErr != nil {
 		t.Fatal(freshGrantErr)
@@ -194,7 +194,7 @@ func TestAdhocChainedRangesResumePersistedAffinity(t *testing.T) {
 		t.Fatalf("fresh argv=%q want=%q", freshArgv, freshWant)
 	}
 	argv := nativecapture.NativeArgs(t, f.capture, 2)
-	grantSnapshot := gitfixture.ReadManagedSnapshot(t, f.root, filepath.Join(f.capture, "2.git"))
+	grantSnapshot := gitfixture.ReadPrivateManagedSnapshot(t, f.root, filepath.Join(f.capture, "2.git"))
 	grantRoots, grantErr := json.Marshal(grantSnapshot.LeaseWriteDirectories())
 	if grantErr != nil {
 		t.Fatal(grantErr)

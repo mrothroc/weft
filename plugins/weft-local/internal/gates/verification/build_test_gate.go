@@ -35,7 +35,8 @@ type VerificationInput struct {
 	BaseCommit string
 
 	// ResultRef is captured and admitted by the managed gate caller.
-	ResultRef *executor.WorkspaceResultRef `json:"-"`
+	ResultRef         *executor.WorkspaceResultRef `json:"-"`
+	CheckoutCommonDir string                       `json:"-"`
 
 	// LandingEnv selects an isolated, direct command verdict for coordinator verification.
 	LandingEnv    []string `json:"-"`
@@ -221,8 +222,14 @@ func environmentFailure(err error) (Evaluation, error) {
 func (g *BuildTestGate) evaluateDeclared(ctx, load context.Context, input VerificationInput, policy Policy) (Evaluation, error) {
 	strict := policy.Source == standalonePolicyPath || policy.Environment != nil
 	eligible := input.ResultRef != nil && policy.bound
+	// Pin both checks to the execution store while receipts identify the retained result.
+	var checkout executor.WorkspaceResultRef
 	if eligible {
-		err := checkBoundCheckout(load, input.Root, *input.ResultRef)
+		checkout = *input.ResultRef
+		if input.CheckoutCommonDir != "" {
+			checkout.RepositoryCommonDir = input.CheckoutCommonDir
+		}
+		err := checkBoundCheckout(load, input.Root, checkout)
 		if load.Err() != nil && ctx.Err() == nil {
 			return timeoutEvaluation(fmt.Sprintf("Initial checkout check timed out after %s", commandTimeout)), nil
 		}
@@ -297,7 +304,7 @@ func (g *BuildTestGate) evaluateDeclared(ctx, load context.Context, input Verifi
 		}
 		final, stop := context.WithTimeout(ctx, commandTimeout)
 		defer stop()
-		err := checkBoundCheckout(final, input.Root, *input.ResultRef)
+		err := checkBoundCheckout(final, input.Root, checkout)
 		if err == nil {
 			var after Policy
 			after, err = LoadBoundPolicy(final, input.Root, input.ResultRef.HeadCommit)

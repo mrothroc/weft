@@ -24,6 +24,9 @@ type WorkspaceResultRef struct {
 // ManagedWorkspaceIdentity carries the allocation's immutable evidence through
 // provisioner wrappers. It is not serialized with Workspace or exposed in results.
 type ManagedWorkspaceIdentity struct {
+	storeID, executionID                                          string
+	privateStore                                                  bool
+	syncTip                                                       func(context.Context) error
 	RunID                                                         string
 	WorkspaceID, RootDir, RepositoryCommonDir, Branch, BaseCommit string
 	Lease                                                         LeaseRef
@@ -104,7 +107,7 @@ func managedWorkspaceFromRecord(record WorktreeRecord, lease LeaseRef) *Workspac
 		RepoURL: filepath.FromSlash(record.SourceRoot), TaskID: record.TaskID, Mode: ModeWorktree,
 		ManagedIdentity: &ManagedWorkspaceIdentity{
 			RunID: record.RunID, WorkspaceID: record.WorkspaceID, RootDir: record.RootDir,
-			RepositoryCommonDir: record.CommonDir, Branch: "refs/heads/" + record.Branch,
+			privateStore: record.PrivateStore, storeID: record.StoreID, executionID: record.ExecutionID, RepositoryCommonDir: record.CommonDir, Branch: "refs/heads/" + record.Branch,
 			BaseCommit: record.BaseCommit, Lease: lease,
 		},
 	}

@@ -2,6 +2,7 @@ package pluginserver
 
 import (
 	"encoding/json"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -20,7 +21,27 @@ func TestManagedEnvelopeStrictTypes(t *testing.T) {
 	if _, ok := input.Artifact.(json.RawMessage); !ok {
 		t.Fatalf("artifact lost raw closed-object schema: %T", input.Artifact)
 	}
+	// Round-trip the worker's own JSON tags through the closed plugin schema.
+	want := *input.WorkspaceSnapshot
+	want.CheckoutCommonDir = filepath.Join(t.TempDir(), "execution.git")
+	input.WorkspaceSnapshot = &want
+	rawPrivate, err := workflowGateEvidenceBytes(input)
+	if err != nil {
+		t.Fatal(err)
+	}
+	private, err := decodeWorkflowGateEvidence(rawPrivate, nil)
+	if err != nil || private.WorkspaceSnapshot == nil || *private.WorkspaceSnapshot != want {
+		t.Fatalf("private snapshot: %+v %v", private, err)
+	}
+	for _, value := range []string{`null`, `false`, `""`, `"execution.git"`} {
+		raw := strings.Replace(valid, `"dirty":false`, `"dirty":false,"checkout_common_dir":`+value, 1)
+		if _, err := decodeWorkflowGateEvidence([]byte(raw), nil); err == nil {
+			t.Errorf("invalid checkout_common_dir accepted: %s", value)
+		}
+	}
 	for _, raw := range []string{
+		strings.Replace(string(rawPrivate), `"managed":true`, `"managed":false`, 1),
+		strings.Replace(string(rawPrivate), `"checkout_common_dir":`, `"extra":1,"checkout_common_dir":`, 1),
 		`{"workspace_managed":true}`, `{"workspace_managed":true,"workspace_snapshot":null}`,
 		`{"workspace_managed":"true"}`, `{"workspace_managed":null}`, `{"workspace_snapshot":` + snapshot + `}`,
 		strings.Replace(valid, `"dirty":false`, `"dirty":null`, 1),

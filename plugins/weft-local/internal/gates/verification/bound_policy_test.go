@@ -39,6 +39,29 @@ func TestDeclaredVerificationBoundReceipt(t *testing.T) {
 	}
 }
 
+func TestBoundPrivateCheckoutRetainsSourceReceipt(t *testing.T) {
+	source, ref := committedVerificationFixture(t)
+	slot, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	store := filepath.Join(slot, "execution.git")
+	tree := filepath.Join(slot, "tree")
+	runGit(t, source, "clone", "--bare", "--no-local", source, store)
+	runGit(t, store, "worktree", "add", tree, strings.TrimPrefix(ref.Branch, "refs/heads/"))
+	input := VerificationInput{Root: tree, ResultRef: &ref, CheckoutCommonDir: store}
+	result, err := (&BuildTestGate{}).Evaluate(t.Context(), input)
+	receipt, decodeErr := DecodeReceipt(result.Evidence)
+	if err != nil || decodeErr != nil || receipt.ResultRef != ref || receipt.ResultRef.RepositoryCommonDir != filepath.Join(source, ".git") {
+		t.Fatalf("expected retained source receipt: %+v, %v, %v", receipt, err, decodeErr)
+	}
+	input.CheckoutCommonDir = ref.RepositoryCommonDir
+	result, err = (&BuildTestGate{}).Evaluate(t.Context(), input)
+	if err == nil || !strings.Contains(err.Error(), "verification checkout differs") || len(result.Evidence) != 0 {
+		t.Fatalf("wrong store qualified: %+v, %v", result, err)
+	}
+}
+
 func TestDeclaredVerificationBoundPolicyRefusesShadow(t *testing.T) {
 	root, ref := committedVerificationFixture(t)
 	writeFile(t, filepath.Join(root, ".weft", "process.yaml"), commandPolicyWorkflow+"verification: {}\n")
