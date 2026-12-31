@@ -11,6 +11,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/spf13/cobra"
 	"wefthq.dev/weft/core/entity"
@@ -186,7 +187,27 @@ func renderReconciliation(cmd *cobra.Command, report *reconciliation.Result, act
 	return nil
 }
 
-func escaped(v string) string { q := strconv.Quote(v); return q[1 : len(q)-1] }
+func escaped(v string) string {
+	var b strings.Builder
+	for i := 0; i < len(v); {
+		r, size := utf8.DecodeRuneInString(v[i:])
+		if r == utf8.RuneError && size == 1 {
+			fmt.Fprintf(&b, "\\x%02x", v[i])
+			i++
+			continue
+		}
+		if r == '"' {
+			b.WriteByte('"')
+		} else if r == '\\' || !strconv.IsPrint(r) {
+			q := strconv.QuoteRune(r)
+			b.WriteString(q[1 : len(q)-1])
+		} else {
+			b.WriteRune(r)
+		}
+		i += size
+	}
+	return b.String()
+}
 func writeReconcileText(w io.Writer, r *reconcile.Report) error {
 	var b strings.Builder
 	fmt.Fprintf(&b, "%s %s   current %s   target %s", escaped(string(r.Entity.Kind)), escaped(r.Entity.ID), escaped(r.Current), escaped(r.Target))
