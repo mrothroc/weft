@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
+	"strings"
 	"testing"
 
 	"github.com/spf13/cobra"
@@ -51,6 +52,67 @@ func TestReconcileReleaseApplyTextAndJSON(t *testing.T) {
 		}
 	}
 }
+func reconcileReportWithDiagnostic(diagnostic string) *reconcile.Report {
+	return &reconcile.Report{
+		Version: 1,
+		Request: reconcile.Request{Entity: entity.Ref{Kind: "release", ID: "r1"}, Target: "ready"},
+		ProcessName: "flow",
+		Current:     "cold",
+		Status:      "ok",
+		Items: []reconcile.Item{{
+			Source:     "gate",
+			Gate:       "ship",
+			Kind:       "violation",
+			Diagnostic: diagnostic,
+		}},
+	}
+}
+
+func TestReconcileTextOutputQuotesUnescaped(t *testing.T) {
+	r := reconcileReportWithDiagnostic(`task "Write greeting"`)
+	var buf bytes.Buffer
+	if err := writeReconcileText(&buf, r); err != nil {
+		t.Fatal(err)
+	}
+	out := buf.String()
+	if strings.Contains(out, `\"`) {
+		t.Fatalf("text output escaped quotes: %s", out)
+	}
+	if !strings.Contains(out, `task "Write greeting"`) {
+		t.Fatalf("text output missing unescaped diagnostic: %s", out)
+	}
+}
+
+func TestReconcileTextOutputControlCharsSafe(t *testing.T) {
+	r := reconcileReportWithDiagnostic("line1\nline2\t\x1b[31mred")
+	var buf bytes.Buffer
+	if err := writeReconcileText(&buf, r); err != nil {
+		t.Fatal(err)
+	}
+	out := buf.String()
+	if strings.Contains(out, "line1\nline2") || strings.ContainsRune(out, '\t') || strings.ContainsRune(out, '\x1b') {
+		t.Fatalf("text output contains raw control characters: %q", out)
+	}
+	if !strings.Contains(out, `line1\nline2\t\x1b[31mred`) {
+		t.Fatalf("text output did not escape control characters: %q", out)
+	}
+}
+
+func TestReconcileJSONOutputQuoteUnchanged(t *testing.T) {
+	r := reconcileReportWithDiagnostic(`task "Write greeting"`)
+	var buf bytes.Buffer
+	cmd := &cobra.Command{}
+	cmd.Flags().Bool("json", true, "")
+	cmd.SetOut(&buf)
+	if err := renderReconciliation(cmd, &reconciliation.Result{Report: r}, nil); err != nil {
+		t.Fatal(err)
+	}
+	want := `{"version":1,"entity":{"kind":"release","id":"r1"},"target":"ready","process_name":"flow","current":"cold","status":"ok","items":[{"source":"gate","gate":"ship","binding_index":0,"kind":"violation","diagnostic":"task \"Write greeting\""}]}` + "\n"
+	if got := buf.String(); got != want {
+		t.Fatalf("JSON output changed:\n got: %s\nwant: %s", got, want)
+	}
+}
+
 func TestReconcileReleaseApplyExitCodes(t *testing.T) {
 	ok := reconciliation.Outcome{Status: reconcile.Performed}
 	skip := reconciliation.Outcome{Status: reconcile.Skipped}
