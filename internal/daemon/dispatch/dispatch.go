@@ -72,6 +72,7 @@ type DispatchOutcome struct {
 	ClaimReport
 	DetachedWarning *DetachedWarning `json:"detached_process_warning,omitempty"`
 	EnqueueResult
+	previousStatus  string
 	publisher       *outcomeWriter
 	RangeCompletion *RangeCompletion       `json:"range_completion,omitempty"`
 	Placement       string                 `json:"placement"`
@@ -134,6 +135,7 @@ type PreparedDispatch struct {
 	commitIdentity        config.CommitIdentity
 	dispatchTimeout       time.Duration
 	dispatchTimeoutSource executor.TimeoutSource
+	previousStatus        string
 	runTimeout            adhocRunTimeout
 	rangePlan             *worker.WorkflowRangePlan
 	rangePosition         *daemonproto.TaskRangePosition
@@ -174,6 +176,9 @@ func (s *Service) Dispatch(ctx context.Context, input DispatchInput) (DispatchOu
 		return DispatchOutcome{}, err
 	}
 	p, err := s.PrepareDispatch(ctx, input, cfg)
+	if err != nil && input.Reconcile != nil && !errors.Is(err, ErrAdmissionUnconfirmed) {
+		return DispatchOutcome{}, &PreparationRefusal{Cause: err}
+	}
 	if err != nil {
 		return DispatchOutcome{}, err
 	}
@@ -207,7 +212,11 @@ func (s *Service) PrepareDispatch(ctx context.Context, input DispatchInput, cfg 
 	}
 	prepared, err := prepareAttempt(s, ctx, func(ctx context.Context) (*PreparedDispatch, error) { return s.prepareDispatch(ctx, input, cfg, named) })
 	if err != nil {
-		return nil, errors.Join(err, finish())
+		cleanup := finish()
+		if input.Reconcile != nil && cleanup != nil {
+			return nil, errors.Join(ErrAdmissionUnconfirmed, err, cleanup)
+		}
+		return nil, errors.Join(err, cleanup)
 	}
 	prepared.maintenanceContext = ctx
 	prepared.maintenanceFinish = finish
@@ -340,6 +349,11 @@ func (s *Service) prepareDispatch(ctx context.Context, input DispatchInput, cfg 
 		if task == nil {
 			return nil, errors.New("task not found")
 		}
+		// Recovery advice may refer to the provider's original status only
+		// for ordinary dispatch. A fix or continuation has its own entry rules.
+		if input.FixBase == "" && p.parked == nil && input.StageRange == nil {
+			p.previousStatus = task.Status
+		}
 		name, spec, processName, err := s.resolveRequiredTaskWorkflow(ctx, input.TaskID, input.Workflow)
 		if collectInputs && (missingEngine != nil || err != nil) {
 			return nil, p.missingInputs(missingEngine, spec, err)
@@ -447,6 +461,12 @@ func (s *Service) prepareDispatch(ctx context.Context, input DispatchInput, cfg 
 		digestConfig.ExecutorDefaults = nil
 	}
 	identityInput := any(input)
+	if input.Reconcile != nil {
+		identityInput, err = p.reconcileIdentity(input)
+		if err != nil {
+			return nil, err
+		}
+	}
 	if p.rangePlan != nil {
 		rangedInput := p.input
 		rangedInput.AdmissionKey = ""
@@ -512,21 +532,12 @@ func (s *Service) prepareDispatch(ctx context.Context, input DispatchInput, cfg 
 			return nil, err
 		}
 	} else {
+		if input.Reconcile != nil {
+			return nil, errors.Join(ErrAdmissionUnconfirmed, lookupErr)
+		}
 		return nil, lookupErr
 	}
-	// Only now create the keyed store directory and its source marker: the
-	// preflight above must be able to refuse without any effect, and the marker
-	// must exist before the admission journal writes into the same store.
-	ensured, err := adhocstate.Ensure(ctx, a.RuntimeInputs, p.input.Root)
-	if err != nil {
-		return nil, err
-	}
-	p.storeRoot = ensured.StoreRoot
-	p.admission, p.owner, err = s.journalAt(p.storeRoot).Resolve(ctx, candidate, s.mintRunID)
-	if err != nil {
-		return nil, err
-	}
-	return p, nil
+	return p.admitAdhoc(ctx, candidate)
 }
 
 // Freeze the attempt baseline independently of the invocation budget.
@@ -632,6 +643,7 @@ func (p *PreparedDispatch) Submit(ctx context.Context) (out DispatchOutcome, err
 	}
 	out = DispatchOutcome{Placement: "adhoc", AdmissionKey: p.admission.Key, RunID: p.admission.Run.RunID, TaskID: p.input.TaskID, DispatchedAt: p.admission.Run.DispatchedAt}
 	out.EngineProvenance = p.engineProvenance()
+	out.previousStatus = p.previousStatus
 	out.RunTimeout = p.runTimeout.report()
 	if !p.owner {
 		if p.input.TaskID != "" {

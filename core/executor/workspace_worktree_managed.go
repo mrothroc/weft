@@ -371,10 +371,10 @@ func (p *managedWorktreeProvisioner) Cleanup(ctx context.Context, ws *Workspace)
 		}
 		return FinalizeManagedWorktree(ctx, p.baseDir, *record)
 	}
-	return p.cleanup(ctx, ws, false, nil, nil)
+	return p.cleanup(ctx, ws, false, nil, nil, nil)
 }
 
-func (p *managedWorktreeProvisioner) cleanup(ctx context.Context, ws *Workspace, treeOnly bool, expected *WorktreeRecord, evidence *WorkspaceDiscardEvidence) error {
+func (p *managedWorktreeProvisioner) cleanup(ctx context.Context, ws *Workspace, treeOnly bool, expected *WorktreeRecord, evidence *WorkspaceDiscardEvidence, emptyAttempt *uint64) error {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	if ws == nil || ws.RootDir == "" {
@@ -528,6 +528,12 @@ func (p *managedWorktreeProvisioner) cleanup(ctx context.Context, ws *Workspace,
 			if err := verifyWorkspaceDiscardEvidence(ctx, *record, *ws.ManagedIdentity.result, *evidence); err != nil {
 				return err
 			}
+		}
+		if emptyAttempt != nil {
+			if err := checkEmptyDiscardLocked(ctx, *record, *ws.ManagedIdentity.result, *emptyAttempt); err != nil {
+				return err
+			}
+			return p.removeWorktreeLocked(ctx, ws, false)
 		}
 		if record.PreEntryDiscardVerified() {
 			return p.cleanupVerifiedPreEntryLocked(ctx, ws, record)

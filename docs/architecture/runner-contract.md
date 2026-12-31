@@ -103,6 +103,22 @@ A non-terminal notification would require a separately named operation; `Escalat
 is not that notification. Cancellation, ownership loss, audit recovery or refused
 preparation can end execution without a submitted terminal report.
 
+### Environment reports after a commit
+
+In both pool and ad hoc workflows, a valid engine environment report selected
+by the runner leads to one Fail even if the engine committed and exited zero.
+On acceptance, weft-local blocks the task. No gate on that attempt's outgoing
+transition runs. Earlier gate evidence stands and the usual failed-result
+retention rules apply. A commit can contain partial work. Neither a clean tree
+nor the report detail establishes that only verification remained. Continuing
+could silently discard a genuine request to stop for a missing host prerequisite.
+
+An implementing engine runs scoped checks for its changes. For sandbox-only
+denials, describe the unavailable checks in ordinary output and finish normally
+when the work is complete. This lets the runner evaluate the configured gates
+outside the engine sandbox. The active verification policy determines test
+selection. See `TestEnvironmentProblemAfterCommitSettlement` for both paths.
+
 ### Disposable tmpdir completion
 
 Before either runner prepares Complete, the workspace result owner checks the
@@ -387,6 +403,45 @@ legacy checkpoint `RetryCount` as revision usage: it represents retry metadata.
 Current startup recovery is gate-only; legacy checkpoints may keep that recovery
 without a revision budget. Engine continuation must not reset an unknown saved
 budget. This document adds no checkpoint fields or resume behavior.
+
+### WEAK_ENGINE on work gate rejection
+
+After the audit is acknowledged and human policy has had first refusal,
+both pool and ad hoc workflows consult the active daemon before spending
+another revision. Only a scoped, echoed answer can escalate: the daemon provider
+must declare the scoped omega capability, and its answer must echo the requested
+project, model and gate. Only a stable omega **strictly above** the runner's
+threshold in such an answer ends the lease with `WEAK_ENGINE`. An unscoped,
+legacy engine-only, missing, un-echoed or otherwise unusable answer leaves the
+existing retry policy in control.
+
+<!-- weft:generated id=engine-omega -->
+Weft-local defaults to the last 30 days. A score is stable at 5 or more usable rejections. The default escalation threshold is 0.5.
+
+An engine with no matching verdicts has this value before any selector echoes.
+
+`{"omega":0,"stable":false,"sample_size":0,"pairs":0,"verdict_count":0,"first_attempt_count":0,"first_attempt_pass_rate":null}`
+<!-- /weft:generated id=engine-omega -->
+
+Weft-local reads committed gate evaluation receipts from task progress in
+one snapshot, after the cutoff through the time of the query. This can include
+the current rejection. The task's project, effective stage engine and model,
+and rejected gate select the population. An unknown model uses that project's
+engine rollup across models and gates. Missing task scope gives no local
+signal. An exact group with too little evidence stays unstable.
+
+Each rejected evaluation contributes a set of trimmed, lowercased violation
+types, including distinct provider codes. Blank and unclassified types drop
+out. Omega averages intersection size divided by union size across all
+unordered pairs of nonempty sets, including revisions. `sample_size` counts
+those sets. With fewer than two sets omega is zero. Below the stability floor
+a measurable score is still returned with `stable=false`. The floor limits
+the influence of a single matching pair. Multiple attempts can be correlated.
+
+`first_attempt_pass_rate` divides evaluated passes by verdicts at recorded
+gate attempt one, including rejections without usable types in the denominator.
+It is null without first attempts. Errors, unavailable and not-applicable
+outcomes contribute to neither metric.
 
 ## Provisioning projection and audit ordering
 
@@ -883,7 +938,24 @@ its confirmed terminal receipt, independent execution drain and closed
 attachments. A task-backed run also needs the provider's accepted terminal
 receipt. Unresolved effects, retained checkpoint or artifact evidence, and locked
 or mismatched worktrees remain held. Unsettled records can use the dirty-result
-receipt described below or the settled-binding disposition.
+receipt described below, the settled-binding disposition or the empty failed
+checkout rule.
+
+For a `recovery-unsettled` checkout after an ordinary confirmed ad hoc Fail,
+look for `discardable: true` in `recovery-list`. Discard requires complete
+workspace inventory, verified unchanged external effects and a joined and
+drained execution. The checkout and direct lease branch must remain at the
+recorded base with no evidence of prior movement. Staged, unstaged, untracked
+and ignored files with changes block this route. Partial disk size estimates
+do not determine eligibility.
+
+Even a one-line README edit counts as work. Inspect and preserve it outside
+the workspace, verify the copy and restore only that file if you decide to
+give up the local edit. List again and use the current digest only if discard
+is offered. Keep external writers stopped throughout removal. Weft rechecks
+the checkout under its locks and removes the worktree without force.
+The audit records the base commit and joined launch count in
+`empty_unsettled`. The branch survives.
 
 The explicit discard records a local operator audit in the source's
 `.weft/daemon.db` before checked Git removal. It prints the operation ID and
@@ -1399,6 +1471,9 @@ MCP error result includes `error_kind`, `reason_code`, `cause` and
 `next_step`. A guarded submission also carries its recorded submission
 outcome. The host supplies guidance from the validated reason.
 
+For a retained commit with `ENVIRONMENT_PROBLEM`, see
+[environment reports after a commit](#environment-reports-after-a-commit).
+
 <!-- weft:generated id=adhoc-troubleshooting -->
 | Reason code | Cause | Next step |
 | --- | --- | --- |
@@ -1422,6 +1497,7 @@ outcome. The host supplies guidance from the validated reason.
 | `FIX_POSITION_CHANGED` | The provider position or stage input changed. | Inspect the task and current approval before retrying. |
 | `FIX_PROVIDER_UNSUPPORTED` | The active provider cannot perform an audited fix. | The active provider lacks fix-round support. Start a fresh dispatch without fix flags, or apply the reviewer feedback in a manual lane. |
 | `FIX_RESUME_UNSUPPORTED` | A fix starts a fresh session. | Remove session and continuation options. |
+| `GATE_RUN_BUDGET_EXHAUSTED` | The run budget ran out for starting the gate. | Increase --timeout to cover work before each gate and its full request limit. |
 | `PROGRESS_REPORT_REFUSED` | The provider acknowledged and rejected the write. | Correct the reported precondition before redispatch. |
 | `PROGRESS_REPORT_UNAVAILABLE` | The host could not confirm the write. | Inspect the run and recovery state before redispatch. |
 | `PROMPT_EMPTY` | The supplied prompt was empty. | Supply non-empty prompt text, then retry. |
@@ -1448,7 +1524,7 @@ outcome. The host supplies guidance from the validated reason.
 | `adhoc_dispatch_prepare_failed` | The host could not finish the reported preparation step. | Correct the reported source, task or executor problem before dispatch. |
 | `adhoc_dispatch_provider_refused` | The provider rejected or could not confirm the reported operation. | Give the provider owner the error kind, public message and operation. |
 | `adhoc_dispatch_run_failed` | The foreground run did not complete successfully. | Inspect the reported run error and any recovery evidence before redispatch. |
-| `adhoc_dispatch_timeout_below_gate_limit` | The explicit ad hoc run timeout is shorter than a gate the run will evaluate requires. | Pass a --timeout at or above the named minimum (the required gate limit), or omit --timeout so the run derives its default from the gate, then retry. |
+| `adhoc_dispatch_timeout_below_gate_limit` | The explicit ad hoc run timeout is shorter than a gate the run will evaluate requires. | The named minimum covers one gate request. Allow additional time in --timeout for all preceding work, including revisions, or omit --timeout to use the derived default. |
 | `adhoc_effect_root_mismatch` | The store's effect root differs from its pinned locator. | Run with `WEFT_RUNTIME_DIR` set to the pinned root. |
 | `adhoc_issuer_authority_absent` | The selected authority root has no enrolled issuer authority for this source. | Set `WEFT_ADHOC_AUTHORITY_ROOT` to an independent private persistent authority directory outside the source and runtime, then enroll or re-export. |
 | `adhoc_issuer_authority_unsafe` | The selected authority path is not a private owner-only directory or a regular file. | Repair ownership and permissions (directories 0700, files 0600), or point `WEFT_ADHOC_AUTHORITY_ROOT` at a private authority root. |

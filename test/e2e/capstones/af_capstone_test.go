@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"net"
-	"net/http"
 	"net/http/httptest"
 	"os"
 	"os/exec"
@@ -251,9 +250,7 @@ func afCapstoneRanking(t *testing.T, binary, repo string) {
 func afCapstoneResume(t *testing.T, binary string) {
 	t.Helper()
 	f := newAFCapstoneFixture(t, binary, true)
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		e2eutil.WriteReviewGateVerdict(w, r, false)
-	}))
+	srv := httptest.NewServer(e2eutil.BudgetRejectionHandler())
 	defer srv.Close()
 	manifest := fmt.Sprintf(`{"name":"deadjudge","version":"0.1.0","transport":"http","endpoint":%q,"components":{"review":{"enabled":true,"handles_gate_types":["verification","acceptance_check","code_review","design_review","llm_review"],
 		"config":{"review_kind_by_type":{"verification":[],"acceptance_check":[],"code_review":["change"],"design_review":["change"],"llm_review":["change"]}}}}}`, srv.URL)

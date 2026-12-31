@@ -25,6 +25,7 @@ type DaemonRouter interface {
 // Capabilities retains the actual objects supplied to both runner paths.
 type Capabilities struct {
 	ProcessObserverFactory func(context.Context, executor.LeaseBinding) (execproc.ProcessObserver, error)
+	omega                  worker.OmegaQuerier
 	poolCall               PoolCall
 	GateContexts           worker.GateContextValidator
 	ArtifactContract       func(context.Context) error
@@ -41,6 +42,7 @@ func NewCapabilities(router *plugin.ComponentRouter) Capabilities {
 	call := PoolCallFromRouter(router)
 	return Capabilities{
 		ProcessObserverFactory: durableProcessObserverFactory(call),
+		omega:                  omegaProvider(router),
 		poolCall:               call,
 		Gates:                  gates,
 		GateContexts:           gates,
@@ -52,6 +54,7 @@ func NewCapabilities(router *plugin.ComponentRouter) Capabilities {
 }
 func (c Capabilities) Workflow(reporter executor.TaskSource, factory worker.EngineFactory, provisioner executor.Provisioner) *worker.WorkflowRunner {
 	w := worker.NewWorkflowRunner(reporter, factory, provisioner, c.Gates)
+	w.SetOmegaQuerier(c.omega)
 	w.SetPromptContextExtractor(c.Prompts)
 	w.SetGateContextValidator(c.GateContexts)
 	w.SetCompletionEvidenceQuestion(c.completionQuestion)
@@ -62,6 +65,7 @@ func (c Capabilities) ConfigurePool(loop *worker.WorkerLoop) {
 	if loop == nil {
 		return
 	}
+	loop.SetOmegaQuerier(c.omega)
 	loop.SetPromptContextExtractor(c.Prompts)
 	loop.SetGateContextValidator(c.GateContexts)
 	loop.SetCompletionEvidenceQuestion(c.completionQuestion)

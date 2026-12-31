@@ -8,6 +8,7 @@ import (
 
 	"wefthq.dev/weft/core/plugin/daemonproto"
 	"wefthq.dev/weft/internal/daemon"
+	hostproto "wefthq.dev/weft/internal/daemon/daemonproto"
 	"wefthq.dev/weft/internal/executor"
 	"wefthq.dev/weft/internal/provenance"
 	weftlocal "wefthq.dev/weft/plugins/weft-local"
@@ -80,6 +81,7 @@ func RegisterDaemonDispatchMCPHandlers(r *Registry, p *weftlocal.Plugin) ([]stri
 
 	return registerDaemonMethods(r, []daemonMethod{
 		{daemon.MethodHydrateTask, b.handleHydrateTask},
+		{hostproto.MethodMetrics, b.handleMetrics},
 		{daemon.MethodTaskGet, b.handleTaskGet},
 		{daemon.MethodTaskCreate, b.handleTaskCreate},
 		{daemon.MethodTaskProjectProcessName, b.handleTaskProjectProcessName},

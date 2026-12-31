@@ -52,6 +52,7 @@ var skipAppInit = map[string]bool{
 	"workflow":      true, // workflow reads/writes YAML files only
 	"worker":        true, // worker registration manages auth and remote registration directly
 	"run":           true, // run inspection reads the host database directly
+	"skill":         true, // skill list/generate read manifests and files; generate opts back into app boot
 
 	"dispatch-recovery": true, // Host-journal-only recovery.
 }

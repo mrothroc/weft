@@ -6,7 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"reflect"
+
 	"testing"
 	"time"
 
@@ -133,63 +133,6 @@ func TestWorkerPollsRefuseClaimsUntilRestartAfterDaemonOwnerChanges(t *testing.T
 		t.Fatalf("restarted worker lease = %v, %v", lease, err)
 	}
 	t.Log("two polls returned the same restart latch without a provider request; fresh registration received the pending grant")
-}
-
-func TestWorkerOmega_RestartLatchDropsStaleMap(t *testing.T) {
-	for name, failure := range map[string]error{
-		"restart-required": fmt.Errorf("routed metrics: %w", &plugin.DaemonBindingsChangedError{
-			Surface: "worker omega", OldOwner: "owner-before", NewOwner: "owner-after", Reason: "component owner changed",
-		}),
-		"transient": errors.New("temporary provider failure"),
-	} {
-		t.Run(name, func(t *testing.T) {
-			pm := plugin.NewPluginManager()
-			t.Cleanup(func() { _ = pm.Close() })
-			transport := plugin.NewEmbeddedTransport()
-			if err := transport.RegisterHandler("daemon", daemonproto.MethodMetrics, func(context.Context, json.RawMessage) (json.RawMessage, error) {
-				return json.RawMessage(`{"engine-before":{"omega":0.6,"stable":true}}`), nil
-			}); err != nil {
-				t.Fatal(err)
-			}
-			pm.LoadEmbeddedWithTransport(&plugin.Manifest{Name: "owner-before", Components: plugin.NewComponentMap(map[string]*plugin.Component{"daemon": {Enabled: true}})}, transport)
-			var routedError error
-			router := plugin.NewPinnedComponentRouter(plugin.NewComponentRouter(pm), pm.ComponentBindings("daemon"), func(string) error { return routedError })
-			q := &pluginOmegaQuerier{router: router, ttl: time.Hour}
-			before := q.omegaMap(context.Background())
-			if entry, ok := before["engine-before"]; !ok || entry.Omega != 0.6 || !entry.Stable {
-				t.Fatalf("initial metrics = %v, want engine-before", before)
-			}
-			routedError = failure
-			if _, err := q.fetch(context.Background()); !errors.Is(err, failure) {
-				t.Fatalf("fixture routed error = %v, want original failure", err)
-			}
-			q.fetched = time.Time{}
-			for read := 0; read < 2; read++ {
-				got := q.omegaMap(context.Background())
-				if name == "restart-required" {
-					if got != nil {
-						t.Fatalf("read %d: restart latch must drop stale omega map; got %v", read, got)
-					}
-				} else if !reflect.DeepEqual(got, before) {
-					t.Fatalf("transient read %d = %v, want last good map %v", read, got, before)
-				}
-			}
-			if name == "restart-required" {
-				if q.hasCache || q.cache != nil {
-					t.Fatal("restart latch must erase cached omega metrics")
-				}
-				routedError = nil
-				if got := q.omegaMap(context.Background()); got != nil {
-					t.Fatalf("restart latch must persist even if provider recovers; got %v", got)
-				}
-				if omega, stable := q.GetEngineOmegaAtGate(context.Background(), "engine-before", "gate"); omega != 0 || stable {
-					t.Fatalf("latched public omega lookup = (%v, %t), want no signal", omega, stable)
-				}
-			} else if !q.hasCache || !reflect.DeepEqual(q.cache, before) {
-				t.Fatal("transient failure must retain the old cache")
-			}
-		})
-	}
 }
 
 func TestWorkerLivenessCLI_RestartLatchIsReturned(t *testing.T) {

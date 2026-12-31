@@ -182,6 +182,30 @@ or `-test.count` instead, with one or two dashes and a separate or
 equals-delimited value. Complete `verification.commands` keep their declared
 arguments and caching behavior.
 
+#### Explaining a repository lint rejection
+
+A `verification.go_test` wrapper that stops before ordinary tests because
+lint found violations can write one newline-terminated stderr record.
+For example, Weft's tagged launcher reports the length guard's findings
+in script order.
+
+    WEFT_GO_TEST_PRECHECK/v1 lint ["OVER_CAP: widget/limit_probe.go (1001 lines, cap 1000)"]
+
+Start at column zero and encode the findings as a JSON array of up to eight
+strings. Keep the encoded line within 16 KiB and each decoded detail within
+4096 bytes. Send `[]` if no finding can be disclosed. The wrapper must
+still exit unsuccessfully. The record only explains a rejection.
+
+Weft-local reads this hint only for a complete, unsuccessful candidate
+execution without a Go test report or a qualified environment. It ignores
+malformed or duplicate records. The gate line and audit diagnostic say
+`repository lint failed` and include the first safe detail that fits the
+form `RULE: relative/path` with optional parenthesized measurements.
+The path must identify a regular file in the checkout. Unsafe details,
+including environment values and credential patterns, are dropped before
+the diagnostic is shortened. If none survive, the phase text stands alone.
+The gate reason, test comparison and verdict are unchanged.
+
 #### Binary consumers
 
 Some tests exercise a changed package through a binary. Declare these in

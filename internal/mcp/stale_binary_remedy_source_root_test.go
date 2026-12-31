@@ -52,8 +52,7 @@ func sourceRootUnknownRefusal(t *testing.T) (stalenessStatus, map[string]any) {
 // The replacement must name what can actually be done: rebuild without
 // -trimpath from a clean committed checkout, install an affirmatively
 // identified distribution build, or opt out for a deliberately unverifiable dev
-// session. (Wire-text change is deliberate and limited to this reason;
-// TestStalenessRemedy_PathBearingReasonsKeepTheirText pins the neighbours.)
+// session.
 func TestStalenessRemedy_SourceRootUnknownNamesActionableRecovery(t *testing.T) {
 	s, payload := sourceRootUnknownRefusal(t)
 	remedy := stalenessRemedy(s)
@@ -74,19 +73,23 @@ func TestStalenessRemedy_SourceRootUnknownNamesActionableRecovery(t *testing.T) 
 	}
 }
 
-// TestStalenessRemedy_PathBearingReasonsKeepTheirText holds the neighbouring
-// reasons at their exact existing wire text: source_missing and
-// source_repository_invalid DO have a recorded source root, so quoting it is
-// actionable and must not change with this task.
-func TestStalenessRemedy_PathBearingReasonsKeepTheirText(t *testing.T) {
+func TestStalenessRemedy_PathBearingReasons(t *testing.T) {
+	s := stalenessStatus{path: "/fixture/weft", sourceRoot: "/fixture/src", reason: string(freshness.ReasonSourceRepositoryInvalid)}
 	const want = "Restore the recorded source checkout %q or rebuild from its intended checkout; use a distribution build when source is unavailable."
-	for _, reason := range []freshness.Reason{freshness.ReasonSourceMissing, freshness.ReasonSourceRepositoryInvalid} {
-		t.Run(string(reason), func(t *testing.T) {
-			s := stalenessStatus{path: "/fixture/weft", sourceRoot: "/fixture/src", reason: string(reason)}
-			remedy := stalenessRemedy(s)
-			if got, expected := remedy, fmt.Sprintf(want, "/fixture/src"); got != expected {
-				t.Fatalf("remedy for %s = %q, want %q", reason, got, expected)
+	if got, expected := stalenessRemedy(s), fmt.Sprintf(want, s.sourceRoot); got != expected {
+		t.Fatalf("got %q want %q", got, expected)
+	}
+	s.reason = string(freshness.ReasonSourceMissing)
+	s.commonDir = "/fixture/main/.git"
+	var body map[string]any
+	if err := json.Unmarshal([]byte(stalenessHardFailResult(s).Content[0].(gomcp.TextContent).Text), &body); err != nil {
+		t.Fatal(err)
+	}
+	for _, key := range []string{"message", "recovery_action"} {
+		for _, part := range []string{s.path, s.sourceRoot, s.commonDir, "linked worktrees", "HEAD", "make install", "Fully exit"} {
+			if !strings.Contains(body[key].(string), part) {
+				t.Errorf("%s lacks %q: %v", key, part, body)
 			}
-		})
+		}
 	}
 }

@@ -31,7 +31,7 @@ func ValidateClaimHandoff(placement, taskID string, h daemonproto.ClaimHandoff) 
 // reserveTask binds the one-claim handoff to the same signed request as the
 // range precondition. Return only acknowledged evidence, before activation.
 func (p *PreparedDispatch) reserveTask(ctx context.Context, coordination *taskcoord.Adapter) (ClaimReport, error) {
-	command := daemonproto.TaskAdhocCommand{}
+	command := daemonproto.TaskAdhocCommand{Reconcile: p.input.Reconcile}
 	if p.service.deps.Adhoc.ClaimReporting {
 		command.ClaimPolicy = &daemonproto.AdhocClaimPolicy{Version: 1}
 		if handoff := p.input.ClaimHandoff; handoff.Valid() {

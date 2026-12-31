@@ -12,6 +12,7 @@ import (
 
 	"wefthq.dev/weft/internal/daemon/dispatch/adhoctest"
 
+	"wefthq.dev/weft/core/execproc"
 	coreexecutor "wefthq.dev/weft/core/executor"
 	"wefthq.dev/weft/core/gate"
 	"wefthq.dev/weft/core/worker"
@@ -56,18 +57,22 @@ func (timeoutGateTransport) Listen(context.Context) <-chan pluginpkg.Message {
 func (timeoutGateTransport) Close() error { return nil }
 
 func gateTimeoutAdapter(t *testing.T, slow time.Duration) *workergates.PluginGateRunnerAdapter {
+	return timeoutAdapter(t, 10*time.Minute, slow, timeoutGateTransport{})
+}
+
+func timeoutAdapter(t *testing.T, verification, slow time.Duration, tr pluginpkg.Transport) *workergates.PluginGateRunnerAdapter {
 	t.Helper()
 	m := &pluginpkg.Manifest{
 		Name: "fixture-timeouts",
 		Bundle: &pluginpkg.Bundle{Gates: []pluginpkg.BundleGate{
-			{Name: "verification", EvaluationTimeout: (10 * time.Minute).String()},
+			{Name: "verification", EvaluationTimeout: verification.String()},
 			{Name: "slow_gate", EvaluationTimeout: slow.String()},
 		}},
 	}
 	pm := pluginpkg.NewPluginManager()
 	pm.InsertTestPlugin("fixture-timeouts", &pluginpkg.ManagedPlugin{
 		Discovered:  pluginpkg.DiscoveredPlugin{Manifest: m, Source: pluginpkg.SourceProject, Dir: "/fixture/provider"},
-		Transport:   timeoutGateTransport{},
+		Transport:   tr,
 		State:       pluginpkg.StateActive,
 		ActiveComps: map[string]bool{"gates": true},
 	})
@@ -293,6 +298,7 @@ func TestAdhocDispatchDerivesTimeoutPastArtifactHook(t *testing.T) {
 }
 
 func TestAdhocDispatchDerivesDefaultTimeoutFromGateLimit(t *testing.T) {
+	ctx := execproc.WithProcessIdentityProbe(t.Context(), adhoctest.SnapshotDrainProbe{})
 	const required = 77 * time.Minute // slow_gate 75m + admission 1m + grace 1m
 	want := required + dispatch.AdhocDerivedTimeoutMargin
 	deps, _, _ := adhoctest.Ranged(t, gateTimeoutWorkflow, &timeoutPassGates{})
@@ -304,7 +310,7 @@ func TestAdhocDispatchDerivesDefaultTimeoutFromGateLimit(t *testing.T) {
 			return next(ctx, in)
 		}
 	}
-	out, err := dispatch.NewService(deps).Dispatch(t.Context(), taskInput())
+	out, err := dispatch.NewService(deps).Dispatch(ctx, taskInput())
 	if err != nil {
 		t.Fatalf("default dispatch failed: %v", err)
 	}
@@ -333,7 +339,7 @@ func TestAdhocDispatchDerivesDefaultTimeoutFromGateLimit(t *testing.T) {
 			return next(ctx, in)
 		}
 	}
-	out, err = dispatch.NewService(deps).Dispatch(t.Context(), taskInput())
+	out, err = dispatch.NewService(deps).Dispatch(ctx, taskInput())
 	if err != nil {
 		t.Fatalf("fallback-derived dispatch failed: %v", err)
 	}

@@ -19,6 +19,7 @@ GOPATH binary. `make build` alone still leaves `$(INSTALL_DIR)/weft` untouched.
 That residual direction is covered by source-revision detection: a daemon
 executing the installed binary refuses once its recorded revision falls behind
 HEAD in its build checkout (any revision difference refuses, including rollback).
+After linked worktree removal the surviving repository can supply that comparison.
 Neither command restarts an existing daemon. The MCP client's configuration
 selects its executable; the CLI's PATH may select another.
 
@@ -100,10 +101,12 @@ watchers as `current`, `stale`, or `unverifiable`. Both refusal states return
    comparison is inapplicable, not an unanswered check resolved to pass.
 9. Source-bound builds recover their root from the absolute compiler-recorded
    filename via `runtime.Caller`. Unknown roots yield
-   `unverifiable/source_root_unknown`; missing roots or wrong Git toplevels yield
-   `source_missing` or `source_repository_invalid`. Git failure, timeout or
+   `unverifiable/source_root_unknown`. Missing roots without a usable linked origin
+   yield `source_missing`. A wrong Git toplevel yields `source_repository_invalid`.
+   Only confirmed linked removal permits the repository comparison below.
+   Git failure, timeout or
    malformed output yields `unverifiable/source_probe_failed`.
-10. Source HEAD differing from the resolved build revision yields
+10. Any required source tip differing from the resolved build revision yields
     `stale/source_revision_mismatch`, even when binary mtime predates startup.
     Otherwise the build is `current`. Current-tree dirtiness is not probed.
 
@@ -122,6 +125,41 @@ need no source checkout or Git on the receiving machine. This is not an
 attestation of official origin or newest upstream release. `go run` and `go test`
 receive the same policy: absent required provenance refuses unless explicitly
 opted out. Production has no test-filename exemption.
+
+### Removing a linked build worktree
+
+Development host builds can record an additional linker string,
+`developmentBuildLinkedSource`. A file marker alone cannot identify a linked
+worktree. The build checks its physical root and private Git directory under
+the common directory's `worktrees`, and records those paths, common directory
+device and inode, and both the linked and primary branch names (or detached
+markers). This record locates the source. Revision and dirtiness still come
+from the existing build authorities. Malformed records refuse as
+`build_provenance_invalid`. A build without a record still requires its checkout.
+
+While the build checkout exists its own HEAD governs, even if the primary
+checkout differs. After `git worktree remove`, a clean install can remain
+current even on cold start. Git must report the checkout missing, both
+compiler and physical paths and the private registration must be absent,
+and the original common Git directory must retain its identity. A moved
+worktree or a registration left by incomplete cleanup fails verification.
+
+The guard compares the full build revision with the primary HEAD and every
+local branch recorded at build time. **All must match.** An advanced branch
+refuses even if the primary checkout switches back to the old commit.
+A deleted required branch makes the probe unverifiable. A detached worktree
+leaves no private HEAD to follow after removal. For a temporary install,
+building detached at the primary tip avoids relying on a temporary branch.
+The guard neither fetches upstream nor treats the presence of an old object
+as proof of currency.
+
+If the repository is gone, `source_missing` still refuses. Restore access
+or run `make install` from a clean checkout of the intended revision and
+fully exit and relaunch the MCP client. Existing installations need a rebuild
+and relaunch to gain the new record. If the primary has advanced, rebuild
+from the new tip before relaunching.
+
+### Development build evidence
 
 With pinned Go 1.24.4, Git discovery recognizes a `.git` directory but ignores
 linked worktrees' `.git` files. A sibling linked worktree gets no automatic VCS
@@ -185,7 +223,10 @@ identity (including symlink aliases), and one Git child:
 git --no-optional-locks -C <recorded-root> rev-parse HEAD --show-toplevel
 ```
 
-The deadline is five seconds, output is bounded, and inherited `GIT_*` overrides
+After a missing linked checkout, the guard additionally checks path identities
+and runs Git with the explicit common Git directory to resolve HEAD and,
+when needed, one `show-ref --verify` for the recorded branches.
+The shared Git deadline is five seconds, output is bounded, and inherited `GIT_*` overrides
 (including `GIT_DIR`, `GIT_WORK_TREE`, `GIT_INDEX_FILE`) are removed. Git’s C-locale
 error distinguishes a missing checkout from other Git failures. Distribution mode
 costs one executable stat and no Git child. Within the 30-second TTL there are
@@ -203,7 +244,7 @@ rebuilding/updating the named executable **before** relaunch; relaunch alone doe
 not fix an already-stale file.
 
 Source: `internal/mcp/stale_binary.go`, `internal/mcp/stale_binary_provenance.go`,
-and `internal/mcp/daemon_freshness.go`. The states, reason codes and modes are
+`internal/mcp/stale_binary_linked.go`, and `internal/mcp/daemon_freshness.go`. The states, reason codes and modes are
 declared once in `internal/freshness`, and the producers emit only those
 declared values. Three mechanisms keep them aligned, replacing the former
 generator AST cross-check between switch cases and emission sites, which could
@@ -359,7 +400,7 @@ completion followed by refusal without launching or signaling an MCP process.
    `current` evidence. `checked_at`, `assessment_scope=admission_snapshot`, and
    `cache_ttl_seconds=30` disclose that limit. A long-running call can finish with
    an assessment older than the TTL. Source-bound binaries remain associated with
-   their build checkout; deleting it refuses.
+   their build checkout except for the verified linked teardown described above.
 7. Distribution mode does not establish latest-release currency. CLI commands,
    headless workers, and plugin executables do not gain this MCP guard.
 8. Host-embedded topics have no runtime on-disk body to reload; only rebuilding

@@ -272,3 +272,108 @@ func TestReconcileCommandIsReadOnly(t *testing.T) {
 		t.Fatal("comparison missed fixture mutation")
 	}
 }
+
+func TestReconcileReleaseReportOnlyDoesNotDispatch(t *testing.T) {
+	f := newReadJSONProject(t)
+	project := f.id(t, "projects", "create", "--name", "Inspect release")
+	release := f.id(t, "releases", "create", "--name", "Ship", "--project-id", project)
+	task := f.id(t, "tasks", "create", "--name", "Ready", "--project-id", project, "--release-id", release)
+	args := []string{"reconcile", "--kind", "release", "--id", release, "--target", "deployed", "--json"}
+	out, stderr, code := f.run(t, append(args, "--apply")...)
+	if code != 2 || !bytes.Contains(out, []byte(task)) || !bytes.Contains(out, []byte("release_not_in_progress")) {
+		t.Fatalf("planned release: %d %s %s", code, out, stderr)
+	}
+	db, err := sql.Open("sqlite", filepath.Join(f.root, ".weft", "sdlc.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	if _, err = db.Exec("UPDATE releases SET status='in_progress' WHERE id=?", release); err != nil {
+		t.Fatal(err)
+	}
+	before := f.must(t, "tasks", "get", "--task-id", task)
+	for _, extra := range [][]string{nil, {"--apply=false"}} {
+		out = f.must(t, append(args, extra...)...)
+		if bytes.Contains(out, []byte(`"actions"`)) || !bytes.Contains(out, []byte("completeness")) {
+			t.Fatal(string(out))
+		}
+	}
+	after := f.must(t, "tasks", "get", "--task-id", task)
+	if !bytes.Equal(before, after) {
+		t.Fatal("read changed task")
+	}
+	if _, err := os.Stat(filepath.Join(f.root, ".weft", "daemon.db")); err == nil {
+		journal, err := sql.Open("sqlite", filepath.Join(f.root, ".weft", "daemon.db"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer journal.Close()
+		var count int
+		if err := journal.QueryRow("SELECT count(*) FROM sqlite_master WHERE name='dispatch_admissions'").Scan(&count); err != nil {
+			t.Fatal(err)
+		}
+		if count != 0 {
+			if err := journal.QueryRow("SELECT count(*) FROM dispatch_admissions").Scan(&count); err != nil || count != 0 {
+				t.Fatalf("admissions=%d %v", count, err)
+			}
+		}
+	}
+}
+
+func TestReconcileApplyHelpAndServedTopic(t *testing.T) {
+	f := newReadJSONProject(t)
+	for _, args := range [][]string{{"reconcile", "--help"}, {"docs", "get", "--topic", "agent-supervision"}} {
+		out := f.must(t, args...)
+		for _, want := range []string{"--apply", "report-only", "ad hoc"} {
+			if !bytes.Contains(out, []byte(want)) {
+				t.Fatalf("%v missing %s", args, want)
+			}
+		}
+	}
+}
+
+// The new repository has no HEAD. Each real admission reaches workspace
+// provisioning and fails before any external engine can start.
+func TestReconcileReleaseApplyPlacementDiagnostics(t *testing.T) {
+	for _, format := range []string{"text", "json"} {
+		t.Run(format, func(t *testing.T) {
+			f := newReadJSONProject(t)
+			project := f.id(t, "projects", "create", "--name", "Placement")
+			release := f.id(t, "releases", "create", "--name", "Ship", "--project-id", project)
+			var tasks []string
+			for _, title := range []string{"First", "Second"} {
+				tasks = append(tasks, f.id(t, "tasks", "create", "--name", title, "--project-id", project, "--release-id", release))
+			}
+			db, err := sql.Open("sqlite", filepath.Join(f.root, ".weft", "sdlc.db"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer db.Close()
+			if _, err = db.Exec("UPDATE releases SET status='in_progress' WHERE id=?", release); err != nil {
+				t.Fatal(err)
+			}
+			out, stderr, code := f.run(t, "reconcile", "--kind", "release", "--id", release, "--target", "deployed", "--apply", "--output-format", format)
+			if code != 1 || !bytes.Contains(out, []byte("release_shipped")) || bytes.Count(out, []byte("WORKSPACE_FAILURE")) < 2 || bytes.Contains(out, []byte("not_attempted")) {
+				t.Fatalf("%s exit %d %s %s", format, code, out, stderr)
+			}
+			if format == "json" {
+				var report struct {
+					Actions []struct{ Status, Diagnostic string }
+				}
+				if err := json.Unmarshal(out, &report); err != nil || len(report.Actions) < 2 {
+					t.Fatalf("%v %s", err, out)
+				}
+				for _, action := range report.Actions[:2] {
+					if action.Status != "failed" || !strings.Contains(action.Diagnostic, "WORKSPACE_FAILURE") {
+						t.Fatal(action)
+					}
+				}
+			}
+			for _, id := range tasks {
+				if !bytes.Contains(out, []byte(id)) || format == "text" && !bytes.Contains(out, []byte("task "+id+"   failed")) {
+					t.Fatal(string(out))
+				}
+			}
+		})
+	}
+}

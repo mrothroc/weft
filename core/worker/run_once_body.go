@@ -91,6 +91,10 @@ func (r *RunOnceExecutor) runWorkflow(ctx context.Context, lease *executor.TaskL
 	}
 	reason := workflowFailureReason(err)
 	classification := error(&executor.HandledRunError{Reason: reason})
+	var budget *executor.GateRunBudgetError
+	if errors.As(err, &budget) {
+		classification = budget.AcceptedResult()
+	}
 	var placementFailure *executor.ExecutionPlacementError
 	if errors.As(err, &placementFailure) || executor.IsEngineSelectionError(err) {
 		classification = errors.Join(classification, err)

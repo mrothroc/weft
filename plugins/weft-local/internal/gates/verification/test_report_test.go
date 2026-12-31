@@ -85,3 +85,80 @@ func TestFailureFindingKeepsAssertionBeforeCleanupLog(t *testing.T) {
 		t.Fatal("oversized setup log displaced the assertion")
 	}
 }
+
+func TestGoTestReportIgnoresLoggedFailLinesOfPassingPackage(t *testing.T) {
+	const output = `=== RUN   TestConformance
+    external_module_test.go:21: --- FAIL: TestConformance/fault-injected (0.00s)
+    --- FAIL: TestConformance/fault-injected (0.00s)
+--- PASS: TestConformance (0.02s)
+ok  	example.org/conformancetest	0.03s
+`
+	report := goTestReport(output, "")
+	if report.incomplete {
+		t.Fatalf("logged FAIL lines marked passing package incomplete: %+v", report)
+	}
+	if len(report.failures) != 0 {
+		t.Fatalf("logged FAIL lines became package failures: %+v", report.failures)
+	}
+	if _, ok := report.packages["example.org/conformancetest"]; !ok {
+		t.Fatalf("passing package summary was not recorded: %+v", report.packages)
+	}
+}
+
+func TestGoTestReportReportsRealFailureAlongsideLoggedFailLines(t *testing.T) {
+	const output = `=== RUN   TestConformance
+    --- FAIL: TestConformance/fault-injected (0.00s)
+--- PASS: TestConformance (0.02s)
+ok  	example.org/conformancetest	0.03s
+=== RUN   TestRealFailure
+    real_test.go:9: actual failure
+--- FAIL: TestRealFailure (0.01s)
+FAIL	example.org/real	0.04s
+`
+	report := goTestReport(output, "")
+	if report.incomplete {
+		t.Fatalf("passing package was marked incomplete: %+v", report)
+	}
+	failure := testFailure{pkg: "example.org/real", test: "TestRealFailure", detail: "    real_test.go:9: actual failure"}
+	if count := report.failures[failure]; count != 1 {
+		t.Fatalf("want real package failure, got %+v", report.failures)
+	}
+	if count := report.failures[testFailure{pkg: "example.org/conformancetest", test: "TestConformance/fault-injected", detail: "--- FAIL: TestConformance/fault-injected (0.00s)"}]; count != 0 {
+		t.Fatalf("logged failure from passing package was reported: %+v", report.failures)
+	}
+}
+
+func TestGoTestReportScopesLoggedFailLinesToPassingPackage(t *testing.T) {
+	const preamble = `    --- FAIL: TestPreamble (0.00s)
+=== RUN   TestConformance
+    --- FAIL: TestConformance/fault-injected (0.00s)
+--- PASS: TestConformance (0.02s)
+ok  	example.org/conformancetest	0.03s
+`
+	if report := goTestReport(preamble, ""); !report.incomplete {
+		t.Fatalf("failure line before the package event was suppressed: %+v", report)
+	}
+
+	const failing = `=== RUN   TestParent
+=== RUN   TestParent/child
+    child_test.go:7: child broke
+--- FAIL: TestParent (0.01s)
+    --- FAIL: TestParent/child (0.00s)
+FAIL	example.org/failing	0.02s
+`
+	report := goTestReport(failing, "")
+	if report.incomplete {
+		t.Fatalf("complete failing package report was marked incomplete: %+v", report)
+	}
+	if count := report.failures[testFailure{pkg: "example.org/failing", test: "TestParent/child", detail: "    child_test.go:7: child broke"}]; count != 1 {
+		t.Fatalf("indented subtest failure in failing package was lost: %+v", report.failures)
+	}
+	const loggedOnly = `=== RUN   TestParent
+    --- FAIL: TestParent/child (0.00s)
+--- PASS: TestParent (0.01s)
+ok  	example.org/passing	0.02s
+`
+	if report := goTestReport(loggedOnly, ""); report.incomplete || len(report.failures) != 0 {
+		t.Fatalf("indented logged failure in passing package was not suppressed: %+v", report)
+	}
+}

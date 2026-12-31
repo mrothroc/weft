@@ -122,8 +122,12 @@ For a protected design, weft-local returns `ARTIFACT_REVISION_CONFLICT` at
 prepare with the recorded author and a recovery action. Wait for a live
 claimant to finish and release the task. For an approved design, use the
 approved implementation route. If an earlier run failed, inspect its
-publication, failure and release receipts. Deleting a design can destroy
-linked attestations. The [failed draft replacement rule](design-authorship-continuity.md#failed-ad-hoc-drafts)
+publication, failure and release receipts. For a draft that no acquisition
+published, the operator may discard it explicitly with `designs delete`;
+deleting a design can remove linked attestations. `designs delete` refuses
+closed while an active replacement binding or task guard references the
+draft, naming that reference, and succeeds after the acquisition is released.
+The [failed draft replacement rule](design-authorship-continuity.md#failed-ad-hoc-drafts)
 requires preserving that evidence.
 
 For a fresh ad hoc claim from `needs_design`, weft-local binds the current

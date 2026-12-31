@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"wefthq.dev/weft/core/gate"
+	"wefthq.dev/weft/internal/plugin"
 )
 
 // TestViolationClassifier_ReturnsCanonicalCategory verifies the host maps the
@@ -67,4 +68,22 @@ func TestViolationClassifier_DegradesOnRouterError(t *testing.T) {
 // or LLM import.
 func TestClassifierBackend_NoPluginWorkflowImport(t *testing.T) {
 	assertFileHasNoImportPrefix(t, "daemon_worker_classifier_backend.go", "wefthq.dev/weft/plugins/weft-local")
+}
+
+// cannedDaemonRouter returns a fixed result for every RouteDaemon call and
+// counts the calls so cache behavior can be asserted.
+type cannedDaemonRouter struct {
+	result json.RawMessage
+	calls  int
+}
+
+func (r *cannedDaemonRouter) RouteDaemon(_ context.Context, _ *plugin.Request) (*plugin.Response, error) {
+	r.calls++
+	return &plugin.Response{Type: plugin.TypeResponse, Result: r.result}, nil
+}
+
+// TestOmegaBackend_NoPluginWorkflowImport locks domain-neutrality: omega lookups
+// route over the daemon.* protocol, not via an in-process SDLC import.
+func TestOmegaBackend_NoPluginWorkflowImport(t *testing.T) {
+	assertFileHasNoImportPrefix(t, "../daemon/runcomposition/omega.go", "wefthq.dev/weft/plugins/weft-local")
 }

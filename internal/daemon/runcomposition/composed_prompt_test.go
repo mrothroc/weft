@@ -57,8 +57,8 @@ func TestComposedPromptNamesEnvironmentProblemOnce(t *testing.T) {
 		"cliexec": cliexec.BuildQuestPrompt(base),
 		"claude":  claudePrompt,
 	} {
-		if strings.Contains(rendered, cliexec.EnvironmentProblemInstruction) {
-			t.Fatalf("uncomposed %s renderer gained the managed environment-problem sentence:\n%s", name, rendered)
+		if hasManagedGuidance(rendered) {
+			t.Fatalf("uncomposed %s renderer gained managed guidance:\n%s", name, rendered)
 		}
 	}
 	// Frozen workflow prompt goldens are uncomposed domain prompts and must
@@ -75,8 +75,45 @@ func TestComposedPromptNamesEnvironmentProblemOnce(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if strings.Contains(string(data), cliexec.EnvironmentProblemInstruction) {
-			t.Errorf("uncomposed golden %s contains the managed environment-problem sentence", filepath.Base(path))
+		if hasManagedGuidance(string(data)) {
+			t.Errorf("uncomposed golden %s contains managed guidance", filepath.Base(path))
 		}
 	}
+}
+
+const verificationLiteral = "When implementing changes, run scoped tests for the behavior you changed. In workflows with verification, leave the full suite and end-to-end (e2e) tests to the runner's verification gate outside the engine sandbox. The workflow determines which checks run."
+const sandboxLiteral = "Sandbox denials of process census, loopback binding or fixture temporary directory creation are not host environment problems. Describe skipped checks in your summary without emitting an environment report for sandbox restrictions alone. Report actual test failures accurately. If the work is complete, finish normally so the runner can evaluate it."
+
+func TestImplementPromptStatesVerificationOwnership(t *testing.T) {
+	wf := strings.Replace(executionTwoStates, "executor_action: compose", "executor_action: implement", 1) + `gate_bindings:
+ - {transition: {from: alpha, to: beta}, gate: verification, auto: true}
+gates: {verification: {}}
+`
+	f := nativeComposition(t, wf)
+	f.gates.rejectFirst = true
+	if _, err := runImplementFixture(t, f); err != nil {
+		t.Fatal(err)
+	}
+	if f.gates.calls != 2 {
+		t.Fatal("expected verification retry")
+	}
+	for _, name := range []string{"codex-1.stdin", "codex-2.stdin"} {
+		data, err := os.ReadFile(filepath.Join(f.capture, name))
+		if err != nil {
+			t.Fatal(err)
+		}
+		var q executor.Quest
+		if err := json.Unmarshal(data, &q); err != nil {
+			t.Fatal(err)
+		}
+		for _, want := range []string{environmentProblemSentenceLiteral, verificationLiteral, sandboxLiteral} {
+			if count := strings.Count(q.Task.Description, want); count != 1 {
+				t.Errorf("%s: got %d copies, want one of %q", name, count, want)
+			}
+		}
+	}
+}
+
+func hasManagedGuidance(s string) bool {
+	return strings.Contains(s, environmentProblemSentenceLiteral) || strings.Contains(s, verificationLiteral) || strings.Contains(s, sandboxLiteral)
 }

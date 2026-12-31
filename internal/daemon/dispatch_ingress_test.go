@@ -35,6 +35,8 @@ func TestDispatchIngressMutation(t *testing.T) {
 		name, path, old, replacement, finding, helperPath, helper string
 	}{
 		{"executor import", cliIngress, "import (", "import (\n direct \"" + dispatchModule + "internal/executor\"", "prohibited dispatch import", "", ""},
+		{"reconcile bypass", "internal/cli/reconcile.go", "service := cliApp.DaemonTool().ForegroundDispatchService(nil)", "fixtureBypass()\n service := cliApp.DaemonTool().ForegroundDispatchService(nil)", "unclassified call internal/cli.fixtureBypass",
+			"internal/cli/reconcile.go", "func fixtureBypass() {}"},
 		{"cli bypass", cliIngress, "if _, err := stageRangeFromFlags(cmd);", "fixtureBypass()\n if _, err := stageRangeFromFlags(cmd);", "unclassified call internal/cli.fixtureBypass",
 			"internal/cli/tasks_dispatch_foreground.go", "func fixtureBypass() { _ = worker.NewRunOnceExecutor(worker.RunOnceConfig{}) }"},
 		{"mcp bypass", mcpIngress, "service := t.dispatchService()", "fixtureBypass()\n service := t.dispatchService()", "unclassified call internal/mcp.fixtureBypass",
@@ -187,6 +189,10 @@ type dispatchCalls struct {
 }
 
 var dispatchIngressCalls = map[string]dispatchCalls{
+	"internal/cli.submitReconcile": {
+		"(*internal/app.App).DaemonTool (*internal/mcp.DaemonTool).ForegroundDispatchService (*internal/daemon/dispatch.Service).Dispatch",
+		"errors.New", // Missing composition is a refusal before dispatch.
+	},
 	"internal/cli.runTasksDispatchCommand": {
 		"internal/cli.runTasksForeground internal/cli.runTasksDispatch internal/cli.tasksDispatchInvokerFactory",
 		"internal/cli.stageRangeFromFlags internal/cli.renderDispatchOutcome internal/cli.dispatchParamsFromFlags (*github.com/spf13/cobra.Command).OutOrStdout (*github.com/spf13/cobra.Command).Flags (*github.com/spf13/cobra.Command).Context (*github.com/spf13/pflag.FlagSet).GetString (*github.com/spf13/pflag.FlagSet).Changed fmt.Errorf",
@@ -355,6 +361,8 @@ func (c checkedDispatchIngress) checkDispatchBindings(name string, body *ast.Blo
 	var pairs [][2]string
 	var renders map[string]string
 	switch name {
+	case "internal/cli.submitReconcile":
+		pairs = [][2]string{{"(*internal/daemon/dispatch.Service).Dispatch", "(*internal/mcp.DaemonTool).ForegroundDispatchService"}}
 	case "internal/cli.runTasksForeground":
 		pairs = [][2]string{{"(*internal/daemon/dispatch.Service).Dispatch", "(internal/cli.foregroundServiceProvider).ForegroundDispatchService"}}
 		renders = map[string]string{"internal/cli.renderDispatchAs": "(*internal/daemon/dispatch.Service).Dispatch"}

@@ -1,6 +1,7 @@
 package dispatch
 
 import (
+	"math"
 	"strings"
 	"testing"
 	"time"
@@ -89,6 +90,21 @@ func TestEffectRootMismatchDiagnosticNamesRootsAndRemedy(t *testing.T) {
 	} {
 		if !strings.Contains(d.Cause+" "+d.NextStep+" "+d.Message, want) {
 			t.Errorf("diagnostic %+v does not name %q", d, want)
+		}
+	}
+}
+
+func TestGateRetryTimeout(t *testing.T) {
+	const maxTime = time.Duration(math.MaxInt64)
+	for _, tc := range []struct{ effective, want time.Duration }{
+		{time.Hour, 62 * time.Minute},
+		{time.Hour - time.Nanosecond, 61 * time.Minute},
+		{maxTime - time.Minute - time.Second, maxTime},
+		{maxTime, 0},
+	} {
+		b := &executor.GateRunBudgetError{Effective: tc.effective, Required: 2 * time.Minute, Remaining: time.Minute}
+		if got := gateRetryTimeout(b); got != tc.want {
+			t.Errorf("effective=%s got=%s want=%s", tc.effective, got, tc.want)
 		}
 	}
 }

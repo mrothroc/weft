@@ -458,6 +458,7 @@ type TimedOutClaimStore interface {
 
 // TaskProgressFilter specifies criteria for listing task progress entries.
 type TaskProgressFilter struct {
+	ProjectID   string    `json:"project_id,omitempty"`
 	TaskID      string    `json:"task_id,omitempty"`
 	TaskIDs     []string  `json:"task_ids,omitempty"`     // match any of these task IDs
 	LoggedAfter time.Time `json:"logged_after,omitempty"` // only entries after this time

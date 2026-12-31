@@ -270,12 +270,14 @@ func NewWorkerLoop(){var runner = NewWorkflowRunner(nil,nil,nil,nil);_ = runner}
 }
 
 func TestWorkflowPromptWiringGuardConfiguredCapabilityFactory(t *testing.T) {
-	body := `{ w := worker.NewWorkflowRunner(reporter, factory, provisioner, c.Gates); w.SetPromptContextExtractor(c.Prompts); w.SetGateContextValidator(c.GateContexts); w.SetCompletionEvidenceQuestion(c.completionQuestion); w.SetRetryPolicyProvider(c.retryPolicy); return w }`
+	body := `{ w := worker.NewWorkflowRunner(reporter, factory, provisioner, c.Gates); w.SetOmegaQuerier(c.omega); w.SetPromptContextExtractor(c.Prompts); w.SetGateContextValidator(c.GateContexts); w.SetCompletionEvidenceQuestion(c.completionQuestion); w.SetRetryPolicyProvider(c.retryPolicy); return w }`
 	for _, tc := range []struct {
 		name, body string
 		accepted   bool
 	}{
 		{"explicit-objects", body, true},
+		{"missing-omega", strings.Replace(body, "w.SetOmegaQuerier(c.omega);", "", 1), false},
+		{"replaced-omega", strings.Replace(body, "c.omega", "nil", 1), false},
 		{"missing-extractor", strings.Replace(body, "w.SetPromptContextExtractor(c.Prompts);", "", 1), false},
 		{"missing-context-validator", strings.Replace(body, "w.SetGateContextValidator(c.GateContexts);", "", 1), false},
 		{"replaced-context-validator", strings.Replace(body, "c.GateContexts", "nil", 1), false},
@@ -314,7 +316,14 @@ func explicitCapabilityWorkflowFactory(fn *ast.FuncDecl) bool {
 		v, ok := expr.(*ast.SelectorExpr)
 		return ok && ident(v.X, owner) && v.Sel.Name == name
 	}
-	if fn.Name.Name != "Workflow" || fn.Recv == nil || len(fn.Recv.List) != 1 || fn.Body == nil || len(fn.Body.List) != 6 {
+	setters := []struct{ method, field string }{
+		{"SetOmegaQuerier", "omega"},
+		{"SetPromptContextExtractor", "Prompts"},
+		{"SetGateContextValidator", "GateContexts"},
+		{"SetCompletionEvidenceQuestion", "completionQuestion"},
+		{"SetRetryPolicyProvider", "retryPolicy"},
+	}
+	if fn.Name.Name != "Workflow" || fn.Recv == nil || len(fn.Recv.List) != 1 || fn.Body == nil || len(fn.Body.List) != len(setters)+2 {
 		return false
 	}
 	receiver := fn.Recv.List[0]
@@ -332,39 +341,17 @@ func explicitCapabilityWorkflowFactory(fn *ast.FuncDecl) bool {
 	if !ident(constructor.Args[0], "reporter") || !ident(constructor.Args[1], "factory") || !ident(constructor.Args[2], "provisioner") || !member(constructor.Args[3], "c", "Gates") {
 		return false
 	}
-	statement, ok := fn.Body.List[1].(*ast.ExprStmt)
-	if !ok {
-		return false
+	for i, want := range setters {
+		statement, ok := fn.Body.List[i+1].(*ast.ExprStmt)
+		if !ok {
+			return false
+		}
+		setter, ok := statement.X.(*ast.CallExpr)
+		if !ok || !member(setter.Fun, "w", want.method) || len(setter.Args) != 1 || !member(setter.Args[0], "c", want.field) {
+			return false
+		}
 	}
-	setter, ok := statement.X.(*ast.CallExpr)
-	if !ok || !member(setter.Fun, "w", "SetPromptContextExtractor") || len(setter.Args) != 1 || !member(setter.Args[0], "c", "Prompts") {
-		return false
-	}
-	contextStatement, ok := fn.Body.List[2].(*ast.ExprStmt)
-	if !ok {
-		return false
-	}
-	contextSetter, ok := contextStatement.X.(*ast.CallExpr)
-	if !ok || !member(contextSetter.Fun, "w", "SetGateContextValidator") || len(contextSetter.Args) != 1 || !member(contextSetter.Args[0], "c", "GateContexts") {
-		return false
-	}
-	questionStatement, ok := fn.Body.List[3].(*ast.ExprStmt)
-	if !ok {
-		return false
-	}
-	questionSetter, ok := questionStatement.X.(*ast.CallExpr)
-	if !ok || !member(questionSetter.Fun, "w", "SetCompletionEvidenceQuestion") || len(questionSetter.Args) != 1 || !member(questionSetter.Args[0], "c", "completionQuestion") {
-		return false
-	}
-	retryStatement, ok := fn.Body.List[4].(*ast.ExprStmt)
-	if !ok {
-		return false
-	}
-	retrySetter, ok := retryStatement.X.(*ast.CallExpr)
-	if !ok || !member(retrySetter.Fun, "w", "SetRetryPolicyProvider") || len(retrySetter.Args) != 1 || !member(retrySetter.Args[0], "c", "retryPolicy") {
-		return false
-	}
-	result, ok := fn.Body.List[5].(*ast.ReturnStmt)
+	result, ok := fn.Body.List[len(setters)+1].(*ast.ReturnStmt)
 	return ok && len(result.Results) == 1 && ident(result.Results[0], "w")
 }
 

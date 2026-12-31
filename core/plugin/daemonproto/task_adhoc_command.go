@@ -10,6 +10,7 @@ import (
 // TaskAdhocCommand carries opaque policy input, never lease permission. Event is
 // additive: older message-only escalation commands retain their original shape.
 type TaskAdhocCommand struct {
+	Reconcile                 *ReconcileCondition            `json:"reconcile,omitempty"`
 	Fix                       *FixPrecondition               `json:"fix_precondition,omitempty"`
 	ArtifactEscalationVersion int                            `json:"artifact_escalation_version,omitempty"`
 	ClaimPolicy               *AdhocClaimPolicy              `json:"claim_policy,omitempty"`
@@ -28,6 +29,17 @@ type TaskAdhocCommand struct {
 
 func DecodeTaskAdhocCommand(raw json.RawMessage) (TaskAdhocCommand, error) {
 	command, err := DecodeLifecycle[TaskAdhocCommand](raw, func(value any) (bool, bool) { _, ok := value.(TaskAdhocCommand); return ok, ok })
+	if c := command.Reconcile; err == nil && c != nil {
+		if !c.Origin.valid() || c.Edge.From == "" || c.Edge.To == "" || c.Edge.From == c.Edge.To ||
+			c.Actor == "" || !validReconcileRef(c.Identity.Entity) || !ValidLifecycleDigest(c.Identity.Revision) ||
+			!ValidLifecycleDigest(c.Identity.DefinitionSHA256) || !ValidLifecycleDigest(c.Scope) ||
+			!ValidLifecycleDigest(c.Evidence) || !ValidLifecycleDigest(c.Workflow) ||
+			command.Artifact != nil || command.Event != nil || command.Result != nil || command.Gate != nil ||
+			command.Message != "" || command.State != "" || command.From != "" || command.Percentage != 0 ||
+			command.Fix != nil || command.RangePrecondition != nil || command.ClaimPolicy != nil && command.ClaimPolicy.Handoff != nil {
+			return command, LifecycleInvalid("invalid_reconcile")
+		}
+	}
 	if f := command.Fix; err == nil && f != nil {
 		if !f.Position.valid() || !adhocID(f.Operation) || !ValidLifecycleDigest(f.Feedback) ||
 			command.ExpectedUpdatedAt == nil || !command.ExpectedUpdatedAt.Equal(f.Position.Updated) || command.ClaimPolicy == nil ||
