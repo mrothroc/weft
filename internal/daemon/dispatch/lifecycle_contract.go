@@ -45,11 +45,19 @@ type LifecycleContractProvider interface{ ValidateLifecycleContract(context.Cont
 type ProviderLifecycleUnavailableError struct {
 	Provider, Missing, AdmissionKey, RunID, SessionID string
 	Retained                                          bool
+	refusal                                           *providerRefusal
 	cause                                             error
 }
 
 func (e *ProviderLifecycleUnavailableError) Reason() string { return ProviderLifecycleRequired }
 func (e *ProviderLifecycleUnavailableError) Error() string {
+	if e.refusal != nil {
+		text := e.refusal.Error(e.Provider, e.Missing)
+		if e.Retained {
+			return fmt.Sprintf("occurrence_needs_operator_recovery: %s, admission %s run %s session %s; use weft dispatch-recovery inspect|begin|complete", text, e.AdmissionKey, e.RunID, e.SessionID)
+		}
+		return text + "; no new occurrence was submitted"
+	}
 	if e.Retained {
 		return fmt.Sprintf("occurrence_needs_operator_recovery: provider %s requires %s (%s), admission %s run %s session %s; upgrade/restart and use weft dispatch-recovery inspect|begin|complete", e.Provider, ProviderLifecycleRequired, e.Missing, e.AdmissionKey, e.RunID, e.SessionID)
 	}
@@ -168,7 +176,11 @@ func NewProviderLifecycleUnavailable(provider, missing string, cause error) erro
 	if errors.As(cause, &restart) && restart.DaemonRestartRequired() {
 		return cause
 	}
-	return &ProviderLifecycleUnavailableError{Provider: provider, Missing: missing, cause: &lifecycleDiagnostic{original: cause}}
+	var existing *ProviderLifecycleUnavailableError
+	if errors.As(cause, &existing) && existing != nil && existing.refusal != nil {
+		return cause
+	}
+	return &ProviderLifecycleUnavailableError{Provider: provider, Missing: missing, refusal: typedProviderRefusalFromError(cause), cause: &lifecycleDiagnostic{original: cause}}
 }
 func lifecycleProviderName(q TaskEnqueuer) string {
 	if named, ok := q.(interface{ ProviderName() string }); ok {
