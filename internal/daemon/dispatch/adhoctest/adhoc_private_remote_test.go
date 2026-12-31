@@ -67,6 +67,7 @@ func TestAdhocPrivateRemoteRefusalAndEngineEnvironment(t *testing.T) {
 			}
 			t.Setenv("GIT_CONFIG_GLOBAL", config)
 			Git(t, root, "remote", "add", "origin", server.URL+"/destination.git")
+			a.Provisioner = sharedFactory
 			configurePrivateRemoteFixtureEngine(t, a, marker)
 			out, err := dispatch.NewService(deps).Dispatch(t.Context(), Input())
 			if enabled {
@@ -119,6 +120,7 @@ func TestAdhocPrivateRemoteRefusalWithoutNetwork(t *testing.T) {
 		t.Setenv(key, "")
 	}
 	root, engine, gates, _, deps := New(t, false)
+	deps.Adhoc.Provisioner = sharedFactory
 	Git(t, root, "remote", "add", "origin", "https://example.invalid/private.git")
 	installPrivateRemoteFixtureGit(t, `printf '%s\n' "fatal: could not read Username for 'https://example.invalid': terminal prompts disabled" >&2
 exit 128`)
@@ -169,6 +171,7 @@ case "$1" in
 esac
 case "$1" in "$PWD"/*) exit 3 ;; esac
 export -p > "$1"
+git config --list --show-origin >> "$1"
 printf 'fixture stage\n' >> result.txt
 git -c user.name=Fixture -c user.email=fixture@example.invalid \
   -c commit.gpgsign=false -c core.hooksPath=/dev/null -c maintenance.auto=false \
@@ -249,6 +252,7 @@ func TestAdhocPrivateRemoteEngineEnvironmentWithoutNetwork(t *testing.T) {
 	t.Setenv("GIT_CONFIG_SYSTEM", os.DevNull)
 	t.Setenv("GIT_CONFIG_NOSYSTEM", "1")
 	root, _, _, a, deps := New(t, false)
+	a.Provisioner = sharedFactory
 	head := Git(t, root, "rev-parse", "HEAD")
 	Git(t, root, "remote", "add", "origin", "https://example.invalid/private.git")
 	installPrivateRemoteFixtureGit(t, "printf '%s\\trefs/heads/main\\n' "+head+"; exit 0")

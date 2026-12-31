@@ -68,7 +68,7 @@ if [ -z "$resume" ] && grep -Fq ".weft/artifacts/problem_analysis.md" "$m.prompt
     for file in .weft/artifacts/*.md; do git check-ignore -q -- "$file"; done
     git rev-parse HEAD > "$d/before-add"
     git add -f -- .weft/artifacts/*.md
-    if git -c user.name=AO -c user.email=fixture@example.invalid -c commit.gpgsign=false commit -qm "ao design artifacts" > "$d/attempt" 2>&1; then
+    if git -c user.name=AO -c user.email=fixture@example.invalid -c commit.gpgsign=false -c core.hooksPath="$d/hooks" commit -qm "ao design artifacts" > "$d/attempt" 2>&1; then
       echo committed > "$d/add-result"
     else
       grep -Fq 'Lease commits cannot add paths under .weft/' "$d/attempt" || { cat "$d/attempt" >&2; exit 1; }

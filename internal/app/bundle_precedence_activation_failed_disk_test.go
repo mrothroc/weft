@@ -101,7 +101,7 @@ func failedDiskToolFixture(t *testing.T) (*plugin.PluginManager, pluginResult, g
 	if err := os.WriteFile(filepath.Join(root, ".weft", "config.json"), []byte("{}"), 0600); err != nil {
 		t.Fatal(err)
 	}
-	pr := initPlugins(filepath.Join(root, ".weft", "sdlc.db"), root, &config.Config{}, "", capability.New(), nil)
+	pr := initPlugins(t.Context(), filepath.Join(root, ".weft", "sdlc.db"), root, &config.Config{}, "", capability.New(), nil)
 	cleanupPluginResult(t, pr)
 	if pr.bootErr != nil {
 		t.Fatal(pr.bootErr)

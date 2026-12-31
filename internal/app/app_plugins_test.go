@@ -238,7 +238,7 @@ func TestAppWorkspaceAttachError(t *testing.T) {
 	if err := os.WriteFile(path, []byte("corrupt"), 0600); err != nil { // #nosec G703 -- Path is supplied by this test parent from t.TempDir, not an external caller.
 		t.Fatal(err)
 	}
-	result := initPlugins(filepath.Join(root, "sdlc.db"), root, &config.Config{}, "", nil, nil)
+	result := initPlugins(t.Context(), filepath.Join(root, "sdlc.db"), root, &config.Config{}, "", nil, nil)
 	cleanupPluginResult(t, result)
 	if result.bootErr == nil || !strings.Contains(result.bootErr.Error(), "bindings") {
 		t.Fatalf("want binding bootErr, got %v", result.bootErr)
@@ -295,7 +295,7 @@ func TestAppWorkspaceHostChild(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(dir, "plugin.yaml"), []byte(manifest), 0600); err != nil {
 		t.Fatal(err)
 	}
-	result := initPlugins(filepath.Join(root, "sdlc.db"), root, &config.Config{}, "", nil, nil)
+	result := initPlugins(t.Context(), filepath.Join(root, "sdlc.db"), root, &config.Config{}, "", nil, nil)
 	cleanupPluginResult(t, result)
 	if result.bootErr != nil {
 		t.Fatal(result.bootErr)

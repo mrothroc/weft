@@ -145,7 +145,7 @@ func initBundledBootPlugins(t *testing.T, projectRoot string) pluginResult {
 	t.Helper()
 
 	dbPath := filepath.Join(t.TempDir(), "weft.db")
-	pr := initPlugins(dbPath, projectRoot, &config.Config{}, "", capability.New(), nil)
+	pr := initPlugins(t.Context(), dbPath, projectRoot, &config.Config{}, "", capability.New(), nil)
 	t.Cleanup(func() {
 		_ = pr.pluginMgr.Close()
 	})
@@ -315,7 +315,7 @@ func TestBundledLoaderBoot_UserInstalledPreemptsBundled(t *testing.T) {
 	t.Setenv("HOME", home)
 	t.Setenv("WEFT_BUNDLED_PLUGIN_CACHE", cacheRoot)
 	dbPath := filepath.Join(t.TempDir(), "weft.db")
-	pr := initPlugins(dbPath, projectRoot, &config.Config{}, "", capability.New(), nil)
+	pr := initPlugins(t.Context(), dbPath, projectRoot, &config.Config{}, "", capability.New(), nil)
 	t.Cleanup(func() {
 		_ = pr.pluginMgr.Close()
 	})

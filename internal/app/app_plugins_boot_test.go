@@ -203,7 +203,7 @@ func TestInitPlugins_ReviewOwnerDeclaresNoGateTypes(t *testing.T) {
 	for _, typed := range []bool{false, true} {
 		t.Run(fmt.Sprintf("typed=%v", typed), func(t *testing.T) {
 			root := writeBootReviewOwner(t, typed)
-			pr := initPlugins(filepath.Join(root, "weft.db"), root, bootStdioTestConfig(), "", capability.New(), nil)
+			pr := initPlugins(t.Context(), filepath.Join(root, "weft.db"), root, bootStdioTestConfig(), "", capability.New(), nil)
 			cleanupPluginResult(t, pr)
 			if owner, _ := pr.pluginMgr.OwnerForComponent("review"); owner != "aaa-review-empty" {
 				t.Fatalf("fixture review owner=%q, want aaa-review-empty", owner)

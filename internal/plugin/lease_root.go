@@ -134,7 +134,7 @@ func (r *LeaseRootRegistry) Bootstrap(audience string) (coreplugin.LeaseRootBoot
 
 func (r *LeaseRootRegistry) RegisterLeaseRoot(ctx context.Context, root string, authority coreplugin.LeaseRootAuthority, correlation coreplugin.LeaseRootCorrelation) (coreplugin.LeaseRootContext, func(), error) {
 	var zero coreplugin.LeaseRootContext
-	if authority == nil || ctx.Err() != nil || !filepath.IsAbs(root) || correlation.RunID == "" || correlation.ExecutionID == "" || correlation.TaskID == "" {
+	if authority == nil || ctx.Err() != nil || !filepath.IsAbs(root) || !correlation.Valid() {
 		return zero, nil, errors.New("lease_root_registration_invalid")
 	}
 	if _, _, err := authority.LeaseRootValidity(); err != nil {

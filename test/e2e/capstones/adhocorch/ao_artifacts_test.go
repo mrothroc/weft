@@ -14,10 +14,11 @@ import (
 
 func aoEnableArtifactProbe(t *testing.T, f aoFixture) {
 	t.Helper()
-	hooks := t.TempDir()
+	// The private clone deliberately inherits no source hooks. Supply the
+	// real hook only to the artifact commit probe in the fake engine.
+	hooks := filepath.Join(f.witness, "hooks")
 	source := filepath.Join(e2eutil.FindRepoRoot(), ".githooks", "pre-commit")
 	aoWrite(t, filepath.Join(hooks, "pre-commit"), aoReadFile(t, source), 0700)
-	aoGitOK(t, f.root, "config", "core.hooksPath", hooks)
 	aoWrite(t, filepath.Join(f.witness, "probe-additions"), "", 0600)
 }
 

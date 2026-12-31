@@ -7,6 +7,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"wefthq.dev/weft/core/executor"
@@ -25,10 +26,11 @@ func WithManagedLaunchGit(ctx context.Context, facts *executor.ManagedWorkspaceG
 }
 
 type launchGitScratch struct {
-	parent *os.Root
-	info   os.FileInfo
-	dir    string
-	common string
+	privateStore bool
+	parent       *os.Root
+	info         os.FileInfo
+	dir          string
+	common       string
 }
 
 func (v *launchGitVerification) prepareAdhocScratch(workspace, gitdir string, launch *AdhocLaunchScratch) error {
@@ -78,7 +80,7 @@ func newLaunchGitScratch(facts executor.ManagedWorkspaceGit, requested string, r
 		_ = root.Close()
 		return nil, fmt.Errorf("invalid engine scratch directory %q", dir)
 	}
-	scratch := &launchGitScratch{parent: root, info: info, dir: dir, common: facts.CommonDir}
+	scratch := &launchGitScratch{parent: root, info: info, dir: dir, common: facts.CommonDir, privateStore: facts.PrivateStore}
 	if err := root.Mkdir(scratch.tempName(), 0700); err != nil {
 		scratch.close(false)
 		return nil, fmt.Errorf("create engine temp directory in %q: %w", dir, err)
@@ -88,7 +90,11 @@ func newLaunchGitScratch(facts executor.ManagedWorkspaceGit, requested string, r
 
 func outsideManagedGit(parent string, facts executor.ManagedWorkspaceGit) bool {
 	var protected []os.FileInfo
-	for _, path := range []string{facts.RootDir, facts.SourceRoot, facts.CommonDir} {
+	paths := []string{facts.RootDir, facts.SourceRoot, facts.CommonDir}
+	if facts.PrivateStore {
+		paths = append(paths, filepath.Dir(facts.RootDir), facts.SourceCommonDir)
+	}
+	for _, path := range paths {
 		info, err := os.Stat(path)
 		if err != nil {
 			return false
@@ -185,6 +191,10 @@ func (s *launchGitScratch) configEnv(remotes []string, reset bool) ([]string, er
 	temp := filepath.Join(s.parent.Name(), s.tempName())
 	child := []string{"TMPDIR=" + temp, "GOTMPDIR=" + temp}
 	pairs := append([][2]string(nil), baseLaunchGitConfig...)
+	if s.privateStore {
+		// Global and system config are disabled and the private config is checked.
+		pairs = slices.DeleteFunc(pairs, func(pair [2]string) bool { return pair[0] == "credential.helper" })
+	}
 	prefix := temp + "/"
 	filePrefix := (&url.URL{Scheme: "file", Path: prefix}).String()
 	pairs = append(pairs, [2]string{"url." + prefix + ".pushInsteadOf", prefix}, [2]string{"url." + filePrefix + ".pushInsteadOf", filePrefix})

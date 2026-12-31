@@ -242,6 +242,7 @@ func (r *VerificationGateRunner) check(ctx context.Context, data any) (verifygat
 	input := verifygate.VerificationInput{Root: root}
 	if decision.Managed {
 		input.ResultRef = &decision.Input.WorkspaceSnapshot.ResultRef
+		input.CheckoutCommonDir = decision.Input.WorkspaceSnapshot.CheckoutCommonDir
 		input.BaseCommit = input.ResultRef.BaseCommit
 		input.PrepareCache = r.cache
 	}
