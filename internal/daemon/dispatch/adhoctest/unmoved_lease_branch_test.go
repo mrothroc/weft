@@ -92,9 +92,9 @@ done
 			executortest.WriteFakeEngine(t, binary, `#!/bin/sh
 set -eu
 [ "$(pwd -P)" != `+quote(root)+` ]
-[ "$(git rev-parse --path-format=absolute --git-common-dir)" = `+quote(common)+` ]
+[ "$(git rev-parse --path-format=absolute --git-common-dir)" != `+quote(common)+` ]
 case "$(git symbolic-ref HEAD)" in refs/heads/weft/lease/*) ;; *) exit 97 ;; esac
-git config --get user.name >/dev/null
+test -n "$GIT_AUTHOR_NAME"
 `+tc.script+"\nexit 42\n")
 			registry := iexecutor.NewExecutorRegistry()
 			registry.RegisterAdapter("fixture", stdio.NewFactory())
@@ -139,10 +139,17 @@ git config --get user.name >/dev/null
 						return executor.EventReceipt{}, errors.New("fixture observed a missing lease ref")
 					}
 					tip = Git(t, root, "rev-parse", ref)
-					for _, line := range strings.Split(Git(t, root, "worktree", "list", "--porcelain"), "\n") {
-						if candidate, ok := strings.CutPrefix(line, "worktree "); ok && candidate != root {
-							tree = candidate
-						}
+					layout, err := adhoc.RuntimeInputs.Layout()
+					if err != nil {
+						return executor.EventReceipt{}, err
+					}
+					entries, err := executor.InspectManagedWorktrees(ctx, layout.Workspaces(), root)
+					if err != nil || len(entries) != 1 {
+						return executor.EventReceipt{}, errors.New("missing managed slot")
+					}
+					tree = entries[0].RootDir
+					if _, err := os.Stat(filepath.Join(filepath.Dir(tree), "private.git", "HEAD")); err != nil {
+						t.Errorf("private store missing before settlement: %v", err)
 					}
 					if tc.name == "refused_terminal" {
 						return executor.EventReceipt{}, errors.New("fixture refused terminal")
@@ -181,7 +188,7 @@ git config --get user.name >/dev/null
 				if finalTip != "" || out.Result != nil || projected.Branch.State != "removed" {
 					t.Fatalf("failed run still exposes its unmoved lease branch: tip=%q result=%+v disposition=%+v", finalTip, out.Result, projected.Branch)
 				}
-				if _, err := os.Stat(tree); !os.IsNotExist(err) {
+				if _, err := os.Lstat(filepath.Dir(tree)); !os.IsNotExist(err) {
 					t.Fatalf("clean lease checkout survives: %v", err)
 				}
 				return

@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"runtime"
 	"slices"
@@ -57,10 +58,29 @@ func (f *fixture) recovery(t *testing.T) recoveryList {
 func inspectionDiscard(t *testing.T, binary string) {
 	f := newFixture(t, binary)
 	base := f.git(t, f.root, "rev-parse", "HEAD")
-	f.git(t, f.root, "remote", "add", "unavailable", filepath.Join(filepath.Dir(f.root), "missing.git"))
+	// Fail only the private store advertisement. A missing source remote
+	// cannot exercise pre-engine recovery in an isolated workspace.
+	git, err := exec.LookPath("git")
+	if err != nil {
+		t.Fatal(err)
+	}
+	bin := t.TempDir()
+	marker := filepath.Join(bin, "failed-advertisement")
+	write(t, filepath.Join(bin, "git"), `#!/bin/sh
+case " $* " in
+  *" ls-remote --refs -- "*/private.git" ")
+    touch `+shellQuote(marker)+`
+    exit 128 ;;
+esac
+exec `+shellQuote(git)+` "$@"
+`, 0700)
+	f.env = append(e2eutil.WithoutEnv(f.env, "PATH"), "PATH="+bin+string(os.PathListSeparator)+os.Getenv("PATH"))
 	task := f.task(t, "inspect pre-engine escalation")
 	result := f.run(t, f.dispatch(task)...)
 	run := result.terminal(t, "escalated", 3, "confirmed", "escalate")
+	if _, err := os.Stat(marker); err != nil {
+		t.Fatalf("private advertisement failure was not exercised: %v", err)
+	}
 	if !strings.Contains(result.out.String(), "external_effect=EXTERNAL_EFFECT_CHECK_UNAVAILABLE ") {
 		t.Fatal("dispatch did not escalate at the external-effect boundary")
 	}

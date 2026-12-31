@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"path/filepath"
 	"reflect"
 	"strings"
 	"wefthq.dev/weft/core/jsonstrict"
@@ -197,15 +198,22 @@ func workflowGateEvidenceBytes(data any) ([]byte, error) {
 func validateSnapshotJSON(raw []byte) error {
 	// Required booleans must distinguish false from omitted/null.
 	var wire struct {
-		Managed   *bool                        `json:"managed"`
-		Dirty     *bool                        `json:"dirty"`
-		ResultRef *executor.WorkspaceResultRef `json:"result_ref"`
+		CheckoutCommonDir json.RawMessage              `json:"checkout_common_dir"`
+		Managed           *bool                        `json:"managed"`
+		Dirty             *bool                        `json:"dirty"`
+		ResultRef         *executor.WorkspaceResultRef `json:"result_ref"`
 	}
 	if err := runevidence.StrictDecode(raw, &wire); err != nil {
 		return err
 	}
 	if wire.Managed == nil || !*wire.Managed || wire.Dirty == nil || wire.ResultRef == nil {
 		return fmt.Errorf("workspace_snapshot requires managed=true, dirty and result_ref")
+	}
+	if wire.CheckoutCommonDir != nil {
+		var dir string
+		if json.Unmarshal(wire.CheckoutCommonDir, &dir) != nil || !filepath.IsAbs(dir) {
+			return fmt.Errorf("workspace_snapshot checkout_common_dir must be an absolute path")
+		}
 	}
 	return nil
 }

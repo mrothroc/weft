@@ -77,7 +77,11 @@ func TestForeignRefMoveDuringPublicationRun(t *testing.T) {
 			}
 			e2eutil.AssertPublicationPrompt(t, f)
 			e2eutil.AssertPublicationResult(t, f)
-			f.AssertGitExecution()
+			if placement == "adhoc" {
+				f.AssertPrivateGitExecution()
+			} else {
+				f.AssertGitExecution()
+			}
 			if actual := f.Git("--git-dir", remote, "rev-parse", "refs/heads/foreign"); actual != next || actual == old {
 				t.Fatal("foreign move positive control missing")
 			}

@@ -208,7 +208,7 @@ func NewWithContext(ctx context.Context, dbPath, projectRoot string, resolved *c
 		}
 		static = append(static, inventory)
 	}
-	pr := initPlugins(dbPath, projectRoot, cfg, apiURL, capReg, policy, static...)
+	pr := initPlugins(ctx, dbPath, projectRoot, cfg, apiURL, capReg, policy, static...)
 	bootSucceeded := false
 	defer func() {
 		if bootSucceeded {

@@ -108,13 +108,13 @@ func TestAdhocFixRoundStartsFromRetainedResultBranch(t *testing.T) {
 		if len(f.engine.Prompts()) == n && adhoctest.Git(t, dir, "rev-parse", "HEAD") != r.HeadCommit {
 			t.Error("wrong start")
 		}
-		if adhoctest.Git(t, dir, "remote", "-v") != before || adhoctest.Git(t, remote, "for-each-ref") != "" {
+		if adhoctest.Git(t, dir, "remote", "get-url", "origin") != filepath.Join(filepath.Dir(dir), "private.git") || adhoctest.Git(t, remote, "for-each-ref") != "" {
 			t.Error("changed remote")
 		}
 	})
 	log := filepath.Join(t.TempDir(), "forbidden")
 	adhoctest.InstallGitShim(t, func(string) string {
-		return "case \" $* \" in *' fetch '*|*' push '*|*' clone '*|*' pull '*) echo forbidden >> '" + log + "'; exit 91;; esac\n"
+		return "case \" $* \" in *' clone '*'/private.git '*'/execution.git ') ;; *' fetch '*|*' push '*|*' clone '*|*' pull '*) echo forbidden >> '" + log + "'; exit 91;; esac\n"
 	})
 	svc := dispatch.NewService(f.Deps)
 	out, e := svc.Dispatch(f.ctx, f.in)
@@ -319,7 +319,7 @@ func TestAdhocFixRoundRemoteRefChangeRequiresRecovery(t *testing.T) {
 				t.Fatal(err)
 			}
 			bin := t.TempDir()
-			script := "#!/bin/sh\ncase \" $* \" in *' remote get-url '*) echo https://example.invalid/test; exit 0;; *' ls-remote '*example.invalid*) exec /bin/cat '" + ad + "';; esac\nexec '" + git + "' \"$@\"\n"
+			script := "#!/bin/sh\ncase \" $* \" in *' ls-remote '*private.git*) exec /bin/cat '" + ad + "';; esac\nexec '" + git + "' \"$@\"\n"
 			if err := os.WriteFile(filepath.Join(bin, "git"), []byte(script), 0700); err != nil {
 				t.Fatal(err)
 			}

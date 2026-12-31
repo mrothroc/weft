@@ -4,11 +4,14 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"time"
 
 	"wefthq.dev/weft/core/execproc"
+	"wefthq.dev/weft/core/executor"
 	"wefthq.dev/weft/core/plugin"
 	"wefthq.dev/weft/internal/executor/engineenv"
 	"wefthq.dev/weft/internal/redaction"
@@ -103,7 +106,13 @@ func prepareEngineLaunch(ctx context.Context, inv Invocation, inherited []string
 	// make verification match the engine's view of the repository.
 	hostRuntimeEnv := engineenv.RuntimeEnv(inherited)
 	gitEnv := engineenv.Overlay(hostRuntimeEnv, engineenv.Project(selected, gitConfigInputs))
-	gitEnv = engineenv.Overlay(gitEnv, append([]string{"LC_ALL=C"}, gitPromptEnv...))
+	prompts := gitPromptEnv
+	if facts, ok := ctx.Value(managedLaunchGitKey{}).(executor.ManagedWorkspaceGit); ok && facts.PrivateStore {
+		selected = slices.DeleteFunc(selected, func(kv string) bool { return strings.HasPrefix(kv, "GIT_") })
+		prompts = []string{"GIT_TERMINAL_PROMPT=0", "SSH_ASKPASS_REQUIRE=never", "GIT_CONFIG_GLOBAL=" + os.DevNull, "GIT_CONFIG_SYSTEM=" + os.DevNull, "GIT_CONFIG_NOSYSTEM=1"}
+		gitEnv = hostRuntimeEnv
+	}
+	gitEnv = engineenv.Overlay(gitEnv, append([]string{"LC_ALL=C"}, prompts...))
 	gitPath := engineenv.Project(selected, []string{"PATH"})
 	hasVerifiedEnginePath := len(gitPath) > 0 && slices.Equal(gitPath, engineenv.Project(hostRuntimeEnv, []string{"PATH"}))
 	v, cancel := newLaunchGitVerification(ctx, inv.Timeout, started, hooks)
@@ -125,7 +134,7 @@ func prepareEngineLaunch(ctx context.Context, inv Invocation, inherited []string
 		return prepared, nil
 	}
 	owned := append(runEnv, "PWD="+dir)
-	owned = append(owned, gitPromptEnv...)
+	owned = append(owned, prompts...)
 	owned = append(owned, guard...)
 	owned = append(owned, identity...)
 	if inv.TaskToken != "" {
