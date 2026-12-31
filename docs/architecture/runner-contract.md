@@ -1497,6 +1497,7 @@ For a retained commit with `ENVIRONMENT_PROBLEM`, see
 | `FIX_POSITION_CHANGED` | The provider position or stage input changed. | Inspect the task and current approval before retrying. |
 | `FIX_PROVIDER_UNSUPPORTED` | The active provider cannot perform an audited fix. | The active provider lacks fix-round support. Start a fresh dispatch without fix flags, or apply the reviewer feedback in a manual lane. |
 | `FIX_RESUME_UNSUPPORTED` | A fix starts a fresh session. | Remove session and continuation options. |
+| `GATE_RUN_BUDGET_EXHAUSTED` | The run budget ran out for starting the gate. | Increase --timeout to cover work before each gate and its full request limit. |
 | `PROGRESS_REPORT_REFUSED` | The provider acknowledged and rejected the write. | Correct the reported precondition before redispatch. |
 | `PROGRESS_REPORT_UNAVAILABLE` | The host could not confirm the write. | Inspect the run and recovery state before redispatch. |
 | `PROMPT_EMPTY` | The supplied prompt was empty. | Supply non-empty prompt text, then retry. |
@@ -1523,7 +1524,7 @@ For a retained commit with `ENVIRONMENT_PROBLEM`, see
 | `adhoc_dispatch_prepare_failed` | The host could not finish the reported preparation step. | Correct the reported source, task or executor problem before dispatch. |
 | `adhoc_dispatch_provider_refused` | The provider rejected or could not confirm the reported operation. | Give the provider owner the error kind, public message and operation. |
 | `adhoc_dispatch_run_failed` | The foreground run did not complete successfully. | Inspect the reported run error and any recovery evidence before redispatch. |
-| `adhoc_dispatch_timeout_below_gate_limit` | The explicit ad hoc run timeout is shorter than a gate the run will evaluate requires. | Pass a --timeout at or above the named minimum (the required gate limit), or omit --timeout so the run derives its default from the gate, then retry. |
+| `adhoc_dispatch_timeout_below_gate_limit` | The explicit ad hoc run timeout is shorter than a gate the run will evaluate requires. | The named minimum covers one gate request. Allow additional time in --timeout for all preceding work, including revisions, or omit --timeout to use the derived default. |
 | `adhoc_effect_root_mismatch` | The store's effect root differs from its pinned locator. | Run with `WEFT_RUNTIME_DIR` set to the pinned root. |
 | `adhoc_issuer_authority_absent` | The selected authority root has no enrolled issuer authority for this source. | Set `WEFT_ADHOC_AUTHORITY_ROOT` to an independent private persistent authority directory outside the source and runtime, then enroll or re-export. |
 | `adhoc_issuer_authority_unsafe` | The selected authority path is not a private owner-only directory or a regular file. | Repair ownership and permissions (directories 0700, files 0600), or point `WEFT_ADHOC_AUTHORITY_ROOT` at a private authority root. |
