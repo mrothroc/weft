@@ -5,9 +5,9 @@ package processtest
 import (
 	"database/sql"
 	"encoding/json"
-	"fmt"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -61,11 +61,11 @@ transitions:
 `, 0600)
 	binary := filepath.Join(f.home, "pi")
 	executortest.WriteFakeEngine(t, binary, "#!/bin/sh\nexit 1\n")
-	f.write(t, ".weft/daemon.yaml", fmt.Sprintf(`default_executor: base
-executors:
- - {name: base, adapter: pi, binary_path: %[1]q, model: original, max_concurrent: 1}
- - {name: X, adapter: pi, binary_path: %[1]q, model: alternate, max_concurrent: 1}
-`, binary), 0600)
+	config, err := os.ReadFile("testdata/reconcile/daemon.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.write(t, ".weft/daemon.yaml", strings.ReplaceAll(string(config), "FAKE_PI_BINARY", strconv.Quote(binary)), 0600)
 	return f, []string{"reconcile", "--kind", "release", "--id", release, "--target", "deployed", "--json"}, ids
 }
 

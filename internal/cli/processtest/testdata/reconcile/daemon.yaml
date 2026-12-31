@@ -1,0 +1,12 @@
+default_executor: base
+executors:
+  - name: base
+    adapter: pi
+    binary_path: FAKE_PI_BINARY
+    model: original
+    max_concurrent: 1
+  - name: X
+    adapter: pi
+    binary_path: FAKE_PI_BINARY
+    model: alternate
+    max_concurrent: 1
