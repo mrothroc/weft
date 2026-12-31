@@ -11,7 +11,9 @@ alone does not establish that the run produced work.
 
 Participating gates: `verification`, `acceptance_check`, `docs_current`. For fresh managed runs, each requires a clean committed snapshot with commits since allocation, or valid executor-declared no-change evidence, in addition to its ordinary checks.
 
-Producer envelope: `workspace_managed=true`, `workspace_snapshot` (`managed=true`, `dirty`, `result_ref`), and opaque completed `artifact`. The committed reference contains `repository_common_dir`, `branch`, `base_commit`, `head_commit`.
+The producer supplies `workspace_managed=true`, `workspace_snapshot` (`managed=true`, `dirty`, `result_ref`), and the opaque completed `artifact`. The committed reference contains `repository_common_dir`, `branch`, `base_commit`, `head_commit`.
+
+For a private checkout, the snapshot also carries `checkout_common_dir`, the absolute path to the checkout’s Git common directory. Verification checks that directory while the receipt identifies the retained source branch.
 
 Non-managed calls preserve their ordinary verdict and carry the INFO label: **standalone check verdict, not evidence of work**.
 
