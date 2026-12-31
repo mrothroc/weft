@@ -30,7 +30,11 @@ func (q *Inquiry) Snapshot(ctx context.Context, ref entity.Ref) (reconcile.Snaps
 }
 
 func (q Inquiry) Run(ctx context.Context, req reconcile.Request) (*reconcile.Report, error) {
-	report, err := reconcile.Run(ctx, req, &q)
+	return q.Observe(ctx, req)
+}
+
+func (q *Inquiry) Observe(ctx context.Context, req reconcile.Request) (*reconcile.Report, error) {
+	report, err := reconcile.Run(ctx, req, q)
 	if err != nil {
 		return nil, err
 	}

@@ -1,10 +1,13 @@
 package cli
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
+	"os"
+	"os/signal"
 	"strconv"
 	"strings"
 	"time"
@@ -12,15 +15,22 @@ import (
 	"github.com/spf13/cobra"
 	"wefthq.dev/weft/core/entity"
 	"wefthq.dev/weft/core/reconcile"
+	"wefthq.dev/weft/internal/daemon/dispatch"
 	"wefthq.dev/weft/internal/daemon/reconciliation"
 	"wefthq.dev/weft/internal/worker/runtimepath"
 )
 
 var reconcileCmd = &cobra.Command{
 	Use:   "reconcile --kind KIND --id ID --target STATE",
-	Short: "Show the next transition's gates and runtime gaps (report-only)",
-	Long: `Show the next transition's gates and runtime gaps (report-only).
-Changes no entity, run or lease. Advice is never executed and grants no permission.
+	Short: "Show gates and runtime gaps (report-only by default)",
+	Long: `Show the next transition's gates and runtime gaps (report-only by default).
+By default changes no entity, run or lease. Advice is never executed.
+With --apply, weft-local dispatches ready tasks in an in-progress release
+through synchronous ad hoc placement. Inspect each run ID and admission key.
+Example: weft reconcile --kind release --id RID --target deployed --apply
+Apply exits 0 for all performed or empty, 2 for skips including confirmed
+replays, 1 for any failure. Independent placement failures do not stop the batch.
+Report-only exits:
 Exit 0 includes findings, expensive checks, explicit skips and runtime uncertainty.
 Exit 2 retains the report when a gate could not be evaluated due to error.
 Exit 1 indicates refusal or operational failure.`,
@@ -40,6 +50,7 @@ func init() {
 	f.String("id", "", "opaque entity identifier")
 	f.String("target", "", "target process state")
 	f.String("output-format", "text", "text or json")
+	f.Bool("apply", false, "dispatch owner-declared ready subjects through ad hoc placement")
 	f.Bool("json", false, "shorthand for --output-format json")
 	rootCmd.AddCommand(reconcileCmd)
 }
@@ -90,17 +101,82 @@ func runReconcile(cmd *cobra.Command, inputs runtimepath.Inputs) error {
 	if err := validateIssuerJournalScope(source.JournalPath()); err != nil {
 		return err
 	}
-	report, err := cliApp.Reconcile(cmd.Context(), req, source)
-	if err != nil {
-		return err
+	var submit reconciliation.Submit
+	ctx := cmd.Context()
+	if apply, _ := f.GetBool("apply"); apply {
+		var cancel context.CancelFunc
+		ctx, cancel = signal.NotifyContext(ctx, os.Interrupt)
+		defer cancel()
+		submit = submitReconcile
 	}
+	report, actionErr := cliApp.Reconcile(ctx, req, source, submit)
+	if report == nil {
+		return actionErr
+	}
+	return renderReconciliation(cmd, report, actionErr)
+}
+
+func submitReconcile(ctx context.Context, input dispatch.DispatchInput) (dispatch.DispatchOutcome, error) {
+	service := cliApp.DaemonTool().ForegroundDispatchService(nil)
+	if service == nil {
+		return dispatch.DispatchOutcome{}, errors.New("dispatch service unavailable")
+	}
+	return service.Dispatch(ctx, input)
+}
+
+func renderReconciliation(cmd *cobra.Command, report *reconciliation.Result, actionErr error) error {
+	var err error
 	if reconcileJSON(cmd) {
 		err = json.NewEncoder(cmd.OutOrStdout()).Encode(report)
 	} else {
-		err = writeReconcileText(cmd.OutOrStdout(), report)
+		err = writeReconcileText(cmd.OutOrStdout(), report.Report)
+		if err == nil && report.Actions != nil {
+			for _, a := range *report.Actions {
+				name := "finding"
+				if a.Subject != nil {
+					name = string(a.Subject.Kind) + " " + a.Subject.ID
+				}
+				_, err = fmt.Fprintf(cmd.OutOrStdout(), "%s   %s   %s", escaped(name), a.Status, escaped(a.Reason))
+				if err != nil {
+					break
+				}
+				line := ""
+				if a.RunID != "" {
+					line += " run_id=" + escaped(a.RunID)
+				}
+				if a.AdmissionKey != "" {
+					line += " admission_key=" + escaped(a.AdmissionKey)
+				}
+				if a.Diagnostic != "" {
+					line += " " + escaped(a.Diagnostic)
+				}
+				if _, err = fmt.Fprintln(cmd.OutOrStdout(), line); err != nil {
+					break
+				}
+			}
+		}
 	}
 	if err != nil {
 		return &reconcileExit{err, 1}
+	}
+	if actionErr != nil {
+		return &reconcileExit{actionErr, 1}
+	}
+	if report.Actions != nil {
+		skipped := false
+		for _, a := range *report.Actions {
+			switch a.Status {
+			case reconcile.Performed:
+			case reconcile.Skipped:
+				skipped = true
+			default:
+				return &reconcileExit{errors.New("action incomplete, inspect the report"), 1}
+			}
+		}
+		if skipped {
+			return &reconcileExit{errors.New("some actions skipped, inspect the report"), 2}
+		}
+		return nil
 	}
 	for _, i := range report.Items {
 		if i.Source == "gate" && i.Kind == "not_evaluated" && i.Reason != "expensive" && i.Reason != "evaluation_skipped" {
@@ -110,10 +186,10 @@ func runReconcile(cmd *cobra.Command, inputs runtimepath.Inputs) error {
 	return nil
 }
 
+func escaped(v string) string { q := strconv.Quote(v); return q[1 : len(q)-1] }
 func writeReconcileText(w io.Writer, r *reconcile.Report) error {
-	escape := func(v string) string { q := strconv.Quote(v); return q[1 : len(q)-1] }
 	var b strings.Builder
-	fmt.Fprintf(&b, "%s %s   current %s   target %s", escape(string(r.Entity.Kind)), escape(r.Entity.ID), escape(r.Current), escape(r.Target))
+	fmt.Fprintf(&b, "%s %s   current %s   target %s", escaped(string(r.Entity.Kind)), escaped(r.Entity.ID), escaped(r.Current), escaped(r.Target))
 	gates, unobserved := 0, 0
 	for _, i := range r.Items {
 		if i.Source == "gate" {
@@ -124,7 +200,7 @@ func writeReconcileText(w io.Writer, r *reconcile.Report) error {
 		}
 	}
 	if r.Next != nil {
-		fmt.Fprintf(&b, "   %s → %s", escape(r.Next.From), escape(r.Next.To))
+		fmt.Fprintf(&b, "   %s → %s", escaped(r.Next.From), escaped(r.Next.To))
 	}
 	fmt.Fprintf(&b, "   %d findings, %d not evaluated\n", len(r.Items)-unobserved, unobserved)
 	if r.Next == nil {
@@ -134,17 +210,17 @@ func writeReconcileText(w io.Writer, r *reconcile.Report) error {
 	}
 	for _, i := range r.Items {
 		if i.Source == "gate" {
-			fmt.Fprintf(&b, "%s[%d]", escape(i.Gate), i.BindingIndex)
+			fmt.Fprintf(&b, "%s[%d]", escaped(i.Gate), i.BindingIndex)
 		} else {
-			fmt.Fprintf(&b, "run %s", escape(i.RunID))
+			fmt.Fprintf(&b, "run %s", escaped(i.RunID))
 		}
 		for _, v := range []string{i.Kind, i.Reason, i.Severity, i.Description, i.Diagnostic} {
 			if v != "" {
-				fmt.Fprintf(&b, "   %s", escape(v))
+				fmt.Fprintf(&b, "   %s", escaped(v))
 			}
 		}
 		if a := i.Remedy; a.Valid() {
-			fmt.Fprintf(&b, "   [%s] %s", a.RequiredAuthority, escape(a.Command))
+			fmt.Fprintf(&b, "   [%s] %s", a.RequiredAuthority, escaped(a.Command))
 		}
 		b.WriteByte('\n')
 	}

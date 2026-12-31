@@ -249,3 +249,17 @@ func TestActRequiresCorrelatedAudit(t *testing.T) {
 		}
 	}
 }
+
+func TestActPlacementFailureContinues(t *testing.T) {
+	r, f := actionReport(t)
+	f.before = func(c Candidate) error {
+		if c.Index == 0 {
+			return &IndividualFailure{Key: c.AdmissionKey, Reason: "refused"}
+		}
+		return nil
+	}
+	out, err := Act(t.Context(), ActionRequest{Act: true}, f.id, r, f)
+	if err == nil || out.Outcomes[0].Status != Failed || out.Outcomes[1].Status != Performed {
+		t.Fatal(out, err)
+	}
+}

@@ -90,6 +90,7 @@ outer request deadline has the canonical encoding described below.
 | `prerequisite_check` |
 | `prompt_augment` |
 | `prompt_extract` |
+| `reconcile_actions_v1` |
 | `reconcile_observe_gate_v1` |
 | `reconcile_runtime_v1` |
 | `reconcile_snapshot_v1` |

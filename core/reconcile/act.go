@@ -126,7 +126,14 @@ func Act(ctx context.Context, req ActionRequest, id Identity, r *Report, owner A
 	return out, admit(ctx, owner, batch, out.Outcomes)
 }
 
+// IndividualFailure denotes a definite refusal or settled failure isolated to one occurrence.
+// Wrapping or joining it with another error forfeits permission to continue.
+type IndividualFailure struct{ Key, Reason string }
+
+func (e *IndividualFailure) Error() string { return e.Reason }
+
 func admit(ctx context.Context, owner ActionOwner, batch []Candidate, outcomes []ActionOutcome) error {
+	var failures error
 	seen := make(map[string]ActionReceipt)
 	for _, c := range batch {
 		if err := ctx.Err(); err != nil {
@@ -143,7 +150,13 @@ func admit(ctx context.Context, owner ActionOwner, batch []Candidate, outcomes [
 		}
 		if err != nil {
 			o.Status = Failed
-			return err
+			if f, ok := err.(*IndividualFailure); ok && f != nil && f.Key == c.AdmissionKey && strings.TrimSpace(f.Reason) != "" && ctx.Err() == nil {
+				o.Reason = f.Reason
+				seen[c.AdmissionKey] = ActionReceipt{}
+				failures = errors.Join(failures, err)
+				continue
+			}
+			return errors.Join(failures, err)
 		}
 		seen[c.AdmissionKey] = receipt
 		o.Status, o.Receipt = Performed, receipt
@@ -151,7 +164,7 @@ func admit(ctx context.Context, owner ActionOwner, batch []Candidate, outcomes [
 			o.Status, o.Reason = Skipped, "already_performed"
 		}
 	}
-	return nil
+	return failures
 }
 
 func validSubject(ref entity.Ref) bool {

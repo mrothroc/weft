@@ -11,7 +11,7 @@ import (
 )
 
 // Reconcile checks storage independently. The daemon latch does not pin storage.
-func (a *App) Reconcile(ctx context.Context, req reconcile.Request, source reconciliation.Source) (*reconcile.Report, error) {
+func (a *App) Reconcile(ctx context.Context, req reconcile.Request, source reconciliation.Source, submit reconciliation.Submit) (*reconciliation.Result, error) {
 	router := a.DaemonComponentRouter()
 	refused := func(err error) error {
 		diagnostic := "select one active daemon and storage owner"
@@ -37,9 +37,11 @@ func (a *App) Reconcile(ctx context.Context, req reconcile.Request, source recon
 	if err := check(); err != nil {
 		return nil, err
 	}
-	var base, runtime bool
+	var base, runtime, actions bool
 	for _, c := range d.Capabilities {
 		switch c.Name {
+		case daemonproto.CapabilityReconcileActions:
+			actions = c.Trust == "local"
 		case daemonproto.CapabilityReconcile:
 			base = true
 		case daemonproto.CapabilityReconcileRuntime:
@@ -63,9 +65,26 @@ func (a *App) Reconcile(ctx context.Context, req reconcile.Request, source recon
 		}
 		return response, err
 	}
-	report, err := inquiry.Run(ctx, req)
+	report, err := inquiry.Observe(ctx, req)
 	if e := check(); e != nil {
 		return nil, e
 	}
-	return report, err
+	if err != nil {
+		return nil, err
+	}
+	if submit == nil {
+		return &reconciliation.Result{Report: report}, nil
+	}
+	mode, e := ResolveDaemonOwner(router, source.Root)
+	if e != nil {
+		return nil, refused(e)
+	}
+	if !actions || !runtime || !mode.LocalLifecycle || mode.RemoteEnqueue {
+		return nil, &reconcile.Refusal{Reason: "actions_unsupported", Diagnostic: "upgrade the selected provider for reconciliation actions"}
+	}
+	res, err := inquiry.Apply(ctx, report, submit)
+	if e := check(); e != nil {
+		return nil, e
+	}
+	return res, err
 }

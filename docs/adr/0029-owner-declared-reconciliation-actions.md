@@ -15,14 +15,14 @@ workflow comparison and final ownership checks, before calling
 `reconcile.Act` with the report and its original snapshot identity. An earlier
 finding cannot trigger work while a later observation can invalidate the report.
 A zero `ActionRequest` returns that report without even calling the action owner.
-Only `Act: true` opts in (a future explicit `--act` flag). A configured owner,
+Only `Act: true` opts in (the CLI's explicit `--apply` flag). A configured owner,
 a previous request or the caller's credentials cannot opt in implicitly.
 
 The host binds the adapter to the authenticated scope, pinned daemon and
 independently checked storage owner. It accepts no owner, snapshot, action,
 key or saved report from the caller. Only an authenticated owning plugin can
 declare an `Item.Action` for an exact finding. This field is in-process only
-and excluded from JSON. A future transport must negotiate support separately,
+and excluded from JSON. The action transport must negotiate support separately,
 use strict request and response codecs and prove compatibility before use.
 Old providers continue to supply observations and display advice.
 
@@ -76,7 +76,9 @@ lifecycle keeps its owner's definition. The plugin still maps state.
    using conditional admission or an equivalent owner grant. Refuse before
    effects if this cannot be guaranteed. A preflight read alone can race a
    change. A later loss stops the current and remaining admissions. Preserve
-   earlier receipts, even when the first dispatch itself changed the evidence.
+   earlier receipts when a prior dispatch changes the evidence. A settled
+   sibling may leave the frozen roster. Recheck the parent scope and all
+   outstanding candidates. Never add newly ready work.
    There is no batch rollback. Restart when required and obtain a fresh inquiry.
 
 ## One occurrence and its evidence
@@ -101,8 +103,10 @@ exclude commands, credentials and raw diagnostics.
 A performed receipt must confirm success and return the matching key and a
 durable audit reference. For synchronous ad hoc dispatch require a successful
 outcome. A reservation, run ID or `ErrDispatchReplay` alone proves no success.
-A verified prior success is a skip linked to its receipt. Failure, uncertain
-delivery or unconfirmed audit stops further work. Inspect the existing key and
+A verified prior success is a skip linked to its receipt. A definitive
+individual placement refusal or settled unsuccessful outcome
+is reported with its diagnostic and does not prevent independent admissions.
+Uncertain delivery or unconfirmed audit stops further work. Inspect the existing key and
 run under authorized recovery. Never mint a replacement key to escape uncertainty.
 
 ## Outcomes and exit codes
@@ -110,7 +114,7 @@ run under authorized recovery. Never mint a replacement key to escape uncertaint
 Return outcomes alongside the original findings in order. Distinguish
 performed, skipped with reason, failed and eligible but not attempted after
 a stop. Preserve receipts for authorized inspection. A preflight refusal
-returns no report. Never reveal revoked data. The future CLI emits at most
+returns no report. Never reveal revoked data. The CLI emits at most
 one JSON object. Failure takes precedence over skips.
 
 | Act exit | Meaning |
@@ -121,6 +125,11 @@ one JSON object. Failure takes precedence over skips.
 
 Dry run retains ADR 0028's exits of 0 for a report including ordinary findings,
 2 for incomplete gate evaluation due to error and 1 for refusal or operational
-failure. No outcome authorizes a transition. This proposal defines the core
-contract. CLI opt-in, plugin declarations and durable host integration require
-separate implementation.
+failure. No outcome authorizes a transition.
+
+The optional `daemon:reconcile-actions-v1` capability binds an ordered
+subject list to a particular observation. Each subject supplies a skip reason
+or an agent dispatch declaration. The host expands that occurrence privately
+for `Act` and joins results back to the original report in an `actions` array.
+The host admission journal freezes the owner condition with the dispatch.
+The plugin rechecks it under the signed reserve transaction before claiming.

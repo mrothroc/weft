@@ -120,3 +120,19 @@ func (route Route) Runtime(ctx context.Context, id reconcile.Identity) (daemonpr
 	}
 	return daemonproto.DecodeReconcileRuntimeResult(raw, p)
 }
+
+func (route Route) Actions(ctx context.Context, p daemonproto.ReconcileActionsParams) (daemonproto.ReconcileActionsResult, error) {
+	var zero daemonproto.ReconcileActionsResult
+	raw, err := json.Marshal(p)
+	if err != nil {
+		return zero, err
+	}
+	if _, err = daemonproto.DecodeReconcileActionsParams(raw); err != nil {
+		return zero, err
+	}
+	raw, err = route.call(ctx, daemonproto.MethodReconcileActions, raw)
+	if err != nil {
+		return zero, err
+	}
+	return daemonproto.DecodeReconcileActionsResult(raw, p)
+}
