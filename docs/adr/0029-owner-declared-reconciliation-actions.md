@@ -1,8 +1,8 @@
 # ADR 0029 — Route explicitly authorized reconciliation actions to their owner
 
-Status: Proposed
+Status: Accepted (2026-12-31); operator-ratified 2026-12-31.
 
-This proposal amends [ADR 0028](0028-report-only-reconciliation.md) §§1, 3–6.
+This decision amends [ADR 0028](0028-report-only-reconciliation.md) §§1, 3–6.
 It permits an explicit request to submit work for a finding through its
 owner. Observation remains read-only. The reconciler never runs a remedy,
 records a gate evaluation, approves a transition or advances an entity.

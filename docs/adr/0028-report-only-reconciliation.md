@@ -2,7 +2,7 @@
 
 Status: Accepted (2026-12-21); operator-ratified 2026-12-21.
 
-[ADR 0029](0029-owner-declared-reconciliation-actions.md) proposes an opt-in exception for owner-declared actions.
+[ADR 0029](0029-owner-declared-reconciliation-actions.md) adds an opt-in exception for owner-declared actions.
 
 The operator's 2026-12-19 decisions put reconciliation in core, define the goal as a state of the entity's own process and limit the capability to reporting. The core purity rule in [CONTRIBUTING.md](../../CONTRIBUTING.md#core-domain-neutrality) applies to the algorithm, vocabulary and routing. Plugins own entity semantics, evidence and suggested commands. Core never executes a remedy, submits work, records an evaluation or advances an entity.
 
