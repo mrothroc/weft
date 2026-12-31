@@ -11,6 +11,30 @@ import (
 	"wefthq.dev/weft/core/gate"
 )
 
+func TestWorkspaceGateSnapshotPrivateCheckout(t *testing.T) {
+	_, source, base := managedWorktreeFixture(t)
+	p, err := NewManagedWorktreeProvisioner(ManagedWorktreeConfig{SourceRoot: source, BaseDir: base, Lease: managedTestLease(), PrivateStore: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := t.Context()
+	ws, err := p.Provision(ctx, ProvisionOpts{RunID: "private", Lease: managedTestLease().Ref})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = p.Cleanup(ctx, ws) }()
+	snapshot, err := CaptureWorkspaceGateSnapshot(ctx, ws, managedTestLease().Ref, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	common := func(root string) string {
+		return worktreeCharacterizationGit(t, root, "rev-parse", "--path-format=absolute", "--git-common-dir")
+	}
+	if snapshot.CheckoutCommonDir != common(ws.RootDir) || snapshot.ResultRef.RepositoryCommonDir != common(source) {
+		t.Fatalf("private checkout and retained result: %+v", snapshot)
+	}
+}
+
 func TestWorkspaceGateSnapshotPinnedDirtyAndTerminal(t *testing.T) {
 	_, ws := resultFixture(t)
 	base := ws.ManagedIdentity.BaseCommit

@@ -118,7 +118,7 @@ func (p *managedWorktreeProvisioner) WithManagedStart(ref WorkspaceResultRef) (L
 	if p.fleet != nil || p.lease != nil || p.startCommit != "" || p.startResult != nil || !ValidParkResult(ref) {
 		return nil, &WorkspaceResultRecoveryError{Err: errors.New("parked start requires an unbound local managed factory and complete result")}
 	}
-	next, err := NewManagedWorktreeProvisioner(ManagedWorktreeConfig{BaseDir: p.baseDir, SourceRoot: p.sourceRoot, StartCommit: ref.HeadCommit, StartResult: &ref})
+	next, err := NewManagedWorktreeProvisioner(ManagedWorktreeConfig{PrivateStore: p.privateStore, BaseDir: p.baseDir, SourceRoot: p.sourceRoot, StartCommit: ref.HeadCommit, StartResult: &ref})
 	if err != nil {
 		return nil, err
 	}
@@ -184,7 +184,12 @@ func (p ParkedStart) Validate(l TaskLease) error {
 // CheckWorkspace checks both retained source and fresh checkout immediately
 // before handoff. A matching allocation record alone cannot prove current HEAD.
 func (p ParkedStart) CheckWorkspace(ctx context.Context, ws *Workspace, lease LeaseRef) error {
-	if err := ValidateManagedStartResult(ctx, ws.RootDir, &p.Result); err != nil {
+	source := ws.RootDir
+	if ws.ManagedIdentity != nil && ws.ManagedIdentity.privateStore {
+		source = ws.RepoURL
+		ctx = context.WithValue(ctx, privateGitKey{}, true)
+	}
+	if err := ValidateManagedStartResult(ctx, source, &p.Result); err != nil {
 		return err
 	}
 	observed, err := inspectManagedWorkspace(ctx, ws, lease, inspectResultForUse)

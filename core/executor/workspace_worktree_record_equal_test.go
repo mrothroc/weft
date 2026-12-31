@@ -65,6 +65,7 @@ func worktreeRecordEqualityFixture() WorktreeRecord {
 	intent := fleetPublicationIntentEqualityFixture()
 	recordedAt := time.Date(2026, time.January, 2, 3, 4, 5, 0, time.FixedZone("", 4*60*60+30*60))
 	return WorktreeRecord{
+		PrivateStore: true, ExecutionID: "execution", StoreID: "store",
 		FleetPublication: &intent, FleetRetentionReason: fleetClearancePending,
 		ExternalEffect: &ExternalEffectRecord{Scope: ExternalEffectScope, Status: "unstarted"},
 		RunID:          intent.Run.RunID, Version: WorktreeRecordVersion, WorkspaceID: "workspace",

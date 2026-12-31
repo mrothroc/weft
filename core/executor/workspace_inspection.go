@@ -65,8 +65,11 @@ func inspectManagedWorkspace(ctx context.Context, ws *Workspace, lease LeaseRef,
 			}
 		}
 	}
+	if (id != nil && id.privateStore) || (record != nil && record.PrivateStore) {
+		ctx = context.WithValue(ctx, privateGitKey{}, true)
+	}
 	repo := ws.RepoURL
-	if delivery {
+	if delivery && !id.privateStore {
 		repo = ws.RootDir
 	}
 	common, err := worktreeCommonDirectory(ctx, repo)
@@ -97,7 +100,7 @@ func inspectManagedWorkspace(ctx context.Context, ws *Workspace, lease LeaseRef,
 			return result, fmt.Errorf("read managed result record: %w", err)
 		}
 		recordedLease, bound := record.LeaseReference()
-		if !bound || recordedLease != lease || record.WorkspaceID != ws.ID || record.TaskID != ws.TaskID || record.RunID != ws.RunID || record.RootDir != ws.RootDir || record.CommonDir != common || record.BaseCommit != id.BaseCommit || "refs/heads/"+record.Branch != id.Branch || record.State != worktreeRecordReady {
+		if !bound || recordedLease != lease || record.WorkspaceID != ws.ID || record.TaskID != ws.TaskID || record.RunID != ws.RunID || record.RootDir != ws.RootDir || record.CommonDir != common || record.PrivateStore != id.privateStore || record.ExecutionID != id.executionID || record.StoreID != id.storeID || record.BaseCommit != id.BaseCommit || "refs/heads/"+record.Branch != id.Branch || record.State != worktreeRecordReady {
 			return result, errors.New("managed result record does not match ready acquisition")
 		}
 		if WorktreeRecordActivityStale(ws.RootDir) {
@@ -110,12 +113,15 @@ func inspectManagedWorkspace(ctx context.Context, ws *Workspace, lease LeaseRef,
 			return result, errors.New("invalid managed result reference")
 		}
 	}
+	if err := record.verifyPrivateDirs(); err != nil {
+		return result, err
+	}
 	branch := "refs/heads/" + record.Branch
-	checkout, err := inspectManagedCheckout(ctx, ws.RootDir, common, branch, record.BaseCommit, delivery, managedGitRead)
+	checkout, err := inspectManagedCheckout(ctx, ws.RootDir, record.executionDir(), branch, record.BaseCommit, delivery, managedGitRead)
 	if err != nil {
 		return result, err
 	}
-	registered, err := worktreeRegistered(ctx, common, ws.RootDir)
+	registered, err := worktreeRegistered(ctx, record.executionDir(), ws.RootDir)
 	if err != nil {
 		return result, err
 	}
@@ -211,7 +217,7 @@ func inspectManagedCheckout(ctx context.Context, root, common, branch, base stri
 	return managedCheckout{head: head, branch: symbolic}, nil
 }
 
-// Called only while inspectManagedWorkspace holds the common-directory lock.
+// Resolve both administration paths together for linked checkouts and bare stores.
 func inspectCheckoutGitDirectories(ctx context.Context, root string, read func(context.Context, string, ...string) (string, error)) (gitDir, common string, err error) {
 	output, err := read(ctx, root, "rev-parse", "--path-format=absolute", "--absolute-git-dir", "--git-common-dir")
 	if err != nil {
@@ -243,6 +249,7 @@ func inspectManagedInvocationGit(ctx context.Context, ws *Workspace, record *Wor
 	if err != nil || source != record.SourceRoot {
 		return nil, errors.New("managed invocation source working tree mismatch")
 	}
+	common = record.executionDir()
 	storage, err := managedGitRead(ctx, ws.RootDir, "config", "--default", "files", "--get", "extensions.refStorage")
 	if err != nil {
 		return nil, err
@@ -293,5 +300,5 @@ func inspectManagedInvocationGit(ctx context.Context, ws *Workspace, record *Wor
 	if objects != filepath.Join(common, "objects") {
 		return nil, errors.New("managed invocation object directory differs from common repository")
 	}
-	return &ManagedWorkspaceGit{RootDir: ws.RootDir, SourceRoot: filepath.FromSlash(source), CommonDir: common, GitDir: gitDir, Branch: ws.ManagedIdentity.Branch}, nil
+	return &ManagedWorkspaceGit{PrivateStore: record.PrivateStore, SourceCommonDir: sourceCommon, RootDir: ws.RootDir, SourceRoot: filepath.FromSlash(source), CommonDir: common, GitDir: gitDir, Branch: ws.ManagedIdentity.Branch}, nil
 }

@@ -15,7 +15,8 @@ import (
 
 const (
 	// WorktreeRecordVersion is the schema emitted for new managed workspace records.
-	WorktreeRecordVersion            = 8
+	WorktreeRecordVersion            = 9
+	worktreeFleetVersion             = 8
 	worktreeRecordPreEntryVersion    = 6
 	worktreeRecordLeaseBranchVersion = 7
 	worktreeRecordAttributionVersion = 5
@@ -34,6 +35,9 @@ var errWorktreeRecordVersion = errors.New("workspace record version unsupported"
 // Version identifies a closed schema: unknown fields are rejected so cleanup
 // quarantines records whose ownership or retention semantics it cannot interpret.
 type WorktreeRecord struct {
+	StoreID              string                  `json:"store_id,omitempty"`
+	ExecutionID          string                  `json:"execution_id,omitempty"`
+	PrivateStore         bool                    `json:"private_store,omitempty"`
 	FleetPublication     *fleetPublicationIntent `json:"fleet_publication,omitempty"`
 	FleetRetentionReason FleetRetentionReason    `json:"fleet_retention_reason,omitempty"`
 	ExternalEffect       *ExternalEffectRecord   `json:"external_effect,omitempty"`
@@ -73,7 +77,7 @@ func (r *WorktreeRecord) Equal(other *WorktreeRecord) bool {
 		r.OwnerVerifiedPreEntry != nil && other.OwnerVerifiedPreEntry != nil && *r.OwnerVerifiedPreEntry == *other.OwnerVerifiedPreEntry
 	// Keep the prior snapshot comparison for these timestamps, including
 	// their stored offsets, across separately decoded records.
-	return r.FleetPublication.Equal(other.FleetPublication) && r.FleetRetentionReason == other.FleetRetentionReason &&
+	return r.StoreID == other.StoreID && r.ExecutionID == other.ExecutionID && r.PrivateStore == other.PrivateStore && r.FleetPublication.Equal(other.FleetPublication) && r.FleetRetentionReason == other.FleetRetentionReason &&
 		sameEffect && r.RunID == other.RunID && r.Version == other.Version &&
 		r.WorkspaceID == other.WorkspaceID && r.RootDir == other.RootDir && r.CommonDir == other.CommonDir &&
 		r.BaseCommit == other.BaseCommit && r.Branch == other.Branch &&
@@ -243,6 +247,12 @@ func readWorktreeRecordAtMost(path string, maxVersion int) (*WorktreeRecord, err
 		target = &v6
 	case worktreeRecordLeaseBranchVersion:
 		target = &v7
+	case worktreeFleetVersion:
+		for _, name := range []string{"private_store", "store_id", "execution_id"} {
+			if _, ok := fields[name]; ok {
+				return nil, errWorktreeRecordVersion
+			}
+		}
 	case WorktreeRecordVersion:
 	default:
 		return nil, fmt.Errorf("%w: unsupported workspace record version %d", errWorktreeRecordVersion, version.Version)
@@ -307,10 +317,29 @@ func readWorktreeRecordAtMost(path string, maxVersion int) (*WorktreeRecord, err
 	if _, present := fields["owner_verified_pre_entry"]; present && !record.validPreEntryProofShape() {
 		return nil, errors.New("invalid managed workspace pre-entry proof")
 	}
-	if err := record.validateFleetPublication(); err != nil {
+	if err := record.validateLayout(); err != nil {
 		return nil, err
 	}
 	return &record, nil
+}
+
+func (r WorktreeRecord) validateLayout() error {
+	if !r.PrivateStore {
+		if r.StoreID != "" || r.ExecutionID != "" {
+			return errWorktreeRecordVersion
+		}
+		return r.validateFleetPublication()
+	}
+	if r.Version != WorktreeRecordVersion || r.FleetPublication != nil || r.FleetRetentionReason != "" {
+		return errWorktreeRecordVersion
+	}
+	if r.ExecutionID != "" && (r.StoreID == "" || r.ExecutionID == r.StoreID) {
+		return errors.New("invalid private Git directory identities")
+	}
+	if r.State == worktreeRecordReady && r.ExecutionID == "" {
+		return errors.New("ready private repository lacks directory identity")
+	}
+	return nil
 }
 
 func writeWorktreeRecord(path string, record WorktreeRecord) error {
@@ -318,7 +347,7 @@ func writeWorktreeRecord(path string, record WorktreeRecord) error {
 	// refused with the reader's sentinel, never silently rewritten in the current
 	// shape, because recovery reads back exactly what was written.
 	switch record.Version {
-	case 1, 2, 3, 4, worktreeRecordAttributionVersion, worktreeRecordPreEntryVersion, worktreeRecordLeaseBranchVersion, WorktreeRecordVersion:
+	case 1, 2, 3, 4, worktreeRecordAttributionVersion, worktreeRecordPreEntryVersion, worktreeRecordLeaseBranchVersion, worktreeFleetVersion, WorktreeRecordVersion:
 	default:
 		return fmt.Errorf("%w: unsupported workspace record version %d", errWorktreeRecordVersion, record.Version)
 	}
@@ -340,7 +369,7 @@ func writeWorktreeRecord(path string, record WorktreeRecord) error {
 	if record.LeaseBranchRetentionReason != "" && !record.validLeaseBranchRetention() {
 		return errors.New("invalid lease branch retention evidence")
 	}
-	if err := record.validateFleetPublication(); err != nil {
+	if err := record.validateLayout(); err != nil {
 		return err
 	}
 	switch record.Version {

@@ -100,7 +100,7 @@ func (p *managedWorktreeProvisioner) snapshotRefLocked(ctx context.Context, ws *
 	if err := checkEffectManifest(record); err != nil {
 		return ref, err
 	}
-	checkout, err := inspectManagedCheckout(ctx, ws.RootDir, common, id.Branch, id.BaseCommit, true,
+	checkout, err := inspectManagedCheckout(ctx, ws.RootDir, record.executionDir(), id.Branch, id.BaseCommit, true,
 		func(ctx context.Context, root string, args ...string) (string, error) {
 			data, err := snapshotGitOutput(ctx, root, args...)
 			return strings.TrimSuffix(string(data), "\n"), err
@@ -108,7 +108,7 @@ func (p *managedWorktreeProvisioner) snapshotRefLocked(ctx context.Context, ws *
 	if err != nil {
 		return ref, err
 	}
-	registered, err := p.worktreeRegistered(ctx, ws.RepoURL, ws.RootDir)
+	registered, err := p.worktreeRegistered(ctx, record.executionDir(), ws.RootDir)
 	if err != nil || !registered {
 		return ref, errors.New("managed snapshot worktree registration unavailable")
 	}
@@ -160,13 +160,20 @@ func (p *managedWorktreeProvisioner) SnapshotUncommitted(ctx context.Context, ws
 	if err != nil {
 		return failed, err
 	}
-	tree, status, err := buildUncommittedSnapshotTree(ctx, ws.RootDir, ref)
+	local := ref
+	local.RepositoryCommonDir = ws.ManagedIdentity.executionDir()
+	tree, status, err := buildUncommittedSnapshotTree(ctx, ws.RootDir, local)
 	if err != nil || status != "" {
 		return SnapshotObservation{Status: status}, err
 	}
-	oid, err := snapshotCommit(ctx, common, permit, ref.HeadCommit, tree)
+	oid, err := snapshotCommit(ctx, local.RepositoryCommonDir, permit, ref.HeadCommit, tree)
 	if err != nil {
 		return failed, err
+	}
+	if p.privateStore {
+		if err := transferPack(ctx, local.RepositoryCommonDir, common, oid, ref.HeadCommit); err != nil {
+			return failed, err
+		}
 	}
 	current, err := p.snapshotRefLocked(ctx, ws, common, permit)
 	if err != nil || current != ref {

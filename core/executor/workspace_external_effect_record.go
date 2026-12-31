@@ -182,7 +182,7 @@ func updateEffectRecord(ctx, attemptCtx context.Context, ws *Workspace, lease Le
 	if err != nil {
 		return &WorkspaceResultRecoveryError{Err: err}
 	}
-	if r.Version == worktreeRecordLeaseBranchVersion || r.Version == worktreeRecordPreEntryVersion || r.Version == worktreeRecordAttributionVersion || (r.Version == 4 && r.ExternalEffect != nil && r.ExternalEffect.Status == "unstarted") {
+	if r.Version == worktreeFleetVersion || r.Version == worktreeRecordLeaseBranchVersion || r.Version == worktreeRecordPreEntryVersion || r.Version == worktreeRecordAttributionVersion || (r.Version == 4 && r.ExternalEffect != nil && r.ExternalEffect.Status == "unstarted") {
 		r.Version = WorktreeRecordVersion
 	}
 	if r.Version != WorktreeRecordVersion {
