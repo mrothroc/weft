@@ -32,7 +32,7 @@ set -eu
 printf '%s\n' "${0##*/}" > "$SS_EVIDENCE/engine"
 printf '%s\n' "$PWD" > "$SS_EVIDENCE/roots"
 printf '%s\n' "$*" > "$SS_EVIDENCE/args"
-git rev-parse --path-format=absolute --git-common-dir > "$SS_EVIDENCE/common"
+git rev-parse HEAD > "$SS_EVIDENCE/base"
 case "${SS_PROOF_ACTION:-complete}" in
   exit)
     printf '42\n' > "$SS_EVIDENCE/exit"
@@ -100,7 +100,7 @@ func proofRead(t *testing.T, f *singleShotFixture, name string) string {
 
 type proofSelection struct {
 	engine string
-	common string
+	base   string
 	model  string
 }
 
@@ -109,7 +109,7 @@ func proofObservedSelection(t *testing.T, f *singleShotFixture) proofSelection {
 	args := strings.Fields(proofRead(t, f, "args"))
 	for i, arg := range args {
 		if arg == "--model" && i+1 < len(args) {
-			return proofSelection{proofRead(t, f, "engine"), proofRead(t, f, "common"), args[i+1]}
+			return proofSelection{proofRead(t, f, "engine"), proofRead(t, f, "base"), args[i+1]}
 		}
 	}
 	t.Fatalf("fixture received no exact --model argument: %v", args)
@@ -120,7 +120,7 @@ func selectionRejection(actual, expected proofSelection) string {
 	switch {
 	case actual.engine != expected.engine:
 		return "wrong_engine"
-	case actual.common != expected.common:
+	case actual.base != expected.base:
 		return "wrong_root"
 	case actual.model != expected.model:
 		return "wrong_model"
@@ -135,7 +135,10 @@ func TestCLISingleShotPromptSelectionProof(t *testing.T) {
 			f := newForegroundProof(t)
 			base := singleShotGit(t, f.root, "rev-parse", "HEAD")
 			promptProofConfig(t, f, f.root, 30*time.Second)
-			expected := proofSelection{"pi", filepath.Join(f.root, ".git"), proofModel}
+			// Private clones have lease-specific common directories. Distinguish
+			// the two sources by the pinned HEAD seen before the engine writes.
+			intendedRoot := f.root
+			expected := proofSelection{"pi", base, proofModel}
 			altered := expected
 			commandRoot := f.root
 			switch arm {
@@ -146,17 +149,16 @@ func TestCLISingleShotPromptSelectionProof(t *testing.T) {
 				singleShotWrite(t, filepath.Join(decoy.root, "result.txt"), "decoy base\n", 0600)
 				singleShotGit(t, decoy.root, "-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid",
 					"commit", "-qam", "decoy base")
-				if got := singleShotGit(t, decoy.root, "rev-parse", "HEAD"); got == base {
+				altered.base = singleShotGit(t, decoy.root, "rev-parse", "HEAD")
+				if altered.base == base {
 					t.Fatal("decoy root has the expected root's base")
 				}
 				f.root, commandRoot = decoy.root, decoy.root
 				promptProofConfig(t, f, commandRoot, 30*time.Second)
-				altered.common = filepath.Join(commandRoot, ".git")
 			case "wrong_model":
 				altered.model = proofAlt
 			}
 
-			intendedRoot := filepath.Dir(expected.common)
 			out, stderr, code := f.run(t, promptProofArgs(altered.engine, commandRoot, altered.model)...)
 			t.Logf("altered exit=%d\n%s\n%s", code, out, stderr)
 			if code != 0 {
