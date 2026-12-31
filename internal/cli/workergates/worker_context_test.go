@@ -213,3 +213,24 @@ func TestWorkerRejectsInsufficientGateWindow(t *testing.T) {
 		t.Fatalf("expected early refusal: %v, calls=%d", err, len(tr.requests))
 	}
 }
+
+func TestWorkerGateBudgetAttribution(t *testing.T) {
+	a, tr, m := unsupportedAdapter(t)
+	m.Bundle.Gates[0] = plugin.BundleGate{Name: "inspect", EvaluationTimeout: "75m"}
+	pool, cancelPool := context.WithTimeout(t.Context(), time.Minute)
+	defer cancelPool()
+	run, cancelRun := executor.WithRunTimeout(t.Context(), time.Minute)
+	defer cancelRun()
+	parent, cancelParent := executor.WithRunTimeout(pool, time.Hour)
+	defer cancelParent()
+	for _, tc := range []struct {
+		ctx    context.Context
+		budget bool
+	}{{pool, false}, {run, true}, {parent, false}} {
+		_, err := a.RunGatesWithCredential(tc.ctx, []string{"inspect"}, gate.StageOutput{Data: worker.WorkflowGateInput{}}, nil)
+		var b *executor.GateRunBudgetError
+		if err == nil || errors.As(err, &b) != tc.budget || gate.ClassifyEvaluationError(tc.ctx, err) != "" || len(tr.requests) != 0 {
+			t.Fatalf("budget=%v err=%v requests=%d", tc.budget, err, len(tr.requests))
+		}
+	}
+}

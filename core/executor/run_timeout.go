@@ -3,6 +3,7 @@ package executor
 import (
 	"context"
 	"errors"
+	"fmt"
 	"time"
 )
 
@@ -13,6 +14,7 @@ type runBudgetKey struct{}
 type runBudget struct {
 	authority context.Context
 	deadline  time.Time
+	duration  time.Duration
 }
 
 var errRunDeadline = errors.New("run deadline exceeded")
@@ -20,7 +22,7 @@ var errRunDeadline = errors.New("run deadline exceeded")
 // WithRunTimeout bounds ordinary work. The caller retains the lease context
 // for renewal, post-launch observation and delivery of the selected outcome.
 func WithRunTimeout(ctx context.Context, duration time.Duration) (context.Context, context.CancelFunc) {
-	b := &runBudget{authority: ctx, deadline: time.Now().Add(duration)}
+	b := &runBudget{authority: ctx, duration: duration, deadline: time.Now().Add(duration)}
 	return context.WithDeadlineCause(context.WithValue(ctx, runBudgetKey{}, b), b.deadline, errRunDeadline)
 }
 
@@ -49,4 +51,37 @@ func (f *RunFinalizer) deadlineFailure() Finalization {
 	}
 	unknown := f.processDrain.Unknown()
 	return Finalization{Payload: TerminalPayload{Kind: TerminalReportFail, Reason: reason}, AcceptedResult: accepted, InspectionRequired: unknown || !fact.TimedOut, RetainCheckpoint: unknown, managedTimeoutInspection: fact.TimedOut}
+}
+
+// GateRunBudgetReason identifies a gate that no longer fits in the live run.
+const GateRunBudgetReason = "GATE_RUN_BUDGET_EXHAUSTED"
+
+// GateRunBudgetError freezes the window at the check, before audit and cleanup.
+type GateRunBudgetError struct {
+	Gate                           string
+	Effective, Required, Remaining time.Duration
+}
+
+func (e *GateRunBudgetError) Error() string {
+	return fmt.Sprintf("gate %q requires %s, worker run has %s remaining", e.Gate, e.Required, e.Remaining)
+}
+
+// GateWindowFailure attributes a refused window only to the limiting clock.
+// Pool workers and earlier caller deadlines have no adjustable run budget.
+func GateWindowFailure(ctx context.Context, deadline time.Time, name string, required, remaining time.Duration) error {
+	failure := &GateRunBudgetError{Gate: name, Required: required, Remaining: remaining}
+	b := budgetFrom(ctx)
+	current, ok := ctx.Deadline()
+	if b != nil && ok && current.Equal(deadline) && b.deadline.Equal(deadline) && remaining > 0 && ctx.Err() == nil && b.authority.Err() == nil {
+		if parent, ok := b.authority.Deadline(); !ok || parent.After(deadline) {
+			failure.Effective = b.duration
+			return failure
+		}
+	}
+	return errors.New(failure.Error())
+}
+
+// AcceptedResult preserves the evidence through terminal outcome resolution.
+func (e *GateRunBudgetError) AcceptedResult() error {
+	return errors.Join(&HandledRunError{Reason: GateRunBudgetReason}, e)
 }

@@ -538,24 +538,44 @@ composition and the lease-wide count could overstate what remains.
 
 - Context transfer to a new engine within an affinity and capacity fallback across
   models belong to the stage-execution release (ADR 0022 sections 8–9).
-- For `weft tasks dispatch --placement adhoc`, `--timeout 45m` sets one wall-clock
-  deadline for the whole admitted run. It starts at execution preflight, before
-  provisioning, and covers all stages, engine attempts, revisions, retry waits
-  and gates through terminal selection. Dispatch preparation has a separate
-  budget. Omit the flag and the effective run timeout is the larger of the
-  configured fallback and the largest gate request limit among the gates the
-  run may evaluate, plus a fixed one-minute margin (`AdhocDerivedTimeoutMargin`);
-  dispatch output reports the derived value, its source and the gate that set it.
-  Each configured `execution_timeout` still applies per attempt. For example,
-  after 35 minutes of a 45-minute run, a stage with a 30-minute attempt limit
-  has at most 10 minutes left. A confirmed run expiry reports `run_timeout`
-  (exit 5). A shorter attempt limit reports `execution_timeout` (exit 5).
-  Process group termination, drain checks, terminal delivery and cleanup can
-  extend command latency. Inspect retained work with `weft workspace recovery-list`.
-  Parent cancellation and lease loss retain their own outcomes.
 - A task that ended `escalated` cannot be moved back to `needs_design` by a status
   update. Its legal next states come from the workflow (`weft workflow show`); to rerun
   a design stage from scratch, use a fresh task.
+
+## Ad hoc dispatch timeout
+
+`weft tasks dispatch --placement adhoc --timeout 90m` sets one wall-clock
+deadline from execution preflight, before provisioning, through terminal
+selection. All stages, engine attempts, revisions, waits and gates share it.
+Dispatch preparation has a separate budget. Each attempt also has its own
+`execution_timeout`. Process termination, drain checks, terminal delivery
+and cleanup can extend command latency.
+
+Admission checks that the largest single gate request fits. Each declared
+request includes evaluation time plus admission and response allowances.
+With the flag omitted, dispatch takes the larger of the configured fallback
+and the largest gate request limit, adds `AdhocDerivedTimeoutMargin` (one
+minute), and reports the effective duration and source.
+
+At worker load and before **each evaluation**, including a repeat after
+review, the full request limit must still fit. Only elapsed time is spent.
+For a 77-minute request, a 90-minute run leaves 13 minutes for everything
+before the last start. A gate-derived 78-minute default leaves just one
+minute before the first start. Budget for all work preceding each gate,
+including earlier evaluations and expected fixes.
+
+If the window no longer fits, a confirmed failure reports
+`GATE_RUN_BUDGET_EXHAUSTED` (exit 5), the gate, required and remaining
+time, and a suggested `--timeout` based on elapsed work plus one request.
+Allow extra time for further revisions. Actual run expiry reports
+`run_timeout` and a shorter attempt expiry reports `execution_timeout`
+(both exit 5). Cancellation and lease loss keep their own outcomes.
+
+Inspect partial commits and `weft workspace recovery-list` before retrying.
+A fresh dispatch starts from the selected source HEAD and can repeat work.
+Follow any binding recovery instructions first. For a stored task, check its
+claim and status before using the suggested restoration command. Skip that
+command if already claimable.
 
 ## Pi execution evidence
 

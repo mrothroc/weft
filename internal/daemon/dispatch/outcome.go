@@ -111,6 +111,9 @@ func ClassifyOutcome(out DispatchOutcome, err error) (string, int) {
 			if errors.As(err, &timeout) {
 				return "execution_timeout", 5
 			}
+			if errors.As(err, &handled) && handled.Reason == executor.GateRunBudgetReason {
+				return "failed", 5
+			}
 			if stateRefusal(out, err) != nil {
 				return "refused", 2
 			}
@@ -184,7 +187,7 @@ func settledDispatchError(err error) bool {
 		return true
 	}
 	switch err.(type) {
-	case *executor.ExternalEffectViolationError, *executor.ExternalEffectCheckError, *executor.ExternalEffectRecoveryError, *executor.HandledRunError, *executor.ExecutionTimeoutError, *executor.ProgressReportError, *executor.LeaseLostError, *executor.EngineUnavailableError, *executor.ExecutorRequiredError:
+	case *executor.GateRunBudgetError, *executor.ExternalEffectViolationError, *executor.ExternalEffectCheckError, *executor.ExternalEffectRecoveryError, *executor.HandledRunError, *executor.ExecutionTimeoutError, *executor.ProgressReportError, *executor.LeaseLostError, *executor.EngineUnavailableError, *executor.ExecutorRequiredError:
 		return true
 	}
 	if err == context.Canceled || err == context.DeadlineExceeded {
