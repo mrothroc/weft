@@ -16,6 +16,7 @@ import (
 // Item projects one gate or run finding. Unevaluated checks can also carry
 // a remedy, without claiming that a violation was observed.
 type Item struct {
+	Action       *Action        `json:"-"` // In-process owner declaration, never accepted from a serialized report.
 	RunID        string         `json:"run_id,omitempty"`
 	Source       string         `json:"source"`
 	Gate         string         `json:"gate"`
