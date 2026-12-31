@@ -276,7 +276,8 @@ Each gate-evaluation line instead names the PLUGIN that served the gate:
 component owner for a plugin gate and the bundled plugin that registered a
 local gate; an unavailable or errored evaluation with no serving plugin prints
 `provider=""` explicitly. The JSON outcome projects the same records in a
-top-level `gate_evaluations` array. `weft run inspect` reports the same
+top-level `gate_evaluations` array. Each entry includes the effective stage
+`effort` when set. Unset and historical missing values omit the key. `weft run inspect` reports the same
 `gate_evaluations` with `provider` for each host-recorded (ad hoc) evaluation;
 a task-backed run keeps its gate records in the plugin's SDLC store, so those
 are not visible to the host `run inspect`. When a `code_review` gate was

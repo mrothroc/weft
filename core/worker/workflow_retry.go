@@ -642,8 +642,8 @@ func (w *WorkflowRunner) handleGateRejection(
 		var omega float64
 		var stable bool
 		if q, ok := w.omegaQuerier.(ScopedOmegaQuerier); ok {
-			omega, stable = q.GetOmega(ctx, OmegaQuery{TaskID: lease.TaskID, Engine: lease.RequiredEngine, Model: lease.Contract.Model, GateName: rejectedGate})
-		} else {
+			omega, stable = q.GetOmega(ctx, OmegaQuery{TaskID: lease.TaskID, Engine: lease.RequiredEngine, Model: lease.Contract.Model, Effort: lease.StageEffort(), GateName: rejectedGate})
+		} else if lease.StageEffort() == "" {
 			omega, stable = w.omegaQuerier.GetEngineOmegaAtGate(ctx, lease.RequiredEngine, rejectedGate)
 		}
 		if stable && omega > w.getOmegaThreshold() {

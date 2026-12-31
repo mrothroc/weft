@@ -81,7 +81,7 @@ func TestRunnerRuntimeUnavailableClasses(t *testing.T) {
 			if record.Outcome != "unavailable" || record.PolicyAction != "escalate" || record.UnavailabilityClass != class || record.UnavailableReason != "transport_failure" || record.Passed {
 				t.Fatalf("class %s: incorrect disposition %+v", class, record)
 			}
-			if record.SchemaVersion != 1 || record.EvaluationID == "" || record.TaskID != lease.TaskID || record.Engine != "engine" || record.Model != "model" || record.Attempt != 1 || record.FromState != "gate" || record.ToState != "accept" || record.GateName != "structural,behavioral" || record.Diagnostic != cause.Error() {
+			if record.SchemaVersion != 2 || record.EvaluationID == "" || record.TaskID != lease.TaskID || record.Engine != "engine" || record.Model != "model" || record.Attempt != 1 || record.FromState != "gate" || record.ToState != "accept" || record.GateName != "structural,behavioral" || record.Diagnostic != cause.Error() {
 				t.Fatalf("class %s: incorrect identity %+v", class, record)
 			}
 			if source.escalateCalls != 1 || source.failCalls != 0 || source.completed || prov.cleanedUp {

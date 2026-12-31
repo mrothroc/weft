@@ -81,6 +81,17 @@ func GateDisputeDispatchFromContext(ctx context.Context, gateName string) *GateD
 	return nil
 }
 
+// GateEvaluationSchemaVersion adds optional invocation effort to the audit.
+const GateEvaluationSchemaVersion = 2
+
+// StageEffort returns only the resolved option, never a prior stage's defaults.
+func (l *TaskLease) StageEffort() string {
+	if l.StageExecution != nil {
+		return l.StageExecution.Options["effort"]
+	}
+	return ""
+}
+
 // GateEvaluationRecord is the audit of an attempted gate evaluation.
 // Error and unavailable outcomes are not verdict samples for engine metrics.
 type GateEvaluationRecord struct {
@@ -99,6 +110,7 @@ type GateEvaluationRecord struct {
 	TaskID            string `json:"task_id"`
 	Engine            string `json:"engine"`
 	Model             string `json:"model"`
+	Effort            string `json:"effort,omitempty"`
 	// Provider is the plugin id that served the evaluation (neutral serving
 	// identity, not a model provider). It is host-side evidence: the host's own ad
 	// hoc records and renderers carry it, while an empty value is omitted from the

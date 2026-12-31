@@ -136,6 +136,7 @@ func (w *WorkerLoop) recordResumedAutomatic(ctx context.Context, cp *executor.Ga
 	a := restored.auto
 	b := restored.sequence[gn]
 	record := evaluationRecord(&executor.TaskLease{TaskID: cp.TaskID, RequiredEngine: cp.RequiredEngine, Contract: executor.TaskContract{Model: cp.Model}}, b.From, b.To, gn, cp.RetryCount)
+	record.Effort = restored.effort
 	if err != nil {
 		if ctx.Err() != nil {
 			return nil, ctx.Err()

@@ -28,19 +28,39 @@ func (e *stageLeaseEngine) Execute(_ context.Context, lease executor.TaskLease, 
 // ADR 0022 section 2: a stage's engine, model and options reach the engine
 // through a per-invocation value. The lease the caller holds keeps what was
 // leased, whatever the stages selected.
-func TestStageSettingsLeaveCallerLeaseUnchanged(t *testing.T) {
+func TestStageSettingsLeaveCallerLeaseUnchanged(t *testing.T) { checkStageLease(t, "low") }
+
+func TestWorkflowGateEvaluation_EffectiveEffortAndLegacyDecode(t *testing.T) {
+	records := checkStageLease(t, "")
+	if len(records) != 2 || records[0].Effort != "high" || records[1].Effort != "" || records[0].SchemaVersion != 2 || records[1].SchemaVersion != 2 {
+		t.Fatalf("audits %+v", records)
+	}
+	var old executor.GateEvaluationRecord
+	if err := json.Unmarshal([]byte(`{"schema_version":1,"engine":"e"}`), &old); err != nil || old.Effort != "" || old.SchemaVersion != 1 {
+		t.Fatalf("legacy %+v %v", old, err)
+	}
+}
+
+func checkStageLease(t *testing.T, secondEffort string) []executor.GateEvaluationRecord {
 	t.Setenv("HOME", t.TempDir())
 	t.Setenv("WEFT_BUNDLED_PLUGIN_CACHE", t.TempDir())
 	raw := `process: {name: opaque}
 initial: draft
 states:
  - {name: draft, executor_action: compose, execution: {engine: alpha, model: alpha-model, options: {effort: high}}}
- - {name: inspect, executor_action: inspect, execution: {engine: beta, model: beta-model, options: {effort: low}}}
+ - {name: inspect, executor_action: inspect, execution: {engine: beta, model: beta-model}}
  - {name: done, terminal: true, terminal_kind: success}
 transitions:
  - {from: draft, to: [inspect]}
  - {from: inspect, to: [done]}
+gate_bindings:
+ - {transition: {from: draft, to: inspect}, gate: first}
+ - {transition: {from: inspect, to: done}, gate: second}
+gates: {first: {}, second: {}}
 `
+	if secondEffort != "" {
+		raw = strings.Replace(raw, "model: beta-model", "model: beta-model, options: {effort: "+secondEffort+"}", 1)
+	}
 	run := executor.RunBinding{RunID: "opaque-run", Attempt: 1, DispatchedAt: time.Now().UTC(), Placement: "adhoc", Lease: executor.LeaseRef{Token: "token", Generation: "generation"}}
 	leasedOptions := map[string]string{"effort": "leased"}
 	lease := &executor.TaskLease{
@@ -58,11 +78,13 @@ transitions:
 	}
 	engine := &stageLeaseEngine{}
 	var created []string
-	backend := &wfMockBackend{}
+	backend := &auditBackend{}
 	w := NewWorkflowRunner(backend, func(name string) (executor.RuntimeEngine, error) {
 		created = append(created, name)
 		return engine, nil
-	}, &wfMockProvisioner{rootDir: t.TempDir()}, nil)
+	}, &wfMockProvisioner{rootDir: t.TempDir()}, &wfMockGateRunner{fn: func(_ context.Context, n []string, _ gate.StageOutput) (*gate.RunResult, error) {
+		return &gate.RunResult{Accepted: true, Results: []gate.GateResult{{GateName: n[0], Passed: true}}}, nil
+	}})
 	w.executionSettingsVersion = executor.ExecutionSettingsVersion
 	w.runStates = &artifactRunState{c: executor.RunStateContext{Run: run, ExecutionID: "executor", AuthorRef: "executor", Subject: executor.RunStateSubject{TaskRef: "task"}, Workflow: executor.RunStateWorkflow{SHA256: "sha"}}}
 
@@ -74,7 +96,7 @@ transitions:
 	if len(engine.seen) != 2 || len(created) != 2 || created[0] != "alpha" || created[1] != "beta" {
 		t.Fatalf("stages did not select their engines: created=%v invocations=%d", created, len(engine.seen))
 	}
-	for i, want := range []struct{ engine, model, effort string }{{"alpha", "alpha-model", "high"}, {"beta", "beta-model", "low"}} {
+	for i, want := range []struct{ engine, model, effort string }{{"alpha", "alpha-model", "high"}, {"beta", "beta-model", secondEffort}} {
 		got := engine.seen[i]
 		if got.StageExecution == nil || got.StageExecution.Engine != want.engine || got.StageExecution.Model != want.model || got.StageExecution.Options["effort"] != want.effort {
 			t.Fatalf("stage %d invocation settings = %+v, want %+v", i, got.StageExecution, want)
@@ -93,6 +115,7 @@ transitions:
 	if lease.StageExecution != nil {
 		t.Errorf("caller lease StageExecution = %+v, want nil", lease.StageExecution)
 	}
+	return backend.records
 }
 
 // Source guard: in this package only applyStageSettings assigns a lease's

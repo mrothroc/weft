@@ -37,6 +37,7 @@ type RunCapabilities interface {
 	Workflow(executor.TaskSource, worker.EngineFactory, executor.Provisioner) *worker.WorkflowRunner
 }
 type AdhocDeps struct {
+	GateAudit                daemonproto.GateAuditProfile
 	FixRounds                bool
 	ClaimReporting           bool
 	Continuation             bool
@@ -792,7 +793,7 @@ func (p *PreparedDispatch) Submit(ctx context.Context) (out DispatchOutcome, err
 			return out, e
 		}
 		taskBinding = &binding
-		coordination = &taskcoord.Adapter{Authority: authority, Grant: grant, Binding: binding, Bootstrap: bootstrap, Call: call}
+		coordination = &taskcoord.Adapter{GateAudit: a.GateAudit, Authority: authority, Grant: grant, Binding: binding, Bootstrap: bootstrap, Call: call}
 		if e = p.checkFix(ctx); e != nil {
 			return out, e
 		}

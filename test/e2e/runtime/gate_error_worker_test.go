@@ -107,7 +107,7 @@ gates:
 		t.Fatalf("docs_current error rows=%d, want 1; history=%v", len(rows), history)
 	}
 	row := rows[0]
-	if row.GateName != "docs_current" || row.Outcome != "error" || row.Passed || row.ErrorClass != "malformed_evidence" || !strings.Contains(row.Diagnostic, "lease_root_mismatch") || row.TaskID != task || row.Engine != "codex" || row.Model != "" || row.Attempt != 1 || row.SchemaVersion != 1 || row.EvaluationID == "" || row.ProgressID == "" || row.FromState != "inspect" || row.ToState != "done" || row.PolicyAction != "none" || len(row.Violations) != 0 || row.UnavailabilityClass != "" || row.UnavailableReason != "" {
+	if row.GateName != "docs_current" || row.Outcome != "error" || row.Passed || row.ErrorClass != "malformed_evidence" || !strings.Contains(row.Diagnostic, "lease_root_mismatch") || row.TaskID != task || row.Engine != "codex" || row.Model != "" || row.Attempt != 1 || row.SchemaVersion != 2 || row.EvaluationID == "" || row.ProgressID == "" || row.FromState != "inspect" || row.ToState != "done" || row.PolicyAction != "none" || len(row.Violations) != 0 || row.UnavailabilityClass != "" || row.UnavailableReason != "" {
 		t.Fatalf("incorrect error audit: %+v", row)
 	}
 	if current["status"] != "blocked" {

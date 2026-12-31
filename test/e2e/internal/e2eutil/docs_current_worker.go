@@ -189,7 +189,7 @@ gate_bindings:
 		t.Fatal(err)
 	}
 	t.Logf("D2_DOCS_ROW %s", encoded)
-	if row.SchemaVersion != 1 || row.EvaluationID == "" || row.ProgressID == "" || row.TaskID != task || row.FromState != from || row.ToState != "done" || row.Attempt != 1 || row.Outcome != wantOutcome || row.Passed != wantPass || row.UnavailableReason != "" || row.PolicyAction != "none" || row.Engine != "codex" || row.Model != "" {
+	if row.SchemaVersion != 2 || row.EvaluationID == "" || row.ProgressID == "" || row.TaskID != task || row.FromState != from || row.ToState != "done" || row.Attempt != 1 || row.Outcome != wantOutcome || row.Passed != wantPass || row.UnavailableReason != "" || row.PolicyAction != "none" || row.Engine != "codex" || row.Model != "" {
 		t.Fatalf("unexpected docs_current audit: got=%+v want outcome=%s passed=%t", row, wantOutcome, wantPass)
 	}
 	if options.ReplaceRoot {

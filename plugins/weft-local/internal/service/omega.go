@@ -1,6 +1,7 @@
 package service
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -106,9 +107,9 @@ type evaluationKey struct {
 	legacy   bool
 }
 type omegaEvidence struct {
-	engine, model, gate, categories string
-	attempt                         int
-	passed                          bool
+	engine, model, effort, gate, categories string
+	attempt                                 int
+	passed                                  bool
 }
 
 func eligibleOmegaVerdict(r *GateEvaluationAudit) bool {
@@ -134,7 +135,7 @@ func (seen omegaEvaluations) observe(task string, r *GateEvaluationAudit, key st
 		id.legacy = true
 	}
 
-	data := omegaEvidence{r.Engine, r.Model, r.GateName, key, r.Attempt, r.Passed}
+	data := omegaEvidence{r.Engine, r.Model, r.Effort, r.GateName, key, r.Attempt, r.Passed}
 	if prev, ok := seen[id]; ok {
 		if prev != data {
 			return false, fmt.Errorf("conflicting gate evaluation at progress %s", r.ProgressID)
@@ -145,21 +146,31 @@ func (seen omegaEvaluations) observe(task string, r *GateEvaluationAudit, key st
 	return true, nil
 }
 
+type omegaKey struct{ engine, model, effort, gate string }
+
+func (k omegaKey) population(project string) *omegaPopulation {
+	return &omegaPopulation{score: daemonproto.OmegaScore{ProjectID: project, Model: k.model, Effort: k.effort, GateName: k.gate}, groups: map[string]*categoryGroup{}}
+}
+
 // EngineOmega reads receipts in one snapshot. No task state or audit is changed.
-func (s *TaskService) EngineOmega(ctx context.Context, q daemonproto.MetricsParams, since, now time.Time) (map[string]daemonproto.OmegaScore, error) {
+func (s *TaskService) EngineOmega(ctx context.Context, q daemonproto.MetricsParams, since, now time.Time) (map[string]daemonproto.EngineMetrics, error) {
 	if s.deps.Audit.Progress == nil {
 		return nil, fmt.Errorf("gate evaluation audit store unavailable")
 	}
-	populations := map[string]*omegaPopulation{}
-	population := func(engine string) *omegaPopulation {
-		if populations[engine] == nil {
-			populations[engine] = &omegaPopulation{score: daemonproto.OmegaScore{ProjectID: q.ProjectID, Model: q.Model, GateName: q.GateName}, groups: map[string]*categoryGroup{}}
+	groups := map[omegaKey]*omegaPopulation{}
+	// Keep a separate scalar for readers that cannot enumerate groups. Never
+	// widen its effort, even when a missing model calls for an engine rollup.
+	summaries := map[string]*omegaPopulation{}
+	summary := func(engine string) *omegaPopulation {
+		if summaries[engine] == nil {
+			summaries[engine] = omegaKey{engine, q.Model, q.Effort, q.GateName}.population(q.ProjectID)
 		}
-		return populations[engine]
+		return summaries[engine]
 	}
 	if q.Engine != "" {
-		population(q.Engine)
+		summary(q.Engine)
 	}
+	list := q.Model == "" || q.Effort == ""
 	err := storage.ReadTx(ctx, s.deps.Audit.Progress, func(tx storage.Store) error {
 		seen := omegaEvaluations{}
 		filter := storage.TaskProgressFilter{ProjectID: q.ProjectID, LoggedAfter: since, Limit: 512}
@@ -190,10 +201,22 @@ func (s *TaskService) EngineOmega(ctx context.Context, q daemonproto.MetricsPara
 				if !fresh {
 					continue
 				}
-				if q.Engine != "" && q.Engine != r.Engine || q.Model != "" && (q.Model != r.Model || q.GateName != r.GateName) {
+				if q.Effort != "" && q.Effort != r.Effort ||
+					q.Engine != "" && q.Engine != r.Engine ||
+					q.Model != "" && (q.Model != r.Model || q.GateName != r.GateName) {
 					continue
 				}
-				population(r.Engine).add(r, key, labels)
+				scalar := summary(r.Engine)
+				if q.Effort == r.Effort {
+					scalar.add(r, key, labels)
+				}
+				if list {
+					k := omegaKey{r.Engine, r.Model, r.Effort, r.GateName}
+					if groups[k] == nil {
+						groups[k] = k.population(q.ProjectID)
+					}
+					groups[k].add(r, key, labels)
+				}
 			}
 			if len(rows) < filter.Limit {
 				return nil
@@ -204,13 +227,27 @@ func (s *TaskService) EngineOmega(ctx context.Context, q daemonproto.MetricsPara
 	if err != nil {
 		return nil, err
 	}
-	out := map[string]daemonproto.OmegaScore{}
-	for engine, p := range populations {
+	out := map[string]daemonproto.EngineMetrics{}
+	for engine, p := range summaries {
 		score, err := p.finish(ctx)
 		if err != nil {
 			return nil, err
 		}
-		out[engine] = score
+		out[engine] = daemonproto.EngineMetrics{OmegaScore: score}
+	}
+	for k, p := range groups {
+		score, err := p.finish(ctx)
+		if err != nil {
+			return nil, err
+		}
+		entry := out[k.engine]
+		entry.Groups = append(entry.Groups, score)
+		out[k.engine] = entry
+	}
+	for _, entry := range out {
+		slices.SortFunc(entry.Groups, func(a, b daemonproto.OmegaScore) int {
+			return cmp.Or(cmp.Compare(a.Model, b.Model), cmp.Compare(a.Effort, b.Effort), cmp.Compare(a.GateName, b.GateName))
+		})
 	}
 	return out, nil
 }

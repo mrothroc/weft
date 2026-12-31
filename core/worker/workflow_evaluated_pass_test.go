@@ -102,10 +102,12 @@ func workflowEvidenceVerdict(t *testing.T, name, answer string) (*gate.RunResult
 
 type resumeEvidenceBackend struct {
 	resumeMockBackend
+	audits   []executor.GateEvaluationRecord
 	auditErr error
 }
 
-func (b *resumeEvidenceBackend) RecordGateEvaluation(context.Context, executor.GateEvaluationRecord) error {
+func (b *resumeEvidenceBackend) RecordGateEvaluation(_ context.Context, r executor.GateEvaluationRecord) error {
+	b.audits = append(b.audits, r)
 	return b.auditErr
 }
 
@@ -125,7 +127,11 @@ func TestWorkflowCheckpointEvaluatedPassCompletion(t *testing.T) {
 			cp := validCheckpoint(t)
 			payload := map[string]any{"root": cp.WorkspacePath, "task_id": cp.TaskID}
 			if !tc.legacy {
-				payload["completion_evidence"] = map[string]any{"version": 1, "evaluated_pass": tc.prior}
+				evidence := map[string]any{"version": 1, "evaluated_pass": tc.prior}
+				if tc.answer == "pass" {
+					evidence["effort"] = "high"
+				}
+				payload["completion_evidence"] = evidence
 			}
 			var err error
 			cp.StageOutput, err = json.Marshal(payload)
@@ -153,6 +159,15 @@ func TestWorkflowCheckpointEvaluatedPassCompletion(t *testing.T) {
 			}}
 			loop := newWorkerLoopForResume(backend, gates, store)
 			err = loop.processCheckpoint(t.Context(), &cp)
+			if tc.answer != "" {
+				want := ""
+				if tc.answer == "pass" {
+					want = "high"
+				}
+				if len(backend.audits) != 1 || backend.audits[0].Effort != want {
+					t.Fatalf("resumed audits %+v", backend.audits)
+				}
+			}
 			complete, escalate := len(backend.completeCalls), len(backend.escalateCalls)
 			switch {
 			case tc.complete:

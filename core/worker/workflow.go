@@ -23,7 +23,7 @@ type OmegaQuerier interface {
 }
 
 // OmegaQuery identifies the work that produced a rejected gate evaluation.
-type OmegaQuery struct{ TaskID, Engine, Model, GateName string }
+type OmegaQuery struct{ TaskID, Engine, Model, Effort, GateName string }
 
 // ScopedOmegaQuerier lets a provider resolve task scope even when the model is unknown.
 type ScopedOmegaQuerier interface {

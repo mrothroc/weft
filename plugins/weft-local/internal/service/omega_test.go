@@ -39,7 +39,7 @@ func TestLocalOmega_WindowAndSparseEvidence(t *testing.T) {
 		if !found {
 			t.Fatal("missing sparse score")
 		}
-		return s
+		return s.OmegaScore
 	}
 	write("one", "rejected", "completeness", 2)
 	rows, err := store.ListTaskProgress(ctx, storage.TaskProgressFilter{TaskID: task.ID})
@@ -70,5 +70,68 @@ func TestLocalOmega_WindowAndSparseEvidence(t *testing.T) {
 	write("two", "rejected", "style", 2)
 	if _, err := svc.EngineOmega(ctx, daemonproto.MetricsParams{}, before, time.Now()); err == nil {
 		t.Fatal("conflicting replay accepted")
+	}
+}
+
+func TestLocalOmega_GroupsAndFiltersByEffort(t *testing.T) {
+	ctx := t.Context()
+	svc, store := newPluginTestTaskService(t)
+	project := createProjectForPluginTasks(t, store)
+	task, err := svc.Create(ctx, model.CreateTask{ProjectID: project, Title: "effort"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = svc.Claim(ctx, task.ID, "owner"); err != nil {
+		t.Fatal(err)
+	}
+	write := func(id, effort, label string, version int) {
+		r := executor.GateEvaluationRecord{TaskID: task.ID, Engine: "e", Model: "m", GateName: "g", SchemaVersion: version, Effort: effort, EvaluationID: id, Attempt: 1, Outcome: "rejected", Violations: []gate.Violation{{Type: label}}}
+		if label == "" {
+			r.Passed = true
+			r.Outcome = "passed"
+		}
+		if err := svc.RecordGateEvaluation(ctx, task.ID, "owner", r); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for i, label := range []string{"a", "a", "b"} {
+		write(string(rune('a'+i)), "medium", label, 2)
+	}
+	for _, id := range []string{"d", "e", "f", "g", "h"} {
+		write(id, "high", "a", 2)
+	}
+	write("i", "high", "", 2)
+	q := daemonproto.MetricsParams{Engine: "e", ProjectID: project, Model: "m", GateName: "g"}
+	read := func(effort string) daemonproto.EngineMetrics {
+		q.Effort = effort
+		out, err := svc.EngineOmega(ctx, q, time.Time{}, time.Now())
+		if err != nil {
+			t.Fatal(err)
+		}
+		return out["e"]
+	}
+	groups := read("").Groups
+	if len(groups) != 2 || groups[0].Effort != "high" || groups[1].Effort != "medium" || groups[1].Omega != 1.0/3 || groups[1].Stable || groups[1].Pairs != 3 {
+		t.Fatalf("groups %+v", groups)
+	}
+	write("old", "", "a", 1)
+	write("empty", "", "a", 2)
+	write("d", "high", "a", 2)
+	if s := read(""); len(s.Groups) != 3 || s.SampleSize != 2 || s.Stable {
+		t.Fatalf("legacy %+v", s)
+	}
+	if s := read("high"); s.Effort != "high" || len(s.Groups) != 0 || s.SampleSize != 5 || s.Pairs != 10 || !s.Stable || s.Omega != 1 || s.VerdictCount != 6 || s.FirstAttemptPassRate == nil || *s.FirstAttemptPassRate != 1.0/6 {
+		t.Fatalf("high %+v", s)
+	}
+	if s := read("low"); s.Effort != "low" || s.Stable || s.VerdictCount != 0 {
+		t.Fatalf("miss %+v", s)
+	}
+	q.Model, q.GateName = "", ""
+	if s := read("high"); s.SampleSize != 5 || s.Effort != "high" || len(s.Groups) != 1 || s.Groups[0].Model != "m" {
+		t.Fatalf("effort rollup %+v", s)
+	}
+	write("d", "medium", "a", 2)
+	if _, err := svc.EngineOmega(ctx, q, time.Time{}, time.Now()); err == nil {
+		t.Fatal("conflicting effort accepted")
 	}
 }

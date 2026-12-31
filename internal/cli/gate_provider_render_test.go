@@ -72,7 +72,7 @@ func TestGateEvaluationLineNamesServingProvider(t *testing.T) {
 		if got := gr.Provider; got != wantProvider[gr.GateName] {
 			t.Fatalf("gate %q provider=%q, want %q", gr.GateName, got, wantProvider[gr.GateName])
 		}
-		record := executor.GateEvaluationRecord{SchemaVersion: 1, GateName: gr.GateName, Outcome: executor.GateEvaluationOutcomePassed}
+		record := executor.GateEvaluationRecord{SchemaVersion: 2, Effort: "high", GateName: gr.GateName, Outcome: executor.GateEvaluationOutcomePassed}
 		record.ApplyVerdict(&coreGate.RunResult{Accepted: gr.Passed, Results: []coreGate.GateResult{gr}})
 		payload, err := json.Marshal(record)
 		if err != nil {
@@ -92,6 +92,7 @@ func TestGateEvaluationLineNamesServingProvider(t *testing.T) {
 	_ = renderDispatchJSON(&out, dispatch.DispatchOutcome{RunID: "run-fixture", Observation: &worker.RunObservation{Events: receipts}}, nil)
 	var projected struct {
 		GateEvaluations []struct {
+			Effort   string `json:"effort"`
 			GateName string `json:"gate_name"`
 			Provider string `json:"provider"`
 		} `json:"gate_evaluations"`
@@ -103,6 +104,9 @@ func TestGateEvaluationLineNamesServingProvider(t *testing.T) {
 		t.Fatalf("gate_evaluations=%d, want 2:\n%s", len(projected.GateEvaluations), out.String())
 	}
 	for _, evaluation := range projected.GateEvaluations {
+		if evaluation.Effort != "high" {
+			t.Fatalf("lost effort: %s", out.String())
+		}
 		if got := evaluation.Provider; got != wantProvider[evaluation.GateName] {
 			t.Fatalf("JSON gate %q provider=%q, want %q", evaluation.GateName, got, wantProvider[evaluation.GateName])
 		}
@@ -127,6 +131,9 @@ func TestGateEvaluationUnavailableProviderIsEmpty(t *testing.T) {
 	}
 	var out bytes.Buffer
 	_ = renderDispatchJSON(&out, dispatch.DispatchOutcome{RunID: "run-fixture", Observation: &worker.RunObservation{Events: []executor.EventReceipt{{Accepted: true, Event: &executor.RunEvent{Kind: "gate_evaluation", Payload: payload}}}}}, nil)
+	if strings.Contains(out.String(), `"effort"`) {
+		t.Fatalf("unset effort leaked: %s", out.String())
+	}
 	if !strings.Contains(out.String(), `"provider":""`) {
 		t.Fatalf("unavailable gate JSON missing explicit empty provider: %s", out.String())
 	}
