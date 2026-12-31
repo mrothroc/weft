@@ -4,12 +4,10 @@ import (
 	"context"
 	"encoding/hex"
 	"errors"
-	"fmt"
 	"os"
 	"path/filepath"
 	"strconv"
 	"strings"
-	"syscall"
 
 	"wefthq.dev/weft/internal/freshness"
 )
@@ -102,8 +100,7 @@ func (l *linkedSource) removed(root string) freshness.Reason {
 	if err != nil {
 		return freshness.ReasonSourceProbeFailed
 	}
-	native, ok := info.Sys().(*syscall.Stat_t)
-	if !info.IsDir() || physical != l.common || !ok || fmt.Sprintf("%d.%d", native.Dev, native.Ino) != l.identity {
+	if !info.IsDir() || physical != l.common || !matchesLinkedSourceIdentity(info, l.identity) {
 		return freshness.ReasonSourceRepositoryInvalid
 	}
 	return ""

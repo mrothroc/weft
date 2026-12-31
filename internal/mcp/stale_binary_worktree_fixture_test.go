@@ -186,7 +186,10 @@ func newDevelopmentBuildFixture(t *testing.T) *developmentBuildFixture {
 	recipe, provenance = developmentFixtureMutation(t, recipe, provenance)
 	f.write(t, f.main, "Makefile", recipe)
 	f.write(t, f.main, "internal/mcp/stale_binary_provenance.go", provenance)
-	for _, path := range []string{"stale_binary.go", "daemon_freshness.go", "stale_binary_linked.go"} {
+	for _, path := range []string{
+		"stale_binary.go", "daemon_freshness.go", "stale_binary_linked.go",
+		"stale_binary_linked_unix.go", "stale_binary_linked_other.go",
+	} {
 		f.write(t, f.main, "internal/mcp/"+path, f.read(t, path))
 	}
 	entries, err = os.ReadDir("../freshness")
