@@ -19,7 +19,13 @@ INTERVAL = 300
 TIMEOUT_MARGIN = 300
 RUN_LIMIT = 43200 - TIMEOUT_MARGIN
 WINDOW = 24 * 60 * 60
+LOCK_WAIT = 5.0
+LOCK_RETRY = 0.05
 STOP = sys.argv[1:] == ["check", "--stop"]
+
+
+class LockTimeout(TimeoutError):
+    pass
 
 
 def encode(value):
@@ -180,8 +186,16 @@ def session_path(root, session):
 
 @contextmanager
 def locked(path):
+    deadline = time.monotonic() + LOCK_WAIT
     with path.with_suffix(".lock").open("a") as lock:
-        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        while True:
+            try:
+                fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                break
+            except BlockingIOError:
+                if time.monotonic() >= deadline:
+                    raise LockTimeout("Record is busy; try again.") from None
+                time.sleep(LOCK_RETRY)
         yield json.loads(path.read_bytes()) if path.exists() else {}
 
 
@@ -240,6 +254,14 @@ def poll(path, parent, window, immediate, end):
     return deadlines
 
 
+def wait_until(wake, flag, parent):
+    while time.monotonic() < wake and not flag.exists():
+        if os.getppid() != parent:
+            return False
+        time.sleep(min(1, max(0, wake - time.monotonic())))
+    return True
+
+
 def watch():
     started = time.monotonic()
     parent = os.getppid()
@@ -276,7 +298,18 @@ def watch():
                 immediate = True
             except FileNotFoundError:
                 pass
-            live = poll(path, parent, window, immediate, end)
+            try:
+                live = poll(path, parent, window, immediate, end)
+            except LockTimeout:
+                # Another process holds the record lock; skip this cycle and
+                # keep watching instead of ending the watcher.
+                if os.getppid() != parent:
+                    return
+                wake = time.monotonic() + min(interval, max(0, end - time.monotonic()))
+                if not wait_until(wake, flag, parent):
+                    return
+                immediate = False
+                continue
             if not live:
                 return
             # Allow one bounded lookup per live ID before the run ends.
@@ -287,10 +320,8 @@ def watch():
                       "Nothing needs doing. Watching continues.", file=sys.stderr)
                 sys.exit(2)
             wake = time.monotonic() + min(interval, remaining, min(live) - time.time())
-            while time.monotonic() < wake and not flag.exists():
-                if os.getppid() != parent:
-                    return
-                time.sleep(min(1, max(0, wake - time.monotonic())))
+            if not wait_until(wake, flag, parent):
+                return
             immediate = False
 
 
