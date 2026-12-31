@@ -171,6 +171,18 @@ type dispatchCLIParams struct {
 	fixBase, fixFeedback string
 }
 
+func runTimeoutFromFlags(f *pflag.FlagSet) (*time.Duration, error) {
+	if !f.Changed("timeout") {
+		return nil, nil
+	}
+	raw, _ := f.GetString("timeout")
+	parsed, err := time.ParseDuration(strings.TrimSpace(raw))
+	if err != nil || parsed <= 0 {
+		return nil, fmt.Errorf("--timeout must be a positive duration such as 45m, got %q", raw)
+	}
+	return &parsed, nil
+}
+
 func dispatchParamsFromFlags(cmd *cobra.Command, args []string) (dispatchCLIParams, error) {
 	taskID, err := selectedTaskID(cmd, args)
 	if err != nil {
@@ -234,14 +246,9 @@ func dispatchParamsFromFlags(cmd *cobra.Command, args []string) (dispatchCLIPara
 		return dispatchCLIParams{}, dispatch.RefuseInput(dispatch.ReasonPromptTooLarge, fmt.Errorf("--prompt exceeds the %d-byte prompt limit", maxPromptBytes))
 	}
 
-	var runTimeout *time.Duration
-	if timeoutChanged {
-		raw, _ := cmd.Flags().GetString("timeout")
-		parsed, err := time.ParseDuration(strings.TrimSpace(raw))
-		if err != nil || parsed <= 0 {
-			return dispatchCLIParams{}, dispatch.RefuseInput(dispatch.ReasonTimeoutInvalid, fmt.Errorf("--timeout must be a positive duration such as 45m, got %q", raw))
-		}
-		runTimeout = &parsed
+	runTimeout, err := runTimeoutFromFlags(cmd.Flags())
+	if err != nil {
+		return dispatchCLIParams{}, dispatch.RefuseInput(dispatch.ReasonTimeoutInvalid, err)
 	}
 
 	projectID, _ := cmd.Flags().GetString("project-id")

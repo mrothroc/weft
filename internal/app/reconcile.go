@@ -80,7 +80,7 @@ func (a *App) Reconcile(ctx context.Context, req reconcile.Request, source recon
 		return nil, refused(e)
 	}
 	if !actions || !runtime || !mode.LocalLifecycle || mode.RemoteEnqueue {
-		return nil, &reconcile.Refusal{Reason: "actions_unsupported", Diagnostic: "upgrade the selected provider for reconciliation actions"}
+		return nil, &reconcile.Refusal{Reason: "actions_unsupported", Diagnostic: "--apply requires a local daemon and storage owner with runtime reconciliation and " + daemonproto.CapabilityReconcileActions + ". The weft-local owner implements both."}
 	}
 	res, err := inquiry.Apply(ctx, report, submit)
 	if e := check(); e != nil {
