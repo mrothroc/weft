@@ -629,6 +629,28 @@ invalidates it. The host renders the closed reason with its own message and next
 step on the CLI and in the MCP result. Provider text and binding details stay
 private.
 
+#### Optional dispatch refusal read
+
+`dispatch_refusal_read_v1` is a read-only lookup on the original daemon or
+named placement component. Ordinary submission does not require it. Use
+`DecodeDispatchRefusalReadParams` on ingress and
+`DecodeDispatchRefusalReadResult` against the exact sent parameters on return.
+Match the authenticated tenant, namespace, provider key, placement, run and
+canonical request digest against retained admission history. Pool additionally
+binds the lifecycle binding and acceptance effect ID. Named placement uses
+the digest of the inner enqueue request.
+
+Echo the identity. Return the decision (`accepted`, `unknown` or `refused`),
+`final_for_occurrence`, and separate `session` and `lease` states (`active`,
+`inactive` or `unknown`). A refusal requires a stable SHA-256 decision digest.
+Only a durable veto covering **all** deliveries can certify final refusal.
+The provider must exclude any past acceptance and prevent later acceptance,
+session activation or grants even for delayed requests. Report inactivity
+only from a coherent read of the owning reservation and lease authorities.
+An outstanding reservation counts as active. Return unknown when the record
+cannot establish these facts. Never create a veto on read or infer one from
+queue absence, current policy or a single invocation error.
+
 #### Optional pool options resolution
 
 A daemon component may advertise `daemon:resolve-pool-options-v1` to serve

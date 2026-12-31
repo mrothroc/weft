@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -10,19 +11,25 @@ import (
 	"path/filepath"
 	"strings"
 	"wefthq.dev/weft/core/jsonstrict"
+	"wefthq.dev/weft/core/plugin/daemonproto"
+	"wefthq.dev/weft/internal/app"
 	"wefthq.dev/weft/internal/daemon/dispatch/admissionstore"
+	"wefthq.dev/weft/internal/plugin"
 	"wefthq.dev/weft/internal/storepaths"
 )
 
 func newDispatchRecoveryCommand() *cobra.Command {
 	parent := &cobra.Command{Use: "dispatch-recovery", Short: "Inspect and audit recovery of uncertain dispatch lifecycle effects"}
-	for _, action := range []string{"inspect", "begin", "complete"} {
+	for _, action := range []string{"inspect", "begin", "complete", "settle-refused"} {
 		command := &cobra.Command{Use: action, Args: cobra.NoArgs, SilenceUsage: true, RunE: runDispatchRecovery}
 		command.Flags().String("root", "", "absolute project root containing the existing daemon journal")
 		command.Flags().String("admission-key", "", "recorded occurrence key")
 		command.Flags().String("run-id", "", "exact recorded run")
 		command.Flags().String("scope", "", "exact scope if the journal contains ambiguity")
 		command.Flags().String("actor", "", "operator identity recorded in the audit")
+		if action == "settle-refused" {
+			command.Flags().String("reason", "", "operator reason retained in the audit (omit secrets)")
+		}
 		if action == "begin" {
 			command.Flags().String("expected-plan", "", "plan digest from inspect")
 		}
@@ -54,6 +61,31 @@ func runDispatchRecovery(cmd *cobra.Command, _ []string) error {
 	switch cmd.Name() {
 	case "inspect":
 		view, err = journal.InspectRecovery(cmd.Context(), sel, actor)
+	case "settle-refused":
+		reason, _ := cmd.Flags().GetString("reason")
+		if strings.TrimSpace(reason) == "" || strings.TrimSpace(actor) == "" {
+			return errors.New("--actor and --reason are required")
+		}
+		if explicitDBSelection() {
+			return errors.New("use --root alone to select the recorded dispatch provider")
+		}
+		var cleanup func()
+		defer func() {
+			if cleanup != nil {
+				cleanup()
+			}
+		}()
+		view, err = journal.SettleRefused(cmd.Context(), sel, actor, reason, func(ctx context.Context, r admissionstore.Record, p daemonproto.DispatchRefusalReadParams) (json.RawMessage, func() error, error) {
+			router, closeRoute, e := newOneShotDaemonRouter(root, "settle-refused", daemonproto.MethodDispatchRefusalRead)
+			if e != nil {
+				if plugin.IsDaemonRestartRequired(e) {
+					return nil, nil, e
+				}
+				return nil, nil, admissionstore.ErrRefusalUnproven
+			}
+			cleanup = closeRoute
+			return app.DispatchRefusalReader(root, router)(ctx, r, p)
+		})
 	case "begin":
 		plan, _ := cmd.Flags().GetString("expected-plan")
 		if strings.TrimSpace(plan) == "" {
