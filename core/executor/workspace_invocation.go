@@ -8,6 +8,8 @@ import (
 // ManagedWorkspaceGit describes the current acquisition's Git locations. It is
 // invocation-local evidence, not lease authority or a serialized permission.
 type ManagedWorkspaceGit struct {
+	SourceCommonDir                                string
+	PrivateStore                                   bool
 	RootDir, SourceRoot, CommonDir, GitDir, Branch string
 }
 

@@ -67,7 +67,7 @@ func (r WorktreeRecord) validateFleetPublication() error {
 	switch r.FleetRetentionReason {
 	case "":
 	case fleetTerminalUnconfirmed, fleetPublicationUnconfirmed, fleetDrainUnproven, fleetClearancePending:
-		if r.Version < WorktreeRecordVersion {
+		if r.Version < worktreeFleetVersion {
 			return errors.New("legacy record cannot carry fleet retention evidence")
 		}
 	default:
@@ -78,7 +78,7 @@ func (r WorktreeRecord) validateFleetPublication() error {
 		return nil
 	}
 	lease, bound := r.LeaseReference()
-	if r.Version < WorktreeRecordVersion || r.State != worktreeRecordReady || !bound ||
+	if r.Version < worktreeFleetVersion || r.State != worktreeRecordReady || !bound ||
 		i.Run.RunID != r.RunID || i.Run.Lease != lease || i.Descriptor.validateBinding(i.Run) != nil ||
 		i.BaseOID != r.BaseCommit || i.Descriptor.BaseOID != i.BaseOID || !fleetGitOID(i.HeadOID) ||
 		len(i.HeadOID) != len(i.BaseOID) || len(i.EndpointDigest) != 64 || !validResultObjectID(i.EndpointDigest) {

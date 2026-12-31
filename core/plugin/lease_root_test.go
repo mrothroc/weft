@@ -43,3 +43,18 @@ func TestLeaseRootMessageContract(t *testing.T) {
 		t.Fatal("null context accepted")
 	}
 }
+
+func TestPrivateAdhocLeaseRootCorrelation(t *testing.T) {
+	c := LeaseRootCorrelation{RunID: "run", ExecutionID: "execution"}
+	if c.Valid() {
+		t.Fatal("missing task accepted")
+	}
+	c.Taskless = true
+	if !c.Valid() {
+		t.Fatal("taskless run refused")
+	}
+	c.TaskID = "task"
+	if c.Valid() {
+		t.Fatal("ambiguous binding accepted")
+	}
+}
