@@ -30,6 +30,8 @@ type RefusalGuidance struct {
 	Kind, Cause, NextStep string
 }
 
+const implementationDependenciesBlocked = "implementation_dependencies_blocked"
+
 var guidance = map[string]RefusalGuidance{
 	"FIX_INPUT_INVALID":                             {Cause: "Invalid fix request.", NextStep: "Supply one stored ad hoc task, --fix-base and --fix-feedback-file together."},
 	"FIX_FEEDBACK_INVALID":                          {Cause: "Review text is unavailable or invalid.", NextStep: "Supply a nonblank UTF-8 regular file up to 64 KiB."},
@@ -80,6 +82,7 @@ var guidance = map[string]RefusalGuidance{
 	"DISPATCH_FLAG_UNSUPPORTED":                 {Cause: "The flag is not supported by the selected placement.", NextStep: "Use --placement adhoc or remove the flag."},
 	adhoclease.ErrorKindEffectRootMismatch:      {Cause: "The store's effect root differs from its pinned locator.", NextStep: "Run with `WEFT_RUNTIME_DIR` set to the pinned root."},
 	"adhoc_dispatch_prepare_failed":             {Cause: "The host could not finish the reported preparation step.", NextStep: "Correct the reported source, task or executor problem before dispatch."},
+	implementationDependenciesBlocked:           {Cause: "The provider refused the ad hoc reservation because the task has unfinished direct dependencies.", NextStep: "Complete the blocking tasks, or remove an obsolete dependency with `weft tasks remove_dep --task-id <task-id> --depends-on-task-id <blocker-task-id>`, then dispatch again."},
 	daemonproto.RefusalKindClaimedByOther:       {Cause: "The task is already claimed by another actor, so ad hoc preparation could not reserve it.", NextStep: "Run `weft tasks get --task-id <task-id>` to check the current claim. Release a stale claim with `weft tasks release --task-id <task-id> --agent-id <claimant>` (or have that claimant release it), then dispatch again."},
 	daemonproto.RefusalKindStatusNotClaimable:   {Cause: "The task status is not claimable, so ad hoc preparation could not reserve it.", NextStep: "Run `weft tasks get --task-id <task-id>` to check the current status, then move the task to a claimable status with `weft tasks update --task-id <task-id> --status <claimable-status> --agent-id <agent-id>` before dispatching again."},
 	"adhoc_task_binding_retained":               {Cause: "The task still has an unresolved ad hoc binding left by an earlier run.", NextStep: "Run the reported recover-binding command and follow its instructions for checking the claim."},
@@ -187,6 +190,30 @@ func (e *adhocInputError) ReasonCode() string {
 }
 func InvalidAdhocInput(err error) error { return &adhocInputError{err} }
 
+// typedProviderPreconditionRefusal recognizes the bounded refusal token a
+// provider returns on a refused reserve receipt. The receipt carries no typed
+// field for policy preconditions, so the stable check name is the token prefix.
+func typedProviderPreconditionRefusal(err error) (check, token string) {
+	if err == nil {
+		return "", ""
+	}
+	if joined, ok := err.(interface{ Unwrap() []error }); ok {
+		for _, inner := range joined.Unwrap() {
+			if check, token := typedProviderPreconditionRefusal(inner); check != "" {
+				return check, token
+			}
+		}
+		return "", ""
+	}
+	if message := strings.TrimSpace(err.Error()); message == implementationDependenciesBlocked || strings.HasPrefix(message, implementationDependenciesBlocked+"_") {
+		return implementationDependenciesBlocked, message
+	}
+	if inner := errors.Unwrap(err); inner != nil {
+		return typedProviderPreconditionRefusal(inner)
+	}
+	return "", ""
+}
+
 func DiagnoseAdhoc(out DispatchOutcome, err error) *AdhocDiagnostic {
 	if err == nil {
 		return nil
@@ -211,6 +238,7 @@ func DiagnoseAdhoc(out DispatchOutcome, err error) *AdhocDiagnostic {
 	workflow, workflowRefused := AsWorkflowSelectionRefusal(err)
 	var workflowRange *worker.RangeError
 	var reason interface{ ReasonCode() string }
+	preconditionCheck, preconditionToken := typedProviderPreconditionRefusal(err)
 	var published interface {
 		PublicAdhocError() *transport.ProtocolError
 	}
@@ -246,6 +274,8 @@ func DiagnoseAdhoc(out DispatchOutcome, err error) *AdhocDiagnostic {
 				d.ErrorKind = "adhoc_dispatch_provider_refused"
 			}
 		}
+	} else if preconditionCheck != "" {
+		d.ErrorKind = preconditionCheck
 	} else if out.Observation != nil && d.ErrorKind == "adhoc_dispatch_prepare_failed" {
 		d.ErrorKind = "adhoc_dispatch_run_failed"
 		// A typed run reason with its own guidance row names a specific remedy.
@@ -290,7 +320,11 @@ func DiagnoseAdhoc(out DispatchOutcome, err error) *AdhocDiagnostic {
 		d.NextStep = fmt.Sprintf("Run with WEFT_RUNTIME_DIR set to %s and redispatch.", shellWord(effectRoot.PinnedRuntimeRoot()))
 	}
 	if protocol == nil {
-		d.Message = err.Error()
+		if preconditionCheck != "" {
+			d.Message = preconditionToken
+		} else {
+			d.Message = err.Error()
+		}
 	}
 	if budget, ok := gateBudgetFailure(out, err); ok {
 		d.setGateBudget(out, budget)
