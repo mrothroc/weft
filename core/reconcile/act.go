@@ -179,7 +179,7 @@ func (i Item) skipReason() string {
 func actionKey(id Identity, a Action) string {
 	h := sha256.New()
 	for _, v := range []string{string(id.Entity.Kind), id.Entity.ID, id.Revision, string(a.Kind), string(a.Subject.Kind), a.Subject.ID} {
-		fmt.Fprintf(h, "%d:%s", len(v), v)
+		_, _ = fmt.Fprintf(h, "%d:%s", len(v), v) // hash.Hash.Write never returns an error.
 	}
 	return "reconcile:v1:" + hex.EncodeToString(h.Sum(nil))
 }
