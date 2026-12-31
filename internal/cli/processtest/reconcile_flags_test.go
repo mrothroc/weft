@@ -19,6 +19,13 @@ import (
 	"wefthq.dev/weft/internal/executor/executortest"
 )
 
+func closeBatchDB(t *testing.T, db *sql.DB) {
+	t.Helper()
+	if err := db.Close(); err != nil {
+		t.Errorf("close batch fixture database: %v", err)
+	}
+}
+
 // As in TestReconcileReleaseApplyPlacementDiagnostics, missing HEAD stops
 // each run after admission, before an external agent can execute.
 func readyBatch(t *testing.T) (readJSONProject, []string, []string) {
@@ -34,7 +41,7 @@ func readyBatch(t *testing.T) (readJSONProject, []string, []string) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer db.Close()
+	defer closeBatchDB(t, db)
 	if _, err = db.Exec("UPDATE releases SET status='in_progress' WHERE id=?", release); err != nil {
 		t.Fatal(err)
 	}
@@ -165,7 +172,7 @@ func requireInvalidReconcile(t *testing.T, f readJSONProject, args []string, fla
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer db.Close()
+	defer closeBatchDB(t, db)
 	var n int
 	if err = db.QueryRow("SELECT count(*) FROM sqlite_master WHERE name='dispatch_admissions'").Scan(&n); err != nil {
 		t.Fatal(err)
