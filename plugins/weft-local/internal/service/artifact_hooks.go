@@ -91,7 +91,7 @@ func (s ArtifactHookService) Invoke(ctx context.Context, r executor.ArtifactRequ
 			return fail("ARTIFACT_HOOK_FAILED", err)
 		}
 		if !allowed {
-			return fail("ARTIFACT_REVISION_CONFLICT", fmt.Errorf("draft %q belongs to %.128q; ask the operator to inspect the original publication, failure and release", d.ID, d.Author))
+			return fail("ARTIFACT_REVISION_CONFLICT", fmt.Errorf("draft %q belongs to %.128q; ask the operator to inspect the original publication, failure and release, or discard the draft with `designs delete`; warning: designs delete can remove linked attestations", d.ID, d.Author))
 		}
 		// The old ID stays readable. Publish creates a new authorship cycle.
 		d = nil
