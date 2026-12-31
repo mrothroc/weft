@@ -121,6 +121,7 @@ func ahFreshness(t *testing.T, h ahHost) {
 		s := h.owned(t)
 		f := e2eutil.NewIsolatedEnv(t)
 		binary := ahCopyHost(t, h)
+		private := ahGit(t, s.Source, f.Env, "rev-parse", "--absolute-git-dir")
 		moved := s.Source + "-hidden"
 		if err := os.Rename(s.Source, moved); err != nil {
 			t.Fatal(err)
@@ -130,8 +131,12 @@ func ahFreshness(t *testing.T, h ahHost) {
 				t.Fatal(err)
 			}
 		})
+		// A rename leaves the private registration behind, ruling out clean teardown.
+		if info, err := os.Stat(private); err != nil || !info.IsDir() {
+			t.Fatalf("expected retained worktree registration at %q: %v", private, err)
+		}
 		m := ahStartMCP(t, binary, f, false)
-		ahRefusal(t, m.docs(t, "get", "platform-overview"), m, "unverifiable", "source_missing")
+		ahRefusal(t, m.docs(t, "get", "platform-overview"), m, "unverifiable", "source_repository_invalid")
 		h.observe("mcp_refusal", -1, "unverifiable")
 	})
 	t.Run("d_install_recipe_convergence_artifact", func(t *testing.T) {

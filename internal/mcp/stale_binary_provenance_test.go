@@ -16,6 +16,7 @@ import (
 	"time"
 
 	gomcp "github.com/mark3labs/mcp-go/mcp"
+	"wefthq.dev/weft/internal/freshness"
 )
 
 // Supply the running revision separately from the current source checkout.
@@ -138,7 +139,7 @@ func fixtureDeps(path string) stalenessDeps {
 		return filepath.Join(filepath.Dir(path), "internal", "mcp", "stale_binary_provenance.go")
 	}
 	d.releaseStamp = ""
-	d.revisionStamp, d.modifiedStamp = "", ""
+	d.revisionStamp, d.modifiedStamp, d.linkedStamp = "", "", ""
 	d.git = func(context.Context, string) (string, error) {
 		return strings.Repeat("a", 40) + "\n" + filepath.Dir(path) + "\n", nil
 	}
@@ -552,10 +553,10 @@ func TestStaleBinaryWatcher_DevelopmentLinkerStamp(t *testing.T) {
 	revision := strings.Repeat("a", 40)
 	if os.Getenv("WEFT_TEST_DEVELOPMENT_STAMP") == "" {
 		stamps := regexp.MustCompile(`-X\s+wefthq\.dev/weft/internal/mcp\.[A-Za-z_][A-Za-z0-9_]*=[^\s"']+`).FindAllString(developmentRecipe(t), -1)
-		if len(stamps) != 2 {
-			t.Fatalf("expected two development MCP stamps, got %v", stamps)
+		if len(stamps) != 3 {
+			t.Fatalf("expected three development MCP stamps, got %v", stamps)
 		}
-		flags := strings.NewReplacer("$$weft_revision", revision, "$$weft_modified", "false").Replace(strings.Join(stamps, " "))
+		flags := strings.NewReplacer("$$weft_revision", revision, "$$weft_modified", "false", "$$weft_linked", "fixture").Replace(strings.Join(stamps, " "))
 		ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 		defer cancel()
 		cmd := exec.CommandContext(ctx, "go", "test", "-count=1", "-run", "^TestStaleBinaryWatcher_DevelopmentLinkerStamp$", "-ldflags", flags, "wefthq.dev/weft/internal/mcp")
@@ -570,7 +571,7 @@ func TestStaleBinaryWatcher_DevelopmentLinkerStamp(t *testing.T) {
 	production := productionStalenessDeps()
 	d.revisionStamp, d.modifiedStamp = production.revisionStamp, production.modifiedStamp
 	d.buildInfo = func() (*debug.BuildInfo, bool) { return nil, false }
-	if d.revisionStamp != revision || d.modifiedStamp != "false" {
+	if production.linkedStamp != "fixture" || d.revisionStamp != revision || d.modifiedStamp != "false" {
 		t.Fatalf("symbols not linked: %q %q", d.revisionStamp, d.modifiedStamp)
 	}
 	if s := newStaleBinaryWatcherWithDeps(d).status(); s.freshness != "current" || s.buildRevision != revision {
@@ -664,9 +665,73 @@ func TestStaleBinaryWatcher_DevelopmentStampRecipe(t *testing.T) {
 				t.Fatalf("unexpected go argv: %s", data)
 			}
 			want := "-X wefthq.dev/weft/internal/cli.Version=0.0.0-dev -X wefthq.dev/weft/internal/mcp.developmentBuildRevision=" + revision + " -X wefthq.dev/weft/internal/mcp.developmentBuildModified=" + modified
-			if lines[3] != want {
+			want += " -X wefthq.dev/weft/internal/mcp.developmentBuildLinkedSource="
+			if scenario == "linked" {
+				if !strings.HasPrefix(lines[3], want+"v1.") {
+					t.Fatalf("missing linked stamp %s", lines[3])
+				}
+			} else if lines[3] != want {
 				t.Fatalf("stamp argv\ngot  %q\nwant %q", lines[3], want)
 			}
 		})
 	}
+}
+
+func TestLinkedSourceCacheAndIdentity(t *testing.T) {
+	enableStalenessGuard(t)
+	base, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	root := filepath.Join(base, "install tree")
+	main := filepath.Join(base, "primary tree")
+	if err := os.Mkdir(main, 0700); err != nil {
+		t.Fatal(err)
+	}
+	fixtureGit(t, main, "init", "-q")
+	fixtureGit(t, main, "commit", "--allow-empty", "-qm", "base")
+	rev := fixtureGit(t, main, "rev-parse", "HEAD")
+	fixtureGit(t, main, "worktree", "add", "--detach", root, rev)
+	d := fixtureDeps(writeFakeBinary(t, "weft"))
+	d.sourceLocation = func() string { return filepath.Join(root, "internal", "mcp", "file.go") }
+	d.revisionStamp, d.modifiedStamp = rev, "false"
+	d.buildInfo = func() (*debug.BuildInfo, bool) { return nil, false }
+	cmd := exec.Command("sh", "../scripts/development-go-build", root, "--linked-source", rev)
+	cmd.Env = append(os.Environ(), "GIT_DIR=/missing")
+	out, err := cmd.Output()
+	if err != nil || len(out) == 0 {
+		t.Fatalf("stamp: %s %v", out, err)
+	}
+	d.linkedStamp = strings.TrimSuffix(string(out), "\n")
+	now := time.Now()
+	d.now = func() time.Time { return now }
+	d.git = runStalenessGit
+	t.Setenv("GIT_DIR", "/missing")
+	w := newStaleBinaryWatcherWithDeps(d)
+	if w.status().refuses() {
+		t.Fatal(w.status())
+	}
+	fixtureGit(t, main, "worktree", "move", root, root+" moved")
+	now = now.Add(stalenessCacheTTL)
+	assertGuardRefusal(t, w, string(freshness.StateUnverifiable), string(freshness.ReasonSourceRepositoryInvalid))
+	fixtureGit(t, main, "worktree", "remove", root+" moved")
+	now = now.Add(stalenessCacheTTL)
+	if s := w.status(); s.refuses() || s.sourceRevision != rev || s.commonDir == "" {
+		t.Fatal(s)
+	}
+	fixtureGit(t, main, "commit", "--allow-empty", "-qm", "advance")
+	if w.status().refuses() {
+		t.Fatal("cache not retained")
+	}
+	now = now.Add(stalenessCacheTTL)
+	assertGuardRefusal(t, w, string(freshness.StateStale), string(freshness.ReasonSourceRevisionMismatch))
+	if err := os.Rename(main, main+".old"); err != nil {
+		t.Fatal(err)
+	}
+	fixtureGit(t, base, "clone", "-q", main+".old", main)
+	fixtureGit(t, main, "checkout", "--detach", rev)
+	now = now.Add(stalenessCacheTTL)
+	assertGuardRefusal(t, w, string(freshness.StateUnverifiable), string(freshness.ReasonSourceRepositoryInvalid))
+	d.linkedStamp += ".extra"
+	assertGuardRefusal(t, newStaleBinaryWatcherWithDeps(d), string(freshness.StateUnverifiable), string(freshness.ReasonBuildProvenanceInvalid))
 }
