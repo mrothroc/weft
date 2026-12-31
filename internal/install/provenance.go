@@ -41,14 +41,17 @@ type provenanceHeader struct {
 //
 //	stem=custom-workflow→weft-platform-custom-workflow
 func (p provenanceHeader) String() string {
-	stem := p.RequestedStem
-	if p.FinalStem != "" && p.FinalStem != p.RequestedStem {
-		stem = fmt.Sprintf("%s→%s", p.RequestedStem, p.FinalStem)
-	}
 	return fmt.Sprintf(
 		"<!-- weft-managed: source=%s/%s stem=%s hash=%s -->",
-		p.SourcePlugin, p.SourceID, stem, p.ContentHashShort,
+		p.SourcePlugin, p.SourceID, p.stem(), p.ContentHashShort,
 	)
+}
+
+func (p provenanceHeader) stem() string {
+	if p.FinalStem != "" && p.FinalStem != p.RequestedStem {
+		return fmt.Sprintf("%s→%s", p.RequestedStem, p.FinalStem)
+	}
+	return p.RequestedStem
 }
 
 // shortHash returns the first 12 hex chars of a "sha256:<hex>" string.
