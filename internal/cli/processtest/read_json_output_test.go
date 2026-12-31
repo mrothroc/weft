@@ -297,6 +297,7 @@ func seedReadJSONCases(t *testing.T, f readJSONProject, registry string) []jsonR
 		{"docs list", nil, expectJSONArray("name", "platform-overview")},
 		{"plugin list", nil, expectJSONArray("name", "weft-local")},
 		{"plugin search", []string{"fixture", "--registry", registry}, expectJSONArray("name", "read-json-fixture")},
+		{"skill list", nil, expectJSONArray("stem", "doc-currency")},
 		{"worker list", nil, expectJSONField("workers", []any{})},
 		{"worker fleet list", []string{"--config", f.fleetConfig(t)}, expectJSONField("enrollments", []any{})},
 		{"workspace list", nil, expectJSONArray("name", "read-json-workspace")},
