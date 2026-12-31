@@ -1,6 +1,7 @@
 package dispatch
 
 import (
+	"errors"
 	"math"
 	"strings"
 	"testing"
@@ -106,5 +107,19 @@ func TestGateRetryTimeout(t *testing.T) {
 		if got := gateRetryTimeout(b); got != tc.want {
 			t.Errorf("effective=%s got=%s want=%s", tc.effective, got, tc.want)
 		}
+	}
+}
+
+func TestGenuinePreparationFailureStaysPrepareFailed(t *testing.T) {
+	err := errors.New("prepare dispatch workspace: source root unavailable")
+	d := DiagnoseAdhoc(DispatchOutcome{Placement: "adhoc", TaskID: "item"}, err)
+	if d == nil || d.ErrorKind != "adhoc_dispatch_prepare_failed" {
+		t.Fatalf("genuine preparation failure diagnostic = %+v", d)
+	}
+	if d.Cause != guidance["adhoc_dispatch_prepare_failed"].Cause || d.NextStep != guidance["adhoc_dispatch_prepare_failed"].NextStep {
+		t.Fatalf("genuine preparation failure changed generic guidance: %+v", d)
+	}
+	if d.Message != err.Error() {
+		t.Fatalf("genuine preparation failure lost its message: %+v", d)
 	}
 }

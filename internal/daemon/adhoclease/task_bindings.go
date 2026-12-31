@@ -156,13 +156,23 @@ func (s *Store) ActivateTaskBinding(ctx context.Context, g Grant, b TaskBinding)
 }
 
 // CloseTaskIntent is invocation/recovery bookkeeping only. It releases nothing.
+// A binding already closed by an acknowledged refusal needs no close intent.
 func (s *Store) CloseTaskIntent(ctx context.Context, g Grant, b TaskBinding) error {
 	return s.withGate(ctx, g.Run.RunID, false, func() error {
 		if err := s.CheckReference(ctx, g); err != nil {
 			return err
 		}
-		if err := s.requireTaskBinding(ctx, g, b); err != nil {
+		var phase string
+		err := s.db.QueryRowContext(ctx, `SELECT phase FROM adhoc_task_bindings WHERE binding_id=? AND lease_token=? AND plugin_owner=? AND plugin_store_id=? AND task_ref=? AND actor_id=? AND reservation_id=?`,
+			b.ID, g.Run.Lease.Token, b.PluginOwner, b.StoreID, g.TaskRef, b.ActorID, b.ReservationID).Scan(&phase)
+		if errors.Is(err, sql.ErrNoRows) {
+			return ErrConflict
+		}
+		if err != nil {
 			return err
+		}
+		if phase == "closed" {
+			return nil
 		}
 		return s.deferBindingIntent(ctx, b, nil)
 	})
