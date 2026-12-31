@@ -53,8 +53,12 @@ build: stage-bundled-binary
 	else \
 		weft_revision=''; weft_modified=''; \
 	fi; \
+	weft_linked=''; \
+	if [ -f "$(CURDIR)/.git" ] && [ -n "$$weft_revision" ]; then \
+		weft_linked=$$(sh internal/scripts/development-go-build "$(CURDIR)" --linked-source "$$weft_revision"); \
+	fi; \
 	set -x; \
-	sh internal/scripts/development-go-build "$(CURDIR)" -ldflags "-X wefthq.dev/weft/internal/cli.Version=$(VERSION) -X wefthq.dev/weft/internal/mcp.developmentBuildRevision=$$weft_revision -X wefthq.dev/weft/internal/mcp.developmentBuildModified=$$weft_modified" -o weft ./cmd/weft
+	sh internal/scripts/development-go-build "$(CURDIR)" -ldflags "-X wefthq.dev/weft/internal/cli.Version=$(VERSION) -X wefthq.dev/weft/internal/mcp.developmentBuildRevision=$$weft_revision -X wefthq.dev/weft/internal/mcp.developmentBuildModified=$$weft_modified -X wefthq.dev/weft/internal/mcp.developmentBuildLinkedSource=$$weft_linked" -o weft ./cmd/weft
 	CGO_ENABLED=0 sh internal/scripts/development-go-build "$(CURDIR)" -ldflags "-X main.Version=$(VERSION)" -o weft-local ./cmd/weft-local
 
 INSTALL_DIR ?= $(HOME)/.local/bin

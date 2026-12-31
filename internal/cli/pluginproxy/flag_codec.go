@@ -1,6 +1,7 @@
 package pluginproxy
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
 	"log/slog"
@@ -160,6 +161,10 @@ func collectArguments(cmd *cobra.Command, bindings []flagBinding, action string)
 	out := map[string]any{}
 	sources := map[string]string{}
 	explicitNested := map[string]map[string]bool{}
+	// origins records which explicit flag last supplied a property path so a
+	// second explicit flag setting the same path can be checked for a
+	// conflict instead of silently overwriting the first value.
+	origins := map[string]string{}
 	// explicitTopLevel records top-level keys set wholesale by an
 	// explicit flag whose value is itself a JSON object (a
 	// flagComplexJSON property like --metadata). Without it the later
@@ -207,7 +212,9 @@ func collectArguments(cmd *cobra.Command, bindings []flagBinding, action string)
 			if object, ok := decoded.(map[string]any); ok {
 				plugin.RestoreExactIntegerArguments(object, json.RawMessage(raw), binding.schema)
 			}
-			setCollectedArgument(out, sources, explicitNested, binding, decoded)
+			if err := setCollectedArgument(out, sources, explicitNested, origins, binding, decoded); err != nil {
+				return collectedInputs{}, err
+			}
 			if binding.nestUnder == "" {
 				explicitTopLevel[binding.property] = true
 			}
@@ -216,25 +223,33 @@ func collectArguments(cmd *cobra.Command, bindings []flagBinding, action string)
 			if err != nil {
 				return collectedInputs{}, err
 			}
-			setCollectedArgument(out, sources, explicitNested, binding, v)
+			if err := setCollectedArgument(out, sources, explicitNested, origins, binding, v); err != nil {
+				return collectedInputs{}, err
+			}
 		case flagInt:
 			v, err := cmd.Flags().GetInt(binding.name)
 			if err != nil {
 				return collectedInputs{}, err
 			}
-			setCollectedArgument(out, sources, explicitNested, binding, v)
+			if err := setCollectedArgument(out, sources, explicitNested, origins, binding, v); err != nil {
+				return collectedInputs{}, err
+			}
 		case flagFloat:
 			v, err := cmd.Flags().GetFloat64(binding.name)
 			if err != nil {
 				return collectedInputs{}, err
 			}
-			setCollectedArgument(out, sources, explicitNested, binding, v)
+			if err := setCollectedArgument(out, sources, explicitNested, origins, binding, v); err != nil {
+				return collectedInputs{}, err
+			}
 		default:
 			v, err := cmd.Flags().GetString(binding.name)
 			if err != nil {
 				return collectedInputs{}, err
 			}
-			setCollectedArgument(out, sources, explicitNested, binding, v)
+			if err := setCollectedArgument(out, sources, explicitNested, origins, binding, v); err != nil {
+				return collectedInputs{}, err
+			}
 		}
 	}
 	// Merge --json AFTER explicit bindings, skipping any key already set
@@ -260,25 +275,136 @@ func collectArguments(cmd *cobra.Command, bindings []flagBinding, action string)
 	return collectedInputs{arguments: out, sources: sources}, nil
 }
 
-func setCollectedArgument(out map[string]any, sources map[string]string, explicitNested map[string]map[string]bool, binding flagBinding, value any) {
+func setCollectedArgument(out map[string]any, sources map[string]string, explicitNested map[string]map[string]bool, origins map[string]string, binding flagBinding, value any) error {
+	flagLabel := "flag --" + binding.name
 	if binding.nestUnder == "" {
-		out[binding.property] = value
-		sources[binding.property] = "flag --" + binding.name
-		return
+		if binding.kind == flagComplexJSON {
+			return setObjectCollectedArgument(out, sources, origins, binding.property, binding, value)
+		}
+		return setScalarCollectedArgument(out, sources, origins, binding.property, binding, value, flagLabel)
 	}
-	nested, _ := out[binding.nestUnder].(map[string]any)
-	if nested == nil {
+	parent := binding.nestUnder
+	existingRaw, exists := out[parent]
+	var nested map[string]any
+	if exists {
+		var ok bool
+		nested, ok = existingRaw.(map[string]any)
+		if !ok {
+			if prior, ok := origins[parent]; ok && prior != binding.name {
+				return conflictingExplicitValues(parent, prior, binding.name)
+			}
+			nested = map[string]any{}
+			out[parent] = nested
+		}
+	} else {
 		nested = map[string]any{}
-		out[binding.nestUnder] = nested
+		out[parent] = nested
 	}
-	nested[binding.property] = value
-	sources[binding.nestUnder] = "flag --" + binding.name
-	props := explicitNested[binding.nestUnder]
+	path := parent + "." + binding.property
+	if prior, ok := origins[path]; ok && prior != binding.name {
+		existing, exists := nested[binding.property]
+		if !exists || !collectedValuesEqual(existing, value) {
+			return conflictingExplicitValues(path, prior, binding.name)
+		}
+	} else {
+		nested[binding.property] = value
+		origins[path] = binding.name
+	}
+	sources[parent] = flagLabel
+	markExplicitNested(explicitNested, parent, binding.property)
+	return nil
+}
+
+func setScalarCollectedArgument(out map[string]any, sources map[string]string, origins map[string]string, path string, binding flagBinding, value any, flagLabel string) error {
+	if prior, ok := origins[path]; ok && prior != binding.name {
+		existing, exists := out[path]
+		if !exists || !collectedValuesEqual(existing, value) {
+			return conflictingExplicitValues(path, prior, binding.name)
+		}
+		sources[path] = flagLabel
+		return nil
+	}
+	out[path] = value
+	origins[path] = binding.name
+	sources[path] = flagLabel
+	return nil
+}
+
+func setObjectCollectedArgument(out map[string]any, sources map[string]string, origins map[string]string, property string, binding flagBinding, value any) error {
+	object, isObject := value.(map[string]any)
+	if !isObject {
+		if prior, ok := origins[property]; ok && prior != binding.name {
+			existing, exists := out[property]
+			if !exists || !collectedValuesEqual(existing, value) {
+				return conflictingExplicitValues(property, prior, binding.name)
+			}
+			sources[property] = "flag --" + binding.name
+			return nil
+		}
+		out[property] = value
+		origins[property] = binding.name
+		sources[property] = "flag --" + binding.name
+		return nil
+	}
+	existingRaw, exists := out[property]
+	var target map[string]any
+	if exists {
+		var ok bool
+		target, ok = existingRaw.(map[string]any)
+		if !ok {
+			if prior, ok := origins[property]; ok && prior != binding.name {
+				return conflictingExplicitValues(property, prior, binding.name)
+			}
+			target = map[string]any{}
+			out[property] = target
+		}
+	} else {
+		target = map[string]any{}
+		out[property] = target
+	}
+	if err := mergeObjectCollectedArgument(target, origins, property, binding, object); err != nil {
+		return err
+	}
+	sources[property] = "flag --" + binding.name
+	return nil
+}
+
+func mergeObjectCollectedArgument(target map[string]any, origins map[string]string, containerPath string, binding flagBinding, object map[string]any) error {
+	for key, value := range object {
+		path := containerPath + "." + key
+		if prior, ok := origins[path]; ok && prior != binding.name {
+			existing, exists := target[key]
+			if !exists || !collectedValuesEqual(existing, value) {
+				return conflictingExplicitValues(path, prior, binding.name)
+			}
+			continue
+		}
+		target[key] = value
+		origins[path] = binding.name
+	}
+	return nil
+}
+
+func markExplicitNested(explicitNested map[string]map[string]bool, parent, property string) {
+	props := explicitNested[parent]
 	if props == nil {
 		props = map[string]bool{}
-		explicitNested[binding.nestUnder] = props
+		explicitNested[parent] = props
 	}
-	props[binding.property] = true
+	props[property] = true
+}
+
+func conflictingExplicitValues(path, first, second string) error {
+	return fmt.Errorf("conflicting values for %s: --%s and --%s disagree", path, first, second)
+}
+
+func collectedValuesEqual(a, b any) bool {
+	aj, aerr := json.Marshal(a)
+	bj, berr := json.Marshal(b)
+	if aerr == nil && berr == nil {
+		return bytes.Equal(aj, bj)
+	}
+	return fmt.Sprintf("%#v", a) == fmt.Sprintf("%#v", b)
 }
 
 func nestedPropertyExplicit(explicitNested map[string]map[string]bool, property string) bool {

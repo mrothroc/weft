@@ -48,7 +48,7 @@ feature is covered by the minimum; it does not claim the exact introduction rele
 | plugin `handlers_code.go` common-dir lookup | `rev-parse --git-common-dir` | By 2.8.0 (RelNotes `2.8.0.adoc:384` describes existing behavior) |
 | host `runtimepath`, `daemon_worker_workspace` | `rev-parse --show-toplevel` | By 1.8.0 (`git-rev-parse.txt` at v1.8.0) |
 | MCP `daemon_apply.runGit`, patch event client | `rev-parse --show-toplevel`, `status --porcelain -uno`, `apply [--stat --summary] -`, `diff --name-only` | By 2.0.0 (`git-rev-parse.txt`, `git-status.txt`, `git-apply.txt`, `git-diff.txt` at v2.0.0) |
-| MCP stale binary provenance | `--no-optional-locks -C root rev-parse HEAD --show-toplevel` | 2.15.0, RelNotes `2.15.0.adoc:99` |
+| MCP stale binary provenance | `--no-optional-locks -C root rev-parse HEAD --show-toplevel`, linked build and removal use `--path-format=absolute --git-dir --git-common-dir`, `--absolute-git-dir`, `symbolic-ref -q HEAD`, `show-ref --verify` | 2.31.0 for absolute paths, as in workspace binding above. Transport denial also covers Git without lazy-fetch suppression. |
 | `core/gitcompat`: compatibility probe | `--version` | Predates all hard floors (`git.txt` at v1.5.0) |
 
 ## Graceful fallbacks above the minimum
