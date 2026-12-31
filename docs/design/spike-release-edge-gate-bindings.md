@@ -12,23 +12,28 @@ Should a project be able to add gate bindings to release edges, next to
 
 ## Recommendation
 
-**Pivot.** Build additive project deploy checks on `in_progress -> deployed`.
-Do not make the release lifecycle definition replaceable, do not split
-`release_shipped`, and do not route reviewer scripts through a binding.
+**Proceed, as a generic extension of the declarative workflow** (option A
+below): one binding-evaluation contract in `core/transition`, the release
+lifecycle resolved through the workflow loader, gates declared for synchronous
+edges in the catalog, and results in the gate-evaluation record. Do not split
+`release_shipped`. Reviewer scripts stay in `weft-review.yaml`.
 
-Three findings drive this:
+A cheaper option exists (option B, weft-local only). It is one release instead
+of two, but it adds a third configuration file, a second binding evaluator and
+a release-only results table, and its checks are invisible to the shipped
+reconciler. The comparison is in [Options](#options).
+
+Three findings frame both options:
 
 1. The release edge already runs every binding on it, in YAML order, as a
    conjunction. The missing pieces are the definition source, the handler map,
    the evidence shape and the audit record, not the runner.
 2. The per-binding options, the `on_unavailable` policy and the per-binding
    audit record belong to the worker's runner. The synchronous transition
-   runner has none of them, so there is no task-binding machinery to reuse on
-   this edge. It has to be built for it.
+   runner has none of them, so there is nothing to reuse on this edge yet.
 3. A reviewer script at deploy is already expressible. `weft-review.yaml`
    accepts a `command` reviewer that runs under the same script confinement and
-   stores evidence the deploy gate verifies. A binding would be a second, weaker
-   route to the same outcome.
+   stores evidence the deploy gate verifies.
 
 What a binding adds is a home for deploy checks that are not reviews. This
 repository has one: the rule that `make check-full` passed on the exact deploy
@@ -152,22 +157,159 @@ recommended.
 | Deploy checks must read one consistent snapshot | Partly true today. `UpdateReleaseWithDeferrals` evaluates inside the store transaction. A release with no attempt rows takes `runReleaseTransition` followed by a separate `UpdateRelease`, which is not atomic. |
 | Deploy checks need the caller's checkout | Confirmed. The builder calls `os.Getwd`. |
 | `release_shipped` keeps its name and result; a project may add but not remove; an unknown name refuses | Agreed. The runner already refuses an unknown name. |
-| First increment: extra bindings on `in_progress -> deployed` only, without splitting | Agreed in scope, with the changes below. |
+| First increment: extra bindings on `in_progress -> deployed` only, without splitting | Agreed as the first user-visible step, without the split. See [Options](#options) for what has to come first. |
 
 **Observed** in the paid plugin's repository on the report date: it embeds a
 generated copy of the same lifecycle file and calls `transition.Run` with its
 own handler map. Nothing below requires it to change.
 
-## Proposed shape
+## Constraints either option must keep
 
-A tracked project file, read at the deploy commit, lists extra bindings for the
-deploy edge. The file name is a design choice. A separate file is the safer
-home: the `weft-review.yaml` parser is closed (`reviewchain.ParsePolicy`), and
-every recorded attempt is bound to that policy's digest (rule 8), so extending
-that file risks invalidating recorded review attempts (**inferred**).
+- **Nothing long inside the write transaction.** On the atomic path the gates
+  run inside the store transaction (`UpdateReleaseWithDeferrals`). A script
+  that runs for minutes would hold the write lock. Added bindings run before
+  the transaction, bound to the deploy commit.
+- **Verify a receipt; do not run a build.** A status write has no worker
+  budget. A deploy binding checks that a build or a CI run passed on the deploy
+  commit.
+- **The HEAD recheck stays** (rule 18) and covers the gap between an added
+  binding and the commit.
+- **One write path.** A release with no attempt rows is gated and then written
+  separately. A deploy that evaluates added bindings goes through the atomic
+  writer.
+- **Review policy stays in `release_shipped`.** Veto, deferral and the audited
+  bypass (rules 10, 15, 16) are policy over stored review evidence, which is
+  why `weft-review.yaml` remains.
+
+## Options
+
+### Option A: generic workflow extension
+
+**1. One binding-evaluation contract in `core/transition`.** The evaluator
+receives the binding occurrence (index, gate, options, `on_unavailable`) with
+the evidence, and the caller supplies an audit sink. All claims here are
+observed unless marked.
+
+- Callers of `transition.Run` in this repository: release transitions
+  (`evaluateReleaseTransition`), design transitions (`designtransition.Run`,
+  `plugins/weft-local/internal/designtransition`), and manual task transitions
+  (`runWorkflowTransition`, `plugins/weft-local/pluginserver/bridge_workflows.go`).
+  The reconciler calls only `transition.BoundGates`. The paid plugin has five
+  call sites.
+- The worker does not use `transition.Run`. `WorkflowRunner.automaticEdge`
+  (`core/worker/workflow_automatic.go`) walks binding occurrences itself,
+  passes each gate its binding through `input.forBinding`, applies
+  `GateBinding.UnavailablePolicy`, and records through a lease-guarded
+  `RecordGateEvaluation`. Checkpoints, disputes and range runs are woven into
+  that loop.
+- Cost: an additive function and types (for example `RunBindings`), with `Run`
+  kept as a wrapper, is the next core version with no entry in
+  `tools/wirecompat/breaks.json`, and the paid plugin's call sites keep
+  compiling. Changing `GateFunc` itself is a recorded break that forces every
+  caller to change at the pin bump.
+- Sharing semantics with the worker does not require moving the worker's loop
+  in the first release. Both paths can share the binding occurrence type, the
+  unavailable-policy rule and `gate.ClassifyEvaluationError`. Converting the
+  worker loop is a separate, larger refactor (**inferred** from the coupling
+  above).
+- A synchronous edge has no run to park, so `escalate` means refuse. Whether
+  `pass` and `allow_if_unresolved` are honoured on a synchronous edge is a
+  design decision; the shipped lifecycle bindings would be unaffected, since
+  they are required (below).
+
+**2. The release lifecycle resolves through the workflow loader.**
+
+- Today `LoadProjectWorkflowFile` (`core/process/loader.go`, ADR 0009) reads
+  `.weft/process.yaml`, then `.weft/workflows/default.yaml`, for the task
+  workflow only. With a file present, the only selectable process is that
+  file's name.
+- **There is no overlay or inheritance concept to extend.** A project file is
+  a whole definition that replaces the plugin's. The nearest existing ideas
+  are that a tier-1 file selects gate implementations by name and may carry no
+  gate body (ADR 0004), and that a binding may carry `allow_unresolved`.
+  Nothing marks a binding as required, and nothing merges two definitions.
+- So this part is new, and generic: a project file for a named process that
+  inherits a base definition and adds bindings, and a `required` marker on a
+  base binding that the resolved definition must still contain. For a fixed
+  lifecycle the states and transitions must equal the base, because the
+  release statuses are generated into Go
+  (`release_lifecycle_generated.go`) and the plugin owns the status mapping
+  (ADR 0015).
+- The collision rule in ADR 0009 needs extending from one active file to one
+  per named process.
+- Consumers of the embedded release definition that would switch to the
+  resolved one: `cachedReleaseLifecycleDefinition` (transitions and dependency
+  terminals) and `releaseSnapshot` (`embeddedstorage/reconcile.go`).
+
+**3. Catalog declarations and the gate-evaluation record.**
+
+- A catalog entry declares worker support through `gatecatalog.Entry.WorkerContext`,
+  generated into `bundle.gates`. `ValidateGateBindings` and
+  `ValidateGateOccurrence` (`core/process/gate_context.go`) return without
+  checking when the scope is not a worker, so synchronous edges are unchecked
+  today. The generic shape adds a sibling declaration for synchronous edges and
+  validates it the same way, at authoring time and at the transition.
+  `script_runner` then declares release-edge support and decodes release
+  evidence (deploy root and commit) beside its binding.
+- `GateEvaluationRecord` (`core/executor/gate_evaluation.go`) is task-shaped:
+  it carries `task_id`, `engine`, `model` and `attempt`, it is listed by
+  `tasks list_gate_evaluations --task-id`, and the worker writes it under a
+  lease. Reusing it for a release needs a subject reference on the record, a
+  schema version, a storage migration, and care with the digest profiles its
+  comments name. For a release the sink writes in the status-change
+  transaction.
+
+**4. Review policy.** Unchanged, inside `release_shipped`.
+
+**Fit with ADR 0028 and the shipped reconciler.** Observed in
+`core/reconcile` and `embeddedstorage/reconcile.go`:
+
+- The reconciler evaluates `transition.BoundGates(def, current, firstHop)` in
+  binding order and identifies each by `binding_index`. Bindings in the
+  resolved release definition therefore appear in
+  `weft reconcile --kind release` without a change to ADR 0028 section 1. A
+  deploy script binding would declare mode `expensive` with a remedy, not
+  `observe_only`.
+- `releaseSnapshot` attaches declarations only for `plan_review` and
+  `release_shipped`. An added binding with no declaration would be reported as
+  not evaluated (**inferred** from ADR 0028 section 4; not run).
+- The host recomputes the digest of `process_yaml` and parses it with
+  `process.ParseAndValidate` (`core/reconcile/reconcile.go`). The design must
+  therefore define the effective definition as one parseable document with
+  stable bytes. Inheritance needs a deterministic renderer in `core/process`,
+  shared by the loader, `weft workflow show` and the snapshot. ADR 0009 carries
+  file bytes without reserialisation today, so this is a new obligation.
+- ADR 0028 says a fixed entity lifecycle "comes from its owner's canonical
+  definition". The record needs a note that this is the resolved definition.
+  Its rule that snapshot metadata "cannot add or remove definition bindings"
+  is consistent: bindings come from the definition.
+- ADR 0028 forbids recording an evaluation during observation. A
+  caller-supplied sink fits: the observer supplies none.
+
+No other record on declarative workflow reconciliation was found under
+`docs/adr/`.
+
+**Cost.** Two releases, plus the paid plugin's own follow-up:
+
+1. Core contract, record subject, and adoption by the three synchronous
+   callers. Users see gate-evaluation records for release and design
+   transitions. No new configuration.
+2. Named-process project files with inheritance and required bindings, the
+   synchronous-edge catalog declaration, `script_runner` on the release deploy
+   edge, and the reconciler declaration.
+
+It touches `core` (one version), `sdlc-contract` (the `required` markers in
+`workflows/release-lifecycle.yaml`, the deploy ceremony topic), weft-local
+(`embeddedstorage`, `gatecatalog`, `pluginserver`, storage), ADR 0009 and
+ADR 0028 notes, and `docs/architecture/gate-authoring-surfaces.md`. Both
+releases need designs.
+
+A project would write:
 
 ```yaml
-version: 1
+process:
+  name: release-lifecycle
+  extends: release-lifecycle
 gate_bindings:
   - transition: {from: in_progress, to: deployed}
     gate: script_runner
@@ -175,92 +317,101 @@ gate_bindings:
     args: ["--require", "check-full"]
 ```
 
-The effective edge is then `release_shipped` followed by the project's
-bindings, as in the probe.
+The `extends` key is illustrative; the design chooses the syntax. Removing
+`release_shipped` is impossible by construction, because the base marks it
+required and the file can only add. An unknown gate refuses at authoring time
+through the static inventory check and again at the transition.
 
-Rules for the file:
+### Option B: weft-local only
 
-- **Additive only.** It has no states, transitions or base bindings, so it
-  cannot express removing `release_shipped`. A file that names
-  `release_shipped` or `plan_review`, any other edge, or any other top-level
-  key is invalid, and an invalid file refuses the deploy.
-- **Unknown gate.** A name outside the set of gates that declare support for
-  this edge refuses the deploy and names the gate and the allowed set. There is
-  no `allow_unresolved` here: a deploy check that silently does not run is the
-  failure this feature exists to prevent.
-- **Unavailable.** A synchronous edge has no run to park. A script that cannot
-  be launched, times out or prints invalid output refuses the deploy. Only an
-  absent `on_unavailable` or `escalate` is accepted, and both mean refuse.
-- **Force and bypass.** The existing bypass covers the review check only. It
-  does not skip project bindings. Whether they get their own audited bypass is
-  an operator decision for the design.
+A tracked project file, read at the deploy commit, lists extra bindings for
+the deploy edge only. weft-local loads it, runs `script_runner` after
+`release_shipped`, merges results with `gate.RunResult.Merge`, and stores one
+row per binding in a new table written with the status change.
 
-Design risks found:
+- **Cost.** One release. No core change, no `sdlc-contract` workflow change,
+  nothing for the paid plugin.
+- **What it adds that is not generic.** A third configuration file with its
+  own loader beside the workflow YAML and `weft-review.yaml`; binding
+  evaluation in weft-local that bypasses `core/transition`; a release-only
+  results table; and an additive-only rule coded for one file.
+- **Reconciler.** Its checks are invisible to `weft reconcile --kind release`,
+  because the reconciler reads only the definition's bindings. Making them
+  visible would need an amendment to ADR 0028.
+- **One property A lacks.** The file is read at the deploy commit, as
+  `weft-review.yaml` is, so the checks are tied to the reviewed tree. Project
+  workflow files are read from the working tree at call time. Under option A a
+  required binding still cannot be dropped, and the evaluation record can
+  carry the definition digest.
 
-- **Time under the write transaction.** On the atomic path the gates run
-  inside the store transaction. A script that runs for minutes would hold the
-  write lock. Project bindings should run before the transaction, bound to the
-  deploy commit, with the existing HEAD recheck (rule 18) covering the gap.
-  This also means a binding verifies a receipt; it does not run a long build.
-- **No audit home.** Release transitions write no gate-evaluation record
-  (`docs/transition-gate.md`). Each project binding needs a stored result:
-  release, deploy commit, file digest, binding index, gate, outcome and
-  findings, written with the status change.
-- **Two write paths.** A release with no attempt rows is not written
-  atomically. Project bindings should not be added to that path as it stands.
+### Comparison
+
+| | A: generic | B: weft-local only |
+| --- | --- | --- |
+| Releases | 2, both designed | 1 |
+| Core version | 1, additive | none |
+| New configuration | project file for a named process, same loader | separate file and loader |
+| Evaluation | one contract for all synchronous edges | second evaluator in weft-local |
+| Results | gate-evaluation record with a subject | new release-only table |
+| Reconciler | bindings appear; declaration added | invisible without an ADR amendment |
+| Other lifecycles and manual task transitions | covered by the same contract | not covered |
+| Paid plugin | optional follow-up; keeps compiling | unaffected |
+| Largest risk | effective-definition bytes and digest; record schema change | a parallel path to retire later |
+
+Option A is recommended because it answers the three questions the operator
+set for this change (is it the generic workflow, does it keep concerns and
+contexts separate, is it a clear extension of the declarative concept) and
+option B answers none of them. Its extra cost is one release and one core
+version.
 
 ## Migration impact
 
+Common to both options:
+
 - **Existing releases.** None without a project file: the effective edge is
-  the shipped one. A project that adds the file gets the new check on its next
-  deploy attempt. Deployed releases are never evaluated again.
+  the shipped one. Deployed releases are never evaluated again.
 - **Stored release review evidence.** Untouched. `release_shipped` keeps its
   name, inputs and result, and the review policy file and its digest do not
   change. Single-row verdicts stay historical, as today.
-- **Schema.** One new table for binding results. No existing table is rebuilt.
-- **weft-local.** `embeddedstorage` (transition evaluation and the atomic
-  writer), a loader for the project file modelled on `reviewchain.LoadPolicy`,
-  the catalog declaration and evidence decoding for `script_runner` on a
-  release edge, storage for the result rows, and the `releases get` view.
-- **sdlc-contract.** `workflows/release-lifecycle.yaml` does not change. The
-  served topic `docs/release-deploy-ceremony.md` gains the new file.
-- **core.** No change in the first increment. weft-local runs the project
-  bindings itself and merges their results with `gate.RunResult.Merge`.
-  Passing the binding to `transition.GateFunc` would be cleaner, but it changes
-  a core contract every caller shares, the paid plugin included.
-- **The paid plugin.** No change required. Offering the same file there is a
-  separate release that needs its own approval.
 
-## First increment
+Option A adds a gate-evaluation record schema version and migration, the next
+core version, and `required` markers in the shipped lifecycle file, which the
+paid plugin receives when it next vendors that file. At this commit the parser
+treats an unknown key on a binding as a gate option (observed in the probe), so
+the marker needs a parser change in `core/process` before the file carries it,
+and an older consumer would pass it to the gate as an option. Option B adds one
+new table.
 
-One release, weft-local only:
+## First increment under option A
 
-1. Load and strictly validate the tracked project file at the deploy commit.
-   An invalid file, an unknown gate or a disallowed edge refuses the deploy.
-2. Run `script_runner` bindings for `in_progress -> deployed` after
-   `release_shipped`, before the store transaction, with the deploy root and
-   commit as evidence.
-3. Store one result row per binding in the transaction that changes the
-   status, and show the rows in `releases get`.
-4. Route every deploy through the atomic writer when a project file exists.
-5. Document the file in the deploy ceremony topic and in
-   `docs/transition-gate.md`.
+The first release is the contract, with no new configuration:
 
-Named tests the increment should carry: a rejecting script refuses the deploy
-and leaves the release `in_progress`; an unknown gate name refuses; a file that
-names `release_shipped` refuses; a release without the file deploys exactly as
-before; a HEAD change between the script and the commit refuses.
+1. `core/transition` gains the binding-aware evaluation with a caller-supplied
+   sink; `Run` remains.
+2. The gate-evaluation record gains a subject.
+3. Release, design and manual task transitions adopt it and write records.
+   Release records are written in the status-change transaction.
 
-Out of scope for the increment: other release edges, other gate names, a
-replaceable lifecycle definition, splitting `release_shipped`, and any change
-to core or to the paid plugin.
+Named tests: two bindings with the same gate name on one edge each receive
+their own options; an unavailable evaluator on a synchronous edge refuses and
+records the refusal; a release deploy writes one record per binding in the
+transaction that changes the status, and a failed status write leaves none;
+existing callers of `Run` behave as before.
 
-## If the operator prefers otherwise
+The second release carries the project file, required bindings,
+`script_runner` on the deploy edge and the reconciler declaration. Its named
+tests: a rejecting script refuses the deploy and leaves the release
+`in_progress`; a project file that omits a required binding or changes a state
+refuses; an unknown gate refuses at authoring time and at the transition; a
+release without a project file deploys exactly as before; a HEAD change
+between the script and the commit refuses; `weft reconcile --kind release`
+lists the added binding as not evaluated with its remedy.
+
+## Other outcomes
 
 - **Abandon** is reasonable if non-review deploy checks are not wanted. The
   reviewer case is covered today, and a project can keep its receipt rule as
   prose.
-- **Proceed as first framed** (a replaceable definition, reuse of the task
-  machinery) is not supported by the measurement: the machinery is not on this
-  path, and a replaceable definition would let a project drop the transition
-  rules the status values and stored evidence depend on.
+- **A replaceable definition without required bindings** is not supported by
+  the measurement: it would let a project drop the transition rules the status
+  values and stored evidence depend on.
