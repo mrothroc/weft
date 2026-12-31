@@ -229,7 +229,7 @@ func (f *nativeCompositionFixture) argv(t *testing.T, engine string, n int) []st
 }
 func (f *nativeCompositionFixture) grant(t *testing.T, n int) string {
 	t.Helper()
-	snapshot := gitfixture.ReadManagedSnapshot(t, f.root, filepath.Join(f.capture, fmt.Sprintf("codex-%d.git", n)))
+	snapshot := gitfixture.ReadPrivateManagedSnapshot(t, f.root, filepath.Join(f.capture, fmt.Sprintf("codex-%d.git", n)))
 	encoded, err := json.Marshal(snapshot.LeaseWriteDirectories())
 	if err != nil {
 		t.Fatal(err)

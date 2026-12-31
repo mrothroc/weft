@@ -22,7 +22,7 @@ func TestManagedGitRootsUnsafeCharacters(t *testing.T) {
 			home := isolatedCodexHome(t)
 			common := filepath.Join(home, "common")
 			facts := coreexecutor.ManagedWorkspaceGit{CommonDir: common, GitDir: filepath.Join(common, "worktrees", "unsafe"+string(char)), SourceRoot: filepath.Join(home, "source"), Branch: "refs/heads/weft/lease/fixture"}
-			_, err := managedGitRoots(facts, home)
+			_, err := managedGitRoots(t.Context(), facts, home)
 			var unsafe *UnsafeWritableRootError
 			if !errors.As(err, &unsafe) || unsafe.Root != facts.GitDir || unsafe.Character != char || !strings.Contains(err.Error(), fmt.Sprintf("%U", char)) {
 				t.Fatalf("expected unsafe writable root error naming %U, got %v", char, err)
@@ -38,7 +38,7 @@ func TestManagedGitRootsUnsafeWorkspaceRoot(t *testing.T) {
 	home := isolatedCodexHome(t)
 	common := filepath.Join(home, "common")
 	facts := coreexecutor.ManagedWorkspaceGit{RootDir: filepath.Join(home, `work"tree`), CommonDir: common, GitDir: filepath.Join(common, "worktrees", "fixture"), SourceRoot: filepath.Join(home, "source"), Branch: "refs/heads/weft/lease/fixture"}
-	_, err := managedGitRoots(facts, home)
+	_, err := managedGitRoots(t.Context(), facts, home)
 	var unsafe *UnsafeWritableRootError
 	if !errors.As(err, &unsafe) || unsafe.Root != facts.RootDir || unsafe.Character != '"' {
 		t.Fatalf("expected typed workspace-root refusal, got %v", err)
