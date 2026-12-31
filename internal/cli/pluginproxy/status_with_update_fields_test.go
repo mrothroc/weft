@@ -84,7 +84,7 @@ func taskTestSchemas(t *testing.T) map[string]map[string]any {
 		"cloud": cloudTasksUpdateSchema(),
 	}
 	if path := os.Getenv("CLOUD_SCHEMA"); path != "" {
-		raw, err := os.ReadFile(path)
+		raw, err := os.ReadFile(path) // #nosec G703 -- Read-only schema fixture path supplied explicitly by the test operator via CLOUD_SCHEMA.
 		if err != nil {
 			t.Fatalf("read CLOUD_SCHEMA %s: %v", path, err)
 		}
