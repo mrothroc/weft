@@ -190,6 +190,16 @@ it ends at an operator decision. Follow Operator decisions below.
   squash. If a merged release is too big, keep its tasks together and bring
   the size decision to the operator.
 
+**Size by the subset the provider actually reviews.** When the review
+provider's release review selects and reports a subset of the release diff,
+size the release by that reported subset and the provider's limits for it. The
+whole-diff comparison remains for providers that review every file, including
+weft-local's default static pass. Subset sizing helps only the release review:
+each task's change review still covers its whole change, so a large task still
+needs splitting. At planning time the subset is an estimate of the files
+several tasks will touch, so related tasks are still grouped and a release of
+unrelated tasks risks a full read.
+
 Observed on one release: eight PRs, 123 related files, with a correct
 base ref and full roster. The review was force-submitted at its iteration
 reserve with most files uncovered, and no batching could satisfy the
