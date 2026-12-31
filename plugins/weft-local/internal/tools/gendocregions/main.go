@@ -26,7 +26,7 @@ var acceptedOnUnavailable = process.AcceptedOnUnavailable
 
 func main() {
 	if len(os.Args) != 2 {
-		fail("usage: gendocregions <verdict-severity|git-minimum|gate-table|bundle-section-table|gate-overview|run-evidence|gate-binding-policy|gate-policy-sentence|gate-policy-example|plugin-env-allowlist|release-planning-size|recover-binding-flags|daemon-methods|engine-omega>")
+		fail("usage: gendocregions <verdict-severity|git-minimum|gate-table|bundle-section-table|gate-overview|run-evidence|gate-binding-policy|gate-policy-sentence|gate-policy-example|plugin-env-allowlist|release-planning-size|recover-binding-flags|daemon-methods|engine-omega|skill-list-reference>")
 	}
 	switch os.Args[1] {
 	case "verdict-severity":
@@ -73,6 +73,8 @@ func main() {
 		if err := writeDaemonMethods(os.Stdout, registeredDaemonMethods); err != nil {
 			fail("%s", err)
 		}
+	case "skill-list-reference":
+		printSkillListReference()
 	default:
 		fail("unknown region %q", os.Args[1])
 	}
@@ -189,6 +191,14 @@ func printGateBindingPolicy() {
 
 // printPluginEnvAllowlist renders the ambient keys a plugin child inherits under
 // enforce mode, in the order PluginEnvAllowlist keeps them.
+func printSkillListReference() {
+	fmt.Println("`weft skill list` prints every managed skill shipped by the active plugins,")
+	fmt.Println("one row per skill with its plugin id, stem, source (`<plugin>/<id>`) and the")
+	fmt.Println("weft-managed header's content hash. `weft skill list --output-format json`")
+	fmt.Println("emits the same rows as a JSON array with keys `plugin`, `stem`, `source` and")
+	fmt.Println("`hash`.")
+}
+
 func printPluginEnvAllowlist(keys []string) {
 	if len(keys) == 0 {
 		fail("plugin env allowlist is empty")

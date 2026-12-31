@@ -135,3 +135,8 @@ generators:
     description: Release I landing reason codes.
     target: docs/architecture/result-landing.md
     timeout: 30s
+  skill-list-reference:
+    command: [go, run, ./plugins/weft-local/internal/tools/gendocregions, skill-list-reference]
+    description: Managed skill listing command and JSON fields in README.
+    target: README.md
+    timeout: 30s

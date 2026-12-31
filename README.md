@@ -541,6 +541,14 @@ and run `weft workspace bind <workspace-name>`, or pass `--project-id <id>`;
 `--all-projects` explicitly includes every project and unassigned rows.
 `weft projects list` lists the project catalog and does not require workspace scope.
 
+<!-- weft:generated id=skill-list-reference -->
+`weft skill list` prints every managed skill shipped by the active plugins,
+one row per skill with its plugin id, stem, source (`<plugin>/<id>`) and the
+weft-managed header's content hash. `weft skill list --output-format json`
+emits the same rows as a JSON array with keys `plugin`, `stem`, `source` and
+`hash`.
+<!-- /weft:generated id=skill-list-reference -->
+
 ```bash
 # Projects
 weft projects create --name "My Project"

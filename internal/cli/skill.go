@@ -6,18 +6,24 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"wefthq.dev/weft/internal/storepaths"
+	"text/tabwriter"
 
 	"github.com/spf13/cobra"
 	"wefthq.dev/weft/core/skill"
+	"wefthq.dev/weft/internal/install"
 	"wefthq.dev/weft/internal/plugin"
+	"wefthq.dev/weft/internal/storepaths"
 )
 
 func init() {
 	skillGenerateCmd.Flags().String("format", "claude", "output format: claude, gemini")
 	skillGenerateCmd.Flags().StringP("output", "o", "", "write to file instead of stdout")
 
+	RegisterOutputFlag(skillListCmd)
+	registerReadJSONFlag(skillListCmd)
+
 	skillCmd.AddCommand(skillGenerateCmd)
+	skillCmd.AddCommand(skillListCmd)
 	rootCmd.AddCommand(skillCmd)
 }
 
@@ -28,12 +34,72 @@ var skillCmd = &cobra.Command{
 
 Skills are markdown files contributed by plugins that provide LLM instructions.
 The 'generate' subcommand discovers active plugins, loads their skill.md
-fragments, and composes them into a single skill document ordered by priority.`,
+fragments, and composes them into a single skill document ordered by priority.
+The 'list' subcommand lists the managed skills active plugins ship, with the
+provenance values written into each weft-managed header.`,
+}
+
+type managedSkillRow struct {
+	Plugin string `json:"plugin"`
+	Stem   string `json:"stem"`
+	Source string `json:"source"`
+	Hash   string `json:"hash"`
+}
+
+var skillListCmd = &cobra.Command{
+	Use:   "list",
+	Short: "List managed skills shipped by active plugins",
+	Long: `List every managed skill shipped by the active plugins.
+
+Each row reports the plugin id, install stem, source (<plugin>/<id>) and the
+short content hash that appears in the skill's weft-managed provenance header.
+The hash is computed from the rendered managed skill content, so editing a
+shipped skill changes its listed hash.
+
+Use --output-format json (or --output json) for a JSON array of rows with the
+keys plugin, stem, source and hash.`,
+	RunE: func(cmd *cobra.Command, args []string) error {
+		merged, readSourceFile, err := aggregateInstallAssets(findProjectRoot())
+		if err != nil {
+			return err
+		}
+		rows := make([]managedSkillRow, 0, len(merged.Skills))
+		for i := range merged.Skills {
+			_, provenance, err := install.RenderManagedSkill(&merged.Skills[i], readSourceFile)
+			if err != nil {
+				return err
+			}
+			rows = append(rows, managedSkillRow{
+				Plugin: provenance.Plugin,
+				Stem:   provenance.Stem,
+				Source: provenance.Source,
+				Hash:   provenance.Hash,
+			})
+		}
+
+		f := NewFormatter(cmd)
+		defer f.Done()
+		if !f.IsText() {
+			return f.PrintList(rows)
+		}
+
+		w := tabwriter.NewWriter(cmd.OutOrStdout(), 0, 0, 2, ' ', 0)
+		if _, err := fmt.Fprintln(w, "PLUGIN\tSTEM\tSOURCE\tHASH"); err != nil {
+			return err
+		}
+		for _, row := range rows {
+			if _, err := fmt.Fprintf(w, "%s\t%s\t%s\t%s\n", row.Plugin, row.Stem, row.Source, row.Hash); err != nil {
+				return err
+			}
+		}
+		return w.Flush()
+	},
 }
 
 var skillGenerateCmd = &cobra.Command{
-	Use:   "generate",
-	Short: "Generate composite skill from active plugins",
+	Use:         "generate",
+	Annotations: map[string]string{requiresAppAnnotation: "true"},
+	Short:       "Generate composite skill from active plugins",
 	Long: `Generate a composite skill document by discovering active plugins and merging
 their skill.md fragments. The base skill (core weft CLI instructions) is always
 included. Plugin fragments are sorted by priority (ascending), then by source

@@ -90,18 +90,8 @@ func planAgentSkillDirectoryAssets(
 }
 
 func renderOpenStandardSkill(s *assets.MergedSkill, readSourceFile func(plugin, path string) ([]byte, error)) ([]byte, error) {
-	src, err := readSourceFile(s.SourcePlugin, s.Path)
-	if err != nil {
-		return nil, fmt.Errorf("read skill %s/%s from %s: %w", s.SourcePlugin, s.SourceID, s.Path, err)
-	}
-	_, body := splitFrontmatter(src)
-	header := provenanceHeader{
-		SourcePlugin:  s.SourcePlugin,
-		SourceID:      s.SourceID,
-		RequestedStem: s.RequestedInstallStem,
-		FinalStem:     s.InstallFilename,
-	}
-	return finalizeWithProvenance([]byte(synthesizeAgentSkillFrontmatter(s)), body, header), nil
+	rendered, _, err := renderManagedSkill(s, readSourceFile)
+	return rendered, err
 }
 
 // applyManagedAssetPlan is the shared apply step for managed-asset plans:
