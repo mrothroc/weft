@@ -20,7 +20,10 @@ func (p *PreparedDispatch) provisioner(layout runtimepath.Layout) (executor.Prov
 		}
 		provider, err = p.service.deps.Adhoc.Provisioner(p.input.Root, layout)
 	} else {
-		config := executor.ManagedWorktreeConfig{PrivateStore: true, BaseDir: layout.Workspaces(), SourceRoot: p.input.Root}
+		config := executor.ManagedWorktreeConfig{
+			PrivateStore: true, BaseDir: layout.Workspaces(), SourceRoot: p.input.Root,
+			PrivateCommitName: p.commitIdentity.Name(), PrivateCommitEmail: p.commitIdentity.Email(),
+		}
 		if p.fix != nil {
 			config.StartCommit = p.fix.Result.HeadCommit
 			config.StartResult = &p.fix.Result

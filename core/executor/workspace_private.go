@@ -136,7 +136,7 @@ func (id *ManagedWorkspaceIdentity) verifyPrivateLayout(ctx context.Context) err
 	return nil
 }
 
-func (r WorktreeRecord) createPrivate(ctx context.Context) error {
+func (r WorktreeRecord) createPrivate(ctx context.Context, name, email string) error {
 	slot := filepath.Dir(r.RootDir)
 	store := filepath.Join(slot, "private.git")
 	repo := r.executionDir()
@@ -160,7 +160,11 @@ func (r WorktreeRecord) createPrivate(ctx context.Context) error {
 	if _, err = privateGit(ctx, store, "update-ref", "refs/heads/seed", r.BaseCommit, ""); err != nil {
 		return err
 	}
-	if _, err = privateGit(ctx, slot, "clone", "--bare", "--no-local", "--template=", "--", store, repo); err != nil {
+	args := []string{"clone", "--bare", "--no-local", "--template="}
+	if name != "" {
+		args = append(args, "--config", "user.name="+name, "--config", "user.email="+email)
+	}
+	if _, err = privateGit(ctx, slot, append(args, "--", store, repo)...); err != nil {
 		return err
 	}
 	if _, err = privateGit(ctx, repo, "config", "core.logAllRefUpdates", "true"); err != nil {
