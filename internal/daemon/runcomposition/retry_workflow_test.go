@@ -8,11 +8,13 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"strings"
 	"testing"
 	"time"
 
 	"wefthq.dev/weft/core/executor"
 	"wefthq.dev/weft/core/gate"
+	public "wefthq.dev/weft/core/plugin/daemonproto"
 	"wefthq.dev/weft/core/worker"
 	"wefthq.dev/weft/internal/daemon/daemonproto"
 	"wefthq.dev/weft/internal/daemon/runcomposition"
@@ -94,7 +96,7 @@ func retryWorkflowCapabilities(t *testing.T) (runcomposition.Capabilities, *huma
 	return metricsCapabilities(t, false)
 }
 func metricsCapabilities(t *testing.T, scoped bool) (runcomposition.Capabilities, *humanDecisionDaemon) {
-	daemon := &humanDecisionDaemon{scoped: scoped}
+	daemon := &humanDecisionDaemon{scoped: scoped, root: t.TempDir()}
 	comp := &plugin.Component{Enabled: true}
 	if scoped {
 		comp.Capabilities = []plugin.CapabilityDecl{{Name: "daemon:omega-by-model-gate-v1", Category: "worker", Trust: "local"}}
@@ -184,9 +186,15 @@ func (s *retryWorkflowSource) RecordGateEvaluation(_ context.Context, record exe
 	return nil
 }
 
-type retryWorkflowEngine struct{ turns int }
+type retryWorkflowEngine struct {
+	turns  int
+	effort string
+}
 
-func (e *retryWorkflowEngine) Execute(context.Context, executor.TaskLease, *executor.Workspace) (gate.StageOutput, error) {
+func (e *retryWorkflowEngine) Execute(_ context.Context, lease executor.TaskLease, _ *executor.Workspace) (gate.StageOutput, error) {
+	if lease.StageExecution != nil {
+		e.effort = lease.StageExecution.Options["effort"]
+	}
 	e.turns++
 	return gate.StageOutput{Data: "fixture output"}, nil
 }
@@ -202,6 +210,8 @@ func (humanDecisionGate) RunGates(context.Context, []string, gate.StageOutput) (
 }
 
 type humanDecisionDaemon struct {
+	root            string
+	revision        uint64
 	classifications int
 	metrics         []json.RawMessage
 	score           float64
@@ -212,6 +222,29 @@ type humanDecisionDaemon struct {
 func (d *humanDecisionDaemon) Send(_ context.Context, req *plugin.Request) (*plugin.Response, error) {
 	var result any = struct{}{}
 	switch req.Method {
+	case public.MethodRunContract:
+		result = public.RunContractResult{Version: 1, PoolAdmission: true, RunBinding: true, ExecutionSettingsVersion: 1, RunStateVersion: 1}
+	case public.MethodWorkerRunState:
+		p, err := public.DecodeWorkerRunStateParams(req.Params)
+		if err != nil {
+			return nil, err
+		}
+		response := public.WorkerRunStateResult{WorkerExecutionBinding: p.WorkerExecutionBinding, Version: 1, Operation: p.Operation}
+		switch p.Operation {
+		case "context":
+			dir, err := executor.RetainedSessionDirectory(d.root, p.Run.RunID)
+			if err != nil {
+				return nil, err
+			}
+			c := public.PoolStateContext(executor.RunStateContext{ScopeID: d.root, Subject: executor.RunStateSubject{Owner: "owner", Store: "store", TaskRef: "fixture"}, AuthorRef: "author", Workflow: executor.RunStateWorkflow{Name: "fixture", SHA256: strings.Repeat("a", 64)}, ExecutionID: p.ExecutionID, Run: *p.Run, SessionDirectory: dir})
+			response.Context = &c
+		case "load":
+			response.State = &executor.RunState{RunID: p.Run.RunID, Revision: d.revision}
+		case "apply":
+			d.revision++
+			response.Receipt = &executor.RunStateReceipt{RunID: p.Run.RunID, Revision: d.revision, Digest: p.Digest}
+		}
+		result = response
 	case "task_get":
 		result = map[string]any{"found": true, "task": map[string]string{"id": "fixture", "container_id": "project"}}
 	case "metrics":
@@ -222,7 +255,7 @@ func (d *humanDecisionDaemon) Send(_ context.Context, req *plugin.Request) (*plu
 		}
 		entry := map[string]any{"omega": d.score, "stable": d.stable, "sample_size": 5, "pairs": 10}
 		if d.scoped {
-			for _, k := range []string{"project_id", "model", "gate_name"} {
+			for _, k := range []string{"project_id", "model", "gate_name", "effort"} {
 				if v := params[k]; v != "" {
 					entry[k] = v
 				}
@@ -338,5 +371,64 @@ func TestAdhocDispatch_LegacyOmegaDoesNotEscalate(t *testing.T) {
 	}
 	if err != nil || len(capture.snapshot()) != 3 || f.gates.calls != 2 || out.Observation.Terminal.Kind != executor.TerminalReportComplete {
 		t.Fatalf("legacy omega did not follow retry policy: calls=%d err=%v outcome=%+v", f.gates.calls, err, out.Observation)
+	}
+}
+
+func TestWorkerLoop_PoolGateRecordsEffectiveEffort(t *testing.T) {
+	for _, want := range []string{"high", "medium"} {
+		t.Run(want, func(t *testing.T) {
+			caps, d := metricsCapabilities(t, true)
+			d.revision = 1
+			d.score, d.stable = 1, true
+			caps.Gates = &nativeCompositionGates{rejectFirst: true}
+			lease := retryWorkflowLease()
+			lease.Contract.ExecutionSettingsVersion = executor.ExecutionSettingsVersion
+			lease.Contract.ExecutorDefaults = executor.ExecutionSettingsSnapshot{"fixture": {Adapter: "fixture", Model: "model", Options: map[string]string{"effort": "low"}}}
+			lease.Contract.ExecutorOptions = map[string]string{"effort": "medium"}
+			if want == "high" {
+				lease.Workflow.ProcessYAML = strings.Replace(lease.Workflow.ProcessYAML, "executor_action: execute", "executor_action: execute, execution: {options: {effort: high}}", 1)
+			}
+			source, engine := runPoolFixture(t, caps, lease)
+			var params daemonproto.MetricsParams
+			if engine.effort != want || len(source.evaluations) != 1 || source.evaluations[0].Effort != want || len(d.metrics) != 1 || json.Unmarshal(d.metrics[0], &params) != nil || params.Effort != want || len(source.escalations) != 1 || source.escalations[0].Reason != "WEAK_ENGINE" {
+				t.Fatalf("engine=%+v audits=%+v metrics=%s events=%+v", engine, source.evaluations, d.metrics, source.escalations)
+			}
+		})
+	}
+}
+
+func TestAdhocDispatch_GateRecordsEffectiveEffort(t *testing.T) {
+	f := nativeComposition(t, executionTwoStates+`gate_bindings:
+ - {transition: {from: alpha, to: beta}, gate: first, auto: true}
+ - {transition: {from: beta, to: omega}, gate: second, auto: true}
+gates: {first: {}, second: {}}
+`)
+	var efforts []string
+	capture := &limitsCapture{}
+	f.deps.Registry.RegisterAdapter("codex", func(cfg iexecutor.ExecutorConfig) (iexecutor.Executor, error) {
+		efforts = append(efforts, cfg.Options["effort"])
+		return limitsSessionAdapter{capture: capture, cfg: cfg}, nil
+	})
+	out, err := f.run(t)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var records []executor.GateEvaluationRecord
+	for _, r := range out.Observation.Events {
+		if r.Accepted && r.Event != nil && r.Event.Kind == "gate_evaluation" {
+			var record executor.GateEvaluationRecord
+			if err := json.Unmarshal(r.Event.Payload, &record); err != nil {
+				t.Fatal(err)
+			}
+			records = append(records, record)
+		}
+	}
+	if len(records) != 2 {
+		t.Fatalf("audits %+v", records)
+	}
+	for i, want := range []string{"high", "medium"} {
+		if records[i].Effort != want || records[i].GateName != []string{"first", "second"}[i] || len(efforts) != 2 || efforts[i] != want {
+			t.Fatalf("stage %d audit %+v options=%v", i, records[i], efforts)
+		}
 	}
 }

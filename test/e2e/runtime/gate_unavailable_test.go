@@ -138,7 +138,7 @@ gate_bindings:
 	if negative {
 		wantOutcome, wantPolicy, wantReason = "rejected", "none", ""
 	}
-	if audit.GateName != "llm_review" || audit.SchemaVersion != 1 || audit.EvaluationID == "" || audit.Outcome != wantOutcome || audit.PolicyAction != wantPolicy || audit.UnavailableReason != wantReason || audit.Passed {
+	if audit.GateName != "llm_review" || audit.SchemaVersion != 2 || audit.EvaluationID == "" || audit.Outcome != wantOutcome || audit.PolicyAction != wantPolicy || audit.UnavailableReason != wantReason || audit.Passed {
 		t.Fatalf("audit %s", notes)
 	}
 	if !negative && !strings.Contains(audit.Diagnostic, "connection refused") {

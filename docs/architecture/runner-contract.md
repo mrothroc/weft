@@ -410,7 +410,7 @@ After the audit is acknowledged and human policy has had first refusal,
 both pool and ad hoc workflows consult the active daemon before spending
 another revision. Only a scoped, echoed answer can escalate: the daemon provider
 must declare the scoped omega capability, and its answer must echo the requested
-project, model and gate. Only a stable omega **strictly above** the runner's
+project, model, effort and gate. Only a stable omega **strictly above** the runner's
 threshold in such an answer ends the lease with `WEAK_ENGINE`. An unscoped,
 legacy engine-only, missing, un-echoed or otherwise unusable answer leaves the
 existing retry policy in control.
@@ -425,9 +425,12 @@ An engine with no matching verdicts has this value before any selector echoes.
 
 Weft-local reads committed gate evaluation receipts from task progress in
 one snapshot, after the cutoff through the time of the query. This can include
-the current rejection. The task's project, effective stage engine and model,
-and rejected gate select the population. An unknown model uses that project's
-engine rollup across models and gates. Missing task scope gives no local
+the current rejection. Within the task's project, weft-local groups
+by engine, model, effort and gate. The effective stage option `effort`
+includes inherited settings. An unset option and older records without the
+field form their own empty-effort group. No history is backfilled. An unknown
+model uses the engine rollup across models and gates for the same effort.
+A missing or mismatched effort echo for a named effort gives no signal. Missing task scope gives no local
 signal. An exact group with too little evidence stays unstable.
 
 Each rejected evaluation contributes a set of trimmed, lowercased violation
@@ -478,8 +481,10 @@ execution order, or from the first evaluated result when all pass. The selected
 reason may be empty. Individual `GateResult` values retain their own `Reason`,
 and `RunResult.Reason` holds the selected reason. Both fields are strings with
 JSON tag `reason,omitempty`. Both runners copy `RunResult.Reason` into the
-audit record's `GateReason` string, serialized under schema version 1 as
-`gate_reason,omitempty`. A workflow audit carries the reason for its bound
+audit record's optional `gate_reason` field. Schema version 2 adds optional
+`effort`. Providers declaring `daemon:gate-evaluation-v2` receive version 2.
+For a legacy provider, only an empty effort permits a version 1 projection.
+A named effort requires an upgrade before the audit can be delivered. A workflow audit carries the reason for its bound
 gate. Error and unavailable audits leave `GateReason` empty and keep their
 separate diagnostic fields. See the [CLI and MCP output formats](daemon-stdio-protocol.md#dispatch-gate-lines-and-mcp-task-status).
 

@@ -45,6 +45,7 @@ func TestOmegaQuerier_UnscopedLegacyAnswerReturnsNoSignal(t *testing.T) {
 }
 
 type scopedOmegaRouter struct {
+	params daemonproto.MetricsParams
 	scope  string
 	result string
 	reads  int
@@ -56,6 +57,9 @@ func (r *scopedOmegaRouter) RouteDaemon(_ context.Context, req *plugin.Request) 
 		return &plugin.Response{Result: json.RawMessage(fmt.Sprintf(`{"found":true,"task":{"id":"task","container_id":%q}}`, r.scope))}, nil
 	}
 	r.reads++
+	if err := json.Unmarshal(req.Params, &r.params); err != nil {
+		return nil, err
+	}
 	return &plugin.Response{Result: json.RawMessage(r.result)}, r.err
 }
 
@@ -123,4 +127,22 @@ func TestScopedOmega_MissingOrMismatchedEchoReturnsNoSignal(t *testing.T) {
 			t.Fatalf("matching omega = (%v, %t), want (1, true)", omega, ok)
 		}
 	})
+}
+
+func TestScopedOmega_EffortEchoRequired(t *testing.T) {
+	for _, model := range []string{"m", ""} {
+		for _, echo := range []string{"high", "medium", ""} {
+			score := daemonproto.OmegaScore{ProjectID: "A", Model: model, Effort: echo, Omega: 1, Stable: true, SampleSize: 5, Pairs: 10}
+			if model != "" {
+				score.GateName = "g"
+			}
+			raw, _ := json.Marshal(map[string]daemonproto.OmegaScore{"e": score})
+			r := &scopedOmegaRouter{scope: "A", result: string(raw)}
+			q := &pluginOmegaQuerier{router: r, scoped: true}
+			v, ok := q.GetOmega(t.Context(), worker.OmegaQuery{TaskID: "task", Engine: "e", Model: model, GateName: "g", Effort: "high"})
+			if r.reads != 1 || r.params.Effort != "high" || ok != (echo == "high") || ok && v != 1 || !ok && v != 0 {
+				t.Fatalf("model=%q echo=%q result=(%v,%v) router=%+v", model, echo, v, ok, r)
+			}
+		}
+	}
 }

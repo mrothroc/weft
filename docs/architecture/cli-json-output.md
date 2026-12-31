@@ -72,6 +72,11 @@ with no verdict, matching the foreground outcome; a code-review verdict omits
 the field. A task-backed run has no host-recorded evaluations, so the field
 comes from the run's published terminal outcome. The host command carries no serving-plugin metadata.
 
+In `weft tasks dispatch --json` and `weft run inspect`, each host-recorded
+`gate_evaluations` entry includes `effort` when set for that invocation.
+Unset and historical missing values omit the key. For task-backed history
+use weft-local's `tasks list_gate_evaluations`.
+
 `weft adhoc issuer-context --plugin <id> --root <absolute-root> --json` is a
 host-owned provisioning export. It emits one closed public object on stdout,
 without serving-plugin `_meta`. Refusals emit one safe

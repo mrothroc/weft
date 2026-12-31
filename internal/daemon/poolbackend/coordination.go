@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"wefthq.dev/weft/core/executor"
+	"wefthq.dev/weft/core/plugin/daemonproto"
 	coord "wefthq.dev/weft/core/plugin/poolcoordproto"
 	"wefthq.dev/weft/internal/daemon/poolstore"
 )
@@ -26,11 +27,12 @@ type TaskCoordinator interface {
 // Coordination uses an invoke bound to the selected provider session. The
 // signing key is configured out of band and never sent to the provider.
 type Coordination struct {
-	Store  *poolstore.Store
-	Scope  coord.PoolScope
-	KeyID  string
-	Key    ed25519.PrivateKey
-	Invoke func(context.Context, string, json.RawMessage) (json.RawMessage, error)
+	GateAudit daemonproto.GateAuditProfile // bound to the same provider session as Invoke
+	Store     *poolstore.Store
+	Scope     coord.PoolScope
+	KeyID     string
+	Key       ed25519.PrivateKey
+	Invoke    func(context.Context, string, json.RawMessage) (json.RawMessage, error)
 }
 
 func (c *Coordination) contract(ctx context.Context, task string) (*coord.PoolTaskView, error) {
@@ -355,6 +357,13 @@ func currentLock(ref coord.PoolOperationRef, view *coord.PoolTaskView) (coord.Re
 }
 
 func (c *Coordination) progress(ctx context.Context, ref poolstore.ExecutionRef, progress coord.ProgressCommand) error {
+	if progress.Gate != nil {
+		projected, err := c.GateAudit.Project(*progress.Gate)
+		if err != nil {
+			return err
+		}
+		progress.Gate = &projected
+	}
 	record, err := c.beginExecution(ctx, ref, coord.KindProgress, "progress/"+rand.Text(), func(cmd *coord.PoolCommand, view *coord.PoolTaskView) error {
 		lock, err := currentLock(cmd.Ref, view)
 		progress.Lock = lock

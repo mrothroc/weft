@@ -193,7 +193,7 @@ func assertCharacterizationAuditRecord(t *testing.T, record executor.GateEvaluat
 	if _, err := uuid.Parse(record.EvaluationID); err != nil {
 		t.Errorf("invalid evaluation identity %q: %v", record.EvaluationID, err)
 	}
-	if record.SchemaVersion != 1 || record.TaskID != "audit-task" || record.Engine != "engine" || record.Model != "model" || record.Attempt != 1 {
+	if record.SchemaVersion != 2 || record.TaskID != "audit-task" || record.Engine != "engine" || record.Model != "model" || record.Attempt != 1 {
 		t.Errorf("audit identity = %+v", record)
 	}
 	from, to, name := "working", "checked", "remote_check"

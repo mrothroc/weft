@@ -24,6 +24,7 @@ type checkpointBinding struct {
 }
 
 type completionCheckpoint struct {
+	Effort        string              `json:"effort,omitempty"`
 	Auto          *automaticProgress  `json:"automatic,omitempty"`
 	State         string              `json:"state,omitempty"`
 	Bindings      []checkpointBinding `json:"bindings,omitempty"`
@@ -39,6 +40,7 @@ type workflowCheckpointOutput struct {
 // The saved base always retains the original workspace and raw artifact.
 // Only the evaluator receives a rebased root after rehydration.
 type restoredCompletion struct {
+	effort                   string
 	auto                     *automaticProgress
 	protected, evaluatedPass bool
 	raw                      json.RawMessage
@@ -82,7 +84,7 @@ func restoreCompletionCheckpoint(cp *executor.GateCheckpoint) (restoredCompletio
 	if err != nil {
 		return invalid()
 	}
-	out := restoredCompletion{protected: true, evaluatedPass: *evidence.EvaluatedPass, raw: raw, disputeGuard: cp.DisputeGuard}
+	out := restoredCompletion{effort: evidence.Effort, protected: true, evaluatedPass: *evidence.EvaluatedPass, raw: raw, disputeGuard: cp.DisputeGuard}
 	if evidence.Version == automaticCheckpointVersion {
 		if !evidence.Auto.valid(cp) {
 			return invalid()
@@ -230,7 +232,7 @@ func (w *WorkflowRunner) saveWorkflowCheckpoint(
 	}
 	if ok && w.completion != nil {
 		input.Binding = nil
-		evidence := completionCheckpoint{Version: completionCheckpointVersion, EvaluatedPass: new(w.completion.evaluatedPass)}
+		evidence := completionCheckpoint{Effort: lease.StageEffort(), Version: completionCheckpointVersion, EvaluatedPass: new(w.completion.evaluatedPass)}
 		if plan.needsBindings() {
 			evidence.Version = bindingCheckpointVersion
 			evidence.State = plan.state

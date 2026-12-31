@@ -37,11 +37,12 @@ caller. Runevidence retains depth 32 for closed prerequisites and snapshots;
 open workflow evidence supplies explicit limits. Compared database timestamps
 continue to use `core/timefmt`.
 
-For example, `worker_gate_evaluation.record.gate_reason` is a string with
-`omitempty` while the record stays at schema version 1. The upgraded strict
-decoder accepts a record without it. An older strict decoder refuses the new
-key whenever present, even with an empty value. Ship the matching host and
-bundled provider together.
+For example, `worker_gate_evaluation.record.gate_reason` remains optional.
+Schema version 2 adds the optional string `effort`. Older strict decoders
+reject an unknown key even when its value is empty. The host sends version 2
+to providers declaring `daemon:gate-evaluation-v2`. For other providers it
+projects an empty-effort record to version 1 before serialization and refuses
+delivery of a named effort locally. Ship matching host and provider builds.
 
 The MCP task-status read path decodes the provider's `gate_evaluations` response
 with plain `json.Unmarshal`. An older host ignores an unknown `gate_reason`.

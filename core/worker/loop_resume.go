@@ -406,6 +406,7 @@ func (w *WorkerLoop) resumeGateEvaluation(ctx context.Context, cp *executor.Gate
 				TaskID: cp.TaskID, RequiredEngine: cp.RequiredEngine,
 				Contract: executor.TaskContract{Model: cp.Model},
 			}, from, to, gn, cp.RetryCount)
+			record.Effort = restored.effort
 			record.ApplyVerdict(result)
 			if err := executor.PersistGateEvaluation(ctx, w.reporter, record, nil); err != nil {
 				if protected {

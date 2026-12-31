@@ -16,7 +16,7 @@ import (
 // pluginOmegaQuerier implements core/worker.OmegaQuerier by routing to the
 // plugin's daemon.metrics handler. An answer is a WEAK_ENGINE signal only when
 // the provider declares daemonproto.CapabilityScopedOmega and echoes the
-// requested project, model and gate; legacy engine-only maps are not a signal.
+// requested project, model, effort and gate.
 type pluginOmegaQuerier struct {
 	router DaemonRouter
 	scoped bool
@@ -87,7 +87,7 @@ func (q *pluginOmegaQuerier) scopedOmega(ctx context.Context, in worker.OmegaQue
 	if ctx.Err() != nil || q.isLatched() || !view.Found || view.Task == nil || view.Task.ID != in.TaskID || strings.TrimSpace(view.Task.ContainerID) == "" {
 		return 0, false
 	}
-	params := daemonproto.MetricsParams{Engine: in.Engine, ProjectID: view.Task.ContainerID}
+	params := daemonproto.MetricsParams{Engine: in.Engine, Effort: in.Effort, ProjectID: view.Task.ContainerID}
 	if strings.TrimSpace(in.Model) != "" {
 		params.Model, params.GateName = in.Model, in.GateName
 	}
@@ -99,7 +99,7 @@ func (q *pluginOmegaQuerier) scopedOmega(ctx context.Context, in worker.OmegaQue
 	if !ok || q.isLatched() || ctx.Err() != nil {
 		return 0, false
 	}
-	if s.ProjectID != params.ProjectID || s.Model != params.Model || s.GateName != params.GateName {
+	if s.Effort != params.Effort || s.ProjectID != params.ProjectID || s.Model != params.Model || s.GateName != params.GateName {
 		return 0, false
 	}
 	if s.Omega < 0 || s.Omega > 1 || s.Stable && (s.SampleSize < 2 || s.Pairs < 1) {

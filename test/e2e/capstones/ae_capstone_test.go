@@ -409,7 +409,7 @@ gate_bindings:
 	}
 	audit := records[0]
 	notes := fmt.Sprintf("%+v", audit)
-	if audit.GateName != "llm_review" || audit.SchemaVersion != 1 || audit.EvaluationID == "" || audit.Outcome != "unavailable" || audit.PolicyAction != wantPolicy || audit.UnavailableReason != "transport_failure" || audit.Passed || !strings.Contains(audit.Diagnostic, "connection refused") {
+	if audit.GateName != "llm_review" || audit.SchemaVersion != 2 || audit.EvaluationID == "" || audit.Outcome != "unavailable" || audit.PolicyAction != wantPolicy || audit.UnavailableReason != "transport_failure" || audit.Passed || !strings.Contains(audit.Diagnostic, "connection refused") {
 		t.Fatalf("09 %s: unexpected gate audit: %s", policy, notes)
 	}
 	t.Logf("09 %s: task_status=%s gate_evaluation_rows=%d task_progress.notes=%s", policy, status, auditCount, notes)

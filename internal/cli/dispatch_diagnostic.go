@@ -227,6 +227,7 @@ type gateEvaluationJSON struct {
 	TaskID              string                   `json:"task_id"`
 	Engine              string                   `json:"engine"`
 	Model               string                   `json:"model"`
+	Effort              string                   `json:"effort,omitempty"`
 	Provider            string                   `json:"provider"`
 	GateName            string                   `json:"gate_name"`
 	Attempt             int                      `json:"attempt"`
@@ -245,7 +246,7 @@ func newGateEvaluationJSON(record executor.GateEvaluationRecord) gateEvaluationJ
 		FromState: record.FromState, ToState: record.ToState, Outcome: record.Outcome,
 		PolicyAction: record.PolicyAction, GateReason: record.GateReason,
 		UnavailableReason: record.UnavailableReason, Diagnostic: record.Diagnostic,
-		TaskID: record.TaskID, Engine: record.Engine, Model: record.Model,
+		TaskID: record.TaskID, Engine: record.Engine, Model: record.Model, Effort: record.Effort,
 		Provider: record.Provider, GateName: record.GateName, Attempt: record.Attempt,
 		Passed: record.Passed, EvaluatedPass: record.EvaluatedPass,
 		Violations: record.Violations, NotApplicableGates: record.NotApplicableGates,

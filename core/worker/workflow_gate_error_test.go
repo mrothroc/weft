@@ -25,7 +25,7 @@ func TestWorkflowGateErrorRecorded(t *testing.T) {
 			raw, _ := json.Marshal(r)
 			var fields map[string]any
 			_ = json.Unmarshal(raw, &fields)
-			if r.Outcome != "error" || r.Passed || r.Diagnostic != malformedAuditError().Error() || fields["error_class"] != "malformed_evidence" || r.Engine != "engine" || r.Model != "model" || r.Attempt != 1 || r.EvaluationID == "" || r.SchemaVersion != 1 || r.TaskID != lease.TaskID || r.GateName != "remote_check" || r.PolicyAction != "none" || len(r.Violations) != 0 || r.UnavailabilityClass != "" || r.UnavailableReason != "" {
+			if r.Outcome != "error" || r.Passed || r.Diagnostic != malformedAuditError().Error() || fields["error_class"] != "malformed_evidence" || r.Engine != "engine" || r.Model != "model" || r.Attempt != 1 || r.EvaluationID == "" || r.SchemaVersion != 2 || r.TaskID != lease.TaskID || r.GateName != "remote_check" || r.PolicyAction != "none" || len(r.Violations) != 0 || r.UnavailabilityClass != "" || r.UnavailableReason != "" {
 				t.Fatalf("record=%s", raw)
 			}
 			from, to := "working", "checked"

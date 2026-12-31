@@ -60,7 +60,7 @@ func (w *WorkflowRunner) recordEvaluation(ctx context.Context, record executor.G
 
 func evaluationRecord(lease *executor.TaskLease, from, to, name string, attempt int) executor.GateEvaluationRecord {
 	return executor.GateEvaluationRecord{
-		SchemaVersion: 1, EvaluationID: uuid.NewString(), TaskID: lease.TaskID,
+		SchemaVersion: executor.GateEvaluationSchemaVersion, Effort: lease.StageEffort(), EvaluationID: uuid.NewString(), TaskID: lease.TaskID,
 		Engine: lease.RequiredEngine, Model: lease.Contract.Model,
 		FromState: from, ToState: to, GateName: name, Attempt: attempt + 1, PolicyAction: "none",
 	}

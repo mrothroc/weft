@@ -56,6 +56,10 @@ func (r *Reporter) EnterWorkflowState(ctx context.Context, token, from, to strin
 	return r.report(ctx, token, "state", map[string]any{"from": from, "state": to})
 }
 func (r *Reporter) RecordGateEvaluation(ctx context.Context, record executor.GateEvaluationRecord) error {
+	record, err := r.adapter.GateAudit.Project(record)
+	if err != nil {
+		return err
+	}
 	return r.report(ctx, r.adapter.Grant.Run.Lease.Token, "gate", map[string]any{"gate": record})
 }
 func (r *Reporter) RecordStepTiming(ctx context.Context, record executor.StepTimingRecord) error {

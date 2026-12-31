@@ -103,6 +103,7 @@ func ResolveDaemonBindings(projectRoot string, registry *executor.ExecutorRegist
 		AdmissionScope:      mode.Owner,
 	}
 	if componentRouter != nil {
+		deps.Adhoc.GateAudit = daemonproto.GateAuditFor(componentRouter.Binding("daemon").Capabilities)
 		for _, capability := range componentRouter.Binding("daemon").Capabilities {
 			if capability.Name == daemonproto.CapabilityAdhocFix {
 				deps.Adhoc.FixRounds = true

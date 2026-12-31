@@ -133,7 +133,7 @@ func (f afCapstoneFixture) audits(t *testing.T) []executor.GateEvaluationRecord 
 	var records []executor.GateEvaluationRecord
 	for _, entry := range entries {
 		t.Logf("gate_evaluation row=%+v", entry)
-		if entry.SchemaVersion != 1 || entry.EvaluationID == "" {
+		if entry.SchemaVersion != 2 || entry.EvaluationID == "" {
 			t.Errorf("invalid audit identity: %+v", entry)
 		}
 		records = append(records, entry.GateEvaluationRecord)

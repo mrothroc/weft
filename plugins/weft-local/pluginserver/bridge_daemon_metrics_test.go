@@ -10,6 +10,7 @@ import (
 
 	"wefthq.dev/weft/core/executor"
 	"wefthq.dev/weft/core/gate"
+	"wefthq.dev/weft/internal/daemon/daemonproto"
 	weftlocal "wefthq.dev/weft/plugins/weft-local"
 	"wefthq.dev/weft/plugins/weft-local/internal/model"
 )
@@ -101,6 +102,54 @@ func TestOmegaSince(t *testing.T) {
 	for _, value := range []string{"0d", "-1h", "2d garbage", "999999999d"} {
 		if _, ok := omegaSince(value, now); ok {
 			t.Errorf("accepted %s", value)
+		}
+	}
+}
+
+func TestDaemonMetrics_EffortSelector(t *testing.T) {
+	ctx := t.Context()
+	_, svc, store, project := newSchedulerGateEvalBackend(t)
+	p, err := weftlocal.New("", weftlocal.WithStore(store), weftlocal.WithProjectRoot(t.TempDir()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = p.Close() })
+	reg := NewRegistry()
+	if _, err := RegisterDaemonDispatchMCPHandlers(reg, p); err != nil {
+		t.Fatal(err)
+	}
+	task := newSchedulerGateEvalTask(t, ctx, svc, project, "effort", "owner")
+	for _, effort := range []string{"high", "medium"} {
+		r := executor.GateEvaluationRecord{SchemaVersion: 2, TaskID: task, EvaluationID: effort, Engine: "e", Model: "m", GateName: "g", Effort: effort, Attempt: 1, Outcome: "rejected", Violations: []gate.Violation{{Type: "a"}}}
+		if err := svc.RecordGateEvaluation(ctx, task, "owner", r); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, bad := range []string{`null`, `""`, `" "`, `7`} {
+		if _, err := reg.HandleRequest(ctx, "test", "daemon", "metrics", json.RawMessage(`{"effort":`+bad+`}`)); err == nil {
+			t.Fatalf("accepted %s", bad)
+		}
+	}
+	for _, effort := range []string{"", "high"} {
+		raw, err := json.Marshal(daemonproto.MetricsParams{Engine: "e", Model: "m", GateName: "g", Effort: effort})
+		if err != nil {
+			t.Fatal(err)
+		}
+		out, err := reg.HandleRequest(ctx, "test", "daemon", "metrics", raw)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var scores map[string]daemonproto.EngineMetrics
+		if err := json.Unmarshal(out, &scores); err != nil {
+			t.Fatal(err)
+		}
+		s := scores["e"]
+		if effort == "" {
+			if len(s.Groups) != 2 || s.SampleSize != 0 {
+				t.Fatalf("listing %s", out)
+			}
+		} else if s.Effort != "high" || s.SampleSize != 1 || len(s.Groups) != 0 {
+			t.Fatalf("high %s", out)
 		}
 	}
 }
