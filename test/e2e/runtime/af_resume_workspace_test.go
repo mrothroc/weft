@@ -17,9 +17,7 @@ import (
 // recorded workspace for inspection and redispatch provisions a fresh workspace.
 func TestAFResumeWorkspaceContract(t *testing.T) {
 	env := e2eutil.NewLocalWorkerEnv(t, 10*time.Millisecond)
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		e2eutil.WriteReviewGateVerdict(w, r, false)
-	}))
+	srv := httptest.NewServer(e2eutil.BudgetRejectionHandler())
 	defer srv.Close()
 	dir := filepath.Join(env.Root, ".weft", "plugins", "deadjudge")
 	if err := os.MkdirAll(dir, 0700); err != nil {

@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"wefthq.dev/weft/core/executor"
+	"wefthq.dev/weft/plugins/weft-local/internal/model"
 	"wefthq.dev/weft/plugins/weft-local/internal/storage"
 )
 
@@ -42,28 +43,38 @@ func (s *TaskService) ListGateEvaluations(ctx context.Context, taskID string) (G
 		if err := ctx.Err(); err != nil {
 			return GateEvaluationHistory{}, err
 		}
-		var envelope struct {
-			Kind   string          `json:"kind"`
-			Record json.RawMessage `json:"record"`
+		record, err := decodeGateAudit(row, taskID)
+		if err != nil {
+			return GateEvaluationHistory{}, err
 		}
-		if json.Unmarshal([]byte(row.Notes), &envelope) != nil || envelope.Kind != "gate_evaluation" {
-			continue
+		if record != nil {
+			history.Records = append(history.Records, *record)
 		}
-		raw := bytes.TrimSpace(envelope.Record)
-		if len(raw) == 0 || raw[0] != '{' {
-			return GateEvaluationHistory{}, fmt.Errorf("gate evaluation progress %s: record must be an object", row.ID)
-		}
-		var record executor.GateEvaluationRecord
-		if err := json.Unmarshal(raw, &record); err != nil {
-			return GateEvaluationHistory{}, fmt.Errorf("gate evaluation progress %s: %w", row.ID, err)
-		}
-		if record.TaskID != "" && record.TaskID != taskID {
-			return GateEvaluationHistory{}, fmt.Errorf("gate evaluation progress %s: conflicting task_id", row.ID)
-		}
-		if record.SchemaVersion != 0 && record.SchemaVersion != 1 {
-			return GateEvaluationHistory{}, fmt.Errorf("gate evaluation progress %s: unsupported schema_version %d", row.ID, record.SchemaVersion)
-		}
-		history.Records = append(history.Records, GateEvaluationAudit{GateEvaluationRecord: record, ProgressID: row.ID, LoggedAt: row.LoggedAt})
 	}
 	return history, nil
+}
+
+func decodeGateAudit(row model.TaskProgress, taskID string) (*GateEvaluationAudit, error) {
+	var envelope struct {
+		Kind   string          `json:"kind"`
+		Record json.RawMessage `json:"record"`
+	}
+	if json.Unmarshal([]byte(row.Notes), &envelope) != nil || envelope.Kind != "gate_evaluation" {
+		return nil, nil
+	}
+	raw := bytes.TrimSpace(envelope.Record)
+	if len(raw) == 0 || raw[0] != '{' {
+		return nil, fmt.Errorf("gate evaluation progress %s: record must be an object", row.ID)
+	}
+	var record executor.GateEvaluationRecord
+	if err := json.Unmarshal(raw, &record); err != nil {
+		return nil, fmt.Errorf("gate evaluation progress %s: %w", row.ID, err)
+	}
+	if record.TaskID != "" && record.TaskID != taskID {
+		return nil, fmt.Errorf("gate evaluation progress %s: conflicting task_id", row.ID)
+	}
+	if record.SchemaVersion != 0 && record.SchemaVersion != 1 {
+		return nil, fmt.Errorf("gate evaluation progress %s: unsupported schema_version %d", row.ID, record.SchemaVersion)
+	}
+	return &GateEvaluationAudit{GateEvaluationRecord: record, ProgressID: row.ID, LoggedAt: row.LoggedAt}, nil
 }

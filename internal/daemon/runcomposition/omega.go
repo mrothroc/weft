@@ -1,4 +1,4 @@
-package cli
+package runcomposition
 
 import (
 	"context"
@@ -8,28 +8,10 @@ import (
 	"time"
 
 	"wefthq.dev/weft/core/worker"
+	"wefthq.dev/weft/internal/daemon"
 	"wefthq.dev/weft/internal/daemon/daemonproto"
 	"wefthq.dev/weft/internal/plugin"
 )
-
-// This file is the host-side, DOMAIN-NEUTRAL omega data source. It implements
-// core/worker.OmegaQuerier by routing engine-omega lookups to the active plugin
-// over the daemon.* stdio protocol (daemon.metrics). It imports only
-// core/worker, neutral internal routing packages and the stdlib — NO
-// plugins/weft-local. This is what lets the daemon worker's WEAK_ENGINE
-// escalation path consult real engine omega without core knowing where the
-// metrics come from (the remote daemon provider in cloud mode, nothing in
-// pure-local mode).
-//
-// Omega is a per-engine statistic (mean pairwise Jaccard similarity of gate
-// violation categories): a high omega means an engine fails the same way at
-// every gate, i.e. it is too weak for the work. The gate name is part of the
-// OmegaQuerier contract but the underlying metric is keyed by engine, so the
-// gate argument is informational only.
-//
-// To avoid a per-gate HTTP round-trip (the plugin's metrics handler fetches the
-// full omega map from the remote daemon provider), the backend caches the whole map for a short TTL and
-// serves every engine lookup within that window from memory.
 
 // defaultOmegaCacheTTL is the cache lifetime for the omega map. Omega shifts
 // slowly (it aggregates many gate evaluations), so a few minutes of staleness
@@ -46,7 +28,7 @@ type omegaEntry struct {
 }
 
 // pluginOmegaQuerier implements core/worker.OmegaQuerier by routing to the
-// plugin's daemon.metrics handler and caching the result with a TTL.
+// plugin's daemon.metrics handler. Only legacy maps are cached.
 //
 // Concurrency contract: the daemon-protocol refresh (q.fetch) is a synchronous
 // stdio RPC that can stall if the plugin hangs. The mutex is therefore NEVER
@@ -57,6 +39,7 @@ type omegaEntry struct {
 // the refresh I/O.
 type pluginOmegaQuerier struct {
 	router DaemonRouter
+	scoped bool
 	ttl    time.Duration
 
 	mu         sync.Mutex
@@ -67,42 +50,96 @@ type pluginOmegaQuerier struct {
 	refreshing bool // true while one goroutine holds the in-flight refresh
 }
 
-// NewPluginOmegaQuerier builds a protocol-backed, TTL-cached omega querier over
-// the given daemon router.
-func NewPluginOmegaQuerier(router DaemonRouter) worker.OmegaQuerier {
-	return &pluginOmegaQuerier{router: router, ttl: defaultOmegaCacheTTL}
-}
-
-var _ worker.OmegaQuerier = (*pluginOmegaQuerier)(nil)
-
-// GetEngineOmegaAtGate returns the omega score and stability flag for the given
-// engine. When there are no usable metrics, including after a restart latch,
-// it returns (0, false) so the WEAK_ENGINE escalation path treats the engine as
-// not-too-weak rather than escalating on missing data. The gate name is part of
-// the contract but does not select the metric (omega is per-engine); it is
-// accepted for API compatibility and future per-gate metrics.
-func (q *pluginOmegaQuerier) GetEngineOmegaAtGate(ctx context.Context, engine, gateName string) (omega float64, stable bool) {
-	if guard, ok := q.router.(interface{ ValidateBindings(string) error }); ok {
-		if err := guard.ValidateBindings("worker omega"); err != nil {
-			if plugin.IsDaemonRestartRequired(err) {
-				q.mu.Lock()
-				q.cache = nil
-				q.hasCache = false
-				q.latched = true
-				q.mu.Unlock()
-			}
-			slog.Warn("worker omega unavailable", "error", err)
-			return 0, false
+func omegaProvider(router *plugin.ComponentRouter) worker.OmegaQuerier {
+	if router == nil || !router.HasDaemonProvider() {
+		return nil
+	}
+	q := &pluginOmegaQuerier{router: router, ttl: defaultOmegaCacheTTL}
+	for _, capability := range router.Binding("daemon").Capabilities {
+		if capability.Name == daemonproto.CapabilityScopedOmega {
+			q.scoped = true
 		}
 	}
-	m := q.omegaMap(ctx)
-	if m == nil {
-		return 0, false
-	}
-	if entry, ok := lookupEngineOmega(m, engine); ok {
-		return entry.Omega, entry.Stable
+	return q
+}
+
+func (q *pluginOmegaQuerier) GetEngineOmegaAtGate(ctx context.Context, engine, gateName string) (float64, bool) {
+	return q.GetOmega(ctx, worker.OmegaQuery{Engine: engine, GateName: gateName})
+}
+
+func (q *pluginOmegaQuerier) unavailable(err error) (float64, bool) {
+	if plugin.IsDaemonRestartRequired(err) {
+		q.mu.Lock()
+		q.cache = nil
+		q.hasCache = false
+		q.latched = true
+		q.mu.Unlock()
+		slog.Warn("worker omega requires daemon restart", "error", err)
+	} else {
+		slog.Warn("worker omega unavailable")
 	}
 	return 0, false
+}
+
+func (q *pluginOmegaQuerier) GetOmega(ctx context.Context, query worker.OmegaQuery) (float64, bool) {
+	if guard, ok := q.router.(interface{ ValidateBindings(string) error }); ok {
+		if err := guard.ValidateBindings("worker omega"); err != nil {
+			return q.unavailable(err)
+		}
+	}
+	if query.Engine == "" || ctx.Err() != nil {
+		return 0, false
+	}
+	if q.scoped {
+		return q.scopedOmega(ctx, query)
+	}
+	entry, _ := lookupEngineOmega(q.omegaMap(ctx), query.Engine)
+	if ctx.Err() != nil || q.isLatched() {
+		return 0, false
+	}
+	return entry.Omega, entry.Stable
+}
+
+func (q *pluginOmegaQuerier) isLatched() bool {
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	return q.latched
+}
+
+// Resolve the project through the pinned provider. A missing scope or a
+// sparse score must never trigger an unfiltered read or a legacy cache hit.
+func (q *pluginOmegaQuerier) scopedOmega(ctx context.Context, in worker.OmegaQuery) (float64, bool) {
+	if in.TaskID == "" || q.isLatched() {
+		return 0, false
+	}
+	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	var view daemon.TaskGetResult
+	if err := routeWithContext(ctx, q.router, daemon.MethodTaskGet, daemon.TaskGetParams{TaskID: in.TaskID}, &view); err != nil {
+		return q.unavailable(err)
+	}
+	if ctx.Err() != nil || q.isLatched() || !view.Found || view.Task == nil || view.Task.ID != in.TaskID || strings.TrimSpace(view.Task.ContainerID) == "" {
+		return 0, false
+	}
+	params := daemonproto.MetricsParams{Engine: in.Engine, ProjectID: view.Task.ContainerID}
+	if strings.TrimSpace(in.Model) != "" {
+		params.Model, params.GateName = in.Model, in.GateName
+	}
+	var scores map[string]daemonproto.OmegaScore
+	if err := routeWithContext(ctx, q.router, daemonproto.MethodMetrics, params, &scores); err != nil {
+		return q.unavailable(err)
+	}
+	s, ok := scores[in.Engine]
+	if !ok || q.isLatched() || ctx.Err() != nil {
+		return 0, false
+	}
+	if s.ProjectID != params.ProjectID || s.Model != params.Model || s.GateName != params.GateName {
+		return 0, false
+	}
+	if s.Omega < 0 || s.Omega > 1 || s.Stable && (s.SampleSize < 2 || s.Pairs < 1) {
+		return 0, false
+	}
+	return s.Omega, s.Stable
 }
 
 // omegaMap returns the cached omega map, refreshing it over the daemon protocol
@@ -176,7 +213,7 @@ func (q *pluginOmegaQuerier) omegaMap(ctx context.Context) map[string]omegaEntry
 // response is cached as a successful fetch rather than retried every gate.
 func (q *pluginOmegaQuerier) fetch(ctx context.Context) (map[string]omegaEntry, error) {
 	out := map[string]omegaEntry{}
-	if err := routeDaemonBackend(q.router, "omega", daemonproto.MethodMetrics, daemonproto.MetricsParams{}, &out); err != nil {
+	if err := routeWithContext(ctx, q.router, daemonproto.MethodMetrics, daemonproto.MetricsParams{}, &out); err != nil {
 		return nil, err
 	}
 	return out, nil

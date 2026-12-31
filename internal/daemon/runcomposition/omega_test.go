@@ -1,13 +1,18 @@
-package cli
+package runcomposition
 
 import (
 	"context"
 	"encoding/json"
+	"errors"
+	"fmt"
+	"reflect"
 	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
 
+	"wefthq.dev/weft/core/worker"
+	"wefthq.dev/weft/internal/daemon/daemonproto"
 	"wefthq.dev/weft/internal/plugin"
 )
 
@@ -30,7 +35,7 @@ func TestOmegaQuerier_ReturnsEngineOmega(t *testing.T) {
 		"claude": {"omega": 0.7, "stable": true, "sample_size": 80},
 		"codex":  {"omega": 0.2, "stable": false, "sample_size": 10}
 	}`)}
-	q := NewPluginOmegaQuerier(router)
+	q := &pluginOmegaQuerier{router: router, ttl: defaultOmegaCacheTTL}
 
 	omega, stable := q.GetEngineOmegaAtGate(context.Background(), "claude", "code_review")
 	if omega != 0.7 || !stable {
@@ -46,7 +51,7 @@ func TestOmegaQuerier_ReturnsEngineOmega(t *testing.T) {
 // not escalate an engine it has no data for.
 func TestOmegaQuerier_UnknownEngine(t *testing.T) {
 	router := &cannedDaemonRouter{result: json.RawMessage(`{"claude": {"omega": 0.9, "stable": true}}`)}
-	q := NewPluginOmegaQuerier(router)
+	q := &pluginOmegaQuerier{router: router, ttl: defaultOmegaCacheTTL}
 
 	if omega, stable := q.GetEngineOmegaAtGate(context.Background(), "unknown", "g"); omega != 0 || stable {
 		t.Errorf("unknown engine = (%v, %v), want (0, false)", omega, stable)
@@ -60,7 +65,7 @@ func TestOmegaQuerier_EngineModelKey(t *testing.T) {
 		"claude:sonnet": {"omega": 0.4, "stable": true},
 		"claude:haiku":  {"omega": 0.8, "stable": true}
 	}`)}
-	q := NewPluginOmegaQuerier(router)
+	q := &pluginOmegaQuerier{router: router, ttl: defaultOmegaCacheTTL}
 
 	omega, stable := q.GetEngineOmegaAtGate(context.Background(), "claude", "g")
 	if omega != 0.8 || !stable {
@@ -99,7 +104,7 @@ func TestOmegaQuerier_RefetchesAfterTTL(t *testing.T) {
 // TestOmegaQuerier_DegradesOnRouterError returns (0,false) on a routing failure
 // rather than escalating on missing data.
 func TestOmegaQuerier_DegradesOnRouterError(t *testing.T) {
-	q := NewPluginOmegaQuerier(errorDaemonRouter{})
+	q := &pluginOmegaQuerier{router: errorDaemonRouter{}}
 	if omega, stable := q.GetEngineOmegaAtGate(context.Background(), "claude", "g"); omega != 0 || stable {
 		t.Errorf("degraded omega = (%v, %v), want (0, false)", omega, stable)
 	}
@@ -250,8 +255,105 @@ func TestOmegaQuerier_CoalescesConcurrentRefresh(t *testing.T) {
 	close(router.release)
 }
 
-// TestOmegaBackend_NoPluginWorkflowImport locks domain-neutrality: omega lookups
-// route over the daemon.* protocol, not via an in-process SDLC import.
-func TestOmegaBackend_NoPluginWorkflowImport(t *testing.T) {
-	assertFileHasNoImportPrefix(t, "daemon_worker_omega_backend.go", "wefthq.dev/weft/plugins/weft-local")
+func TestWorkerOmega_RestartLatchDropsStaleMap(t *testing.T) {
+	for name, failure := range map[string]error{
+		"restart-required": fmt.Errorf("routed metrics: %w", &plugin.DaemonBindingsChangedError{
+			Surface: "worker omega", OldOwner: "owner-before", NewOwner: "owner-after", Reason: "component owner changed",
+		}),
+		"transient": errors.New("temporary provider failure"),
+	} {
+		t.Run(name, func(t *testing.T) {
+			pm := plugin.NewPluginManager()
+			t.Cleanup(func() { _ = pm.Close() })
+			transport := plugin.NewEmbeddedTransport()
+			if err := transport.RegisterHandler("daemon", daemonproto.MethodMetrics, func(context.Context, json.RawMessage) (json.RawMessage, error) {
+				return json.RawMessage(`{"engine-before":{"omega":0.6,"stable":true}}`), nil
+			}); err != nil {
+				t.Fatal(err)
+			}
+			pm.LoadEmbeddedWithTransport(&plugin.Manifest{Name: "owner-before", Components: plugin.NewComponentMap(map[string]*plugin.Component{"daemon": {Enabled: true}})}, transport)
+			var routedError error
+			router := plugin.NewPinnedComponentRouter(plugin.NewComponentRouter(pm), pm.ComponentBindings("daemon"), func(string) error { return routedError })
+			q := &pluginOmegaQuerier{router: router, ttl: time.Hour}
+			before := q.omegaMap(context.Background())
+			if entry, ok := before["engine-before"]; !ok || entry.Omega != 0.6 || !entry.Stable {
+				t.Fatalf("initial metrics = %v, want engine-before", before)
+			}
+			routedError = failure
+			if _, err := q.fetch(context.Background()); !errors.Is(err, failure) {
+				t.Fatalf("fixture routed error = %v, want original failure", err)
+			}
+			q.fetched = time.Time{}
+			for read := 0; read < 2; read++ {
+				got := q.omegaMap(context.Background())
+				if name == "restart-required" {
+					if got != nil {
+						t.Fatalf("read %d: restart latch must drop stale omega map; got %v", read, got)
+					}
+				} else if !reflect.DeepEqual(got, before) {
+					t.Fatalf("transient read %d = %v, want last good map %v", read, got, before)
+				}
+			}
+			if name == "restart-required" {
+				if q.hasCache || q.cache != nil {
+					t.Fatal("restart latch must erase cached omega metrics")
+				}
+				routedError = nil
+				if got := q.omegaMap(context.Background()); got != nil {
+					t.Fatalf("restart latch must persist even if provider recovers; got %v", got)
+				}
+				if omega, stable := q.GetEngineOmegaAtGate(context.Background(), "engine-before", "gate"); omega != 0 || stable {
+					t.Fatalf("latched public omega lookup = (%v, %t), want no signal", omega, stable)
+				}
+			} else if !q.hasCache || !reflect.DeepEqual(q.cache, before) {
+				t.Fatal("transient failure must retain the old cache")
+			}
+		})
+	}
+}
+
+type scopedOmegaRouter struct {
+	scope  string
+	result string
+	reads  int
+	err    error
+}
+
+func (r *scopedOmegaRouter) RouteDaemon(_ context.Context, req *plugin.Request) (*plugin.Response, error) {
+	if req.Method == "task_get" {
+		return &plugin.Response{Result: json.RawMessage(fmt.Sprintf(`{"found":true,"task":{"id":"task","container_id":%q}}`, r.scope))}, nil
+	}
+	r.reads++
+	return &plugin.Response{Result: json.RawMessage(r.result)}, r.err
+}
+
+func TestScopedOmega_ExactOrNoSignal(t *testing.T) {
+	r := &scopedOmegaRouter{scope: "A", result: `{"e":{"project_id":"A","model":"m:1","gate_name":"g","omega":1,"stable":true,"sample_size":5,"pairs":10}}`}
+	q := &pluginOmegaQuerier{router: r, scoped: true}
+	in := worker.OmegaQuery{TaskID: "task", Engine: "e", Model: "m:1", GateName: "g"}
+	check := func(score float64, stable bool, reads int) {
+		t.Helper()
+		got, ok := q.GetOmega(t.Context(), in)
+		if got != score || ok != stable || r.reads != reads {
+			t.Fatalf("omega=%v stable=%t metrics calls=%d", got, ok, r.reads)
+		}
+	}
+	check(1, true, 1)
+	r.scope = "B"
+	check(0, false, 2)
+	r.scope = ""
+	check(0, false, 2)
+	r.scope = "A"
+	in.Model = "m:2"
+	check(0, false, 3)
+	in.Model = "m:1"
+	in.GateName = "other"
+	check(0, false, 4)
+	in.GateName = "g"
+	r.result = `{"e":{"omega":1,"stable":true}}`
+	check(0, false, 5)
+	r.err = fmt.Errorf("metrics: %w", &plugin.DaemonBindingsChangedError{Surface: "worker omega"})
+	check(0, false, 6)
+	r.err = nil
+	check(0, false, 6)
 }

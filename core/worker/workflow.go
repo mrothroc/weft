@@ -22,6 +22,15 @@ type OmegaQuerier interface {
 	GetEngineOmegaAtGate(ctx context.Context, engine, gateName string) (omega float64, stable bool)
 }
 
+// OmegaQuery identifies the work that produced a rejected gate evaluation.
+type OmegaQuery struct{ TaskID, Engine, Model, GateName string }
+
+// ScopedOmegaQuerier lets a provider resolve task scope even when the model is unknown.
+type ScopedOmegaQuerier interface {
+	OmegaQuerier
+	GetOmega(context.Context, OmegaQuery) (float64, bool)
+}
+
 // DefaultOmegaEscalationThreshold is the omega above which an engine is
 // considered too weak and should be escalated immediately.
 const DefaultOmegaEscalationThreshold = 0.5

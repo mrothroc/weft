@@ -2,18 +2,23 @@
 package main
 
 import (
+	"encoding/json"
 	"fmt"
 	"os"
 	"strings"
+	"time"
 
 	"wefthq.dev/weft/core/gitcompat"
 	"wefthq.dev/weft/core/process"
+	"wefthq.dev/weft/core/worker"
 	"wefthq.dev/weft/internal/cli/recoverbindingflags"
+	"wefthq.dev/weft/internal/daemon/daemonproto"
 	"wefthq.dev/weft/internal/plugin"
 	"wefthq.dev/weft/internal/plugin/bundlecatalog"
 	"wefthq.dev/weft/plugins/weft-local/internal/gatecatalog"
 	"wefthq.dev/weft/plugins/weft-local/internal/gates/plan"
 	"wefthq.dev/weft/plugins/weft-local/internal/review"
+	"wefthq.dev/weft/plugins/weft-local/internal/service"
 )
 
 // acceptedOnUnavailable is replaceable by re-exec tests without exposing mutable runtime policy.
@@ -21,7 +26,7 @@ var acceptedOnUnavailable = process.AcceptedOnUnavailable
 
 func main() {
 	if len(os.Args) != 2 {
-		fail("usage: gendocregions <verdict-severity|git-minimum|gate-table|bundle-section-table|gate-overview|run-evidence|gate-binding-policy|gate-policy-sentence|gate-policy-example|plugin-env-allowlist|release-planning-size|recover-binding-flags|daemon-methods>")
+		fail("usage: gendocregions <verdict-severity|git-minimum|gate-table|bundle-section-table|gate-overview|run-evidence|gate-binding-policy|gate-policy-sentence|gate-policy-example|plugin-env-allowlist|release-planning-size|recover-binding-flags|daemon-methods|engine-omega>")
 	}
 	switch os.Args[1] {
 	case "verdict-severity":
@@ -58,6 +63,12 @@ func main() {
 		printPluginEnvAllowlist(plugin.PluginEnvAllowlist)
 	case "recover-binding-flags":
 		printRecoverBindingFlags(recoverbindingflags.Flags)
+	case "engine-omega":
+		empty, err := json.Marshal(daemonproto.OmegaScore{})
+		if err != nil || len(empty) <= 2 {
+			fail("empty omega schema")
+		}
+		fmt.Printf("Weft-local defaults to the last %d days. A score is stable at %d or more usable rejections. The default escalation threshold is %g.\n\nAn engine with no matching verdicts has this value before any selector echoes.\n\n`%s`\n", service.OmegaWindow/(24*time.Hour), service.OmegaMinimumSamples, worker.DefaultOmegaEscalationThreshold, empty)
 	case "daemon-methods":
 		if err := writeDaemonMethods(os.Stdout, registeredDaemonMethods); err != nil {
 			fail("%s", err)

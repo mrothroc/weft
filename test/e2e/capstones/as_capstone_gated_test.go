@@ -15,6 +15,7 @@ import (
 	"gopkg.in/yaml.v3"
 
 	"wefthq.dev/weft/core/executor"
+	"wefthq.dev/weft/internal/daemon/daemonproto"
 	"wefthq.dev/weft/test/e2e/internal/e2eutil"
 )
 
@@ -80,6 +81,9 @@ func asSchedulerWorkerRegistryExecutor(t *testing.T, binary string) {
 	t.Helper()
 	t.Run("cause-oracle", asStressCauseControls)
 	f, taskID := asSchedulerWorkflowFixture(t, binary, "as h gated registry executor")
+	// The stock artifact check repeats the same finding on every revision.
+	// Withhold only metrics so WEAK_ENGINE cannot preempt budget exhaustion.
+	asInstallShadowPlugin(t, f, daemonproto.MethodMetrics)
 	asDeclareSchedulerVerification(t, f)
 	// The engine must RUN to completion for this arm: release it up front so the
 	// block-on-release fake codex does not hang the run.

@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"testing"
 	"time"
 
@@ -15,6 +16,7 @@ import (
 	"wefthq.dev/weft/core/worker"
 	"wefthq.dev/weft/internal/daemon/daemonproto"
 	"wefthq.dev/weft/internal/daemon/runcomposition"
+	iexecutor "wefthq.dev/weft/internal/executor"
 	"wefthq.dev/weft/internal/plugin"
 )
 
@@ -35,9 +37,15 @@ func TestAdhocWorkflowHonoursPluginRetryPolicy(t *testing.T) {
 
 func TestPoolWorkflowHonoursPluginRetryPolicy(t *testing.T) {
 	caps, daemon := retryWorkflowCapabilities(t)
+	source, engine := runPoolFixture(t, caps, retryWorkflowLease())
+	assertRetryWorkflowHumanDecision(t, source, engine, daemon)
+}
+
+func runPoolFixture(t *testing.T, caps runcomposition.Capabilities, lease executor.TaskLease) (*retryWorkflowSource, *retryWorkflowEngine) {
+	t.Helper()
 	// The in-memory engine starts no native process to observe.
 	caps.ProcessObserverFactory = nil
-	lease := retryWorkflowLease()
+
 	lease.ExecutionID = "fixture-execution"
 	lease.LeaseToken = "private-test-lease-token"
 	lease.LeaseGeneration = "fixture-generation"
@@ -58,7 +66,7 @@ func TestPoolWorkflowHonoursPluginRetryPolicy(t *testing.T) {
 	if err := loop.Run(executor.WithDiagnosticSanitizer(ctx, func(s string) string { return s })); err != nil || ctx.Err() != context.Canceled {
 		t.Fatalf("WorkerLoop.Run = %v, context = %v, want shutdown after the only lease", err, ctx.Err())
 	}
-	assertRetryWorkflowHumanDecision(t, source, engine, daemon)
+	return source, engine
 }
 
 func retryWorkflowLease() executor.TaskLease {
@@ -83,10 +91,17 @@ gates: {verification: {}}
 
 func retryWorkflowCapabilities(t *testing.T) (runcomposition.Capabilities, *humanDecisionDaemon) {
 	t.Helper()
-	daemon := &humanDecisionDaemon{}
+	return metricsCapabilities(t, false)
+}
+func metricsCapabilities(t *testing.T, scoped bool) (runcomposition.Capabilities, *humanDecisionDaemon) {
+	daemon := &humanDecisionDaemon{scoped: scoped}
+	comp := &plugin.Component{Enabled: true}
+	if scoped {
+		comp.Capabilities = []plugin.CapabilityDecl{{Name: "daemon:omega-by-model-gate-v1", Category: "worker", Trust: "local"}}
+	}
 	manager := plugin.NewPluginManager()
 	manager.InsertTestPlugin("fixture", &plugin.ManagedPlugin{
-		Discovered: plugin.DiscoveredPlugin{Manifest: &plugin.Manifest{Name: "fixture"}, Source: plugin.SourceProject},
+		Discovered: plugin.DiscoveredPlugin{Manifest: &plugin.Manifest{Name: "fixture", Components: plugin.NewComponentMap(map[string]*plugin.Component{"daemon": comp})}, Source: plugin.SourceProject},
 		State:      plugin.StateActive, ActiveComps: map[string]bool{"daemon": true}, Transport: daemon,
 	})
 	t.Cleanup(func() { _ = manager.Close() })
@@ -113,6 +128,9 @@ func assertRetryWorkflowHumanDecision(t *testing.T, source *retryWorkflowSource,
 	}
 	if engine.turns != 1 || len(source.evaluations) != 1 || source.evaluations[0].Attempt != 1 {
 		t.Errorf("engine turns=%d, gate evaluations=%+v, want one turn and one evaluation on attempt 1", engine.turns, source.evaluations)
+	}
+	if len(daemon.metrics) != 0 {
+		t.Fatal("human decision queried omega")
 	}
 	if daemon.classifications == 0 {
 		t.Error("workflow never consulted the daemon retry classifier")
@@ -185,11 +203,33 @@ func (humanDecisionGate) RunGates(context.Context, []string, gate.StageOutput) (
 
 type humanDecisionDaemon struct {
 	classifications int
+	metrics         []json.RawMessage
+	score           float64
+	stable          bool
+	scoped          bool
 }
 
 func (d *humanDecisionDaemon) Send(_ context.Context, req *plugin.Request) (*plugin.Response, error) {
 	var result any = struct{}{}
 	switch req.Method {
+	case "task_get":
+		result = map[string]any{"found": true, "task": map[string]string{"id": "fixture", "container_id": "project"}}
+	case "metrics":
+		d.metrics = append(d.metrics, req.Params)
+		var params map[string]string
+		if err := json.Unmarshal(req.Params, &params); err != nil {
+			return nil, err
+		}
+		entry := map[string]any{"omega": d.score, "stable": d.stable, "sample_size": 5, "pairs": 10}
+		if d.scoped {
+			for _, k := range []string{"project_id", "model", "gate_name"} {
+				if v := params[k]; v != "" {
+					entry[k] = v
+				}
+			}
+		}
+		result = map[string]any{"fixture": entry, "native": entry}
+
 	case daemonproto.MethodRetryClassify:
 		var params daemonproto.RetryClassifyParams
 		if err := json.Unmarshal(req.Params, &params); err != nil {
@@ -210,3 +250,73 @@ func (d *humanDecisionDaemon) Send(_ context.Context, req *plugin.Request) (*plu
 
 func (*humanDecisionDaemon) Listen(context.Context) <-chan plugin.Message { return nil }
 func (*humanDecisionDaemon) Close() error                                 { return nil }
+
+func TestWorkerLoop_PoolConsultsOmega(t *testing.T) {
+	for _, tc := range []struct {
+		name, model string
+		scoped      bool
+	}{
+		{"ResolvedModel", "M", true}, {"UnknownModelUsesEngineOnly", "", true}, {"LegacyEngineOnlyFallback", "M", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			caps, d := metricsCapabilities(t, tc.scoped)
+			d.score, d.stable = .75, true
+			caps.Gates = &nativeCompositionGates{rejectFirst: true}
+			lease := retryWorkflowLease()
+			lease.Contract.Model = tc.model
+			source, engine := runPoolFixture(t, caps, lease)
+			if len(d.metrics) != 1 || engine.turns != 1 || len(source.escalations) != 1 || source.escalations[0].Reason != "WEAK_ENGINE" || len(source.evaluations) != 1 {
+				t.Fatalf("metrics=%s turns=%d events=%v", d.metrics, engine.turns, source.escalations)
+			}
+			want := map[string]string{}
+			if tc.scoped {
+				want["engine"] = "fixture"
+				want["project_id"] = "project"
+				if tc.model != "" {
+					want["model"] = tc.model
+					want["gate_name"] = "verification"
+				}
+			}
+			var got map[string]string
+			if err := json.Unmarshal(d.metrics[0], &got); err != nil || !maps.Equal(got, want) || source.evaluations[0].Model != tc.model {
+				t.Fatalf("query=%s want=%v audit=%v", d.metrics[0], want, source.evaluations)
+			}
+		})
+	}
+}
+
+func TestAdhocDispatch_ConsultsOmegaAndEscalatesWeakEngine(t *testing.T) {
+	for _, tc := range []struct {
+		name         string
+		score        float64
+		stable, weak bool
+	}{
+		{"high", .7, true, true}, {"equal", .5, true, false}, {"low", .4, true, false}, {"unstable", 1, false, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := nativeComposition(t, executionTwoStates+"gate_bindings:\n - {transition: {from: alpha, to: beta}, gate: inspect, auto: true}\ngates: {inspect: {}}\n")
+			f.gates.rejectFirst = true
+			caps, d := retryWorkflowCapabilities(t)
+			capture := &limitsCapture{}
+			f.deps.Registry.RegisterAdapter("codex", func(cfg iexecutor.ExecutorConfig) (iexecutor.Executor, error) {
+				return limitsSessionAdapter{capture: capture, cfg: cfg}, nil
+			})
+			caps.Gates = f.gates
+			caps.Prompts = worker.DefaultPromptContextExtractor()
+			d.score, d.stable = tc.score, tc.stable
+			f.deps.Adhoc.Capabilities = caps
+			out, err := f.run(t)
+			if len(d.metrics) != 1 || string(d.metrics[0]) != "{}" {
+				t.Fatalf("expected legacy metrics read, got %s, err=%v", d.metrics, err)
+			}
+			if tc.weak {
+				assertSessionEscalation(t, out, err, "WEAK_ENGINE")
+				if f.gates.calls != 1 || len(capture.snapshot()) != 1 {
+					t.Fatal("retried after escalation")
+				}
+			} else if err != nil || len(capture.snapshot()) != 3 || f.gates.calls != 2 || out.Observation.Terminal.Kind != executor.TerminalReportComplete {
+				t.Fatalf("calls=%d err=%v outcome=%+v", f.gates.calls, err, out.Observation)
+			}
+		})
+	}
+}

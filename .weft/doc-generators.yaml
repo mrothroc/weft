@@ -60,6 +60,11 @@ generators:
     description: CI and release trigger events and check steps from .github/workflows/ci.yml and release.yml.
     target: docs/architecture/host-binary-staleness.md
     timeout: 30s
+  engine-omega:
+    command: [go, run, ./plugins/weft-local/internal/tools/gendocregions, engine-omega]
+    description: Local omega support, window, threshold and empty score.
+    target: docs/architecture/runner-contract.md
+    timeout: 30s
   recover-binding-flags:
     command: [go, run, ./plugins/weft-local/internal/tools/gendocregions, recover-binding-flags]
     description: weft adhoc recover-binding flags, from internal/cli/recoverbindingflags.
