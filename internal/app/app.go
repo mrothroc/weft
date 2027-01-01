@@ -43,6 +43,7 @@ type App struct {
 	authTool             *mcp.AuthTool
 	docsTool             *mcp.DocsTool
 	daemonTool           *mcp.DaemonTool
+	enginesTool          *mcp.EnginesTool
 	workerTool           *mcp.WorkerTool
 	workerLiveness       *consumerliveness.Reader
 	pendingEscalations   *escalation.PendingReader
@@ -386,6 +387,7 @@ func NewWithContext(ctx context.Context, dbPath, projectRoot string, resolved *c
 		authTool:             qr.authTool,
 		docsTool:             qr.docsTool,
 		daemonTool:           execution.daemon,
+		enginesTool:          execution.engines,
 		workerTool:           execution.worker,
 		workerLiveness:       execution.liveness,
 		pendingEscalations:   execution.pendingEscalations,
@@ -624,6 +626,9 @@ func (a *App) MCPTools() []mcp.Tool {
 	defer a.toolsMu.RUnlock()
 	// Platform tools (always present in core).
 	tools := []mcp.Tool{a.authTool, a.docsTool, a.daemonTool, a.workerTool}
+	if a.enginesTool != nil {
+		tools = append(tools, a.enginesTool)
+	}
 	// Core platform/domain-neutral tools registered by the host.
 	tools = append(tools, a.coreTools...)
 	if a.noProjectStore != nil {

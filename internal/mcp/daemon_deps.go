@@ -72,8 +72,12 @@ type DaemonToolDeps struct {
 	ModelValidator         ModelValidator
 	MetricsQuerier         MetricsQuerier
 	CostsQuerier           CostsQuerier
-	WorkSessionBeginner    WorkSessionBeginner
-	PrerequisitePolicy     PrerequisitePolicyFunc
+	// DaemonInvoke is the host->daemon component routing seam used by the
+	// host-owned engines scorecard tool. Wired whenever a daemon provider is
+	// active (local or remote).
+	DaemonInvoke        DaemonInvoke
+	WorkSessionBeginner WorkSessionBeginner
+	PrerequisitePolicy  PrerequisitePolicyFunc
 
 	// WorkflowStartStateResolver asks the active plugin where a dispatched
 	// workflow should start (ADR 0015). It is OPTIONAL with a safe zero: nil

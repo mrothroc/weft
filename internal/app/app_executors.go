@@ -27,6 +27,7 @@ import (
 type executionTools struct {
 	resolver           *process.ProcessResolver
 	daemon             *mcp.DaemonTool
+	engines            *mcp.EnginesTool
 	worker             *mcp.WorkerTool
 	liveness           *consumerliveness.Reader
 	pendingEscalations *escalation.PendingReader
@@ -42,6 +43,7 @@ func newExecutionTools(registry *executor.ExecutorRegistry, deps mcp.DaemonToolD
 		pendingEscalations: deps.PendingEscalations,
 		escalationStore:    store,
 		daemon:             mcp.NewDaemonToolWithDeps(registry, deps),
+		engines:            mcp.NewEnginesTool(deps.DaemonInvoke),
 		worker:             mcp.NewWorkerToolWithDeps(registry, deps, reader),
 		liveness:           reader,
 	}

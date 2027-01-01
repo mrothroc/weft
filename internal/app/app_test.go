@@ -111,9 +111,10 @@ func TestNew(t *testing.T) {
 	// The observe-only `worker` platform tool (MCP `worker list`/`logs` per the
 	// worker CLI+MCP design §5, no lifecycle) was then added (17 -> 18).
 	// The plugin-owned doc-regions tool adds sync/verify/list as one catalog
-	// entry (18 -> 19).
-	if len(tools) != 19 {
-		t.Errorf("MCPTools() returned %d tools, want 19", len(tools))
+	// entry (18 -> 19). The host-owned engines scorecard tool adds one more
+	// catalog entry (19 -> 20).
+	if len(tools) != 20 {
+		t.Errorf("MCPTools() returned %d tools, want 20", len(tools))
 	}
 }
 
