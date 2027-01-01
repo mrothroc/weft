@@ -52,8 +52,8 @@
     },
     {
       "path": "staged/weft-local/docs/first-workflow.md",
-      "size_bytes": 6510,
-      "sha256": "56102a2fa5bb9df01c798ed91193ce2c157ba0fe4ec4979a2dfefde2543bfffd"
+      "size_bytes": 6677,
+      "sha256": "c62644241fb6287fb7d5cbc81d60deb2f2cd664b3ce8a0495830164e8b1a1e74"
     },
     {
       "path": "staged/weft-local/docs/managed-completion-evidence.md",
@@ -196,5 +196,5 @@
       "sha256": "7200862fc78bf4199a6a190e47e4f3ca7fc40d79aab1ca3a1728528ec8076a18"
     }
   ],
-  "aggregate_size_bytes": 486489
+  "aggregate_size_bytes": 486656
 }

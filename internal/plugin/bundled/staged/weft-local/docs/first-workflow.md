@@ -85,7 +85,7 @@ Confirm `workflow show` names `first-workflow` and shows the verification bindin
 Look for `alive` with `verified_local` in the worker list's new `EVIDENCE`
 column, and note the worker ID for logs and cleanup. The stable programmatic
 interface is `weft worker list --output-format json` or `--json`. Managed work runs in a separate
-workspace; inspect that workspace's result, not just the original checkout.
+workspace. Your checkout stays on its original branch.
 
 ## 2. Dispatch the deliberate failure
 
@@ -127,8 +127,9 @@ weft worker logs <worker-id>
 
 Look for a `verification` evaluation with `passed: false` and the undefined
 `missingAnswer` finding, followed by a later evaluation with `passed: true`.
-The task should reach `completed` only after the passing evaluation. Inspect
-the attempt numbers and status history to establish the order.
+After the pass, `tasks get` should show `status: checked` and a populated
+`completed_at`. This workflow names its successful terminal state `checked`.
+Compare attempt numbers and status history to establish the order.
 
 If the agent repaired the deliberate error before returning, only a pass may
 appear. That run proves successful verification, not rejection: repeat with a
@@ -137,11 +138,13 @@ exhausts its revision budget or encounters an unavailable tool, read its finding
 and escalation before proceeding; do not force the task complete. Never treat
 an empty evaluation list as evidence that the check ran.
 
-**Success:** recorded rejection, a corrected implementation in the worker's
-workspace, a later passing verdict, and completed status. Keep the records
-before stopping this exercise's worker:
+**Inspect the fix.** The final history entry records the retained local
+branch and its `base_commit` and `head_commit`. Substitute those two hashes
+below to see the change even after Weft removes the temporary worktree.
+Then stop the exercise worker.
 
 ```bash
+git diff <base_commit> <head_commit> -- answer.go
 weft worker stop <worker-id>
 ```
 
