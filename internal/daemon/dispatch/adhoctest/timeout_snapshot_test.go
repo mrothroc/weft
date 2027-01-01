@@ -114,7 +114,7 @@ func testAdhocTimeoutSnapshot(t *testing.T, want string, workflow bool) {
 	script := `#!/bin/sh
 set -eu
 [ "$(pwd -P)" != ` + quote(root) + ` ]
-[ "$(git rev-parse --path-format=absolute --git-common-dir)" = ` + quote(common) + ` ]
+[ "$(git rev-parse --path-format=absolute --git-common-dir)" != ` + quote(common) + ` ]
 case "$(git symbolic-ref HEAD)" in refs/heads/weft/lease/*) ;; *) exit 97 ;; esac
 `
 	if want != "clean" {
@@ -300,7 +300,12 @@ func installTimeoutSnapshotRefRace(t *testing.T, root, base string) string {
 	t.Helper()
 	competing := Git(t, root, "commit-tree", base+"^{tree}", "-p", base, "-m", "competing ref")
 	InstallGitShim(t, func(git string) string {
-		return `previous=''
+		// Match the snapshot CAS from base, excluding the initial create-only
+		// reservation whose expected old value is empty.
+		return `last=''
+for arg do last="$arg"; done
+if [ "$last" = '` + base + `' ]; then
+previous=''
 for arg do
   if [ "$previous" = '--no-deref' ]; then
     case "$arg" in
@@ -309,6 +314,7 @@ for arg do
   fi
   previous="$arg"
 done
+fi
 `
 	})
 	return competing

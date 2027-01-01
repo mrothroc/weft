@@ -17,7 +17,7 @@ import (
 
 // initPlugins discovers plugins from the manifest registry, loads them, and
 // activates the components requested in config for the installed set.
-func initPlugins(dbPath, projectRoot string, cfg *config.Config, apiURL string, capReg *capability.Registry, policy *canonicalStorePolicy, static ...[]plugin.DiscoveredPlugin) pluginResult {
+func initPlugins(ctx context.Context, dbPath, projectRoot string, cfg *config.Config, apiURL string, capReg *capability.Registry, policy *canonicalStorePolicy, static ...[]plugin.DiscoveredPlugin) pluginResult {
 	pluginMgr := plugin.NewPluginManager()
 	toolsHandler := plugin.NewToolsHandler()
 
@@ -59,6 +59,12 @@ func initPlugins(dbPath, projectRoot string, cfg *config.Config, apiURL string, 
 		} else {
 			slog.Info("plugins loaded", "count", len(allPlugins))
 		}
+	}
+
+	// A foreground ad hoc workspace has its own Git common directory.
+	// Bootstrap the selected gate verifier before any plugin starts.
+	if err := plugin.ApplyLeaseRootEnvironment(ctx, pluginMgr); err != nil {
+		return pluginResult{pluginMgr: pluginMgr, toolsHandler: toolsHandler, configSnapshot: configSnapshot, bootErr: err}
 	}
 
 	if len(static) == 0 {

@@ -108,6 +108,10 @@ func TestAdhocProcessObservationPreservesCauseAndReleaseHold(t *testing.T) {
 	if out.Result == nil || out.Result.HeadCommit == "" {
 		t.Fatal("committed partial result lost")
 	}
+	if Git(t, policy.Root, "rev-parse", out.Result.RefName) != out.Result.HeadCommit ||
+		Git(t, policy.Root, "show", out.Result.HeadCommit+":result.txt") != "committed result" {
+		t.Fatal("retained source branch does not contain the committed partial result")
+	}
 	retained := false
 	for _, receipt := range out.Observation.Events {
 		if receipt.Event != nil && receipt.Event.Kind == "workspace_disposition" {

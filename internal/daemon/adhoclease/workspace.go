@@ -67,6 +67,19 @@ func (p *workspaceGuard) ScopeManagedLease(ref executor.LeaseRef, cadence time.D
 }
 func (p *workspaceGuard) Provision(ctx context.Context, opts executor.ProvisionOpts) (ws *executor.Workspace, err error) {
 	err = p.effect(ctx, false, func(_ bool) error { var e error; ws, e = p.provider.Provision(ctx, opts); return e })
+	if err == nil {
+		ws.BindPrivateDelivery(func(ctx context.Context, fn func(context.Context) error) error {
+			return p.effect(ctx, false, func(bool) error {
+				deadline, e := p.store.checkGrant(ctx, p.store.db, p.grant, Active)
+				if e != nil {
+					return e
+				}
+				bounded, cancel := context.WithDeadline(ctx, deadline)
+				defer cancel()
+				return fn(bounded)
+			})
+		})
+	}
 	return ws, err
 }
 func (p *workspaceGuard) Cleanup(ctx context.Context, ws *executor.Workspace) error {

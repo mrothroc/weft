@@ -21,6 +21,9 @@ import (
 type ManagedWorktreeConfig struct {
 	// PrivateStore isolates execution from the source repository configuration.
 	PrivateStore bool
+	// PrivateCommitName and PrivateCommitEmail set the host-selected identity
+	// in the execution clone only. Leave both empty to omit local attribution.
+	PrivateCommitName, PrivateCommitEmail string
 	// StartCommit pins a complete commit object in the source repository.
 	StartCommit string
 	// StartResult is the immutable retained branch/head certificate for a successor.
@@ -54,6 +57,8 @@ type WorkspaceRenewalRecorder interface {
 
 type managedWorktreeProvisioner struct {
 	privateStore       bool
+	privateCommitName  string
+	privateCommitEmail string
 	mu                 sync.Mutex
 	fleet              *fleetGitManagedSource
 	lease              *ManagedWorktreeLease
@@ -89,6 +94,9 @@ func (p *managedWorktreeProvisioner) syncGroupDirectory(path string) error {
 // checked cleanup. A nil Lease configuration cannot
 // acquire a workspace; ScopeManagedLease binds it to existing admission evidence.
 func NewManagedWorktreeProvisioner(config ManagedWorktreeConfig) (Provisioner, error) {
+	if (config.PrivateCommitName == "") != (config.PrivateCommitEmail == "") {
+		return nil, errors.New("incomplete private Git commit identity")
+	}
 	if config.ExpectedSourceHead != "" && (config.StartResult == nil || !validResultObjectID(config.ExpectedSourceHead)) {
 		return nil, ErrStartChanged
 	}
@@ -129,7 +137,7 @@ func NewManagedWorktreeProvisioner(config ManagedWorktreeConfig) (Provisioner, e
 			return nil, errors.New("managed start differs from certified head")
 		}
 	}
-	return &managedWorktreeProvisioner{privateStore: config.PrivateStore, baseDir: filepath.FromSlash(base), sourceRoot: source, startCommit: config.StartCommit, startResult: startResult, expectedSourceHead: config.ExpectedSourceHead, lease: lease}, nil
+	return &managedWorktreeProvisioner{privateStore: config.PrivateStore, privateCommitName: config.PrivateCommitName, privateCommitEmail: config.PrivateCommitEmail, baseDir: filepath.FromSlash(base), sourceRoot: source, startCommit: config.StartCommit, startResult: startResult, expectedSourceHead: config.ExpectedSourceHead, lease: lease}, nil
 }
 
 func (*managedWorktreeProvisioner) VerifiesTeardown() {}
@@ -319,7 +327,7 @@ func (p *managedWorktreeProvisioner) Provision(ctx context.Context, opts Provisi
 	var addErr error
 	if p.privateStore {
 		if addErr = p.allocatePrivate(&record, recordPath); addErr == nil {
-			addErr = record.createPrivate(ctx)
+			addErr = record.createPrivate(ctx, p.privateCommitName, p.privateCommitEmail)
 		}
 	} else if p.fleet != nil {
 		_, addErr = p.fleet.adapter.read(ctx, opts.RepoURL, args...)
@@ -676,7 +684,7 @@ func (p *managedWorktreeProvisioner) RecordWorkspaceRenewal(ctx context.Context,
 var _ WorkspaceRenewalRecorder = (*managedWorktreeProvisioner)(nil)
 
 func (p *managedWorktreeProvisioner) ScopeManagedLease(ref LeaseRef, heartbeat time.Duration, anchor time.Time) (LeaseWorkspaceProvisioner, error) {
-	scoped, err := NewManagedWorktreeProvisioner(ManagedWorktreeConfig{PrivateStore: p.privateStore, BaseDir: p.baseDir, SourceRoot: p.sourceRoot, StartCommit: p.startCommit, StartResult: p.startResult, ExpectedSourceHead: p.expectedSourceHead, Lease: &ManagedWorktreeLease{Ref: ref, HeartbeatInterval: heartbeat, ServerTime: anchor}})
+	scoped, err := NewManagedWorktreeProvisioner(ManagedWorktreeConfig{PrivateStore: p.privateStore, PrivateCommitName: p.privateCommitName, PrivateCommitEmail: p.privateCommitEmail, BaseDir: p.baseDir, SourceRoot: p.sourceRoot, StartCommit: p.startCommit, StartResult: p.startResult, ExpectedSourceHead: p.expectedSourceHead, Lease: &ManagedWorktreeLease{Ref: ref, HeartbeatInterval: heartbeat, ServerTime: anchor}})
 	if err != nil {
 		return nil, err
 	}

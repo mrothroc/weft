@@ -27,6 +27,8 @@ func (q *adhocOptionsQueue) ResolvePoolOptions(context.Context, json.RawMessage)
 }
 
 func TestPoolOptionsBypassAdhoc(t *testing.T) {
+	t.Setenv("GIT_CONFIG_GLOBAL", os.DevNull)
+	t.Setenv("GIT_CONFIG_NOSYSTEM", "1")
 	_, _, gates, a, deps := adhoctest.New(t, false)
 	a.EngineFactory = func(string) (executor.RuntimeEngine, error) { return optionsEngine{t}, nil }
 	q := new(adhocOptionsQueue)
@@ -42,6 +44,12 @@ type optionsEngine struct{ t *testing.T }
 func (e optionsEngine) Execute(_ context.Context, _ executor.TaskLease, ws *executor.Workspace) (gate.StageOutput, error) {
 	if err := os.WriteFile(filepath.Join(ws.RootDir, "result.txt"), []byte("fixture stage"), 0600); err != nil {
 		return gate.StageOutput{}, err
+	}
+	// This in-process engine commits without the CLI adapter's environment.
+	for key, want := range map[string]string{"user.name": "Weft Engine", "user.email": "engine@weft.invalid"} {
+		if got := adhoctest.Git(e.t, ws.RootDir, "config", "--local", "--get", key); got != want {
+			e.t.Fatalf("private %s = %q, want %q", key, got, want)
+		}
 	}
 	adhoctest.Git(e.t, ws.RootDir, "commit", "-qam", "fixture")
 	return gate.StageOutput{Stage: "work", Data: "fixture stage"}, nil

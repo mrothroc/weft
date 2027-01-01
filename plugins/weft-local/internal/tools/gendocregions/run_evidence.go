@@ -66,7 +66,8 @@ func printRunEvidence() {
 	fmt.Print("\n### Managed run production evidence\n\n")
 	fmt.Printf("Participating gates: %s. For fresh managed runs, each requires a clean committed snapshot with commits since allocation, or valid executor-declared no-change evidence, in addition to its ordinary checks.\n\n", strings.Join(quoted, ", "))
 	fields := neutralEvidenceFields()
-	fmt.Printf("Producer envelope: `%s=true`, `%s` (`%s=true`, `%s`, `%s`), and opaque completed `%s`. The committed reference contains `%s`.\n\n", fields[0], fields[1], fields[3], fields[4], fields[5], fields[2], strings.Join(fields[6:], "`, `"))
+	fmt.Printf("The producer supplies `%s=true`, `%s` (`%s=true`, `%s`, `%s`), and the opaque completed `%s`. The committed reference contains `%s`.\n\n", fields[0], fields[1], fields[3], fields[4], fields[5], fields[2], strings.Join(fields[7:], "`, `"))
+	fmt.Printf("For a private checkout, the snapshot also carries `%s`, the absolute path to the checkout’s Git common directory. Verification checks that directory while the receipt identifies the retained source branch.\n\n", fields[6])
 	fmt.Printf("Non-managed calls preserve their ordinary verdict and carry the INFO label: **%s**.\n\n", gatecatalog.StandaloneVerdictLabel)
 	fmt.Printf("Payload version: **%d**. Encoded payload: **%d bytes** maximum. Completed stdout inspection: **%d bytes** maximum (final suffix).\n\n", gatecatalog.NoChangeVersion, gatecatalog.NoChangePayloadBytes, gatecatalog.NoChangeOutputWindowBytes)
 	fmt.Println("| Field | Type | Required | Max UTF-8 bytes | Max entries |")
@@ -98,7 +99,7 @@ func neutralEvidenceFields() []string {
 	envelope := reflect.TypeFor[coreworker.WorkflowGateInput]()
 	snapshot := reflect.TypeFor[executor.WorkspaceGateSnapshot]()
 	ref := reflect.TypeFor[executor.WorkspaceResultRef]()
-	fields := []field{{envelope, "WorkspaceManaged"}, {envelope, "WorkspaceSnapshot"}, {envelope, "Artifact"}, {snapshot, "Managed"}, {snapshot, "Dirty"}, {snapshot, "ResultRef"}, {ref, "RepositoryCommonDir"}, {ref, "Branch"}, {ref, "BaseCommit"}, {ref, "HeadCommit"}}
+	fields := []field{{envelope, "WorkspaceManaged"}, {envelope, "WorkspaceSnapshot"}, {envelope, "Artifact"}, {snapshot, "Managed"}, {snapshot, "Dirty"}, {snapshot, "ResultRef"}, {snapshot, "CheckoutCommonDir"}, {ref, "RepositoryCommonDir"}, {ref, "Branch"}, {ref, "BaseCommit"}, {ref, "HeadCommit"}}
 	names := make([]string, len(fields))
 	for i, f := range fields {
 		member, ok := f.typ.FieldByName(f.goName)

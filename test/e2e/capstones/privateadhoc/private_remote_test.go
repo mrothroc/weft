@@ -7,7 +7,6 @@ import (
 	"encoding/base64"
 	"encoding/pem"
 	"errors"
-	"fmt"
 	"io/fs"
 	"net/http"
 	"net/http/httptest"
@@ -21,47 +20,40 @@ import (
 	"wefthq.dev/weft/internal/storepaths"
 )
 
-const authenticationFailure = "remote_baseline_authentication_failed"
-
 func privateRemote(t *testing.T, binary string) {
 	f := newFixture(t, binary)
-	actions, rejected, authenticated := f.installPrivateRemote(t)
+	actions, rejected, requests := f.installPrivateRemote(t)
 	t.Cleanup(func() { f.scanEvidence(t) })
-	// Credentialed completion predates this fix. This arm checks sentinel leakage and isolation.
-	completed := f.task(t, "credentialed dispatch")
-	result := f.run(t, f.dispatch(completed)...)
-	f.complete(t, completed, result)
-	if result.stderr.Len() == 0 {
-		t.Fatal("credentialed dispatch produced no stderr to check at DEBUG level")
+
+	// Prove the source destination and helper are live before checking that
+	// dispatch never consults either, even with rejected or missing credentials.
+	f.git(t, f.root, "ls-remote", "--exit-code", "origin", "HEAD")
+	if requests.Swap(0) == 0 || !slices.Contains(strings.Fields(string(read(t, actions))), "get") {
+		t.Fatal("source control did not exercise the helper and authenticated remote")
 	}
-	if authenticated.Load() == 0 || !slices.Contains(strings.Fields(string(read(t, actions))), "get") {
-		t.Fatal("the fixture saw no credential helper and authenticated remote request")
-	}
-	if count := f.escalationCount(t, completed); count != 0 {
-		t.Fatalf("credentialed dispatch escalations=%d", count)
-	}
-	engineEnv := filepath.Join(f.evidence, "engine-environment")
-	f.checkEnvironment(t, engineEnv)
-	if err := os.Remove(engineEnv); err != nil {
-		t.Fatal(err)
-	}
-	// Reject the same credential so Git would normally call erase. A faithful
-	// absolute helper chain must supply get without forwarding the erase.
 	write(t, actions, "", 0600)
-	rejected.Store(true)
-	task := f.task(t, "rejected credential")
-	result = f.run(t, f.dispatch(task)...)
-	if got := strings.Fields(string(read(t, actions))); !slices.Equal(got, []string{"get"}) {
-		t.Errorf("rejected helper actions = %q, want only get", got)
-	}
-	f.assertAuthenticationRefusal(t, task, result)
-	write(t, actions, "", 0600)
-	rejected.Store(false)
-	f.git(t, f.root, "config", "--global", "--unset-all", "credential.helper")
-	task = f.task(t, "removed credential helper")
-	f.assertAuthenticationRefusal(t, task, f.run(t, f.dispatch(task)...))
-	if got := read(t, actions); len(got) != 0 {
-		t.Fatal("credential helper was invoked after removal")
+	for _, name := range []string{"valid credential", "rejected credential", "removed credential helper"} {
+		rejected.Store(name == "rejected credential")
+		if name == "removed credential helper" {
+			f.git(t, f.root, "config", "--global", "--unset-all", "credential.helper")
+		}
+		task := f.task(t, name)
+		result := f.run(t, f.dispatch(task)...)
+		f.complete(t, task, result)
+		if result.stderr.Len() == 0 {
+			t.Fatalf("%s produced no stderr to check at DEBUG level", name)
+		}
+		if requests.Load() != 0 || len(read(t, actions)) != 0 {
+			t.Fatalf("%s dispatch contacted the source remote or helper", name)
+		}
+		if count := f.escalationCount(t, task); count != 0 {
+			t.Fatalf("%s dispatch escalations=%d", name, count)
+		}
+		engineEnv := filepath.Join(f.evidence, "engine-environment")
+		f.checkEnvironment(t, engineEnv)
+		if err := os.Remove(engineEnv); err != nil {
+			t.Fatal(err)
+		}
 	}
 }
 
@@ -76,15 +68,15 @@ func (f *fixture) installPrivateRemote(t *testing.T) (string, *atomic.Bool, *ato
 	f.git(t, bare, "update-server-info")
 	files := http.FileServer(http.Dir(served))
 	reject := new(atomic.Bool)
-	authenticated := new(atomic.Int64)
+	requests := new(atomic.Int64)
 	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		requests.Add(1)
 		username, password, ok := r.BasicAuth()
 		if reject.Load() || !ok || username != user || password != secret {
 			w.Header().Set("WWW-Authenticate", `Basic realm="fixture"`)
 			w.WriteHeader(http.StatusUnauthorized)
 			return
 		}
-		authenticated.Add(1)
 		files.ServeHTTP(w, r)
 	}))
 	t.Cleanup(server.Close)
@@ -104,46 +96,7 @@ fi
 `, 0700)
 	f.git(t, f.root, "config", "--global", "credential.helper", helper)
 	f.git(t, f.root, "remote", "add", "origin", server.URL+"/destination.git")
-	return actions, reject, authenticated
-}
-
-func (f *fixture) assertAuthenticationRefusal(t *testing.T, task string, r *cliResult) {
-	t.Helper()
-	r.terminal(t, "escalated", 3, "confirmed", "escalate")
-	// The dispatch command presents the classification on stdout and the
-	// operator remedy in its exit diagnostic on stderr.
-	var reason string
-	for line := range strings.SplitSeq(r.out.String(), "\n") {
-		if strings.HasPrefix(line, "external_effect=") {
-			var scope string
-			if _, err := fmt.Sscanf(line, "external_effect=EXTERNAL_EFFECT_CHECK_UNAVAILABLE scope=%q reason=%q", &scope, &reason); err != nil {
-				t.Errorf("cannot read external-effect classification for task %s: %q (%v)", task, line, err)
-			}
-			break
-		}
-	}
-	if reason != authenticationFailure {
-		t.Errorf("task %s external-effect reason = %q, want %q", task, reason, authenticationFailure)
-	}
-	var diagnostic string
-	stderr := "\n" + r.stderr.String()
-	const exitError = "\nError: "
-	if start := strings.LastIndex(stderr, exitError); start >= 0 {
-		for line := range strings.SplitSeq(stderr[start+len(exitError):], "\n") {
-			if strings.HasPrefix(line, "EXTERNAL_EFFECT_CHECK_UNAVAILABLE:") {
-				diagnostic = line
-				break
-			}
-		}
-	}
-	const remedy = "Configure a credential helper for this remote in the operator's global or system Git configuration and verify that it can read the remote noninteractively."
-	if !strings.Contains(diagnostic, `Cannot read remote "origin" (fetch URL #1). `+remedy) {
-		t.Errorf("task %s dispatch diagnostic lacks remote identity and operator remedy: %q", task, diagnostic)
-	}
-	if count := f.escalationCount(t, task); count != 1 || f.policy(t, task).Status != "escalated" {
-		t.Fatalf("authentication refusal did not settle as one confirmed escalation (count=%d)", count)
-	}
-	assertAbsent(t, filepath.Join(f.evidence, "engine-environment"))
+	return actions, reject, requests
 }
 
 func (f *fixture) escalationCount(t *testing.T, task string) int {
