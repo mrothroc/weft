@@ -46,6 +46,7 @@ the failed gate, the revision and the passing verdict in order.
 ```
 
 Your agent can read the exercise with `weft docs get --topic first-workflow`.
+Using v0.21.0? Give it the [two setup notes for that release](AGENTS.md#using-weft-for-the-first-time).
 
 ### Try Weft from the terminal
 

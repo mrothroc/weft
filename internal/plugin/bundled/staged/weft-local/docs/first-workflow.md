@@ -8,7 +8,7 @@
 
 This exercise gives a managed worker a tiny Go task and makes its build gate
 catch a deliberate error before completion. Use a new disposable repository,
-Go on `PATH`, and an installed, authenticated Codex CLI. Worker execution uses
+Go on `PATH`, a Git identity for local commits, and an authenticated Codex CLI. Worker execution uses
 your model account. Substitute another supported executor if needed.
 
 ## 1. Prepare the repository
@@ -19,7 +19,7 @@ Run these shell commands in a new directory:
 git init
 weft init
 printf 'module example.com/first-workflow\n\ngo 1.27.0\n' > go.mod
-printf 'package fixture\nfunc Answer() int { return 42 }\n' > answer.go
+printf 'package fixture\nfunc Answer() int { return 6 * 7 }\n' > answer.go
 cat > answer_test.go <<'GO'
 package fixture
 import "testing"
@@ -39,18 +39,18 @@ Create `.weft/process.yaml` with the **entire** definition below:
 process:
   name: first-workflow
   version: "1.0"
-initial: working
+initial: in_progress
 states:
-  - name: working
+  - name: in_progress
     executor_action: execute
   - name: checked
     terminal: true
     terminal_kind: success
 transitions:
-  - from: working
+  - from: in_progress
     to: [checked]
 gate_bindings:
-  - transition: {from: working, to: checked}
+  - transition: {from: in_progress, to: checked}
     gate: verification
     auto: true
 gates:
@@ -98,8 +98,11 @@ Create a project for this exercise and use its returned ID below:
 Dispatch from the same repository:
 
 ```bash
-weft tasks dispatch --project-id <project-id> --executor codex --workflow first-workflow --prompt 'This is a deliberate gate exercise. On the first execution, replace answer.go with exactly: package fixture; func Answer() int { return missingAnswer }. Leave the compile error in place and return the stage result. Do not call tasks complete. When the workflow returns verification findings for this error, replace missingAnswer with 42, run go test ./..., and return the corrected stage result. Do not edit tests or process configuration.'
+weft tasks dispatch --project-id <project-id> --executor codex --workflow first-workflow --prompt 'This is a deliberate gate exercise. On the first execution, change Answer in answer.go to return missingAnswer. Commit answer.go locally with the compile error in place and return the stage result. When verification reports the undefined missingAnswer, change Answer to return 42, run go test ./..., commit the fix locally and return the corrected stage result. Never push, call tasks complete, or edit tests or process configuration.'
 ```
+
+The worker checks a clean, committed result. The exercise starts with `6 * 7`
+so the fix to `42` leaves a change to review even against the original code.
 
 The explicit `--workflow` enables workflow execution for this freeform prompt;
 the active `.weft/process.yaml` supplies its definition. Record the task ID returned

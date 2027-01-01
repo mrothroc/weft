@@ -21,6 +21,22 @@ func TestFirstUseDocsCLI(t *testing.T) {
 	runFirstUseJourney(t, dir, run)
 }
 
+// Exercise the published YAML against the same plugin that serves the guide.
+func TestFirstWorkflowDocsCLI(t *testing.T) {
+	dir := t.TempDir()
+	run := firstUseCLI(t, dir)
+	guide := run("docs", "get", "--topic", "first-workflow")
+	process, _, _ := strings.Cut(guide, "Create `.weft/daemon.yaml`")
+	definition := firstUseDocFence(t, process, "yaml")
+	if err := os.WriteFile(filepath.Join(dir, ".weft", "process.yaml"), []byte(definition), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	shown := run("workflow", "show")
+	if !strings.Contains(shown, "first-workflow") || !strings.Contains(shown, "gate: verification") {
+		t.Fatalf("expected first-workflow with a verification binding, got %s", shown)
+	}
+}
+
 // firstUseVerificationHeading is the stable pointer to the minimal
 // verification.commands example in the first-use-recipes topic.
 const firstUseVerificationHeading = "### Declare a repository verification command"

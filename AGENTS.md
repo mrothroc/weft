@@ -22,6 +22,11 @@ and show the change and evidence. The user can also run the CLI directly.
    disposable repo for its deliberate failure. Check the recorded gate verdicts
    before reporting a retry.
 
+With **v0.21.0**, list follow-up tasks with `weft tasks list --project-id <project-id> --status todo`
+in an unbound checkout. For the `first-workflow` exercise, replace `working` with
+`in_progress` throughout the process YAML. Start with `return 6 * 7` and ask
+the worker to commit the broken version and the fix to `return 42` locally.
+
 The rest of this file is for changing Weft itself.
 
 ## What weft is
