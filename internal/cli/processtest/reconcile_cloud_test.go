@@ -55,7 +55,8 @@ func TestReconcileApplyCloudTrustedOwnerProcess(t *testing.T) {
 		manifest = strings.Replace(manifest, prefix+"local", prefix+"cloud", 1)
 	}
 
-	host := cliartifact.SharedHost(t)
+	// Reuse the existing shared cmd/weft build for process tests.
+	host := landCLIHost(t)
 	runtimeDir := runtimeenv.NewRuntimeRoot(t)
 	run := func(declaration string) []byte {
 		t.Helper()
