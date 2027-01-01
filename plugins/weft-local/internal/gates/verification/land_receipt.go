@@ -51,7 +51,8 @@ func CheckLandReceipt(ctx context.Context, ref executor.WorkspaceResultRef, targ
 	}
 
 	if qualified {
-		if result.Environment == nil || receipt.Version != 2 || !reflect.DeepEqual(receipt.Environment, result.identity()) {
+		validVersion := receipt.Version == 2 || (receipt.Version == 3 && result.qualifiedPrefix())
+		if result.Environment == nil || !validVersion || !reflect.DeepEqual(receipt.Environment, result.identity()) {
 			return fmt.Errorf("environment receipt does not match result head %s", head)
 		}
 		if err := result.Environment.preserves(target.Environment); err != nil {

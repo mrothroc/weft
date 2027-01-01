@@ -18,7 +18,7 @@ func TestVerificationRejectionPaths(t *testing.T) {
 		{"setup failure", "setup failed in " + pkg},
 		{"build failure", "build failed"},
 		{"timeout", "verification timed out"},
-		{"module_outside_workspace", "module_outside_workspace"},
+		{"module_root_unresolved", "module_root_unresolved"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Setenv("GOWORK", "off")
@@ -43,8 +43,8 @@ func TestSelection(t *testing.T) {
 				g.testRunner = func(context.Context, execproc.Spec) execproc.Result {
 					return execproc.Result{Class: execproc.Timeout, Err: context.DeadlineExceeded}
 				}
-			case "module_outside_workspace":
-				writeFile(t, filepath.Join(root, "tool", "go.mod"), "module example.invalid/tool\n")
+			case "module_root_unresolved":
+				writeFile(t, filepath.Join(root, "tool", "go.mod"), "invalid manifest\n")
 				writeFile(t, filepath.Join(root, "tool", "tool.go"), "package tool\n")
 			}
 			e, err := g.Evaluate(t.Context(), VerificationInput{Root: root, BaseCommit: base})

@@ -9,8 +9,7 @@ import (
 	"golang.org/x/mod/modfile"
 )
 
-// moduleOutsideWorkspaceKind names the refusal for a change in a module that
-// neither the checkout root nor a go.work member can load.
+// Explicit binary consumers still run from the checkout only.
 const moduleOutsideWorkspaceKind = "module_outside_workspace"
 
 // selectionModules resolves a candidate package directory to its module root
@@ -21,14 +20,14 @@ type selectionModules struct {
 	uses     map[string]struct{}
 	workRead bool
 	workErr  bool
-	hasMod   map[string]bool
+	owners   map[string]string
 	goFiles  map[string]bool
 }
 
 func newSelectionModules(root string) *selectionModules {
 	return &selectionModules{
 		root:    root,
-		hasMod:  make(map[string]bool),
+		owners:  make(map[string]string),
 		goFiles: make(map[string]bool),
 	}
 }
@@ -63,62 +62,95 @@ func (m *selectionModules) loadWork() bool {
 		return false
 	}
 	for _, use := range parsed.Use {
-		m.uses[filepath.ToSlash(filepath.Clean(use.Path))] = struct{}{}
+		d := filepath.Clean(use.Path)
+		if filepath.IsAbs(d) {
+			if base, err := filepath.Abs(m.root); err == nil {
+				if rel, err := filepath.Rel(base, d); err == nil {
+					d = rel
+				}
+			}
+		}
+		m.uses[filepath.ToSlash(d)] = struct{}{}
 	}
 	return true
 }
 
-// outside reports whether candidate's module root is outside the workspace,
-// together with that module root's checkout-relative directory. A missing
-// go.mod at all keeps today's behaviour and selects the directory.
-func (m *selectionModules) outside(candidate string) (string, bool) {
-	absDir := filepath.Join(m.root, filepath.FromSlash(candidate))
-	root := m.moduleRoot(absDir)
-	if root == "" || sameDir(root, m.root) {
-		return "", false
+const unresolvedKind = "module_root_unresolved"
+const replacementKind = "module_local_replace_unsupported"
+
+func unresolved(dir string) error {
+	return &EnvironmentError{Kind: unresolvedKind, Item: boundedText(dir, 256)}
+}
+
+// owner returns the checkout for workspace packages. Missing package
+// directories may widen selection, but an unreadable boundary cannot.
+func (m *selectionModules) owner(candidate string, manifest bool) (string, error) {
+	if !validDir(candidate) {
+		return "", unresolved(".")
 	}
-	rel, err := filepath.Rel(m.root, root)
+	root, err := os.OpenRoot(m.root)
 	if err != nil {
-		rel = root
-	} else {
-		rel = filepath.ToSlash(rel)
+		return "", unresolved(".")
 	}
-	if _, member := m.uses[rel]; member {
-		return "", false
+	defer func() { _ = root.Close() }()
+	part := "."
+	for _, segment := range strings.Split(candidate, "/") {
+		part = filepath.Join(part, segment)
+		info, err := root.Lstat(part)
+		if errors.Is(err, os.ErrNotExist) {
+			break
+		}
+		if err != nil || !info.IsDir() {
+			return "", unresolved(candidate)
+		}
 	}
-	return rel, true
+	return m.walk(root, candidate, manifest)
 }
 
-// moduleRoot walks from absDir up to the checkout root inclusive and returns
-// the nearest directory holding a go.mod, or "" when none does.
-func (m *selectionModules) moduleRoot(absDir string) string {
-	for d := filepath.Clean(absDir); ; {
-		if m.hasGoMod(d) {
-			return d
+func (m *selectionModules) walk(root *os.Root, dir string, manifest bool) (string, error) {
+	if !manifest {
+		if owner, ok := m.owners[dir]; ok {
+			return owner, nil
 		}
-		if sameDir(d, m.root) {
-			return ""
-		}
-		parent := filepath.Dir(d)
-		if parent == d {
-			return ""
-		}
-		d = parent
 	}
+	file := filepath.Join(dir, "go.mod")
+	info, err := root.Lstat(file)
+	if errors.Is(err, os.ErrNotExist) && dir != "." && !manifest {
+		owner, err := m.walk(root, filepath.ToSlash(filepath.Dir(dir)), false)
+		if err == nil {
+			m.owners[dir] = owner
+		}
+		return owner, err
+	}
+	if err != nil || !info.Mode().IsRegular() {
+		return "", unresolved(dir)
+	}
+	owner := "."
+	if dir != "." {
+		if !m.loadWork() {
+			return "", unresolved(dir)
+		}
+		data, err := root.ReadFile(file)
+		if err != nil {
+			return "", unresolved(dir)
+		}
+		mod, err := modfile.Parse(file, data, nil)
+		if err != nil || mod.Module == nil {
+			return "", unresolved(dir)
+		}
+		if _, member := m.uses[dir]; !member {
+			for _, r := range mod.Replace {
+				if r.New.Version == "" {
+					return "", &EnvironmentError{Kind: replacementKind, Item: boundedText(dir, 256)}
+				}
+			}
+			owner = dir
+		}
+	}
+	m.owners[dir] = owner
+	return owner, nil
 }
 
-func (m *selectionModules) hasGoMod(absDir string) bool {
-	if known, ok := m.hasMod[absDir]; ok {
-		return known
-	}
-	info, err := os.Stat(filepath.Join(absDir, "go.mod"))
-	known := err == nil && info.Mode().IsRegular()
-	m.hasMod[absDir] = known
-	return known
-}
-
-// ownerHasGo reports whether a testdata owner directory exists and holds any
-// Go file; without one the tests that use the fixtures live nowhere Go can run.
 func (m *selectionModules) ownerHasGo(candidate string) bool {
 	absDir := filepath.Join(m.root, filepath.FromSlash(candidate))
 	if known, ok := m.goFiles[absDir]; ok {
@@ -153,8 +185,4 @@ func testdataOwner(file string) (string, bool) {
 		return strings.Join(parts[:i], "/"), true
 	}
 	return "", false
-}
-
-func sameDir(a, b string) bool {
-	return filepath.Clean(a) == filepath.Clean(b)
 }
