@@ -34,6 +34,8 @@ type NamedPlacementProvider struct {
 	// compares the two bindings in one snapshot under the manager's ownership
 	// lock: instance, installation source, physical directory and transport.
 	SameOwner bool
+	// ValidateBindings checks the pinned placement again before recovery commits.
+	ValidateBindings func(string) error
 	// Call uses the pinned component binding for negotiation and submission.
 	Call func(ctx context.Context, method string, params json.RawMessage) (json.RawMessage, error)
 }
@@ -126,11 +128,7 @@ func (s *Service) prepareNamedPlacement(ctx context.Context, p *PreparedDispatch
 	}
 	// Durable run identity stays scoped to the pinned daemon owner and the
 	// resolved provider, as for pool: another owner never replays this run.
-	scope, err := json.Marshal([]string{identity.Scope, provider.Owner, provider.Component, root})
-	if err != nil {
-		return nil, err
-	}
-	identity.Scope = string(scope)
+	identity.Scope = admissionScope(identity.Scope, provider.Owner, provider.Component, root)
 	identity.Placement = input.Placement
 
 	record, found, err := s.lookupAdmission(ctx, identity)

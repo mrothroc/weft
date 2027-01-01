@@ -153,11 +153,34 @@ successful exact replay. It does not establish a universal byte-per-row bound.
 
 ## Recovery command
 
-`weft dispatch-recovery inspect|begin|complete` is the supported host recovery
-surface. It opens the existing journal without starting the application or
-calling a provider. Every verb requires an explicit operator actor. It does not
-repair a missing journal, rotate a key, override a queue unknown outcome, rebind
-a namespace, or revive an abandoned session.
+Every `weft dispatch-recovery` verb requires an explicit actor and an existing
+journal. Inspection and the two effect recovery steps work offline. Only
+`settle-refused` contacts a provider.
+
+### Unknown enqueue with no lifecycle effects
+
+When inspection shows a `refusal_hint`, the local record qualifies for a
+provider check. Use the same root, exact key and run, and scope if needed.
+
+```sh
+weft dispatch-recovery settle-refused --root "$root" --admission-key "$key" \
+  --run-id "$run" --actor "$actor" --reason "Close the refused enqueue"
+```
+
+The reason is public audit text. Keep secrets out of it. The pinned provider
+must confirm a [final refusal](daemon-stdio-protocol.md#optional-dispatch-refusal-read)
+with inactive session and lease. An unsupported provider, missing history,
+changed authority or uncertain activity leaves the occurrence unresolved.
+Check the original provider and retry with the same selector when proof is
+available. There is no operator evidence override.
+
+Success seals the rejection without invoking compensation. The original
+attempts remain unchanged. If the reply was lost, inspect for a `complete`
+audit event with evidence operation `settle-refused` and the decision digest.
+Repeating settlement on a sealed row refuses. Quiesce and upgrade old writers
+before use so all clients respect this terminal marker.
+
+### Uncertain lifecycle effects
 
 Receipt-capable occurrences automatically reconcile a lost acknowledgement under
 a fresh provider fence. Operator recovery remains for legacy uncertain effects,

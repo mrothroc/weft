@@ -21,6 +21,9 @@ func (s *Service) expiredSubmission(ctx context.Context, r admissionstore.Record
 		return SubmissionUnknown, request, errors.Join(cause, readErr)
 	}
 	if state.Provider != nil {
+		if state.RefusalDigest != "" {
+			return SubmissionRejected, request, ErrAdmissionRejected
+		}
 		return s.expiredProviderSubmission(cleanup, r, request, q, cause)
 	}
 	return SubmissionUnknown, request, errors.Join(cause, ErrOccurrenceNeedsRecovery)

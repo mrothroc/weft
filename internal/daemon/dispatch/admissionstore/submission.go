@@ -36,13 +36,14 @@ type Effect struct {
 	AcknowledgedAt            string
 }
 type submissionControl struct {
-	Outcome    string
-	Sealed     bool
-	Effects    map[string]Effect
-	Generation int64
-	RecoveryID string
-	Provider   *providerCandidate   `json:",omitempty"`
-	Named      *NamedPlacementState `json:",omitempty"`
+	RefusalDigest string `json:",omitempty"`
+	Outcome       string
+	Sealed        bool
+	Effects       map[string]Effect
+	Generation    int64
+	RecoveryID    string
+	Provider      *providerCandidate   `json:",omitempty"`
+	Named         *NamedPlacementState `json:",omitempty"`
 }
 
 type providerCandidate struct {
@@ -101,6 +102,9 @@ func loadSubmission(ctx context.Context, c journalTransaction, r Record) (Submis
 	if err = json.Unmarshal(raw, &v.submissionControl); err != nil {
 		return v, err
 	}
+	if v.RefusalDigest != "" && (!daemonproto.ValidLifecycleDigest(v.RefusalDigest) || v.Outcome != "rejected" || !v.Sealed || len(v.Effects) != 0 || v.RecoveryID != "" || v.Named != nil || v.Provider != nil && v.Provider.AcceptedReceipt != nil) {
+		return v, ErrConflict
+	}
 	if v.Effects == nil {
 		v.Effects = map[string]Effect{}
 	}
@@ -149,6 +153,9 @@ func (s *Store) ReadSubmission(ctx context.Context, r Record) (v Submission, err
 	return loadSubmission(ctx, c, r)
 }
 func aggregate(ctx context.Context, c *sql.Conn, r Record, v *Submission) error {
+	if v.RefusalDigest != "" {
+		return ErrRejected
+	}
 	if v.Provider != nil && v.Provider.AcceptedReceipt != nil {
 		v.Outcome = "accepted"
 		v.Sealed = false

@@ -22,6 +22,9 @@ func (s *Service) withProviderEpoch(ctx context.Context, r admissionstore.Record
 		if err != nil {
 			return err
 		}
+		if state.RefusalDigest != "" {
+			return ErrAdmissionRejected
+		}
 		if state.Provider == nil || state.RecoveryID != "" || state.Generation != r.ObservedRecoveryGeneration {
 			return ErrOccurrenceNeedsRecovery
 		}

@@ -140,9 +140,15 @@ func (s *Service) admissionIdentity(kind, queue, key string, input any, cfg Conf
 		return admissionstore.Candidate{}, err
 	}
 	digest := sha256.Sum256(encoded)
-	scope, _ := json.Marshal([]string{s.deps.AdmissionScope, queue, s.deps.ProjectRoot})
-	return admissionstore.Candidate{Scope: string(scope), Kind: kind, Key: key, Digest: hex.EncodeToString(digest[:])}, nil
+	scope := admissionScope(s.deps.AdmissionScope, queue, s.deps.ProjectRoot)
+	return admissionstore.Candidate{Scope: scope, Kind: kind, Key: key, Digest: hex.EncodeToString(digest[:])}, nil
 }
+
+func admissionScope(fields ...string) string {
+	raw, _ := json.Marshal(fields)
+	return string(raw)
+}
+
 func (s *Service) lookupAdmission(ctx context.Context, c admissionstore.Candidate) (admissionstore.Record, bool, error) {
 	if err := s.checkAdmissionBinding(); err != nil {
 		return admissionstore.Record{}, false, err

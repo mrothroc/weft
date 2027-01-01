@@ -33,7 +33,8 @@ func newOneShotDaemonRouterImpl(root, logName, routeName string) (*plugin.Compon
 		return nil, nil, err
 	}
 	selected := selectedStoreForRoot(root)
-	readOnly := routeName == daemonproto.MethodWorkerList || routeName == daemonproto.MethodWorkerLiveness || routeName == coreproto.MethodEnvironmentProblems
+	refusalRead := routeName == coreproto.MethodDispatchRefusalRead
+	readOnly := refusalRead || routeName == daemonproto.MethodWorkerList || routeName == daemonproto.MethodWorkerLiveness || routeName == coreproto.MethodEnvironmentProblems
 	var admission plugin.SelectedStoreReadAdmission
 	if readOnly {
 		var err error
@@ -70,12 +71,15 @@ func newOneShotDaemonRouterImpl(root, logName, routeName string) (*plugin.Compon
 		if envErr != nil {
 			return nil, nil, fmt.Errorf("daemon %s plugin environment: %w", logName, envErr)
 		}
-		// One-shot operator commands use the invoking shell's workspace, like
-		// other one-shot plugin commands. The long-lived daemon and worker bind
-		// workspace context to the project root.
-		directory, cwdErr := oneShotWorkingDirectory()
-		if cwdErr != nil {
-			return nil, nil, cwdErr
+		// Refusal evidence belongs to the explicitly selected journal root.
+		// Other one-shot operators use the invoking shell's workspace.
+		directory := root
+		if !refusalRead {
+			var cwdErr error
+			directory, cwdErr = oneShotWorkingDirectory()
+			if cwdErr != nil {
+				return nil, nil, cwdErr
+			}
 		}
 		discovered, envErr = plugin.AttachWorkspaceEnvironment(discovered, directory)
 		if envErr != nil {

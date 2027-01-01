@@ -57,6 +57,9 @@ func (s *Service) submitJournal(ctx context.Context, r admissionstore.Record, re
 	if err != nil {
 		return SubmissionUnknown, request, err
 	}
+	if state.RefusalDigest != "" {
+		return SubmissionRejected, request, ErrAdmissionRejected
+	}
 	if state.Outcome == "accepted" {
 		if len(state.Request) > 0 {
 			err = json.Unmarshal(state.Request, &request)

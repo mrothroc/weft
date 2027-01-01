@@ -85,6 +85,7 @@ func (p *namedPlacements) ResolvePlacement(_ context.Context, name string) (disp
 		}
 		return latch.check(surface)
 	})
+	provider.ValidateBindings = router.ValidateBindings
 	provider.Call = func(ctx context.Context, method string, params json.RawMessage) (json.RawMessage, error) {
 		response, err := router.RouteComponent(plugin.WithPrivateDiagnostics(ctx), binding.Component, &plugin.Request{
 			Type: plugin.TypeRequest, Method: method, Params: params, RequestID: uuid.NewString(),
