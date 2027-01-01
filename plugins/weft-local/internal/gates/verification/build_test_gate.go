@@ -215,7 +215,11 @@ func environmentFailure(err error) (Evaluation, error) {
 	if !errors.As(err, &failure) {
 		return Evaluation{}, err
 	}
-	finding := gate.Finding{Severity: "HIGH", Category: failure.Kind, Message: failure.Error(), ActionClass: "HUMAN_DECISION", Recommendation: new("")}
+	category := failure.Kind
+	if category == cacheMissingKind {
+		category = "environment"
+	}
+	finding := gate.Finding{Severity: "HIGH", Category: category, Message: failure.Error(), ActionClass: "HUMAN_DECISION", Recommendation: new("")}
 	return Evaluation{diagnostic: environmentDiagnostic(failure.Kind), Blocked: true, Declared: true, Findings: []gate.Finding{finding}}, nil
 }
 
@@ -322,7 +326,7 @@ func (g *BuildTestGate) evaluateDeclared(ctx, load context.Context, input Verifi
 			return result, ctx.Err()
 		}
 		if build != nil {
-			result.Evidence, err = marshalReceipt(Receipt{Version: 2, Source: policy.Source, ResultRef: *input.ResultRef, Environment: identity, Build: build})
+			result.Evidence, err = marshalReceipt(Receipt{Version: build.version(), Source: policy.Source, ResultRef: *input.ResultRef, Environment: identity, Build: build})
 		} else {
 			result.Evidence, err = encodeReceipt(policy.Source, *input.ResultRef, commands, identity)
 		}
@@ -333,28 +337,33 @@ func (g *BuildTestGate) evaluateDeclared(ctx, load context.Context, input Verifi
 	return result, ctx.Err()
 }
 
-// selectTests keeps the candidate and prepared tree on the same package
-// selection and timeout rules. An unavailable diff requires the full suite; a
-// module outside the workspace refuses before any test process starts.
-func selectTests(ctx context.Context, input VerificationInput, policy Policy) ([]string, time.Duration, error) {
+// selectTests budgets all ordinary invocations as one phase.
+func selectTests(ctx context.Context, input VerificationInput, policy Policy) (testPlan, time.Duration, error) {
 	pkgs, err := changedPackages(ctx, input.Root, input.BaseCommit, input.report)
 	var failure *EnvironmentError
 	if errors.As(err, &failure) {
 		return nil, 0, failure
 	}
-	if input.report != nil && err != nil {
-		if ctx.Err() != nil || isObservationError(err) || !drained(ctx) {
+	if err != nil {
+		if ctx.Err() != nil || errors.Is(err, context.DeadlineExceeded) || isObservationError(err) || !drained(ctx) {
 			return nil, 0, err
 		}
-		input.report.selectPaths(nil)
+		if input.report != nil {
+			input.report.selectPaths(nil)
+		}
+		pkgs = testPlan{{".", []string{"./..."}}}
 	}
-	if err != nil || isFullSuiteSentinel(pkgs) || len(pkgs) >= largeDiffThreshold {
-		pkgs = []string{"./..."}
+	count := 0
+	full := false
+	for i := range pkgs {
+		entry := &pkgs[i]
+		if len(entry.packages) >= largeDiffThreshold {
+			entry.packages = []string{"./..."}
+		}
+		count += len(entry.packages)
+		full = full || isFullSuiteSentinel(entry.packages)
 	}
-	if len(pkgs) == 0 {
-		return nil, 0, nil
-	}
-	return pkgs, testBudget(policy, isFullSuiteSentinel(pkgs), len(pkgs)), nil
+	return pkgs, testBudget(policy, full, count), nil
 }
 
 // A qualified prefix shares one checked environment across both phases.
@@ -385,9 +394,9 @@ func (g *BuildTestGate) evaluateGo(ctx context.Context, input VerificationInput,
 	if err := reserve(ctx, "package selection", 4, 2); err != nil {
 		return Evaluation{}, nil, err
 	}
-	pkgs, timeout, selErr := selectTests(ctx, input, policy)
+	plan, timeout, selErr := selectTests(ctx, input, policy)
 	if selErr != nil {
-		evaluation, failure := environmentFailure(selErr)
+		evaluation, failure := phaseFailure(input, policy, selErr)
 		return evaluation, nil, failure
 	}
 	if err := ctx.Err(); err != nil {
@@ -396,12 +405,9 @@ func (g *BuildTestGate) evaluateGo(ctx context.Context, input VerificationInput,
 	record := &ReceiptBuild{RC: new(build.ExitCode()), Selection: "no_packages"}
 	matched := input.report != nil && input.report.floors > 0
 	if input.report != nil {
-		input.report.Total = len(pkgs)
-		for _, pkg := range pkgs[:min(32, len(pkgs))] {
-			input.report.Packages = append(input.report.Packages, pkg[:min(len(pkg), 256)])
-		}
+		input.report.sample(plan)
 	}
-	if !matched && len(pkgs) == 0 {
+	if !matched && len(plan) == 0 {
 		return Evaluation{CheckSucceeded: true}, record, nil
 	}
 	if err := reserve(ctx, "candidate tests", 3, 2); err != nil {
@@ -409,11 +415,13 @@ func (g *BuildTestGate) evaluateGo(ctx context.Context, input VerificationInput,
 	}
 	candidate := ctx
 	var end time.Time
-	if matched {
+	if matched || plan.nested() {
 		var cancel context.CancelFunc
-		candidate, cancel = context.WithTimeout(ctx, policy.TestTimeout)
+		candidate, cancel = context.WithTimeout(ctx, timeout)
 		defer cancel()
 		end, _ = candidate.Deadline()
+	}
+	if matched {
 		failure, err := g.runConsumers(candidate, input, policy.Consumers, end)
 		if ctx.Err() != nil {
 			return Evaluation{}, nil, ctx.Err()
@@ -421,44 +429,20 @@ func (g *BuildTestGate) evaluateGo(ctx context.Context, input VerificationInput,
 		if err != nil || failure.Blocked {
 			return failure, nil, err
 		}
-		if len(pkgs) == 0 {
+		if len(plan) == 0 {
 			return Evaluation{CheckSucceeded: true}, record, nil
 		}
 	}
 	if len(policy.GoTest) > 0 && !policy.qualifiedPrefix() {
 		env = input.cache.Apply(declaredCommandEnvironment(input.Root), input.Root)
 	}
-	if matched {
-		timeout = time.Until(end)
-		if timeout <= 0 {
-			return timeoutEvaluation("Candidate test budget exhausted"), nil, nil
-		}
+	out, err := g.runPlan(ctx, candidate, end, input, policy, env, paths, plan, timeout, record)
+	if err != nil || !out.CheckSucceeded {
+		return out, nil, err
 	}
-	name, args := goTestCommand(policy.GoTest, pkgs, timeout)
-	raw, result := g.runTestProcess(candidate, input.Root, timeout, env, paths.binary(name), args)
-	if err := ctx.Err(); err != nil {
-		return Evaluation{}, nil, err
+	if input.report != nil {
+		input.report.Invocations = record.Invocations
 	}
-	if executor.ProcessObservationFailure(raw.Err) != nil {
-		return Evaluation{}, nil, raw.Err
-	}
-	if input.report != nil && !drained(ctx) {
-		return Evaluation{}, nil, errors.New("verification process drain unconfirmed")
-	}
-	if result.DeadlineExceeded || (matched && time.Until(end) <= 0) {
-		return timeoutEvaluation(commandTimeoutMessage(policy, "Candidate test", timeout, name, args)), nil, nil
-	}
-	findings, blocked = commandFindings(ctx, result, timeout, name, args)
-	if result.RunErr != nil || len(findings) > 0 || raw.Class != execproc.Success || raw.ExitCode != 0 {
-		failure := prefixFailure(policy, "test", result, findings, blocked)
-		failure, err := g.compareBaseTestFailures(ctx, input, policy, pkgs, env, raw, renderVerificationCommand(name, args), failure)
-		if err != nil {
-			return Evaluation{}, nil, err
-		}
-		return failure, nil, ctx.Err()
-	}
-	record.Selection = "tested"
-	record.TestRC = new(raw.ExitCode)
 	return Evaluation{CheckSucceeded: true}, record, nil
 }
 
@@ -531,18 +515,25 @@ func (g *BuildTestGate) evaluateLanding(ctx context.Context, input VerificationI
 	if err != nil || !built.CheckSucceeded {
 		return built, err
 	}
-	pkgs, timeout, selErr := selectTests(ctx, input, policy)
+	plan, timeout, selErr := selectTests(ctx, input, policy)
 	if selErr != nil {
-		return environmentFailure(selErr)
+		return phaseFailure(input, policy, selErr)
 	}
 	if err := ctx.Err(); err != nil {
 		return Evaluation{}, err
 	}
-	if len(pkgs) == 0 {
+	if len(plan) == 0 {
 		return built, nil
 	}
-	name, args := goTestCommand(policy.GoTest, pkgs, timeout)
-	return run(timeout, append([]string{name}, args...))
+	phase := ctx
+	var end time.Time
+	if plan.nested() {
+		var cancel context.CancelFunc
+		phase, cancel = context.WithTimeout(ctx, timeout)
+		defer cancel()
+		end, _ = phase.Deadline()
+	}
+	return g.runPlan(ctx, phase, end, input, policy, input.LandingEnv, paths, plan, timeout, &ReceiptBuild{})
 }
 
 // All verification commands need group cancellation, including build and ordered commands.

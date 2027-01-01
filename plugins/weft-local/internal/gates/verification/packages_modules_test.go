@@ -2,7 +2,7 @@ package verification
 
 import (
 	"context"
-	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -86,23 +86,13 @@ func selectionOutsideModules(t *testing.T, work string, modules ...string) (stri
 	return root, base
 }
 
-func TestChangedGoPackagesRefusesModuleOutsideWorkspace(t *testing.T) {
+func TestChangedGoPackagesPartitionsModules(t *testing.T) {
 	const rootWork = "go 1.24.0\n\nuse .\n"
-	assertRefusal := func(t *testing.T, root, base, item string) {
+	assertPlan := func(t *testing.T, root, base, want string) {
 		t.Helper()
-		got, err := changedGoPackages(t.Context(), root, base)
-		var failure *EnvironmentError
-		if !errors.As(err, &failure) {
-			t.Fatalf("error = %v, want *EnvironmentError", err)
-		}
-		if failure.Kind != moduleOutsideWorkspaceKind {
-			t.Fatalf("Kind = %q, want %q", failure.Kind, moduleOutsideWorkspaceKind)
-		}
-		if failure.Item != item {
-			t.Fatalf("Item = %q, want %q", failure.Item, item)
-		}
-		if got != nil {
-			t.Fatalf("packages = %v, want nil", got)
+		plan, err := changedPackages(t.Context(), root, base, nil)
+		if err != nil || fmt.Sprint(plan) != want {
+			t.Fatal(plan, err)
 		}
 	}
 	touchTool := func(t *testing.T, root string) {
@@ -114,27 +104,27 @@ func TestChangedGoPackagesRefusesModuleOutsideWorkspace(t *testing.T) {
 	t.Run("no_work", func(t *testing.T) {
 		root, base := selectionOutsideModules(t, "", "tool")
 		touchTool(t, root)
-		assertRefusal(t, root, base, "tool")
+		assertPlan(t, root, base, "[{tool [.]}]")
 	})
 
 	t.Run("root_work", func(t *testing.T) {
 		root, base := selectionOutsideModules(t, rootWork, "tool")
 		touchTool(t, root)
-		assertRefusal(t, root, base, "tool")
+		assertPlan(t, root, base, "[{tool [.]}]")
 	})
 
 	t.Run("with_root_change", func(t *testing.T) {
 		root, base := selectionOutsideModules(t, "", "tool")
 		touchTool(t, root)
 		writeFile(t, filepath.Join(root, "changed", "code.go"), "package changed\nconst Changed = true\n")
-		assertRefusal(t, root, base, "tool")
+		assertPlan(t, root, base, "[{tool [.]} {. [./changed]}]")
 	})
 
 	t.Run("two_modules", func(t *testing.T) {
 		root, base := selectionOutsideModules(t, "", "tool", "vendor/widget")
 		writeFile(t, filepath.Join(root, "tool", "code.go"), "package tool\n")
 		writeFile(t, filepath.Join(root, "vendor", "widget", "code.go"), "package widget\n")
-		assertRefusal(t, root, base, "tool, vendor/widget")
+		assertPlan(t, root, base, "[{tool [.]} {vendor/widget [.]}]")
 	})
 
 	t.Run("pending_full_suite", func(t *testing.T) {
@@ -143,21 +133,24 @@ func TestChangedGoPackagesRefusesModuleOutsideWorkspace(t *testing.T) {
 		if err := os.RemoveAll(filepath.Join(root, "changed")); err != nil {
 			t.Fatal(err)
 		}
-		assertRefusal(t, root, base, "tool")
+		assertPlan(t, root, base, "[{tool [.]} {. [./...]}]")
 	})
 
 	t.Run("module_file_only", func(t *testing.T) {
 		root, base := selectionOutsideModules(t, "", "tool")
 		writeFile(t, filepath.Join(root, "tool", "go.mod"), "module example.invalid/tool\n\ngo 1.24.0\n\n// bump\n")
-		assertRefusal(t, root, base, "tool")
+		assertPlan(t, root, base, "[{tool [./...]}]")
 	})
 }
 
-func TestBuildTestGateRefusesModuleOutsideWorkspace(t *testing.T) {
+func TestBuildTestGateNestedRootUnresolved(t *testing.T) {
 	t.Setenv("GOWORK", "off")
 	root, base := selectionOutsideModules(t, "", "tool")
 	writeFile(t, filepath.Join(root, "tool", "tool_test.go"), "package tool\nimport \"testing\"\nfunc TestTool(t *testing.T) {}\n")
 
+	if err := os.Remove(filepath.Join(root, "tool/go.mod")); err != nil {
+		t.Fatal(err)
+	}
 	started := false
 	gate := &BuildTestGate{testRunner: func(context.Context, execproc.Spec) execproc.Result {
 		started = true
@@ -180,8 +173,8 @@ func TestBuildTestGateRefusesModuleOutsideWorkspace(t *testing.T) {
 		t.Fatalf("findings = %+v, want exactly one", evaluation.Findings)
 	}
 	finding := evaluation.Findings[0]
-	if finding.Category != moduleOutsideWorkspaceKind || !strings.Contains(finding.Message, "tool") {
-		t.Fatalf("finding = %+v, want category %q naming tool", finding, moduleOutsideWorkspaceKind)
+	if finding.Category != "module_root_unresolved" || !strings.Contains(finding.Message, "tool") {
+		t.Fatalf("finding = %+v, want category %q naming tool", finding, "module_root_unresolved")
 	}
 }
 
@@ -213,4 +206,18 @@ func TestChangedGoPackagesUnreadableWorkRunsFullSuite(t *testing.T) {
 	if want := []string{"./..."}; !reflect.DeepEqual(got, want) {
 		t.Fatalf("selection=%q, want %q", got, want)
 	}
+}
+
+func changedGoPackages(ctx context.Context, root, base string) ([]string, error) {
+	p, err := changedPackages(ctx, root, base, nil)
+	if err != nil {
+		return nil, err
+	}
+	if p.nested() {
+		return nil, fmt.Errorf("unexpected nested selection %v", p)
+	}
+	if len(p) == 0 {
+		return []string{}, nil
+	}
+	return p[0].packages, nil
 }

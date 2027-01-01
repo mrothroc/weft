@@ -33,7 +33,11 @@ func consumerTarget(root, pkg string) string {
 	if !m.loadWork() {
 		return "consumer_invalid_target"
 	}
-	if _, outside := m.outside(filepath.ToSlash(path)); outside {
+	owner, err := m.owner(filepath.ToSlash(path), false)
+	if err != nil {
+		return "consumer_invalid_target"
+	}
+	if owner != "." {
 		return moduleOutsideWorkspaceKind
 	}
 	return ""

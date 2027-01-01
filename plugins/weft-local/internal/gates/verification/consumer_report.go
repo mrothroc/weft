@@ -3,18 +3,20 @@ package verification
 import (
 	"encoding/json"
 	"fmt"
+	"path"
 	"strings"
 	"time"
 )
 
 type consumerReport struct {
-	Kind     string         `json:"kind"`
-	Version  int            `json:"version"`
-	Packages []string       `json:"packages"`
-	Total    int            `json:"total"`
-	Rules    []*consumerRow `json:"rules"`
-	floors   time.Duration
-	sequence int
+	Invocations []ReceiptInvocation `json:"invocations,omitempty"`
+	Kind        string              `json:"kind"`
+	Version     int                 `json:"version"`
+	Packages    []string            `json:"packages"`
+	Total       int                 `json:"total"`
+	Rules       []*consumerRow      `json:"rules"`
+	floors      time.Duration
+	sequence    int
 }
 
 type consumerRow struct {
@@ -99,7 +101,25 @@ func (r *consumerReport) finish(e *Evaluation) error {
 		if err != nil {
 			return err
 		}
+		if len(data) > maxReceiptBytes {
+			return fmt.Errorf("binary consumer evidence exceeds %d bytes", maxReceiptBytes)
+		}
 		e.Evidence = data
 	}
 	return nil
+}
+
+func (r *consumerReport) sample(plan testPlan) {
+	for _, entry := range plan {
+		r.Total += len(entry.packages)
+		for _, pkg := range entry.packages {
+			if len(r.Packages) >= 32 {
+				break
+			}
+			if entry.dir != "." {
+				pkg = packageArg(path.Join(entry.dir, pkg))
+			}
+			r.Packages = append(r.Packages, pkg[:min(len(pkg), 256)])
+		}
+	}
 }
