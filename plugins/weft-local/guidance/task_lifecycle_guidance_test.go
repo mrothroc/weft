@@ -51,6 +51,13 @@ func TestClaimGuidanceAcknowledgesSoloCompletion(t *testing.T) {
 	}
 }
 
+func TestCompletionGuidanceWithoutProjectOmitsFollowUp(t *testing.T) {
+	g := guide.CompletionGuidance("", "T", "Done", "agent")
+	if len(g.RequiredActions) != 0 || g.TotalSteps != 0 || g.NextStepRequired {
+		t.Fatalf("unscoped completion offered further work: %+v", g)
+	}
+}
+
 // TestCompletionGuidanceJoinsSummaryWithoutDoubledPeriod pins the sentence
 // join in the completion response: a summary that already ends a sentence
 // must not gain a second period.
@@ -65,7 +72,7 @@ func TestCompletionGuidanceJoinsSummaryWithoutDoubledPeriod(t *testing.T) {
 	}
 	for name, tc := range cases {
 		t.Run(name, func(t *testing.T) {
-			got := guide.CompletionGuidance("task-1", "T", tc.summary, "a").Guidance
+			got := guide.CompletionGuidance("project-1", "T", tc.summary, "a").Guidance
 			if got != tc.want {
 				t.Errorf("guidance = %q, want %q", got, tc.want)
 			}

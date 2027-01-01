@@ -2,44 +2,50 @@
 
 **Your agent and harness can change. Your rules still apply.**
 
-Give your coding agents a workflow they have to follow. Define stages and
-required checks in YAML. Mix models, run work in parallel, and let Weft
-manage revisions while you move on to something else. AGENTS.md is a
-suggestion, weft provides enforcement.
+Weft is a tool for your coding agent. Tell your agent what you want and
+which checks must pass. It uses Weft to launch workers, track parallel
+changes and send work back for revision while you move on to something else.
+
+`AGENTS.md` gives your agent instructions. Weft enforces the gates you
+define in YAML, even when different models handle different stages.
 
 [Website](https://wefthq.dev) · [Examples](https://wefthq.dev/examples.html) · [Try it with your agent](#first-useful-result)
 
 ![Claude Code specifies three CSV columns. Codex reports success and the unit test passes, but a Weft gate catches the missing currency column. Codex fixes it, both checks pass, and Pi writes the docs without another prompt from you.](docs/demos/verification-gate.gif)
 
-You talk to one agent. It uses Weft to launch workers and track their results.
-This local run used scripted agents. [See the transcript and workflow YAML](docs/demos/verification-gate.md).
+The unit test passed. A separate check caught the missing currency column
+before the next agent wrote the docs. This local run used scripted agents.
+[See the transcript and workflow YAML](docs/demos/verification-gate.md).
 
 ## First useful result
 
-[Install the release binary](#from-release-binaries), then open your coding agent
-in a repository with tests. If your agent can run terminal commands, you're
-ready. Weft OSS stores the work locally in SQLite. You don't need a Weft account,
-an MCP connection or a separate worker.
-
-Paste this into your agent:
+Open your coding agent in a repository with tests. If it can run terminal
+commands, give it this request:
 
 ```text
-Run `weft docs get --topic first-use` and follow the CLI guide in this repo.
-Initialize Weft if needed. Reuse the matching project or create one.
-Create a task to document how to run one test in this repo's README.
-Pick a test, run it, and add the exact command to the README.
-Only complete the task if the documented command passes.
-Show me the diff, the test output and the Weft task history.
+Use Weft in this repo. Follow the first-use guide and document how to
+run one test in the README. Run the exact command you wrote. Only mark
+the task complete if it passes. Show me the diff, output and task history.
 ```
 
-You should be able to copy the command from the diff and run the same test.
-Your agent runs the check and records the result in Weft.
+If Weft isn't installed, point your agent to the [release binary](#from-release-binaries)
+or install it yourself. The guide is available with `weft docs get --topic first-use`.
+Your agent runs the check and records the result in the local SQLite database.
+You don't need a Weft account, MCP setup or a separate worker.
 
-**Want to see Weft send work back?** Ask your agent to follow
-`weft docs get --topic first-workflow` in a new disposable repository.
-The worker deliberately breaks a build. Look for the failed gate, the fix
-and the passing verdict. You’ll need Go and a signed-in coding agent CLI
-on macOS or Linux. The worker uses your model account.
+For the next task, stay in the same conversation. Try “Add a second example
+for a failing test and check that it fails for the reason we expect.”
+
+**Want to see Weft send work back?** On macOS or Linux with Go and a
+signed-in coding agent CLI, try this separate exercise. It uses your model account.
+
+```text
+Use Weft's first-workflow guide in a new disposable repository.
+Let the worker break the build and fix it without my help. Show me
+the failed gate, the revision and the passing verdict in order.
+```
+
+Your agent can read the exercise with `weft docs get --topic first-workflow`.
 
 ### Try Weft from the terminal
 
@@ -624,7 +630,7 @@ weft version
 
 ### Storage location
 
-The quickstart explicitly sets `--install-db` to the repository store so MCP and
+The optional MCP setup in the quickstart sets `--install-db` to the repository store so MCP and
 CLI agree. Without that flag, `weft install` writes a user-level store path
 (`~/.weft/sdlc.db`) into the MCP entry. That explicit setting overrides the
 normal CLI default described below.

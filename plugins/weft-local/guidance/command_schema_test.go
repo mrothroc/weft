@@ -40,7 +40,7 @@ func TestGuidanceCommandsIncludeRequiredParameters(t *testing.T) {
 		responses []mcp.PatternGuidance
 	}{
 		{"ClaimGuidance", []mcp.PatternGuidance{guide.ClaimGuidance(taskID, "Task", agentID)}},
-		{"CompletionGuidance", []mcp.PatternGuidance{guide.CompletionGuidance(taskID, "Task", "Done", agentID)}},
+		{"CompletionGuidance", []mcp.PatternGuidance{guide.CompletionGuidance("project-1", "Task", "Done", agentID)}},
 		{"DesignCreateGuidance", []mcp.PatternGuidance{guide.DesignCreateGuidance(taskID)}},
 		{"DesignReviewGuidance", []mcp.PatternGuidance{guide.DesignReviewGuidance(taskID, "review-1")}},
 		{"EmptyCatalogGuidance", []mcp.PatternGuidance{guide.EmptyCatalogGuidance()}},

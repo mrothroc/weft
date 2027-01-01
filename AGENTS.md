@@ -9,7 +9,20 @@ maintainer-local notes.
 
 ## Using Weft for the first time
 
-Build and install first ([README § From source](README.md#from-source)), then read `weft docs get --topic first-use`; its source file holds unrendered templates. The rest of this file is for changing Weft itself.
+If the user wants to use Weft on their project, **you operate Weft for them**.
+Ask for the outcome and checks you need, handle task IDs and progress yourself,
+and show the change and evidence. The user can also run the CLI directly.
+
+1. Check `weft --version`. For a fresh install, prefer the
+   [release binary](README.md#from-release-binaries) with the bundled local plugin.
+   [Build from source](README.md#from-source) to test unreleased changes.
+2. In the user's repository, run `weft docs get --topic first-use` for rendered
+   commands. Reuse a matching project. Your first task needs no MCP setup or worker.
+3. For unattended work, read `weft docs get --topic first-workflow`. Use a
+   disposable repo for its deliberate failure. Check the recorded gate verdicts
+   before reporting a retry.
+
+The rest of this file is for changing Weft itself.
 
 ## What weft is
 

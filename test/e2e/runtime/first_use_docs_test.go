@@ -129,6 +129,24 @@ func runFirstUseJourney(t *testing.T, dir string, run func(...string) string) {
 			projectID = e2eutil.ExtractID(t, out)
 		case "tasks create":
 			taskID = e2eutil.ExtractID(t, out)
+		case "tasks complete":
+			// The first-use path skips optional workspace binding. Its suggested
+			// next command must still work for this project without extra setup.
+			var response struct {
+				Guidance struct {
+					Actions []struct {
+						Command string `json:"command"`
+					} `json:"required_actions"`
+				} `json:"pattern_guidance"`
+			}
+			if err := json.Unmarshal([]byte(out), &response); err != nil || len(response.Guidance.Actions) == 0 {
+				t.Fatalf("missing completion guidance: %v\n%s", err, out)
+			}
+			next, err := shlex.Split(response.Guidance.Actions[0].Command)
+			if err != nil || len(next) < 3 || !slices.Equal(next[:3], []string{"weft", "tasks", "list"}) {
+				t.Fatalf("expected task list after completion, got %q: %v", next, err)
+			}
+			run(next[1:]...)
 		case "tasks get":
 			var task struct {
 				ID     string `json:"id"`
