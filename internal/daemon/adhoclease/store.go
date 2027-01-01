@@ -17,6 +17,7 @@ import (
 	"wefthq.dev/weft/core/plugin/daemonproto"
 	"wefthq.dev/weft/core/timefmt"
 	"wefthq.dev/weft/internal/daemon/escalation"
+	"wefthq.dev/weft/internal/daemon/escalation/inboxschema"
 	"wefthq.dev/weft/internal/daemon/sqliteuri"
 	"wefthq.dev/weft/internal/worker/runtimepath"
 )
@@ -249,6 +250,12 @@ func (s *Store) openRenewal(ctx context.Context, path string) error {
 	}
 	if err == nil {
 		err = verifyIssuerWAL(ctx, s.renewal)
+		if err != nil {
+			err = errors.Join(err, s.renewal.Close())
+			s.renewal = nil
+			err = inboxschema.CloseRejected(s.renewalDB, err)
+			s.renewalDB = nil
+		}
 	}
 	return err
 }
@@ -451,6 +458,9 @@ func (e *JournalModeError) ErrorKind() string { return "adhoc_issuer_journal_mod
 func verifyIssuerWAL(ctx context.Context, q interface {
 	QueryRowContext(context.Context, string, ...any) *sql.Row
 }) error {
+	if err := inboxschema.CheckCatalog(ctx, q); err != nil {
+		return err
+	}
 	var mode string
 	if err := q.QueryRowContext(ctx, "PRAGMA main.journal_mode").Scan(&mode); err != nil {
 		return fmt.Errorf("verify ad hoc issuer journal mode: %w", err)
@@ -467,7 +477,7 @@ func openVerifiedIssuerDB(ctx context.Context, dsn string) (*sql.DB, error) {
 		return nil, err
 	}
 	if err = verifyIssuerWAL(ctx, db); err != nil {
-		return nil, errors.Join(err, db.Close())
+		return nil, inboxschema.CloseRejected(db, err)
 	}
 	return db, nil
 }

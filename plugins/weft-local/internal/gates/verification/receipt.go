@@ -4,7 +4,10 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"path"
+	"path/filepath"
 	"strings"
+	"unicode/utf8"
 
 	"wefthq.dev/weft/core/executor"
 	"wefthq.dev/weft/core/jsonstrict"
@@ -25,9 +28,11 @@ type Receipt struct {
 // ReceiptBuild records the phases that actually ran. No test exit exists
 // when package selection stopped after a successful build.
 type ReceiptBuild struct {
-	RC        *int   `json:"rc"`
-	Selection string `json:"selection"`
-	TestRC    *int   `json:"test_rc,omitempty"`
+	InvocationCount int                 `json:"invocation_count,omitempty"`
+	Invocations     []ReceiptInvocation `json:"invocations,omitempty"`
+	RC              *int                `json:"rc"`
+	Selection       string              `json:"selection"`
+	TestRC          *int                `json:"test_rc,omitempty"`
 }
 
 type ReceiptCommand struct {
@@ -104,9 +109,19 @@ func (r Receipt) validPlan(commands, build json.RawMessage) bool {
 	if build == nil {
 		return r.Commands != nil && (r.Environment == nil || r.Environment.Plan == "commands")
 	}
-	if commands != nil || r.Source != workflowPolicyPath || r.Version != 2 ||
+	if commands != nil || r.Source != workflowPolicyPath || (r.Version != 2 && r.Version != 3) ||
 		r.Environment == nil || r.Environment.Plan != "go_test" ||
 		r.Build == nil || r.Build.RC == nil || *r.Build.RC != 0 {
+		return false
+	}
+	var fields map[string]json.RawMessage
+	if json.Unmarshal(build, &fields) != nil {
+		return false
+	}
+	if r.Version == 3 {
+		return fields["test_rc"] == nil && r.Build.validInvocations()
+	}
+	if fields["invocations"] != nil || fields["invocation_count"] != nil {
 		return false
 	}
 	switch r.Build.Selection {
@@ -114,8 +129,7 @@ func (r Receipt) validPlan(commands, build json.RawMessage) bool {
 		return r.Build.TestRC != nil && *r.Build.TestRC == 0
 	case "no_packages":
 		// The decoder maps both null and absence to nil. Only absence is valid.
-		var fields map[string]json.RawMessage
-		return json.Unmarshal(build, &fields) == nil && fields["test_rc"] == nil
+		return fields["test_rc"] == nil
 	default:
 		return false
 	}
@@ -124,4 +138,53 @@ func (r Receipt) validPlan(commands, build json.RawMessage) bool {
 func verificationOID(value string) bool {
 	data, err := hex.DecodeString(value)
 	return err == nil && (len(data) == 20 || len(data) == 32) && value == strings.ToLower(value)
+}
+
+type ReceiptInvocation struct {
+	Dir      string   `json:"dir"`
+	Packages []string `json:"packages"`
+	RC       *int     `json:"rc"`
+}
+
+func (b *ReceiptBuild) version() int {
+	if b.InvocationCount != 0 {
+		return 3
+	}
+	return 2
+}
+
+func validDir(d string) bool {
+	return utf8.ValidString(d) && filepath.IsLocal(d) && path.Clean(d) == d && !strings.ContainsAny(d, "\\\x00") && !strings.Contains(d, "...")
+}
+
+func (b *ReceiptBuild) validInvocations() bool {
+	if b.Selection != "tested" || b.InvocationCount != len(b.Invocations) || len(b.Invocations) == 0 || b.Invocations[0].Dir == "." {
+		return false
+	}
+	prev := ""
+	for i, row := range b.Invocations {
+		if !validDir(row.Dir) || row.RC == nil || *row.RC != 0 || len(row.Packages) == 0 {
+			return false
+		}
+		if row.Dir == "." {
+			if i != len(b.Invocations)-1 {
+				return false
+			}
+		} else if row.Dir <= prev {
+			return false
+		}
+		prev = row.Dir
+		if isFullSuiteSentinel(row.Packages) {
+			continue
+		}
+		last := ""
+		for _, pkg := range row.Packages {
+			d := strings.TrimPrefix(pkg, "./")
+			if !validDir(d) || packageArg(d) != pkg || pkg <= last {
+				return false
+			}
+			last = pkg
+		}
+	}
+	return true
 }

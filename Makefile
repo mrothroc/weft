@@ -53,8 +53,12 @@ build: stage-bundled-binary
 	else \
 		weft_revision=''; weft_modified=''; \
 	fi; \
+	weft_linked=''; \
+	if [ -f "$(CURDIR)/.git" ] && [ -n "$$weft_revision" ]; then \
+		weft_linked=$$(sh internal/scripts/development-go-build "$(CURDIR)" --linked-source "$$weft_revision"); \
+	fi; \
 	set -x; \
-	sh internal/scripts/development-go-build "$(CURDIR)" -ldflags "-X wefthq.dev/weft/internal/cli.Version=$(VERSION) -X wefthq.dev/weft/internal/mcp.developmentBuildRevision=$$weft_revision -X wefthq.dev/weft/internal/mcp.developmentBuildModified=$$weft_modified" -o weft ./cmd/weft
+	sh internal/scripts/development-go-build "$(CURDIR)" -ldflags "-X wefthq.dev/weft/internal/cli.Version=$(VERSION) -X wefthq.dev/weft/internal/mcp.developmentBuildRevision=$$weft_revision -X wefthq.dev/weft/internal/mcp.developmentBuildModified=$$weft_modified -X wefthq.dev/weft/internal/mcp.developmentBuildLinkedSource=$$weft_linked" -o weft ./cmd/weft
 	CGO_ENABLED=0 sh internal/scripts/development-go-build "$(CURDIR)" -ldflags "-X main.Version=$(VERSION)" -o weft-local ./cmd/weft-local
 
 INSTALL_DIR ?= $(HOME)/.local/bin
@@ -88,33 +92,7 @@ hooks:
 	@git config core.hooksPath .githooks
 	@echo "git hooks installed: core.hooksPath -> .githooks (pre-commit + pre-push)"
 
-.PHONY: lint-m0-source-inventory refresh-m0-source-inventory verify-hook-m0-inventory-selftest
-lint-m0-source-inventory:
-	go test -trimpath -count=1 -run '^TestM0(Source|Inventory|ScannerSkipsGeneratedTableFiles$$)' ./internal/daemon/escalation/
-
-# The test emits a candidate outside the checkout. Install it atomically only
-# after the inventory and production coverage records both pass.
-refresh-m0-source-inventory:
-	@set -eu; \
-	scratch="$$(mktemp -d)"; staged=; \
-	trap 'rm -rf "$$scratch"; if [ -n "$$staged" ]; then rm -f "$$staged"; fi' EXIT; \
-	reviewed=internal/daemon/escalation/testdata/m0-source-reviewed.json; \
-	go test -trimpath -count=1 -run '^TestM0SourceCoverageInventory$$' ./internal/daemon/escalation/ \
-		-args -update-m0-digests "$$scratch/reviewed.json" $(if $(filter 1,$(M0_ALLOW_BODY)),-m0-allow-body); \
-	if ! cmp -s "$$scratch/reviewed.json" "$$reviewed"; then \
-		staged="$$(mktemp "$$reviewed.XXXXXX")"; \
-		cp "$$scratch/reviewed.json" "$$staged"; chmod 644 "$$staged"; \
-		mv -f "$$staged" "$$reviewed"; \
-	fi
-
-verify-hook-m0-inventory-selftest:
-	@internal/scripts/hook-m0-inventory-selftest
-
-.PHONY: generate-m0-coverage-tables
-generate-m0-coverage-tables:
-	go run ./tools/gen-m0-coverage-tables -root .
-
-generate: generate-m0-coverage-tables generate-tool-vocabulary generate-doc-regions generate-skill-descriptions generate-sdlc-scoring generate-lifecycle generate-schemas generate-served-docs generate-weft-process
+generate: generate-tool-vocabulary generate-doc-regions generate-skill-descriptions generate-sdlc-scoring generate-lifecycle generate-schemas generate-served-docs generate-weft-process
 
 .PHONY: generate-doc-regions verify-doc-regions verify-doc-regions-selftest
 # Each operation builds local Go generator packages once. Outputs remain
@@ -254,7 +232,6 @@ generate-weft-process: generate-sdlc-scoring
 # registry and must never be repeated here. Unregistered outputs are not checked.
 GENERATED_OUTPUTS.generate-skill-descriptions := 'plugins/*/plugin.yaml' 'plugins/*/plugin.json'
 GENERATED_OUTPUTS.generate-gate-inventory := 'plugins/weft-local/plugin.yaml'
-GENERATED_OUTPUTS.generate-m0-coverage-tables := 'internal/daemon/escalation/m0_coverage_sites_generated.go' 'plugins/weft-local/internal/storage/sqlite/m0_coverage_sites_generated.go'
 GENERATED_OUTPUTS.generate-lifecycle := 'plugins/weft-local/internal/model/*_generated.go'
 GENERATED_OUTPUTS.generate-sdlc-scoring := 'sdlc-contract/workflows/software-engineering.yaml' 'sdlc-contract/workflows/release-lifecycle.yaml'
 GENERATED_OUTPUTS.generate-schemas := 'plugins/weft-local/schemas/*.json' 'plugins/weft-local/schemas/full/*.json' 'plugins/weft-local/internal/paramcontract/consumed.json' 'plugins/weft-local/internal/paramcontract/decision_recording.json'
@@ -704,13 +681,14 @@ PARITY_INTEGRATION_PKGS := ./test/integration/...
 # not reintroduce plugin boot flakes.
 # Keep the package split common to normal, verbose, race and coverage runs.
 # Capture go list separately so a failing discovery cannot silently select ./....
+# Only ordinary test requests the CPU limiter in argument 3. Nested checks reuse their slot.
 define test_parallel_packages
 all_pkgs="$$(go list $(ROOT_TEST_PATTERN))" || exit $$?; \
 parallel_pkgs="$$(printf '%s\n' "$$all_pkgs" | grep -vE '$(TIMING_SENSITIVE_PKG_RE)')" || exit $$?; \
-$(if $(2),parallel_pkgs="$$(printf '%s\n' "$$parallel_pkgs" | grep -vxF$(foreach p,$(2), -e $(p)))" || [ $$? -eq 1 ] || exit 2; [ -n "$$parallel_pkgs" ] || exit 0; )$(call test_parallel_command,$(1),$$parallel_pkgs)
+$(if $(2),parallel_pkgs="$$(printf '%s\n' "$$parallel_pkgs" | grep -vxF$(foreach p,$(2), -e $(p)))" || [ $$? -eq 1 ] || exit 2; [ -n "$$parallel_pkgs" ] || exit 0; )$(call test_parallel_command,$(1),$$parallel_pkgs,$(3))
 endef
 
-test_parallel_command = go run ./tools/cli-test-build-context -- test -timeout=$(GO_TEST_TIMEOUT) $(1) $(2)
+test_parallel_command = $(if $(filter bounded,$(3)),sh tools/check-cpu-budget/run )go run ./tools/cli-test-build-context -- test -timeout=$(GO_TEST_TIMEOUT) $(1) $(2)
 ROOT_TEST_FLAGS := -count=1
 
 # Keep package limits explicit for each test runner.
@@ -783,7 +761,7 @@ test: stage-bundled-binary
 	@export WEFT_PACKAGE_TIMING_OUT="$(CHECK_PACKAGE_BUDGET_FILE)"; \
 	rm -f "$(CHECK_PACKAGE_BUDGET_FILE)"; \
 	$(call test_run_legs,\
-		$(call test_parallel_packages,$(ROOT_TEST_FLAGS)$(check_skip_flag),$(check_default_packages)),\
+		$(call test_parallel_packages,$(ROOT_TEST_FLAGS)$(check_skip_flag),$(check_default_packages),bounded),\
 		$(check_serial_exclusions)$(call test_serial_command,$(strip $(check_skip_flag)$(if $(check_default_packages), $$serial_excludes)),$(TIMING_SENSITIVE_PKGS)))
 
 test-v: stage-bundled-binary
@@ -1759,7 +1737,6 @@ CHECK_IMPL_GATES := \
 	lint-gofmt-selftest \
 	verify-golangci-lint-version-selftest \
 	verify-hook-gofmt-selftest \
-	verify-hook-m0-inventory-selftest \
 	lint-file-length \
 	lint-file-length-selftest \
 	lint-docs-identifiers \
@@ -1800,7 +1777,6 @@ TRANSITIVE_GO_TOOLCHAIN_GATES := \
 	generate-skill-descriptions \
 	generate-sdlc-scoring \
 	generate-lifecycle \
-	generate-m0-coverage-tables \
 	generate-schemas \
 	generate-served-docs \
 	generate-weft-process \
@@ -1853,6 +1829,7 @@ check-shard-inventory:
 	@$(info root_test_flags=$(ROOT_TEST_FLAGS))
 	@$(info parallel_dispatch=$(value test_parallel_packages))
 	@$(info parallel_template=$(call test_parallel_command,FLAGS,PACKAGES))
+	@$(info bounded_template=$(call test_parallel_command,FLAGS,PACKAGES,bounded))
 	@$(info serial_template=$(call test_serial_command,FLAGS,PACKAGES))
 	@$(info test_legs=$(strip $(call test_run_legs,PARALLEL,SERIAL)))
 	@:

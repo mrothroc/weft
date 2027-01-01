@@ -153,7 +153,9 @@ fleet-control client and there is no `weft c2` command. Full matrix:
   prompt diff without saying so, and its task reviews refuse stacked branches:
   [code-review-invocation.md](docs/architecture/code-review-invocation.md).
 - **A PR that changes `core/` or `sdlc-contract/` ships the next unpublished version,
-  tagged on its reviewed head; tags never move:**
+  but the merger assigns it.** Authors, engines included, leave the root module pins,
+  `go.sum` and `tools/wirecompat/breaks.json` alone and say in the hand-back that a
+  bump is needed; the merger pins it and tags the reviewed head. Tags never move:
   [maintainer-guide.md § modules](docs/maintainer-guide.md#the-core-and-sdlc-contract-modules).
 - **On Linux, SQLite `busy_timeout` ends early under load**; never raise a timeout to cure an early
   `SQLITE_BUSY`: [sqlite-busy-waits-on-linux.md](docs/architecture/sqlite-busy-waits-on-linux.md).
@@ -246,6 +248,7 @@ make verify-bundled-package   # staged bundled tree vs generator, plus the size 
 | `internal/daemon/maintenance/AGENTS.md` | the maintenance intent journal: enrollment, intents, what a coordinator may conclude |
 | `internal/sqliteguard/AGENTS.md` | storage-owner maintenance fences and migration metadata sessions |
 | `internal/process/AGENTS.md` | dispatch and the workflow resolver (ADR 0009) |
+| `tools/verification-go-test/AGENTS.md` | the verification gate's Go launcher, its build tags and the dispatch replay |
 | `internal/scripts/AGENTS.md` | the guard scripts `make check` runs — exit-code contract, seam vs target |
 | `plugins/weft-local/AGENTS.md` | the bundled plugin: required fields, parameter contracts, restaging |
 | `plugins/weft-local/internal/storeinit/AGENTS.md` | the store's one opener and lazy handle |

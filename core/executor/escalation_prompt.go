@@ -39,6 +39,8 @@ type EscalationPromptInput struct {
 type EscalationPrompt struct {
 	Title, Description, Question, PolicyReply string
 	Options                                   []string
+	// FindingDetail holds the complete publication-safe text when the preview omits evidence.
+	FindingDetail string
 }
 
 func (p EscalationPrompt) Apply(e *EscalationEvent) {
@@ -54,6 +56,11 @@ func (p EscalationPrompt) Metadata(original map[string]string, reason string) ma
 	}
 	metadata["decision_title"] = p.Title
 	metadata["decision_description"] = p.Description
+	if p.FindingDetail != "" {
+		metadata["finding_detail"] = p.FindingDetail
+	} else {
+		delete(metadata, "finding_detail")
+	}
 	if metadata["reason"] == "" {
 		metadata["reason"] = reason
 	}
@@ -61,57 +68,117 @@ func (p EscalationPrompt) Metadata(original map[string]string, reason string) ma
 }
 
 func excerpt(s string, n int) string {
+	text, _ := clippedExcerpt(s, n)
+	return text
+}
+
+func clippedExcerpt(s string, n int) (string, bool) {
 	text, cut := boundedtext.Normalize(strings.TrimSpace(s), n)
 	if cut {
 		prefix := strings.TrimSuffix(text, "...")
 		if i := strings.LastIndexByte(prefix, '['); i >= 0 && strings.HasPrefix("[REDACTED]", prefix[i:]) && prefix[i:] != "[REDACTED]" {
-			return prefix[:i] + "..."
+			return prefix[:i] + "...", true
 		}
 	}
-	return strings.TrimSpace(text)
+	return strings.TrimSpace(text), cut
 }
 
-func findingSummary(ctx context.Context, vs []gate.Violation, limit int) string {
-	var first []gate.Violation
-	count := 0
+type promptFinding struct {
+	kind, message string
+}
+
+const findingTypeSeparator = " – "
+
+// Apply the host publication policy to whole fields, including paths and
+// credentials beyond the preview. A missing policy must never expose raw text.
+func promptFindings(ctx context.Context, vs []gate.Violation) []promptFinding {
+	field := func(raw string) string {
+		safe := SanitizeFinding(ctx, raw)
+		text, _ := boundedtext.Normalize(safe, max(3, len(safe)))
+		return strings.TrimSpace(text)
+	}
+	var findings []promptFinding
 	for _, v := range vs {
 		if strings.TrimSpace(v.Description) == "" && strings.TrimSpace(v.Type) == "" {
 			continue
 		}
-		count++
-		if count <= 2 {
-			first = append(first, v)
+		findings = append(findings, promptFinding{field(v.Type), field(v.Description)})
+	}
+	return findings
+}
+
+func findingDetail(findings []promptFinding) string {
+	var b strings.Builder
+	for i, v := range findings {
+		if i > 0 {
+			b.WriteByte('\n')
 		}
+		b.WriteString(v.kind)
+		if v.kind != "" && v.message != "" {
+			b.WriteString(findingTypeSeparator)
+		}
+		b.WriteString(v.message)
 	}
+	return b.String()
+}
+
+func findingSummary(findings []promptFinding, limit int) (string, bool) {
+	count := len(findings)
 	if count == 0 {
-		return "No finding supplied."
+		return "No finding supplied.", false
 	}
+	first := findings[:min(2, count)]
+	shortened := count > 2
 	suffix := ""
 	if count > 2 {
 		suffix = fmt.Sprintf(" (+%d more)", count-2)
 	}
 	const separator = " | "
-	const typeSeparator = " – "
 	const minMessage = 24
 	size := min(192/len(first), (limit-1-len(suffix)-len(separator)*(len(first)-1))/len(first))
+	if size < minMessage+len(findingTypeSeparator)+3 {
+		return "", true
+	}
 	parts := make([]string, 0, len(first))
 	for _, v := range first {
-		kind := excerpt(SanitizeFinding(ctx, v.Type), min(32, size-minMessage-len(typeSeparator)))
-		message := SanitizeFinding(ctx, v.Description)
-		if strings.TrimSpace(message) == "" {
+		kind, cut := clippedExcerpt(v.kind, min(32, size-minMessage-len(findingTypeSeparator)))
+		shortened = shortened || cut
+		if v.message == "" {
 			parts = append(parts, kind)
 			continue
 		}
 		if kind != "" {
-			kind += typeSeparator
+			kind += findingTypeSeparator
 		}
-		parts = append(parts, kind+excerpt(message, size-len(kind)))
+		message, cut := clippedExcerpt(v.message, size-len(kind))
+		shortened = shortened || cut
+		parts = append(parts, kind+message)
 	}
 	text := strings.Join(parts, separator) + suffix
 	if !strings.HasSuffix(text, ".") && !strings.HasSuffix(text, "?") && !strings.HasSuffix(text, "!") {
 		text += "."
 	}
-	return text
+	return text, shortened
+}
+
+const questionLimit = 512
+
+func (p EscalationPrompt) findingQuestion(facts, policy, ask string, findings []promptFinding) string {
+	head, tail := p.Title+". "+facts, " "+ask
+	if policy != "" {
+		head, tail = policy+" "+head, ""
+	}
+	if len(findings) == 1 {
+		intro := strings.TrimSpace(head) + tail + " Summary shortened. Full finding follows. "
+		if len(intro)+len(p.FindingDetail) <= questionLimit {
+			return intro + p.FindingDetail
+		}
+	}
+	const notice = " Question shortened. While pending, run weft worker escalations and read metadata.finding_detail for the matching id."
+	// Reserve the lookup and ask before spending the remaining bytes on evidence.
+	budget := questionLimit - len(head) - len(tail) - len(notice)
+	preview, _ := findingSummary(findings, min(240-len(facts), budget))
+	return head + preview + tail + notice
 }
 
 // BuildEscalationPrompt is the only policy, finding and reason precedence owner.
@@ -142,13 +209,14 @@ func BuildEscalationPrompt(ctx context.Context, in EscalationPromptInput) Escala
 		title += " at " + name
 	}
 	ask, label := "What should happen next?", "Review the retained evidence"
-	var description, question, policy string
+	var description, question, policy, facts string
+	var shortened []promptFinding
 	switch in.Source {
 	case HandlerPrompt:
 		description = fmt.Sprintf("Task %s reached %s.", field(in.TaskID, 80), field(in.State, 80))
 	case EnginePrompt:
 		title = "Engine requests human review"
-		question = field(in.EngineQuestion, 512)
+		question = field(in.EngineQuestion, questionLimit)
 		description = question
 		if question == "" {
 			description = "The engine requested guidance."
@@ -184,7 +252,13 @@ func BuildEscalationPrompt(ctx context.Context, in EscalationPromptInput) Escala
 			policy = field(in.PolicyQuestion, 160)
 		}
 		if in.Reason != EscalationReasonGateUnavailable {
-			description += findingSummary(ctx, in.Findings, 240-len(description))
+			facts = description
+			findings := promptFindings(ctx, in.Findings)
+			summary, cut := findingSummary(findings, 240-len(facts))
+			description += summary
+			if cut {
+				shortened = findings
+			}
 			if description == "No finding supplied." && in.Reason == EscalationReasonHumanReviewRequest {
 				ask = "How should this rejection be handled?"
 			}
@@ -192,12 +266,15 @@ func BuildEscalationPrompt(ctx context.Context, in EscalationPromptInput) Escala
 	default:
 		description = title + "."
 		if strings.TrimSpace(in.Detail) != "" && in.Detail != in.Reason {
-			question = excerpt(in.Detail, 512)
+			question = excerpt(in.Detail, questionLimit)
 			description = question
 		}
 	}
 	p := EscalationPrompt{Title: excerpt(title, 96), Description: excerpt(description, 240)}
-	if question == "" {
+	if len(shortened) > 0 {
+		p.FindingDetail = findingDetail(shortened)
+		question = p.findingQuestion(facts, policy, ask, shortened)
+	} else if question == "" {
 		contextLine := p.Title + ". " + p.Description
 		if policy != "" {
 			question = policy + " " + contextLine
@@ -207,7 +284,7 @@ func BuildEscalationPrompt(ctx context.Context, in EscalationPromptInput) Escala
 			question = contextLine + " " + ask
 		}
 	}
-	p.Question = excerpt(question, 512)
+	p.Question = excerpt(question, questionLimit)
 	p.PolicyReply = policy
 	if policy == "" {
 		p.PolicyReply = p.Question

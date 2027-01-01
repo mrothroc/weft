@@ -30,7 +30,23 @@ type RefusalGuidance struct {
 	Kind, Cause, NextStep string
 }
 
+const implementationDependenciesBlocked = "implementation_dependencies_blocked"
+
 var guidance = map[string]RefusalGuidance{
+	"FIX_INPUT_INVALID":                             {Cause: "Invalid fix request.", NextStep: "Supply one stored ad hoc task, --fix-base and --fix-feedback-file together."},
+	"FIX_FEEDBACK_INVALID":                          {Cause: "Review text is unavailable or invalid.", NextStep: "Supply a nonblank UTF-8 regular file up to 64 KiB."},
+	"FIX_RESUME_UNSUPPORTED":                        {Cause: "A fix starts a fresh session.", NextStep: "Remove session and continuation options."},
+	"FIX_PROVIDER_UNSUPPORTED":                      {Cause: "The active provider cannot perform an audited fix.", NextStep: "The active provider lacks fix-round support. Start a fresh dispatch without fix flags, or apply the reviewer feedback in a manual lane."},
+	"FIX_POSITION_CHANGED":                          {Cause: "The provider position or stage input changed.", NextStep: "Inspect the task and current approval before retrying."},
+	"FIX_BASE_NOT_TASK_RESULT":                      {Cause: "No matching completed delivery for this task.", NextStep: "Check the task and retained local result ref."},
+	"FIX_BASE_UNVERIFIABLE":                         {Cause: "The completion or local history cannot be verified.", NextStep: "Inspect the original run and source checkout."},
+	"FIX_BASE_MISSING":                              {Cause: "The retained branch is missing.", NextStep: "Inspect the original local delivery."},
+	"FIX_BASE_CHANGED":                              {Cause: "The retained branch or source changed.", NextStep: "Verify both tips before retrying."},
+	"FIX_BASE_MERGED":                               {Cause: "The source already contains the result.", NextStep: "Use ordinary work on the integrated source."},
+	"CLAIM_HANDOFF_INVALID":                         {Cause: "Invalid claim handoff.", NextStep: handoffUsage},
+	"CLAIM_HANDOFF_UNSUPPORTED":                     {Cause: "The daemon cannot acknowledge a claim handoff.", NextStep: "Upgrade the active provider to support daemon:adhoc-claim-v1 and restart."},
+	"claim_authorship_mismatch":                     {Cause: "The claimant differs from the approved design author.", NextStep: "Use the original author or retry an authorised handoff with a fresh admission key. " + handoffUsage},
+	"claim_already_held":                            {Cause: "This actor already holds the claim.", NextStep: "Omit the handoff flags when continuing the same claim."},
 	executor.EnvironmentProblemCode:                 {Cause: "The engine reported an environment problem that prevented progress.", NextStep: "Inspect the run for the kind and redacted detail. Repair the environment before retrying or leave the task blocked."},
 	daemonproto.ErrorKindAdmissionPolicyRefused:     {Cause: "Provider admission policy refused the pool submission.", NextStep: "Follow the guidance for the reported reason code."},
 	daemonproto.AdmissionReasonTaskMissing:          {Cause: "The task does not exist in the selected provider.", NextStep: "Verify the task ID and selected provider before dispatching again."},
@@ -57,7 +73,7 @@ var guidance = map[string]RefusalGuidance{
 	"PROGRESS_REPORT_REFUSED":                   {Cause: "The provider acknowledged and rejected the write.", NextStep: "Correct the reported precondition before redispatch."},
 	"PROGRESS_REPORT_UNAVAILABLE":               {Cause: "The host could not confirm the write.", NextStep: "Inspect the run and recovery state before redispatch."},
 	"adhoc_dispatch_invalid_input":              {Cause: "The command arguments failed validation.", NextStep: "Correct the reported flag or argument with `weft tasks dispatch --help`."},
-	ErrorKindAdhocDispatchTimeoutBelowGateLimit: {Cause: "The explicit ad hoc run timeout is shorter than a gate the run will evaluate requires.", NextStep: "Pass a --timeout at or above the named minimum (the required gate limit), or omit --timeout so the run derives its default from the gate, then retry."},
+	ErrorKindAdhocDispatchTimeoutBelowGateLimit: {Cause: "The explicit ad hoc run timeout is shorter than a gate the run will evaluate requires.", NextStep: "The named minimum covers one gate request. Allow additional time in --timeout for all preceding work, including revisions, or omit --timeout to use the derived default."},
 	"PROMPT_SOURCE_CONFLICT":                    {Cause: "More than one prompt source was supplied.", NextStep: "Supply exactly one of --prompt, --prompt-file PATH, or --prompt-file - and retry."},
 	"PROMPT_FILE_UNREADABLE":                    {Cause: "The prompt file could not be read.", NextStep: "Correct the path or permissions, then retry."},
 	"PROMPT_EMPTY":                              {Cause: "The supplied prompt was empty.", NextStep: "Supply non-empty prompt text, then retry."},
@@ -66,6 +82,9 @@ var guidance = map[string]RefusalGuidance{
 	"DISPATCH_FLAG_UNSUPPORTED":                 {Cause: "The flag is not supported by the selected placement.", NextStep: "Use --placement adhoc or remove the flag."},
 	adhoclease.ErrorKindEffectRootMismatch:      {Cause: "The store's effect root differs from its pinned locator.", NextStep: "Run with `WEFT_RUNTIME_DIR` set to the pinned root."},
 	"adhoc_dispatch_prepare_failed":             {Cause: "The host could not finish the reported preparation step.", NextStep: "Correct the reported source, task or executor problem before dispatch."},
+	implementationDependenciesBlocked:           {Cause: "The provider refused the ad hoc reservation because the task has unfinished direct dependencies.", NextStep: "Complete the blocking tasks, or remove an obsolete dependency with `weft tasks remove_dep --task-id <task-id> --depends-on-task-id <blocker-task-id>`, then dispatch again."},
+	daemonproto.RefusalKindClaimedByOther:       {Cause: "The task is already claimed by another actor, so ad hoc preparation could not reserve it.", NextStep: "Run `weft tasks get --task-id <task-id>` to check the current claim. Release a stale claim with `weft tasks release --task-id <task-id> --agent-id <claimant>` (or have that claimant release it), then dispatch again."},
+	daemonproto.RefusalKindStatusNotClaimable:   {Cause: "The task status is not claimable, so ad hoc preparation could not reserve it.", NextStep: "Run `weft tasks get --task-id <task-id>` to check the current status, then move the task to a claimable status with `weft tasks update --task-id <task-id> --status <claimable-status> --agent-id <agent-id>` before dispatching again."},
 	"adhoc_task_binding_retained":               {Cause: "The task still has an unresolved ad hoc binding left by an earlier run.", NextStep: "Run the reported recover-binding command and follow its instructions for checking the claim."},
 	"adhoc_dispatch_provider_refused":           {Cause: "The provider rejected or could not confirm the reported operation.", NextStep: "Give the provider owner the error kind, public message and operation."},
 	"dispatch_workflow_required":                {Cause: "The stored task has no resolved workflow.", NextStep: workflowRequiredRemedy},
@@ -85,6 +104,7 @@ var guidance = map[string]RefusalGuidance{
 	"EXECUTION_FEATURE_UNSUPPORTED":             {Cause: "The selected placement or provider does not support a requested execution feature.", NextStep: "Use a placement and provider that supports the reported feature."},
 	"EXECUTION_CONTRACT_UNSUPPORTED":            {Cause: "The execution contract or its version is unsupported.", NextStep: "Check the host and provider execution contract versions."},
 	"adhoc_dispatch_run_failed":                 {Cause: "The foreground run did not complete successfully.", NextStep: "Inspect the reported run error and any recovery evidence before redispatch."},
+	executor.GateRunBudgetReason:                {Cause: "The run budget ran out for starting the gate.", NextStep: "Increase --timeout to cover work before each gate and its full request limit."},
 	executor.RunTimeoutReason:                   {Cause: "The ad hoc run exhausted its wall-clock budget across stages, attempts and gates.", NextStep: "Inspect retained work with weft workspace recovery-list before redispatching with a longer --timeout."},
 	executor.ExecutionTimeoutReason:             {Cause: "An engine attempt ran past its effective execution_timeout. A clean, undelivered, unmoved branch can be removed after proven drain.", NextStep: "Inspect any retained result or recovery material, or the reported error after removal. Adjust the stage's execution_timeout (workflow stage execution, or the executor's execution_timeout in daemon.yaml) before redispatch."},
 	executor.EngineUnauthenticated:              {Cause: "The engine could not authenticate with its model provider: no credential is configured, or the provider rejected it.", NextStep: "Log in to the engine's model provider, or supply its API key, in the environment you dispatch from; then redispatch. The engine_failure line quotes the engine's own message."},
@@ -170,6 +190,30 @@ func (e *adhocInputError) ReasonCode() string {
 }
 func InvalidAdhocInput(err error) error { return &adhocInputError{err} }
 
+// typedProviderPreconditionRefusal recognizes the bounded refusal token a
+// provider returns on a refused reserve receipt. The receipt carries no typed
+// field for policy preconditions, so the stable check name is the token prefix.
+func typedProviderPreconditionRefusal(err error) (check, token string) {
+	if err == nil {
+		return "", ""
+	}
+	if joined, ok := err.(interface{ Unwrap() []error }); ok {
+		for _, inner := range joined.Unwrap() {
+			if check, token := typedProviderPreconditionRefusal(inner); check != "" {
+				return check, token
+			}
+		}
+		return "", ""
+	}
+	if message := strings.TrimSpace(err.Error()); message == implementationDependenciesBlocked || strings.HasPrefix(message, implementationDependenciesBlocked+"_") {
+		return implementationDependenciesBlocked, message
+	}
+	if inner := errors.Unwrap(err); inner != nil {
+		return typedProviderPreconditionRefusal(inner)
+	}
+	return "", ""
+}
+
 func DiagnoseAdhoc(out DispatchOutcome, err error) *AdhocDiagnostic {
 	if err == nil {
 		return nil
@@ -194,6 +238,7 @@ func DiagnoseAdhoc(out DispatchOutcome, err error) *AdhocDiagnostic {
 	workflow, workflowRefused := AsWorkflowSelectionRefusal(err)
 	var workflowRange *worker.RangeError
 	var reason interface{ ReasonCode() string }
+	preconditionCheck, preconditionToken := typedProviderPreconditionRefusal(err)
 	var published interface {
 		PublicAdhocError() *transport.ProtocolError
 	}
@@ -229,12 +274,14 @@ func DiagnoseAdhoc(out DispatchOutcome, err error) *AdhocDiagnostic {
 				d.ErrorKind = "adhoc_dispatch_provider_refused"
 			}
 		}
+	} else if preconditionCheck != "" {
+		d.ErrorKind = preconditionCheck
 	} else if out.Observation != nil && d.ErrorKind == "adhoc_dispatch_prepare_failed" {
 		d.ErrorKind = "adhoc_dispatch_run_failed"
 		// A typed run reason with its own guidance row names a specific remedy.
 		var handled *executor.HandledRunError
 		var timeout *executor.ExecutionTimeoutError
-		if errors.As(err, &handled) && guidance[handled.Reason].Cause != "" {
+		if errors.As(err, &handled) && handled.Reason != executor.GateRunBudgetReason && guidance[handled.Reason].Cause != "" {
 			d.ReasonCode = handled.Reason
 		} else if errors.As(err, &timeout) {
 			d.ReasonCode = executor.ExecutionTimeoutReason
@@ -273,7 +320,14 @@ func DiagnoseAdhoc(out DispatchOutcome, err error) *AdhocDiagnostic {
 		d.NextStep = fmt.Sprintf("Run with WEFT_RUNTIME_DIR set to %s and redispatch.", shellWord(effectRoot.PinnedRuntimeRoot()))
 	}
 	if protocol == nil {
-		d.Message = err.Error()
+		if preconditionCheck != "" {
+			d.Message = preconditionToken
+		} else {
+			d.Message = err.Error()
+		}
+	}
+	if budget, ok := gateBudgetFailure(out, err); ok {
+		d.setGateBudget(out, budget)
 	}
 	if d.ReasonCode == executor.ExecutionTimeoutReason {
 		d.NextStep = executionTimeoutNextStep(out.Result, err)

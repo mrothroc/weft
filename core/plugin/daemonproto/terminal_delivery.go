@@ -1,6 +1,11 @@
 package daemonproto
 
-import "wefthq.dev/weft/core/plugin/transport"
+import (
+	"unicode"
+	"unicode/utf8"
+
+	"wefthq.dev/weft/core/plugin/transport"
+)
 
 const codeCompleteDelivery = "COMPLETE_DELIVERY"
 
@@ -29,9 +34,16 @@ func validCompleteRefusalReason(reason string) bool {
 	switch reason {
 	case "evidence_required", "invalid_evidence", "execution_failed", "result_required":
 		return true
-	default:
+	}
+	if len(reason) == 0 || len(reason) > 256 || !utf8.ValidString(reason) {
 		return false
 	}
+	for _, r := range reason {
+		if unicode.IsControl(r) {
+			return false
+		}
+	}
+	return true
 }
 
 type completeRefusal struct{ reason string }

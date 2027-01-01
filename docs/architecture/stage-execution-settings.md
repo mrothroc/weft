@@ -332,10 +332,30 @@ executables.
 
 The sandbox selection preserves the bounded managed Git grants below. Managed
 turns register `weft mcp --docs-only`, which skips maintenance enrollment like
-`weft docs list` and `weft docs get`. A nested command that requires enrollment
-still needs write access to `maintenance/enrollment.lock`. The enrollment
-contract and its location are described in the
-[maintenance intent journal](maintenance-intent-journal.md#where-it-lives).
+`weft docs list` and `weft docs get`. A nested `weft tasks get` still
+[enrolls in the maintenance intent journal](maintenance-intent-journal.md#where-it-lives).
+It needs the directory for both locking and atomic index replacement.
+
+### Journal access in a workspace-write lane
+
+The default `~/.weft/runtime` works because the journal grant covers only
+`~/.weft/runtime/maintenance`. To override the runtime, select a private
+physical `WEFT_RUNTIME_DIR` outside the checkout, Git metadata and login
+directories before starting the host. Use the same runtime for the whole lane.
+Refresh the session token before launch. A refresh inside confinement cannot
+save credentials. Leave claims and status changes to the executing lane or
+runner outside the engine. This is a lane convention.
+
+On managed ad hoc Codex turns the host creates or verifies the owned 0700
+`maintenance` child before configuring the sandbox. It checks the canonical
+path separately from Git. Only this directory gains journal write access.
+The runtime parent, workers and login files stay outside the grants. Both
+implicit temporary roots are disabled, including when the runtime is under
+`/tmp`. The verified private scratch leaf remains writable explicitly. The
+shell gets the host runtime selector and the turn's temporary paths on legacy,
+fresh and resumed launches. Follow the
+[manual lane brief](../maintainer-guide.md#sandboxed-codex-lane-brief) for
+equivalent settings and platform checks.
 
 ## Managed Git writes with Codex
 
@@ -348,7 +368,7 @@ It resolves them from the current managed acquisition, including when a resumed
 session now runs in a successor workspace. Saved sessions and task-supplied paths
 cannot authorize a grant.
 
-The four additional roots are:
+The four Git roots are:
 
 | Root | Why needed and what it exposes |
 | --- | --- |
@@ -418,8 +438,8 @@ The engine uses the existing module cache read-only and needs the toolchain and
 modules prewarmed on the host. A custom `GOMODCACHE` path requires an explicit
 executor `env_allowlist` entry. For launches without managed cache injection,
 ambient `GOCACHE` and `GOLANGCI_LINT_CACHE` also require explicit entries.
-Managed cache paths take precedence over admitted ambient values. The two grants
-exclude the cache parents, the runtime root and the maintenance journal. Other
+Managed cache paths take precedence over admitted ambient values. The cache grants do not authorize the runtime root or journal. The private
+scratch and journal grants above are independent. Other
 placements, engines and sandbox
 modes keep their existing cache behavior.
 
@@ -518,24 +538,44 @@ composition and the lease-wide count could overstate what remains.
 
 - Context transfer to a new engine within an affinity and capacity fallback across
   models belong to the stage-execution release (ADR 0022 sections 8–9).
-- For `weft tasks dispatch --placement adhoc`, `--timeout 45m` sets one wall-clock
-  deadline for the whole admitted run. It starts at execution preflight, before
-  provisioning, and covers all stages, engine attempts, revisions, retry waits
-  and gates through terminal selection. Dispatch preparation has a separate
-  budget. Omit the flag and the effective run timeout is the larger of the
-  configured fallback and the largest gate request limit among the gates the
-  run may evaluate, plus a fixed one-minute margin (`AdhocDerivedTimeoutMargin`);
-  dispatch output reports the derived value, its source and the gate that set it.
-  Each configured `execution_timeout` still applies per attempt. For example,
-  after 35 minutes of a 45-minute run, a stage with a 30-minute attempt limit
-  has at most 10 minutes left. A confirmed run expiry reports `run_timeout`
-  (exit 5). A shorter attempt limit reports `execution_timeout` (exit 5).
-  Process group termination, drain checks, terminal delivery and cleanup can
-  extend command latency. Inspect retained work with `weft workspace recovery-list`.
-  Parent cancellation and lease loss retain their own outcomes.
 - A task that ended `escalated` cannot be moved back to `needs_design` by a status
   update. Its legal next states come from the workflow (`weft workflow show`); to rerun
   a design stage from scratch, use a fresh task.
+
+## Ad hoc dispatch timeout
+
+`weft tasks dispatch --placement adhoc --timeout 90m` sets one wall-clock
+deadline from execution preflight, before provisioning, through terminal
+selection. All stages, engine attempts, revisions, waits and gates share it.
+Dispatch preparation has a separate budget. Each attempt also has its own
+`execution_timeout`. Process termination, drain checks, terminal delivery
+and cleanup can extend command latency.
+
+Admission checks that the largest single gate request fits. Each declared
+request includes evaluation time plus admission and response allowances.
+With the flag omitted, dispatch takes the larger of the configured fallback
+and the largest gate request limit, adds `AdhocDerivedTimeoutMargin` (one
+minute), and reports the effective duration and source.
+
+At worker load and before **each evaluation**, including a repeat after
+review, the full request limit must still fit. Only elapsed time is spent.
+For a 77-minute request, a 90-minute run leaves 13 minutes for everything
+before the last start. A gate-derived 78-minute default leaves just one
+minute before the first start. Budget for all work preceding each gate,
+including earlier evaluations and expected fixes.
+
+If the window no longer fits, a confirmed failure reports
+`GATE_RUN_BUDGET_EXHAUSTED` (exit 5), the gate, required and remaining
+time, and a suggested `--timeout` based on elapsed work plus one request.
+Allow extra time for further revisions. Actual run expiry reports
+`run_timeout` and a shorter attempt expiry reports `execution_timeout`
+(both exit 5). Cancellation and lease loss keep their own outcomes.
+
+Inspect partial commits and `weft workspace recovery-list` before retrying.
+A fresh dispatch starts from the selected source HEAD and can repeat work.
+Follow any binding recovery instructions first. For a stored task, check its
+claim and status before using the suggested restoration command. Skip that
+command if already claimable.
 
 ## Pi execution evidence
 

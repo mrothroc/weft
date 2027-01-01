@@ -6,8 +6,11 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
-	"github.com/google/uuid"
+	"slices"
+	"sync/atomic"
 	"time"
+
+	"github.com/google/uuid"
 	"wefthq.dev/weft/core/executor"
 	"wefthq.dev/weft/core/plugin/daemonproto"
 	"wefthq.dev/weft/core/plugin/transport"
@@ -20,8 +23,19 @@ type scopeLookupError struct{ error }
 func (e *scopeLookupError) Unwrap() error   { return e.error }
 func (*scopeLookupError) AdhocScopeLookup() {}
 
+// completionRefusal is a provider-confirmed Complete refusal: the provider
+// recorded the refusal, and the host journaled it without completing the run.
+// Its text is the provider's refusal unchanged, as for every other refused
+// effect.
+type completionRefusal struct{ reason string }
+
+func (e *completionRefusal) Error() string                         { return e.reason }
+func (*completionRefusal) TerminalReportUnsubmitted() bool         { return true }
+func (e *completionRefusal) TerminalReportRejectionReason() string { return e.reason }
+
 type Call func(context.Context, string, json.RawMessage) (json.RawMessage, error)
 type Adapter struct {
+	GateAudit        daemonproto.GateAuditProfile
 	Authority        *adhoclease.Store
 	Grant            adhoclease.Grant
 	Binding          adhoclease.TaskBinding
@@ -29,6 +43,7 @@ type Adapter struct {
 	Bootstrap        daemonproto.AdhocIssuerBootstrap
 	Call             Call
 	SettlementBudget time.Duration
+	deferredHold     atomic.Pointer[TaskBindingRecoveryError]
 }
 
 func (a *Adapter) Request(kind string, command any) (daemonproto.AdhocEffectParams, error) {
@@ -105,6 +120,9 @@ func (a *Adapter) ensureScope(ctx context.Context) error {
 // Execute issues durably before transport. Uncertain requests are recovered by
 // their original journaled reference, never by reminting a retry capability.
 func (a *Adapter) Execute(ctx context.Context, p daemonproto.AdhocEffectParams) (daemonproto.AdhocEffectReceipt, error) {
+	if failure := a.deferredHold.Load(); failure != nil {
+		return daemonproto.AdhocEffectReceipt{}, failure
+	}
 	if p.Reference.Signature != "" {
 		return daemonproto.AdhocEffectReceipt{}, daemonproto.AdhocReferenceFailure("adhoc_reference_reused")
 	}
@@ -121,7 +139,17 @@ func (a *Adapter) Execute(ctx context.Context, p daemonproto.AdhocEffectParams) 
 	if err != nil {
 		return daemonproto.AdhocEffectReceipt{}, err
 	}
+	if _, scheduled := executor.TerminalPreparationDeadline(ctx); scheduled {
+		if err := ctx.Err(); err != nil {
+			return daemonproto.AdhocEffectReceipt{}, a.retainAfterTransportFailure(ctx, issued, err, nil)
+		}
+		if d, ok := ctx.Deadline(); ok && !time.Now().Before(d) {
+			return daemonproto.AdhocEffectReceipt{}, a.retainAfterTransportFailure(ctx, issued, context.DeadlineExceeded, nil)
+		}
+	}
+	start := time.Now()
 	response, err := a.Call(ctx, method(issued.Operation.Kind), raw)
+	executor.RecordTerminalTransport(ctx, time.Since(start))
 	if err != nil {
 		publicError, _ := err.(*transport.ProtocolError)
 		// Expiry is a first-use refusal. Dispatch can settle the issued
@@ -133,9 +161,20 @@ func (a *Adapter) Execute(ctx context.Context, p daemonproto.AdhocEffectParams) 
 		return daemonproto.AdhocEffectReceipt{}, a.retainAfterTransportFailure(ctx, issued, err, publicError)
 	}
 	receipt, err := a.acknowledge(ctx, issued, response)
+	if issued.Operation.Kind == "artifact" && receipt.Phase == "refused" && receipt.Event != nil {
+		// A decoded question can accompany a failed journal write. Hold the
+		// issued reference until settled and never act on inspection alone.
+		if err != nil {
+			return daemonproto.AdhocEffectReceipt{}, a.retainAfterTransportFailure(ctx, issued, err, nil)
+		}
+		e := receipt.Event
+		return receipt, &executor.ArtifactReviewRequest{Question: e.Question, Options: slices.Clone(e.Options), SessionID: e.Metadata["review_session_id"]}
+	}
 	if err == nil && receipt.Phase == "refused" {
 		err = errors.New(receipt.Refusal)
-		if issued.Operation.Kind == "artifact" && receipt.ArtifactReason == "ARTIFACT_VERDICT_INVALID" {
+		if issued.Operation.Kind == "complete" {
+			err = &completionRefusal{reason: receipt.Refusal}
+		} else if issued.Operation.Kind == "artifact" && receipt.ArtifactReason == "ARTIFACT_VERDICT_INVALID" {
 			// A decoded receipt can also accompany a failed journal write.
 			// Only a confirmed refusal may request another engine visit.
 			err = &executor.ArtifactVerdictRefusal{
@@ -227,6 +266,13 @@ func (a *Adapter) Cancel(ctx context.Context, p daemonproto.AdhocEffectParams) e
 // ResolveOutstanding uses a transactionally winning receipt or cancellation,
 // never a negative read, before dispatch asks the authority to hard-retire.
 func (a *Adapter) ResolveOutstanding(ctx context.Context) error {
+	// Dispatch has requested revocation. Finish any preservation delayed by
+	// a terminal deadline before resolving the already issued references.
+	if failure := a.deferredHold.Load(); failure != nil {
+		if err := a.Authority.HoldTaskBinding(ctx, a.Grant, a.Binding, failure.Err.Error()); err != nil {
+			return errors.Join(failure, sanitizeDiagnostic(err))
+		}
+	}
 	pending, err := a.Authority.UnresolvedTaskEffects(ctx, a.Grant)
 	if err != nil {
 		return err

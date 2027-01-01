@@ -93,6 +93,9 @@ func worktreeDirectoryFileLock(ctx context.Context, common, name string, wait bo
 
 func worktreeCommonDirectory(ctx context.Context, repo string) (string, error) {
 	cmd := exec.CommandContext(ctx, "git", "-C", repo, "rev-parse", "--path-format=absolute", "--git-common-dir")
+	if ctx.Value(privateGitKey{}) != nil {
+		cmd.Env = privateEnv()
+	}
 	if err := gitcompat.CheckCommand(ctx, cmd); err != nil {
 		return "", err
 	}

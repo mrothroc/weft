@@ -15,8 +15,9 @@ import (
 )
 
 type launchCachePaths struct {
-	goBuild string
-	lint    string
+	goBuild           string
+	lint              string
+	runtimeRoot, temp string
 }
 
 func prepareInProcess(ctx context.Context, inv cliexec.Invocation, spec codexArgs, managed *managedWorkspace) (cliexec.Invocation, func()) {
@@ -56,9 +57,9 @@ func (m *managedWorkspace) cacheScratch(layout runtimepath.Layout, spec codexArg
 			}
 			return parent, nil
 		},
-		Prepare: func(temp *os.Root) ([]string, cliexec.RunEnvironmentPaths, error) {
+		Prepare: func(temp *os.Root, selected cliexec.AdhocPaths) ([]string, cliexec.RunEnvironmentPaths, error) {
 			const lintDir = "golangci-lint"
-			paths := launchCachePaths{goBuild: goBuild, lint: filepath.Join(temp.Name(), lintDir)}
+			paths := launchCachePaths{runtimeRoot: root.Name(), temp: temp.Name(), goBuild: goBuild, lint: filepath.Join(temp.Name(), lintDir)}
 			if err := validateCachePath(paths.lint, protected); err != nil {
 				return nil, cliexec.RunEnvironmentPaths{}, err
 			}
@@ -68,7 +69,11 @@ func (m *managedWorkspace) cacheScratch(layout runtimepath.Layout, spec codexArg
 			if err := runtimepath.EnsurePrivateChild(temp, lintDir); err != nil {
 				return nil, cliexec.RunEnvironmentPaths{}, err
 			}
-			spec.workspace.roots = append(slices.Clone(spec.workspace.roots), paths.goBuild, paths.lint)
+			journal := filepath.Join(root.Name(), "maintenance")
+			if err := m.prepareJournal(root, journal, paths, selected); err != nil {
+				return nil, cliexec.RunEnvironmentPaths{}, fmt.Errorf("prepare Codex maintenance grant: %w", err)
+			}
+			spec.workspace.roots = append(slices.Clone(spec.workspace.roots), paths.goBuild, paths.lint, paths.temp, journal)
 			spec.caches = &paths
 			return buildCodexArgs(spec), cliexec.RunEnvironmentPaths{GoCache: paths.goBuild, GolangCILintCache: paths.lint}, nil
 		},

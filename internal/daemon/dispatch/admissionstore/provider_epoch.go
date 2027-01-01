@@ -20,6 +20,9 @@ func providerControl(ctx context.Context, c journalTransaction, r Record) (Submi
 	if err != nil {
 		return v, preparation{}, err
 	}
+	if v.RefusalDigest != "" {
+		return v, preparation{}, ErrRejected
+	}
 	if v.Provider == nil {
 		return v, preparation{}, ErrLegacy
 	}

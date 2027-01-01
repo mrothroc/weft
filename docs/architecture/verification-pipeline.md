@@ -112,14 +112,38 @@ paths come from the host runtime layout. Declaring either name as required
 checks its supplied value. Landing continues to use isolated scratch.
 
 For offline use, prewarm the private pair with the project's trusted
-toolchain and dependencies. Before each applicable evaluation, weft-local
-refuses unsafe directories or a combined logical file size of 8 GiB or
-more. Running commands can exceed this threshold. No automatic deletion
-runs. The refusal reports the directory, both sizes, total and limit in
-bytes. The gate audit and foreground dispatch include the cleanup command.
+toolchain and dependencies while the runtime is idle. Use a private local
+filesystem without nested mounts. Drain older plugins before switching
+versions. Manual tools and older plugins cannot register their use.
+
+On Linux and macOS, weft-local's gatecache package checks the combined
+logical size of build and mod at admission and again when the last
+confirmed user leaves. At 8 GiB or more it clears the contents of build
+only if modules alone fit and no evaluation holds the pair. It then
+remeasures before admitting work. Modules always survive automatic
+cleanup. A cold rebuild may follow. Commands can temporarily exceed the
+limit, and cancellation or a cleanup failure can defer recovery until
+the next admission. Other platforms retain the admission check without
+automatic cleanup.
+
+An exclusive directory lock serializes registration and trimming across
+plugin processes. Each managed evaluation leaves a private `use-*`
+directory under `host-go-cache` from first acquisition through process
+cleanup. A crash or unconfirmed drain can leave this registration behind.
+It never expires. Inspect `host-go-cache/trim.log` for JSON records of
+admission and release trims. The `removed_bytes` field counts logical
+file bytes successfully removed, including partial progress on an
+incomplete trim.
+
+Unsafe directories still fail admission. If the pair remains at or above
+the limit, the budget refusal reports the directory, sizes and manual
+cleanup command. For a busy pair, retry after the active users finish.
 
 Stop new evaluations and wait for **all** users of this runtime's caches
-to exit, including wrappers and generators. The commands do not check
+to exit, including wrappers and generators. Only after proving that all
+users have exited may an operator remove abandoned empty `use-*`
+directories. If uncertain, leave the runtime intact and use a separate
+private runtime. The commands do not check
 for active users. Verify the path in the refusal before running its
 command from a trusted directory with the trusted Go toolchain. In the
 examples, `cache` is the reported absolute path to `host-go-cache`.
@@ -151,24 +175,144 @@ with `verification.commands` or supply its own Go test runner as an argv prefix
 with `verification.go_test`. The keys are mutually exclusive. For a root Go
 module on the build-and-test path, the gate runs `go build ./...`, selects the
 changed packages when it can, and appends `-count=1`, `-v` and the selected
-packages to the default `go test` or configured prefix, including wrappers.
+checkout packages to the default `go test` or configured prefix, including wrappers.
 This runs tests afresh without saving result logs and retains compiled
 artifacts. Candidate, base and landing runs preserve an explicit `-count`
 or `-test.count` instead, with one or two dashes and a separate or
 equals-delimited value. Complete `verification.commands` keep their declared
 arguments and caching behavior.
 
-A changed file under a `testdata` directory selects the package that owns it,
-because Go never loads a testdata directory as a package. A change in a module
-that is neither the root module nor a `go.work` member makes the gate refuse
-with the reason `module_outside_workspace` and the module directory, because one
-`go test` run from the checkout root cannot load that module and a pass would
-claim tests that never ran; a human decides. Running such a module's tests from
-its own root is future work.
+#### Explaining a repository lint rejection
+
+A `verification.go_test` wrapper that stops before ordinary tests because
+lint found violations can write one newline-terminated stderr record.
+For example, Weft's tagged launcher reports the length guard's findings
+in script order.
+
+    WEFT_GO_TEST_PRECHECK/v1 lint ["OVER_CAP: widget/limit_probe.go (1001 lines, cap 1000)"]
+
+Start at column zero and encode the findings as a JSON array of up to eight
+strings. Keep the encoded line within 16 KiB and each decoded detail within
+4096 bytes. Send `[]` if no finding can be disclosed. The wrapper must
+still exit unsuccessfully. The record only explains a rejection.
+
+Weft-local reads this hint only for a complete, unsuccessful candidate
+execution without a Go test report or a qualified environment. It ignores
+malformed or duplicate records. The gate line and audit diagnostic say
+`repository lint failed` and include the first safe detail that fits the
+form `RULE: relative/path` with optional parenthesized measurements.
+The path must identify a regular file in the checkout. Unsafe details,
+including environment values and credential patterns, are dropped before
+the diagnostic is shortened. If none survive, the phase text stands alone.
+The gate reason, test comparison and verdict are unchanged.
+
+#### Binary consumers
+
+Some tests exercise a changed package through a binary. Declare these in
+`verification.binary_consumers` in the tier-one workflow. The weft-local
+gate applies the same policy to pool and ad hoc runs. See the
+[generated example](../../.weft/process.yaml) and edit Weft's declarations
+in [the generator](../../tools/gen-weft-process/main.go). Run
+`make generate-weft-process` after an edit.
+
+The block requires a nonempty `build` argv and 1–32 ordered `rules`.
+An optional `launcher` argv prefixes each build and each consumer command.
+Each rule requires a nonempty `paths` list of literal directory prefixes
+such as `core/`, one local `package` such as `./test/e2e/capstones/adhocorch`
+and a positive `min_remaining` duration. Optional `run` supplies the Go test
+filter. Separate levels with slashes and group alternatives within a level.
+Unknown or duplicate keys, empty selections, duplicate package/filter pairs,
+unsafe paths, wildcards in directory names and invalid filters fail validation.
+Use a root Go module and an explicit `test_timeout`. All floors together
+must leave time for builds. Managed declarations must agree with the result
+commit. This option cannot accompany `commands` or `environment` and is
+unavailable in standalone `.weft/verification.yaml`.
+
+After the usual Go build, compare the changed and untracked names with
+each prefix before filtering for Go files. Include deletions and both sides
+of a rename. An unavailable inventory selects every rule and the ordinary
+full suite. A known miss keeps ordinary selection and limits unchanged.
+Run a matched rule once even when no ordinary package changed.
+`go_test` controls ordinary checkout tests and base comparison. Explicit
+consumer packages outside the workspace still block with
+`module_outside_workspace`.
+
+Each selected rule builds from the candidate immediately before its
+serialized, uncached `go test -json`. Weft's launcher selects the pinned Go
+toolchain for `make -s build` and again for the test. Make stages the bundled
+plugin and builds the host. Both commands exclude saved Go settings,
+ambient Go flags and binary overrides. A failed build blocks verification
+with `consumer_build_failed`. Fix the build before retrying. A timeout,
+skipped test, missing pass at the requested filter depth or incomplete
+event stream also blocks. Only ordinary failures can receive base comparison.
+
+One `test_timeout` covers all pairs and the remaining ordinary candidate
+tests. A build must leave every pending test floor intact. A test must
+leave the later floors intact. If a launch cannot fit, the gate blocks
+with `consumer_budget_insufficient`, the package and the time required
+and available. Narrow the filter or revisit the budget. Weft keeps 15m.
+The measured worker case took 11s to build and 29s for adhocorch cases
+1, 4, 5, 6 and 10. With 25% margin the pair needs 50s.
+
+The gate reason lists each rule in order with selection, build and test
+outcomes where attempted, and reasons such as `path_not_matched` or
+`prior_failure`. Rejections carry typed violations. Successful checks
+also publish version 1 `binary_consumers` evidence with ordinary package
+count and sample, rule details, ordered phase timings, exits and matching
+pass counts. When independent modules run, `invocations` also records each
+ordinary test directory, package list and exit in execution order. This
+report grants no landing receipt. Rejections and
+degraded passes carry no success evidence.
+
+The opt-in replay `go test -tags=weft_lint_dispatch ./tools/verification-go-test`
+dispatches committed HEAD through the real ad hoc path and checks both the
+lint revision and the declared consumers. It needs a host that can observe
+processes and the verified linter in the run's `XDG_CACHE_HOME`. When that
+variable is unset, the test points it at `$HOME/.cache`. A fresh isolation
+HOME therefore holds no linter, and the run fails with `verified linter
+unavailable (exit status 3)`, on `main` as on a branch. Export
+`XDG_CACHE_HOME` to the cache that holds the installed linter before running
+it under `tools/check-runtime-isolation/run-isolated`. That failure is
+environmental and says nothing about the change.
+
+#### Ordinary package selection and limits
+
+Weft-local groups changed Go packages by their nearest module. A Go file,
+go.mod or go.sum under `testdata` selects its owner package, even when
+the fixture has a module of its own. Root and go.work member packages
+share the checkout command. Each other module gets one test command in
+its own directory, with package arguments relative to that directory.
+A dependency change in an independent module widens that module to
+`./...`. A checkout wildcard cannot replace an independent run. Without
+a usable Git inventory the checkout full-suite fallback cannot identify
+independent changes. A known but unresolved module boundary, including
+a deleted nested go.mod, blocks with `module_root_unresolved`.
+
+After the root build and any selected candidate consumers, run independent
+modules in directory order, then the checkout if selected. Prepared landing
+uses the same ordinary selection and order. Stop on failure. Only checkout
+tests can receive base comparison. A nested-only change runs no checkout
+test wrapper or wrapper-specific checks.
+
+Independent modules use direct `go test -mod=readonly` with `-count=1`,
+`-v` and a timeout derived from the remaining phase budget. They ignore
+the checkout prefix and its flags. Weft-local sets `GOWORK=off`, disables
+saved Go settings, ambient Go flags and downloads, and requires a compatible
+toolchain on PATH. Filesystem replacements block with
+`module_local_replace_unsupported`. A confirmed offline dependency miss
+blocks as an environment finding (`module_cache_missing`) requiring human
+action. Prewarm the effective module cache while idle. For example, use
+`GOWORK=off go -C tools/wirecompat mod download` with the intended
+GOMODCACHE before verification. Landing uses isolated scratch and can
+report verification unavailable even after a warm worker passed.
 
 A positive Go duration in
 `verification.test_timeout` replaces the adaptive budget for the candidate test
-phase and the base rerun. This setting is available with either Go test prefix
+phase and the base rerun. One candidate deadline covers selected consumers
+and all ordinary invocations. Landing also shares one test deadline across
+its ordinary invocations. Adaptive sizing sums package counts across
+directories and uses the wildcard allowance if any entry is wide.
+This setting is available with either Go test prefix
 and is incompatible with `verification.commands`. When there is no configured
 command plan and no root Go module, the gate records a not-applicable result
 and continues through the remaining gates after the audit is acknowledged.
@@ -178,7 +322,7 @@ containing the command and launch error for plans without environment requiremen
 another engine turn. The check uses the candidate's current declaration and
 root admission establishes permission to evaluate that workspace.
 
-Weft-local accepts at most 20 minutes per test invocation or 12 ordered
+Weft-local accepts at most 20 minutes per test phase or 12 ordered
 commands. The Go plan reserves 35 minutes for the build, package selection,
 base checkout, package lookup, initial and final policy checks and other work,
 plus two test budgets. An explicit 15-minute test limit allows 65 minutes
@@ -273,14 +417,14 @@ the build keeps its inherited environment with the managed cache overrides above
 An unmet prerequisite blocks with a HIGH finding naming the item and
 routes to `HUMAN_DECISION`. A passing summary records checked required names,
 matched version tokens and any image expectation within 512 bytes.
-A bound managed pass also carries a v2 receipt with the public policy
+A bound managed pass also carries a versioned receipt with the public policy
 digest. Its `present` list includes only sorted, successfully checked required
 names. Optional imports and login values stay out of the identity. Keep credentials out of literal command arguments and public
 declarations. For these plans weft-local omits variable values, probe
 output and command output from findings and evidence. Commands remain
 responsible for their own side effects.
 
-When Go tests produce a correctness failure and a pinned base commit is
+When checkout Go tests produce a correctness failure and a pinned base commit is
 available, the gate reruns the failing packages in a private shared clone at the
 base commit. The weft-local runner matches each failure once by package
 import path, full test name (including subtests) and complete diagnostic
@@ -305,11 +449,18 @@ HOME, writable temporary directory and the required Go and support caches.
 The CLI tests provide their own plugin and enrollment fixtures. A full
 CLI run also needs loopback listeners and process observation.
 
-For a qualified prefix the v2 receipt carries a build record instead of
+For a qualified prefix with checkout-only selection the v2 receipt carries a build record instead of
 ordered command exits. A zero build exit with `tested` requires an explicit
 zero test exit. With `no_packages` the test exit must be absent. The summary
 distinguishes these outcomes. Neither an incomplete test run nor a failed
 build earns a receipt.
+
+When any independent module runs, a qualified build uses v3. Its
+`tested` record replaces the scalar test exit with `invocation_count`
+and ordered `invocations`. Each row requires the checkout-relative
+directory, the exact package selectors and an explicit zero exit.
+The checkout row, if present, comes last with directory `.`. The
+existing policy digest, result binding and landing checks still apply.
 
 A passing configured command plan supplies evaluated evidence. The fallback
 supplies evidence after a successful build and any selected tests finish with no

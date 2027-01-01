@@ -915,8 +915,8 @@ the maintenance intent journal. It grants no override to either owner.
 The slices use real temporary repositories and a per-run isolated HOME
 via `tools/check-runtime-isolation/run-isolated` for repository test gates.
 Use `runtimeenv.Run` in test packages, maintain the serialized entry paths,
-and use bounded fixture commands and fake engines. Check touched packages,
-`lint-core-purity` and `TestM0Source` per the implementation tasks. Plugin
+and use bounded fixture commands and fake engines. Check touched packages and
+`lint-core-purity` per the implementation tasks. Plugin
 manifest and schema edits require `make stage-bundled-package` before the
 binary and verification build. See the [maintainer guide](../maintainer-guide.md#verification-traps).
 

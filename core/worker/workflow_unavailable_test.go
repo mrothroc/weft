@@ -114,7 +114,7 @@ func TestVerdictAuditSchema(t *testing.T) {
 		if passed {
 			want = "passed"
 		}
-		if r.SchemaVersion != 1 || r.EvaluationID == "" || r.Outcome != want || r.PolicyAction != "none" || r.GateReason != "fixture verdict" {
+		if r.SchemaVersion != 2 || r.EvaluationID == "" || r.Outcome != want || r.PolicyAction != "none" || r.GateReason != "fixture verdict" {
 			t.Fatalf("unexpected verdict record: %+v", r)
 		}
 	}

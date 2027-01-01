@@ -274,3 +274,13 @@ esac
 	}
 	t.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
 }
+
+func TestPinnedConsumerCommands(t *testing.T) {
+	for _, argv := range [][]string{{"make", "-s", "build"}, {"go", "test", "-json", "-count=1", "-p=1", "-parallel=1", "-timeout=1m", "./b"}} {
+		ready, staged, delegated := false, false, false
+		rc := run("wrapper", append([]string{"--", "pinned"}, argv...), io.Discard, nil, func(io.Writer) error { ready = true; return nil }, func() error { staged = ready; return nil }, func(args []string) int { delegated = ready && slices.Equal(args, argv[1:]); return 0 })
+		if rc != 0 || staged != (argv[0] == "make") || delegated != (argv[0] == "go") {
+			t.Errorf("pinned %v: %d %v %v", argv, rc, staged, delegated)
+		}
+	}
+}

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"os"
 	"os/signal"
 	"path/filepath"
@@ -12,12 +13,14 @@ import (
 	"github.com/spf13/cobra"
 	"github.com/spf13/pflag"
 	"wefthq.dev/weft/core/executor"
+	coreplugin "wefthq.dev/weft/core/plugin"
 	"wefthq.dev/weft/core/worker"
 	"wefthq.dev/weft/internal/adhocstate"
 	"wefthq.dev/weft/internal/app"
 	"wefthq.dev/weft/internal/capability"
 	"wefthq.dev/weft/internal/config"
 	"wefthq.dev/weft/internal/daemon/dispatch"
+	"wefthq.dev/weft/internal/plugin"
 	"wefthq.dev/weft/internal/storepaths"
 	"wefthq.dev/weft/internal/worker/runtimepath"
 )
@@ -73,12 +76,19 @@ func runTasksForeground(cmd *cobra.Command, args []string, supplied ...runtimepa
 	defer func() { _ = display.Close() }()
 	invoker, err := tasksDispatchInvokerFactory()
 	var closeApp func() error
+	var foregroundApp *app.App
 	if errors.Is(err, errDispatchAppUninitialized) {
-		var application *app.App
-		application, err = newForegroundApp(ctx, root, supplied...)
+		roots, rootErr := plugin.NewLeaseRootRegistry()
+		if rootErr != nil {
+			return rootErr
+		}
+		defer roots.Close()
+		ctx = coreplugin.WithLeaseRootRegistrar(ctx, roots)
+
+		foregroundApp, err = newForegroundApp(ctx, root, supplied...)
 		if err == nil {
-			invoker = application.DaemonTool()
-			closeApp = application.Close
+			invoker = foregroundApp.DaemonTool()
+			closeApp = foregroundApp.Close
 		}
 	}
 	var result dispatch.DispatchOutcome
@@ -95,8 +105,9 @@ func runTasksForeground(cmd *cobra.Command, args []string, supplied ...runtimepa
 			if service == nil {
 				err = errors.New("foreground dispatch service unavailable")
 			} else {
+				ctx = executor.WithTerminalTimingLogger(ctx, newCLILogger(slog.LevelInfo))
 				result, err = service.Dispatch(ctx, dispatch.DispatchInput{
-					Foreground: true, Placement: "adhoc", StageRange: stageRange,
+					FixBase: params.fixBase, FixFeedback: params.fixFeedback, ClaimHandoff: params.handoff, Foreground: true, Placement: "adhoc", StageRange: stageRange,
 					RunTimeout: params.RunTimeout, CommitIdentity: params.CommitIdentity,
 					EnqueueInput: dispatch.EnqueueInput{
 						AdmissionKey: params.AdmissionKey, TaskID: params.TaskID, Prompt: params.Prompt,
@@ -107,6 +118,16 @@ func runTasksForeground(cmd *cobra.Command, args []string, supplied ...runtimepa
 			}
 		}
 	}
+	// Resolve the serving tasks tool's declared actions from the already loaded
+	// catalog; rendering must never probe the plugin. A missing app (test-injected
+	// invoker) fails closed so no command the plugin lacks is ever printed.
+	declaresGateEvaluations := false
+	if foregroundApp != nil {
+		declaresGateEvaluations = taskToolDeclaresAction(foregroundApp.ActiveBundleTools(), gateEvaluationsAction)
+	} else if cliApp != nil {
+		declaresGateEvaluations = taskToolDeclaresAction(cliApp.ActiveBundleTools(), gateEvaluationsAction)
+	}
+	renderOptions := dispatchRenderOptions{gateEvaluationsActionDeclared: declaresGateEvaluations}
 	display.finish()
 	if closeApp != nil {
 		err = errors.Join(err, closeApp())
@@ -118,7 +139,7 @@ func runTasksForeground(cmd *cobra.Command, args []string, supplied ...runtimepa
 			err = &dispatchPresentationError{Err: errors.Join(err, outputErr)}
 		}
 	}
-	return renderDispatchAs(format, dispatchFinalWriter{display}, result, err)
+	return renderDispatchAs(format, dispatchFinalWriter{display}, result, err, renderOptions)
 }
 
 type dispatchPresentationError struct{ Err error }
@@ -134,6 +155,24 @@ func (w dispatchFinalWriter) Write(p []byte) (int, error) {
 		return 0, fmt.Errorf("foreground output unavailable (dropped_live_events=%d): %w", w.output.dropped.Load(), err)
 	}
 	return len(p), nil
+}
+
+const gateEvaluationsAction = "list_gate_evaluations"
+
+// taskToolDeclaresAction reports whether the active plugin serving the tasks
+// tool declares the named action in its loaded tool schema. The CLI command
+// surface is generated from that schema, so an undeclared action is not a
+// callable command.
+func taskToolDeclaresAction(tools []app.ActiveBundleTool, action string) bool {
+	for _, tool := range tools {
+		if tool.Name != "tasks" || tool.Blocked != nil {
+			continue
+		}
+		if _, ok := tool.ActionSchemas[action]; ok {
+			return true
+		}
+	}
+	return false
 }
 
 func newForegroundApp(ctx context.Context, sourceRoot string, supplied ...runtimepath.ProcessInputs) (*app.App, error) {

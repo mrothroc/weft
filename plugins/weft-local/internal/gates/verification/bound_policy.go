@@ -80,6 +80,7 @@ func LoadBoundPolicy(ctx context.Context, root, head string) (policy Policy, err
 	}
 	standaloneSelected := live.Source == standalonePolicyPath
 	qualified := live.Environment != nil
+	consumerPlan := live.Consumers != nil
 	defer func() {
 		if err == nil && qualified && !policy.bound {
 			policy = Policy{}
@@ -90,7 +91,7 @@ func LoadBoundPolicy(ctx context.Context, root, head string) (policy Policy, err
 		}
 		if standaloneSelected {
 			err = &PolicyBindingError{Path: filepath.Join(root, standalonePolicyPath), Head: head, Err: err}
-		} else if qualified {
+		} else if qualified || consumerPlan {
 			err = &PolicyBindingError{Path: filepath.Join(root, workflowPolicyPath), Head: head, Err: err}
 		} else if live.Source == workflowPolicyPath {
 			// Binding is optional for legacy workflow plans and only qualifies a receipt.
@@ -111,6 +112,9 @@ func LoadBoundPolicy(ctx context.Context, root, head string) (policy Policy, err
 	}
 	if block != nil {
 		qualified = qualified || hasEnvironment(block)
+		for i := 0; i+1 < len(block.Content); i += 2 {
+			consumerPlan = consumerPlan || block.Content[i].Value == "binary_consumers"
+		}
 		if standaloneSelected {
 			return Policy{}, fmt.Errorf("%s: verification policy differs from the committed plan", workflowPath)
 		}
@@ -119,10 +123,16 @@ func LoadBoundPolicy(ctx context.Context, root, head string) (policy Policy, err
 			return Policy{}, err
 		}
 		committed.Source = workflowPolicyPath
+		if consumerPlan && !reflect.DeepEqual(live, committed) {
+			return Policy{}, errors.New("binary consumer policy differs from result head")
+		}
 		live.bound = (len(live.Commands) > 0 || live.qualifiedPrefix()) && reflect.DeepEqual(live, committed)
 		return live, nil
 	}
 
+	if consumerPlan {
+		return Policy{}, errors.New("binary consumer policy missing at result head")
+	}
 	standalone, err := committedPolicyFile(ctx, root, head, standalonePolicyPath)
 	if err != nil {
 		return Policy{}, err

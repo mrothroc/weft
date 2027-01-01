@@ -2,18 +2,23 @@
 package main
 
 import (
+	"encoding/json"
 	"fmt"
 	"os"
 	"strings"
+	"time"
 
 	"wefthq.dev/weft/core/gitcompat"
 	"wefthq.dev/weft/core/process"
+	"wefthq.dev/weft/core/worker"
 	"wefthq.dev/weft/internal/cli/recoverbindingflags"
+	"wefthq.dev/weft/internal/daemon/daemonproto"
 	"wefthq.dev/weft/internal/plugin"
 	"wefthq.dev/weft/internal/plugin/bundlecatalog"
 	"wefthq.dev/weft/plugins/weft-local/internal/gatecatalog"
 	"wefthq.dev/weft/plugins/weft-local/internal/gates/plan"
 	"wefthq.dev/weft/plugins/weft-local/internal/review"
+	"wefthq.dev/weft/plugins/weft-local/internal/service"
 )
 
 // acceptedOnUnavailable is replaceable by re-exec tests without exposing mutable runtime policy.
@@ -21,7 +26,7 @@ var acceptedOnUnavailable = process.AcceptedOnUnavailable
 
 func main() {
 	if len(os.Args) != 2 {
-		fail("usage: gendocregions <verdict-severity|git-minimum|gate-table|bundle-section-table|gate-overview|run-evidence|gate-binding-policy|plugin-env-allowlist|release-planning-size|recover-binding-flags|daemon-methods>")
+		fail("usage: gendocregions <verdict-severity|git-minimum|gate-table|bundle-section-table|gate-overview|run-evidence|gate-binding-policy|gate-policy-sentence|gate-policy-example|plugin-env-allowlist|release-planning-size|recover-binding-flags|daemon-methods|engine-omega|skill-list-reference>")
 	}
 	switch os.Args[1] {
 	case "verdict-severity":
@@ -36,6 +41,10 @@ func main() {
 		fmt.Printf("Aim for fewer than %d tasks per release. Weft-local plan review reports an advisory for rosters at or above that threshold.\n", plan.ReleaseSizeAdvisoryThreshold)
 	case "gate-binding-policy":
 		printGateBindingPolicy()
+	case "gate-policy-sentence":
+		fmt.Println(gatePolicySentence())
+	case "gate-policy-example":
+		fmt.Println(gatePolicyExample())
 	case "run-evidence":
 		requireGates()
 		printRunEvidence()
@@ -54,10 +63,18 @@ func main() {
 		printPluginEnvAllowlist(plugin.PluginEnvAllowlist)
 	case "recover-binding-flags":
 		printRecoverBindingFlags(recoverbindingflags.Flags)
+	case "engine-omega":
+		empty, err := json.Marshal(daemonproto.OmegaScore{})
+		if err != nil || len(empty) <= 2 {
+			fail("empty omega schema")
+		}
+		fmt.Printf("Weft-local defaults to the last %d days. A score is stable at %d or more usable rejections. The default escalation threshold is %g.\n\nAn engine with no matching verdicts has this value before any selector echoes.\n\n`%s`\n", service.OmegaWindow/(24*time.Hour), service.OmegaMinimumSamples, worker.DefaultOmegaEscalationThreshold, empty)
 	case "daemon-methods":
 		if err := writeDaemonMethods(os.Stdout, registeredDaemonMethods); err != nil {
 			fail("%s", err)
 		}
+	case "skill-list-reference":
+		printSkillListReference()
 	default:
 		fail("unknown region %q", os.Args[1])
 	}
@@ -122,7 +139,7 @@ func fail(format string, args ...any) {
 	os.Exit(2)
 }
 
-func printGateBindingPolicy() {
+func gatePolicyValues() string {
 	values := acceptedOnUnavailable()
 	if len(values) == 0 {
 		fail("on_unavailable accepted set is empty")
@@ -140,14 +157,48 @@ func printGateBindingPolicy() {
 	if !seen[process.DefaultOnUnavailable] {
 		fail("on_unavailable default %q is not in the accepted set", process.DefaultOnUnavailable)
 	}
+	return strings.Join(values, " | ")
+}
+
+func gatePolicySentence() string {
+	return fmt.Sprintf("`on_unavailable` accepts exactly `%s`; absent means `%s`.", gatePolicyValues(), process.DefaultOnUnavailable)
+}
+
+func gatePolicyExample() string {
+	return fmt.Sprintf("```yaml\n"+`gate_bindings:
+  - transition: {from: running, to: completed}
+    gate: verification            # must resolve statically, or carry allow_unresolved
+    auto: true                    # refuse the direct transition; the runner must evaluate the gate
+    on_unavailable: %s      # default; %s
+  - transition: {from: running, to: completed}
+    gate: llm_review
+    allow_unresolved: "served by a review provider this project has not installed yet"
+    auto: true
+
+gates:
+  verification: {}                # names only at tier 1
+  llm_review: {}
+`+"```", process.DefaultOnUnavailable, gatePolicyValues())
+}
+
+func printGateBindingPolicy() {
+	sentence := gatePolicySentence()
 	fmt.Printf("On `gate_bindings`, `allow_unresolved: \"<reason>\"` requires %s\n", process.AllowUnresolvedRequirement)
 	fmt.Println("and permits a name missing from static inventory without implementing the gate.")
-	fmt.Printf("`on_unavailable` accepts exactly `%s`; absent means `%s`.\n", strings.Join(values, " | "), process.DefaultOnUnavailable)
+	fmt.Println(sentence)
 	fmt.Println("Any other value (blank, null, non-string, or unknown) is a parse error.")
 }
 
 // printPluginEnvAllowlist renders the ambient keys a plugin child inherits under
 // enforce mode, in the order PluginEnvAllowlist keeps them.
+func printSkillListReference() {
+	fmt.Println("`weft skill list` prints every managed skill shipped by the active plugins,")
+	fmt.Println("one row per skill with its plugin id, stem, source (`<plugin>/<id>`) and the")
+	fmt.Println("weft-managed header's content hash. `weft skill list --output-format json`")
+	fmt.Println("emits the same rows as a JSON array with keys `plugin`, `stem`, `source` and")
+	fmt.Println("`hash`.")
+}
+
 func printPluginEnvAllowlist(keys []string) {
 	if len(keys) == 0 {
 		fail("plugin env allowlist is empty")

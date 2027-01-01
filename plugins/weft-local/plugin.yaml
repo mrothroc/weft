@@ -270,6 +270,10 @@ components:
         category: review
         trust: local
         label: "Independent attestation of design review verdicts"
+      - name: daemon:reconcile-actions-v1
+        category: worker
+        trust: local
+        label: Declare ready release tasks for guarded ad hoc dispatch
       - name: daemon:reconcile-v1
         category: worker
         trust: local
@@ -278,6 +282,22 @@ components:
         category: worker
         trust: local
         label: Report release run applicability
+      - name: daemon:gate-evaluation-v2
+        category: worker
+        trust: local
+        label: Record gate evaluations with stage effort
+      - name: daemon:omega-by-model-gate-v1
+        category: worker
+        trust: local
+        label: Project-scoped engine, model and gate metrics
+      - name: daemon:adhoc-fix-v1
+        category: worker
+        trust: local
+        label: Reopen completed tasks for an audited local fix
+      - name: daemon:adhoc-claim-v1
+        category: worker
+        trust: local
+        label: "Report the ad hoc reservation claim and accept an audited handoff"
       - name: daemon:adhoc-entry-v1
         category: worker
         trust: local

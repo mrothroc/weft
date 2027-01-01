@@ -10,6 +10,9 @@ import (
 	"testing"
 	"time"
 
+	"wefthq.dev/weft/internal/daemon/dispatch/adhoctest"
+
+	"wefthq.dev/weft/core/execproc"
 	coreexecutor "wefthq.dev/weft/core/executor"
 	"wefthq.dev/weft/core/gate"
 	"wefthq.dev/weft/core/worker"
@@ -54,18 +57,22 @@ func (timeoutGateTransport) Listen(context.Context) <-chan pluginpkg.Message {
 func (timeoutGateTransport) Close() error { return nil }
 
 func gateTimeoutAdapter(t *testing.T, slow time.Duration) *workergates.PluginGateRunnerAdapter {
+	return timeoutAdapter(t, 10*time.Minute, slow, timeoutGateTransport{})
+}
+
+func timeoutAdapter(t *testing.T, verification, slow time.Duration, tr pluginpkg.Transport) *workergates.PluginGateRunnerAdapter {
 	t.Helper()
 	m := &pluginpkg.Manifest{
 		Name: "fixture-timeouts",
 		Bundle: &pluginpkg.Bundle{Gates: []pluginpkg.BundleGate{
-			{Name: "verification", EvaluationTimeout: (10 * time.Minute).String()},
+			{Name: "verification", EvaluationTimeout: verification.String()},
 			{Name: "slow_gate", EvaluationTimeout: slow.String()},
 		}},
 	}
 	pm := pluginpkg.NewPluginManager()
 	pm.InsertTestPlugin("fixture-timeouts", &pluginpkg.ManagedPlugin{
 		Discovered:  pluginpkg.DiscoveredPlugin{Manifest: m, Source: pluginpkg.SourceProject, Dir: "/fixture/provider"},
-		Transport:   timeoutGateTransport{},
+		Transport:   tr,
 		State:       pluginpkg.StateActive,
 		ActiveComps: map[string]bool{"gates": true},
 	})
@@ -96,7 +103,7 @@ func (*timeoutPassGates) RunGates(_ context.Context, names []string, _ gate.Stag
 func TestAdhocDispatchRefusesTimeoutShorterThanGateLimit(t *testing.T) {
 	const required = 77 * time.Minute // slow_gate 75m + admission 1m + grace 1m
 	t.Run("explicit-short", func(t *testing.T) {
-		deps, engine, policy := rangedFixture(t, gateTimeoutWorkflow, &fullRangeBaselineGates{})
+		deps, engine, policy := adhoctest.Ranged(t, gateTimeoutWorkflow, &adhoctest.BaselineGates{})
 		status := &statusReadLifecycle{DispatchLifecycle: policy, status: "todo"}
 		deps.Hydration.Lifecycle = status
 		deps.GateContextValidator = gateTimeoutAdapter(t, 75*time.Minute)
@@ -122,8 +129,8 @@ func TestAdhocDispatchRefusesTimeoutShorterThanGateLimit(t *testing.T) {
 				t.Errorf("refusal %q lacks %q", err.Error(), want)
 			}
 		}
-		if len(policy.calls) != 0 || len(engine.roots) != 0 || policy.current != "alpha" {
-			t.Fatalf("refusal had effects: calls=%v roots=%d state=%s", policy.calls, len(engine.roots), policy.current)
+		if len(policy.Calls) != 0 || len(engine.Roots()) != 0 || policy.Current != "alpha" {
+			t.Fatalf("refusal had effects: calls=%v roots=%d state=%s", policy.Calls, len(engine.Roots()), policy.Current)
 		}
 		task, getErr := status.Get(t.Context(), "item")
 		if getErr != nil || task == nil || task.Status != "todo" {
@@ -131,7 +138,7 @@ func TestAdhocDispatchRefusesTimeoutShorterThanGateLimit(t *testing.T) {
 		}
 	})
 	t.Run("default-derived-admitted", func(t *testing.T) {
-		deps, engine, policy := rangedFixture(t, gateTimeoutWorkflow, &fullRangeBaselineGates{})
+		deps, engine, policy := adhoctest.Ranged(t, gateTimeoutWorkflow, &adhoctest.BaselineGates{})
 		deps.GateContextValidator = gateTimeoutAdapter(t, 75*time.Minute)
 		input := taskInput()
 		prepared, err := dispatch.NewService(deps).PrepareDispatch(t.Context(), input, dispatch.ConfigSnapshot{})
@@ -139,12 +146,12 @@ func TestAdhocDispatchRefusesTimeoutShorterThanGateLimit(t *testing.T) {
 			t.Fatalf("default timeout was refused instead of deriving from the gate: %v", err)
 		}
 		prepared.FinalizeSession(t.Context())
-		if input.RunTimeout != nil || len(policy.calls) != 0 || len(engine.roots) != 0 || policy.current != "alpha" {
-			t.Fatalf("default admission changed input or had effects: %v calls=%v roots=%d", input.RunTimeout, policy.calls, len(engine.roots))
+		if input.RunTimeout != nil || len(policy.Calls) != 0 || len(engine.Roots()) != 0 || policy.Current != "alpha" {
+			t.Fatalf("default admission changed input or had effects: %v calls=%v roots=%d", input.RunTimeout, policy.Calls, len(engine.Roots()))
 		}
 	})
 	t.Run("at-limit-admitted", func(t *testing.T) {
-		deps, engine, policy := rangedFixture(t, gateTimeoutWorkflow, &fullRangeBaselineGates{})
+		deps, engine, policy := adhoctest.Ranged(t, gateTimeoutWorkflow, &adhoctest.BaselineGates{})
 		deps.GateContextValidator = gateTimeoutAdapter(t, 75*time.Minute)
 		input := taskInput()
 		limit := required
@@ -154,20 +161,20 @@ func TestAdhocDispatchRefusesTimeoutShorterThanGateLimit(t *testing.T) {
 			t.Fatalf("at-limit timeout refused: %v", err)
 		}
 		prepared.FinalizeSession(t.Context())
-		if input.RunTimeout == nil || *input.RunTimeout != required || len(policy.calls) != 0 || len(engine.roots) != 0 || policy.current != "alpha" {
-			t.Fatalf("admission changed input or had effects: %v calls=%v roots=%d", input.RunTimeout, policy.calls, len(engine.roots))
+		if input.RunTimeout == nil || *input.RunTimeout != required || len(policy.Calls) != 0 || len(engine.Roots()) != 0 || policy.Current != "alpha" {
+			t.Fatalf("admission changed input or had effects: %v calls=%v roots=%d", input.RunTimeout, policy.Calls, len(engine.Roots()))
 		}
 	})
 	t.Run("default-at-limit-admitted", func(t *testing.T) {
-		deps, _, policy := rangedFixture(t, gateTimeoutWorkflow, &fullRangeBaselineGates{})
+		deps, _, policy := adhoctest.Ranged(t, gateTimeoutWorkflow, &adhoctest.BaselineGates{})
 		deps.GateContextValidator = gateTimeoutAdapter(t, 20*time.Minute)
 		prepared, err := dispatch.NewService(deps).PrepareDispatch(t.Context(), taskInput(), dispatch.ConfigSnapshot{})
 		if err != nil {
 			t.Fatalf("default timeout within 30m refused: %v", err)
 		}
 		prepared.FinalizeSession(t.Context())
-		if len(policy.calls) != 0 || policy.current != "alpha" {
-			t.Fatalf("admission had effects: calls=%v state=%s", policy.calls, policy.current)
+		if len(policy.Calls) != 0 || policy.Current != "alpha" {
+			t.Fatalf("admission had effects: calls=%v state=%s", policy.Calls, policy.Current)
 		}
 	})
 }
@@ -232,8 +239,8 @@ func TestAdhocDispatchDerivesTimeoutPastArtifactHook(t *testing.T) {
 	const required = 77 * time.Minute // bundled verification 1h15m + admission 1m + grace 1m
 	want := required + dispatch.AdhocDerivedTimeoutMargin
 	t.Run("explicit-short-refused", func(t *testing.T) {
-		deps, engine, policy := rangedFixture(t, artifactBoundaryGateTimeoutWorkflow, &timeoutPassGates{})
-		policy.current = "design"
+		deps, engine, policy := adhoctest.Ranged(t, artifactBoundaryGateTimeoutWorkflow, &timeoutPassGates{})
+		policy.Current = "design"
 		status := &statusReadLifecycle{DispatchLifecycle: policy, status: "todo"}
 		deps.Hydration.Lifecycle = status
 		deps.Adhoc.ExecutionSettingsVersion = coreexecutor.ExecutionSettingsVersion
@@ -257,8 +264,8 @@ func TestAdhocDispatchDerivesTimeoutPastArtifactHook(t *testing.T) {
 				t.Errorf("refusal %q lacks %q", err.Error(), want)
 			}
 		}
-		if len(policy.calls) != 0 || len(engine.roots) != 0 || policy.current != "design" {
-			t.Fatalf("refusal had effects: calls=%v roots=%d state=%s", policy.calls, len(engine.roots), policy.current)
+		if len(policy.Calls) != 0 || len(engine.Roots()) != 0 || policy.Current != "design" {
+			t.Fatalf("refusal had effects: calls=%v roots=%d state=%s", policy.Calls, len(engine.Roots()), policy.Current)
 		}
 		task, getErr := status.Get(t.Context(), "item")
 		if getErr != nil || task == nil || task.Status != "todo" {
@@ -266,8 +273,8 @@ func TestAdhocDispatchDerivesTimeoutPastArtifactHook(t *testing.T) {
 		}
 	})
 	t.Run("default-derived-admitted", func(t *testing.T) {
-		deps, _, policy := rangedFixture(t, artifactBoundaryGateTimeoutWorkflow, &timeoutPassGates{})
-		policy.current = "design"
+		deps, _, policy := adhoctest.Ranged(t, artifactBoundaryGateTimeoutWorkflow, &timeoutPassGates{})
+		policy.Current = "design"
 		deps.Adhoc.ExecutionSettingsVersion = coreexecutor.ExecutionSettingsVersion
 		deps.GateContextValidator = bundledGateTimeoutAdapter(t)
 		var captured time.Duration
@@ -291,9 +298,10 @@ func TestAdhocDispatchDerivesTimeoutPastArtifactHook(t *testing.T) {
 }
 
 func TestAdhocDispatchDerivesDefaultTimeoutFromGateLimit(t *testing.T) {
+	ctx := execproc.WithProcessIdentityProbe(t.Context(), adhoctest.SnapshotDrainProbe{})
 	const required = 77 * time.Minute // slow_gate 75m + admission 1m + grace 1m
 	want := required + dispatch.AdhocDerivedTimeoutMargin
-	deps, _, _ := rangedFixture(t, gateTimeoutWorkflow, &timeoutPassGates{})
+	deps, _, _ := adhoctest.Ranged(t, gateTimeoutWorkflow, &timeoutPassGates{})
 	deps.GateContextValidator = gateTimeoutAdapter(t, 75*time.Minute)
 	var captured time.Duration
 	deps.Adhoc.WrapRunOnce = func(next dispatch.RunOnceFunc) dispatch.RunOnceFunc {
@@ -302,7 +310,7 @@ func TestAdhocDispatchDerivesDefaultTimeoutFromGateLimit(t *testing.T) {
 			return next(ctx, in)
 		}
 	}
-	out, err := dispatch.NewService(deps).Dispatch(t.Context(), taskInput())
+	out, err := dispatch.NewService(deps).Dispatch(ctx, taskInput())
 	if err != nil {
 		t.Fatalf("default dispatch failed: %v", err)
 	}
@@ -319,7 +327,7 @@ func TestAdhocDispatchDerivesDefaultTimeoutFromGateLimit(t *testing.T) {
 		t.Fatalf("reported run timeout components = %+v", out.RunTimeout)
 	}
 	// The configured fallback larger than the gate limit still wins.
-	deps, _, _ = rangedFixture(t, gateTimeoutWorkflow, &timeoutPassGates{})
+	deps, _, _ = adhoctest.Ranged(t, gateTimeoutWorkflow, &timeoutPassGates{})
 	deps.GateContextValidator = gateTimeoutAdapter(t, 20*time.Minute)
 	fallback := 2 * time.Hour
 	deps.ConfigSource = func() (dispatch.ConfigSnapshot, error) {
@@ -331,7 +339,7 @@ func TestAdhocDispatchDerivesDefaultTimeoutFromGateLimit(t *testing.T) {
 			return next(ctx, in)
 		}
 	}
-	out, err = dispatch.NewService(deps).Dispatch(t.Context(), taskInput())
+	out, err = dispatch.NewService(deps).Dispatch(ctx, taskInput())
 	if err != nil {
 		t.Fatalf("fallback-derived dispatch failed: %v", err)
 	}

@@ -7,6 +7,9 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
+
+	"wefthq.dev/weft/internal/daemon/escalation/inboxschema"
 )
 
 func TestIssuerPreparationConnectionsRequireWAL(t *testing.T) {
@@ -98,5 +101,29 @@ func TestIssuerRenewalConnectionRequiresWALWithoutBusyWait(t *testing.T) {
 				t.Fatalf("renewal busy_timeout=%d error=%v, want zero", wait, err)
 			}
 		})
+	}
+}
+
+func TestIssuerCatalogUsesConnectionBusyWait(t *testing.T) {
+	db, path := rollbackTestPool(t)
+	if _, err := db.Exec("PRAGMA journal_mode=DELETE; CREATE TABLE escalations(id TEXT); BEGIN EXCLUSIVE"); err != nil {
+		t.Fatal(err)
+	}
+	released := make(chan error, 1)
+	go func() {
+		time.Sleep(100 * time.Millisecond)
+		_, err := db.Exec("ROLLBACK")
+		released <- err
+	}()
+	issuer, err := openVerifiedIssuerDB(t.Context(), connectionURI(path, false))
+	if issuer != nil {
+		_ = issuer.Close()
+	}
+	if e := <-released; e != nil {
+		t.Fatal(e)
+	}
+	var legacy *inboxschema.LegacyEscalationSchemaError
+	if !errors.As(err, &legacy) || legacy.Table != "escalations" {
+		t.Fatalf("expected legacy refusal after lock release, got %v", err)
 	}
 }

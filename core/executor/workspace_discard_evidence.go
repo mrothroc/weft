@@ -212,7 +212,7 @@ func checkDiscardEvidenceCheckout(ctx context.Context, record WorktreeRecord, re
 	if err := checkDiscardGitLazyFetch(ctx, record.RootDir); err != nil {
 		return err
 	}
-	checkout, err := inspectManagedCheckout(ctx, record.RootDir, record.CommonDir, ref.Branch, ref.BaseCommit, true,
+	checkout, err := inspectManagedCheckout(ctx, record.RootDir, record.executionDir(), ref.Branch, ref.BaseCommit, true,
 		func(ctx context.Context, root string, args ...string) (string, error) {
 			raw, err := discardGitOutput(ctx, root, args...)
 			return strings.TrimSuffix(string(raw), "\n"), err

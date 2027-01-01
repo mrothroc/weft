@@ -2,11 +2,14 @@ package clifixture
 
 import (
 	"bytes"
+	"context"
+	"errors"
 	"os"
 	"testing"
 
 	"github.com/spf13/cobra"
 	"github.com/spf13/pflag"
+	"wefthq.dev/weft/internal/mcp"
 )
 
 func IsolateRuntime(t *testing.T) {
@@ -51,4 +54,15 @@ func PrepareCommand(t *testing.T, cmd *cobra.Command) *bytes.Buffer {
 		cmd.SetErr(previousErr)
 	})
 	return out
+}
+
+// RunWaitReadyTrace names a ready file this harness publishes after runWait
+// installs its signal handler. It is read only here, never by production code.
+const RunWaitReadyTrace = "WEFT_TEST_RUN_WAIT_READY"
+
+type PoolTripwire struct{ Calls int }
+
+func (p *PoolTripwire) DispatchTask(context.Context, mcp.DispatchParams) (string, error) {
+	p.Calls++
+	return "", errors.New("foreground request incorrectly entered pool")
 }

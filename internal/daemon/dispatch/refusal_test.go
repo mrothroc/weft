@@ -1,6 +1,8 @@
 package dispatch
 
 import (
+	"errors"
+	"math"
 	"strings"
 	"testing"
 	"time"
@@ -90,5 +92,34 @@ func TestEffectRootMismatchDiagnosticNamesRootsAndRemedy(t *testing.T) {
 		if !strings.Contains(d.Cause+" "+d.NextStep+" "+d.Message, want) {
 			t.Errorf("diagnostic %+v does not name %q", d, want)
 		}
+	}
+}
+
+func TestGateRetryTimeout(t *testing.T) {
+	const maxTime = time.Duration(math.MaxInt64)
+	for _, tc := range []struct{ effective, want time.Duration }{
+		{time.Hour, 62 * time.Minute},
+		{time.Hour - time.Nanosecond, 61 * time.Minute},
+		{maxTime - time.Minute - time.Second, maxTime},
+		{maxTime, 0},
+	} {
+		b := &executor.GateRunBudgetError{Effective: tc.effective, Required: 2 * time.Minute, Remaining: time.Minute}
+		if got := gateRetryTimeout(b); got != tc.want {
+			t.Errorf("effective=%s got=%s want=%s", tc.effective, got, tc.want)
+		}
+	}
+}
+
+func TestGenuinePreparationFailureStaysPrepareFailed(t *testing.T) {
+	err := errors.New("prepare dispatch workspace: source root unavailable")
+	d := DiagnoseAdhoc(DispatchOutcome{Placement: "adhoc", TaskID: "item"}, err)
+	if d == nil || d.ErrorKind != "adhoc_dispatch_prepare_failed" {
+		t.Fatalf("genuine preparation failure diagnostic = %+v", d)
+	}
+	if d.Cause != guidance["adhoc_dispatch_prepare_failed"].Cause || d.NextStep != guidance["adhoc_dispatch_prepare_failed"].NextStep {
+		t.Fatalf("genuine preparation failure changed generic guidance: %+v", d)
+	}
+	if d.Message != err.Error() {
+		t.Fatalf("genuine preparation failure lost its message: %+v", d)
 	}
 }

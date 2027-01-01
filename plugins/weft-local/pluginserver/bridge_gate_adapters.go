@@ -14,6 +14,7 @@ import (
 	"wefthq.dev/weft/core/plugin/transport"
 	coreworker "wefthq.dev/weft/core/worker"
 	"wefthq.dev/weft/internal/procidentity"
+	"wefthq.dev/weft/plugins/weft-local/internal/gatecache"
 	"wefthq.dev/weft/plugins/weft-local/internal/gatecatalog"
 	"wefthq.dev/weft/plugins/weft-local/internal/gates"
 	"wefthq.dev/weft/plugins/weft-local/internal/gates/remedy"
@@ -126,6 +127,15 @@ type runtimeGateAdapter struct {
 func (g *runtimeGateAdapter) Name() string        { return g.name }
 func (g *runtimeGateAdapter) Type() gate.GateType { return gate.Deterministic }
 
+func managedCacheContext(run context.Context) (context.Context, *gatecache.Scope) {
+	run = executor.WithAttemptDrain(run)
+	run = execproc.WithProcessEvidenceCollector(run, executor.AttemptDrainFromContext(run))
+	if !execproc.HasProcessIdentityProbe(run) {
+		run = execproc.WithProcessIdentityProbe(run, procidentity.ExecutionProbe{})
+	}
+	return gatecache.WithScope(run)
+}
+
 func (g *runtimeGateAdapter) Check(ctx context.Context, output gate.StageOutput) (gate.GateResult, error) {
 	input, err := g.decodeInput(output.Data)
 	if err != nil {
@@ -152,18 +162,18 @@ func (g *runtimeGateAdapter) Check(ctx context.Context, output gate.StageOutput)
 		}
 	}
 	run := ctx
+	var scope *gatecache.Scope
+	drained := false
 	if managed {
 		var cancel context.CancelFunc
 		run, cancel = context.WithDeadline(ctx, verificationbudget.Start(ctx).Add(verificationbudget.Maximum))
 		defer cancel()
-		run = executor.WithAttemptDrain(run)
-		run = execproc.WithProcessEvidenceCollector(run, executor.AttemptDrainFromContext(run))
-		if !execproc.HasProcessIdentityProbe(run) {
-			run = execproc.WithProcessIdentityProbe(run, procidentity.ExecutionProbe{})
-		}
+		run, scope = managedCacheContext(run)
+		defer func() { scope.Finish(run, drained) }()
 	}
 	result, err := g.runner.RunLocal(run, g.name, gate.StageOutput{Stage: g.name, Data: input})
-	if managed && (executor.AttemptDrainFromContext(run).Unknown() || executor.ProcessObservationFailure(err) != nil) {
+	drained = managed && !executor.AttemptDrainFromContext(run).Unknown() && executor.ProcessObservationFailure(err) == nil
+	if managed && !drained {
 		return gate.GateResult{}, &transport.ProtocolError{Code: transport.ProtocolCodeForbidden, Message: "verification process drain unconfirmed", Details: map[string]any{"error_kind": transport.GateDrainUnconfirmed}}
 	}
 	if managed && ctx.Err() == nil && run.Err() == context.DeadlineExceeded {

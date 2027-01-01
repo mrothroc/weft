@@ -40,6 +40,26 @@ as the internal runtime the two commands drive:
 
 Both runtimes were drained to zero plugin imports.
 
+## Engine metrics
+
+Weft-local declares `daemon:omega-by-model-gate-v1`. The `metrics` request
+accepts optional `since` (RFC3339, positive duration or whole days such as
+`7d`), `project_id` and `engine`. Supply `model` and `gate_name` together with
+an engine. The optional `effort` selector matches exactly, including when
+the model is unknown. Omitted project scope spans the provider store.
+Explicit blank or null selectors are invalid.
+
+Results are keyed by engine. The scalar score echoes the requested project,
+model, effort and gate. Without an effort selector the scalar uses only
+empty-effort evidence. Without a model it combines models and gates at
+that effort. Broader reads (omitted model or effort) also return observed
+`groups` sorted by model, effort and gate within each engine. A group carries
+its actual dimensions. The scalar is a separate view of the same evidence.
+
+Workflow lookups resolve scope via `task_get` on the pinned provider. Missing
+capability or a mismatched echo leaves retry policy in control. See
+[runner scoring](runner-contract.md#weak_engine-on-work-gate-rejection).
+
 ## Protocol surface (component `daemon`)
 
 The table lists the methods registered on the `daemon` component by
@@ -66,6 +86,7 @@ outer request deadline has the canonical encoding described below.
 | `lifecycle_workflow_state` |
 | `list_queue` |
 | `local_pending_escalations` |
+| `metrics` |
 | `pool_task_apply` |
 | `pool_task_cancel` |
 | `pool_task_contract` |
@@ -75,6 +96,7 @@ outer request deadline has the canonical encoding described below.
 | `prerequisite_check` |
 | `prompt_augment` |
 | `prompt_extract` |
+| `reconcile_actions_v1` |
 | `reconcile_observe_gate_v1` |
 | `reconcile_runtime_v1` |
 | `reconcile_snapshot_v1` |
@@ -103,6 +125,7 @@ outer request deadline has the canonical encoding described below.
 | `task_adhoc_attach` |
 | `task_adhoc_cancel` |
 | `task_adhoc_contract` |
+| `task_adhoc_fix_position` |
 | `task_adhoc_inspect` |
 | `task_adhoc_release` |
 | `task_adhoc_reserve` |
@@ -330,6 +353,25 @@ unknown fields, so `force: false` would still have been accepted and still have
 force-cancelled. **The refusal is what makes the contract honest** — an ignored
 parameter and a silently-dropped one are the same defect.
 
+### Retained ad hoc fixes
+
+The pinned daemon owner advertises `daemon:adhoc-fix-v1` alongside
+`daemon:adhoc-claim-v1`. The optional `task_adhoc_fix_position` read binds
+a completed task lifetime, the historical delivery, active process and approved
+input to the proposed entry. A signed v2 reserve carries `fix_precondition`
+with this snapshot, the terminal operation ID and a feedback digest. The owner
+must revalidate the snapshot, record the reopen with the reserve actor and
+reason, and claim in one transaction. Success requires a performed claim and
+`fix_ack` v1 with the status history ID bound by the receipt's request digest.
+A stale snapshot refuses the reserve. A lost response follows normal inspection
+and settlement.
+
+weft-local implements this contract. Other owners must implement the read,
+reserve and receipt semantics before declaring support. A missing capability
+or method gives `FIX_PROVIDER_UNSUPPORTED`. Upgrade the active owner and
+restart the daemon. The host never substitutes a different store or an
+ordinary redispatch.
+
 ### Workflow start-state read failures
 
 `core/plugin/daemonproto` publishes `WorkflowStartUnavailableError` and
@@ -493,6 +535,34 @@ A missing method or mismatched capability
 refuses before preparation with `provider_lifecycle_receipts_required`; an affected
 retained occurrence names `weft dispatch-recovery inspect|begin|complete`.
 
+A provider that advertises the contract but cannot answer a preflight probe for a
+transient, credential, namespace or attestation reason returns a typed refusal
+instead. The host renders only the bounded fields below and never copies provider
+message text or raw error text into the dispatch error:
+
+- `run_contract` unavailability uses a `ProtocolError` with
+  `details.error_kind="run_contract_unavailable"`, a bounded lower-case
+  `details.step` label (for example `run_contract dedup namespace`) and
+  `details.cause_class` from the closed set `auth`, `network`, `namespace`,
+  `state`, `census`, `attestation`, `config`.
+- `dispatch_lifecycle_contract` attestation refusal uses a `ProtocolError` with
+  `details.error_kind="dispatch_lifecycle_attestation_refused"`, a
+  `details.reason` from the closed dispatch-enablement admission set
+  `provider_not_ready`, `build_unstamped`, `census_record_missing`,
+  `census_record_unreadable`, `census_record_malformed`,
+  `census_service_set_stale`, `census_failed`, `census_foreign_commit`,
+  `census_foreign_revision`, or the explicit census binding mismatch spellings
+  `census_binding_mismatch`, `census_mismatch`,
+  `attestation_census_mismatch`, and an optional bounded `details.step` label
+  such as `dispatch_lifecycle_contract`. The same closed reason may be carried
+  under `details.reason` on a `provider_lifecycle_receipts_required` error or
+  after the fixed `dispatch lifecycle not enabled: ` prefix.
+- A provider with no daemon component or whose `run_contract` method is
+  `METHOD_NOT_SUPPORTED` without a typed refusal still renders
+  `provider <name> requires provider_lifecycle_receipts_required (...);
+  upgrade/restart before retrying`. Unknown or untyped errors fail closed to
+  that capability diagnostic with no provider text.
+
 Fresh `--target remote` dispatch and its `cloud` alias require advertised
 `push`. Fresh redispatch of a retained tarball also requires `push`.
 If the provider omits `push`, the host refuses before creating a task,
@@ -564,6 +634,28 @@ maps. Sanitizing copies preserve validated evidence, and authority mutation
 invalidates it. The host renders the closed reason with its own message and next
 step on the CLI and in the MCP result. Provider text and binding details stay
 private.
+
+#### Optional dispatch refusal read
+
+`dispatch_refusal_read_v1` is a read-only lookup on the original daemon or
+named placement component. Ordinary submission does not require it. Use
+`DecodeDispatchRefusalReadParams` on ingress and
+`DecodeDispatchRefusalReadResult` against the exact sent parameters on return.
+Match the authenticated tenant, namespace, provider key, placement, run and
+canonical request digest against retained admission history. Pool additionally
+binds the lifecycle binding and acceptance effect ID. Named placement uses
+the digest of the inner enqueue request.
+
+Echo the identity. Return the decision (`accepted`, `unknown` or `refused`),
+`final_for_occurrence`, and separate `session` and `lease` states (`active`,
+`inactive` or `unknown`). A refusal requires a stable SHA-256 decision digest.
+Only a durable veto covering **all** deliveries can certify final refusal.
+The provider must exclude any past acceptance and prevent later acceptance,
+session activation or grants even for delayed requests. Report inactivity
+only from a coherent read of the owning reservation and lease authorities.
+An outstanding reservation counts as active. Return unknown when the record
+cannot establish these facts. Never create a veto on read or infer one from
+queue absence, current policy or a single invocation error.
 
 #### Optional pool options resolution
 
@@ -692,11 +784,12 @@ fields before the sender. The admission `run_contract` version remains 1.
 A correlated Complete error can carry structured provider refusal or replay
 evidence. The provider adapter can encode a proven no-write response with
 `EncodeWorkerCompleteRefusal` using `evidence_required`, `invalid_evidence`,
-`execution_failed`, or `result_required`. `EncodeWorkerCompleteRetry` carries
-replay permission and distinguishes proved non-delivery from an uncertain
-write. The host only interprets a correlated completion reply from the bound
-daemon transport. A verified no-write refusal produces an unsubmitted outcome
-and one out-of-band operator escalation.
+`execution_failed`, `result_required`, or a bounded provider reason (non-empty,
+at most 256 bytes of valid UTF-8 with no control characters).
+`EncodeWorkerCompleteRetry` carries replay permission and distinguishes proved
+non-delivery from an uncertain write. The host only interprets a correlated
+completion reply from the bound daemon transport. A verified no-write refusal
+produces an unsubmitted outcome and one out-of-band operator escalation.
 
 ### Completion summaries
 
@@ -1373,14 +1466,14 @@ Complete operation DTOs are decoded before extracting lease authority. Open
 request fragments retain their owner-defined schemas and validate original
 bytes before exact-key selection.
 
-`GateEvaluationRecord` keeps schema version 1. Its optional verdict explanation
-is `GateReason string` with JSON tag `gate_reason,omitempty`. The worker,
-scheduler and ad hoc command decoders share the record type. A missing field
-decodes as empty, and encoding omits an empty string. Older strict providers
-refuse the field when present, before audit storage. Ship the host and bundled
-provider together and keep the existing required audit failure behavior.
-Out-of-tree providers update their own pins and persistence projections before
-claiming reason retention. Local history without the field remains readable.
+`GateEvaluationRecord` schema version 2 adds `effort,omitempty` alongside
+the existing `gate_reason,omitempty`. Weft-local reads prior records with
+missing effort as an empty string. Worker, scheduler, direct pool and
+task-backed ad hoc delivery select version 2 for a daemon declaring
+`daemon:gate-evaluation-v2`. With an older provider the host projects an
+empty-effort record to version 1 before forming the command. A populated
+effort requires a provider upgrade and follows required audit recovery on
+refusal. Frozen operations keep their original bytes and digest.
 
 ### Dispatch gate lines and MCP task status
 
@@ -1417,6 +1510,59 @@ The outer task-coordination intent retains the acquisition author; a separate
 embedded stage binding is authorized by its admitted and observed RunState visit.
 See [independent design stage](independent-design-stage.md) for the complete
 identity, revision, capability and failure contract.
+
+## Human questions on refused ad hoc publications
+
+A provider that can pause a task and list its pending decision may advertise
+`adhoc-artifact-escalation-v1` in `artifact_hook_contract.extensions`. The host
+can then select `artifact_escalation_version: 1` on the signed ad hoc
+`artifact` command for a sealed `publish`. The selector belongs beside
+`artifact` in the command. It is independent of feedback negotiation.
+
+An older host ignores the extension string. A newer host omits the selector
+for a provider without the extension. **Never send an artifact event without
+explicit selection**. An absent or zero selector preserves ordinary behavior.
+An old host will reject an unsolicited event. Inspect outstanding operations
+with their original commands and compatible readers before downgrading.
+Pool requests, prepare, read and archived receipts retain their contracts.
+
+On a selected publish the provider may return a v2 result with a v2 receipt
+from `NewAdhocEffectReceipt`. Use phase `refused`, a nonblank `refusal` and
+`artifact_reason` equal to `ARTIFACT_HOOK_FAILED`. Omit `artifact`, `claim_result`
+and `refusal_kind`. An ordinary refusal still omits `event`. For a question,
+supply this shape for `receipt.event`, using the bound task ID.
+
+```json
+{
+  "task_id": "task",
+  "reason": "HUMAN_REVIEW_REQUESTED",
+  "gate_history": null,
+  "revision_count": 0,
+  "revision_budget": 0,
+  "task_spec": null,
+  "question": "Which retention period should we use?",
+  "options": ["30 days", "90 days"],
+  "metadata": {"review_session_id": "review-42"}
+}
+```
+
+The refusal event requires exactly one metadata key, `review_session_id`.
+**No other metadata keys are allowed**, including telemetry and tracing keys.
+The ID must be a public reference, never a credential or engine session locator.
+Supply 1 to 16 ordered options. The question, each option and the ID must be
+nonblank, trimmed, free of control characters and at most 512 UTF-8 bytes each.
+Use display-safe text. Gate history may also be empty. Omit the diagnostic,
+target engine and dehydration payload.
+
+The provider retains the exact refusal for replay. After journal confirmation
+the runner builds the host event and sends one normal signed `escalate`.
+Only that terminal operation pauses the task. The provider must durably record
+the pending decision or its delivery intent before accepting, and echo the
+full terminal event. Inspection never issues a second terminal operation.
+The foreground run ends. Read the question, options and review reference with
+MCP `worker` action `escalations`. An answer does not automatically restart
+the run. Any continuation requires separate authorization and workspace evidence.
+The bundled weft-local provider does not advertise this extension.
 
 ## Workspace-root attestation extension
 

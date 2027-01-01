@@ -182,7 +182,7 @@ type Invocation struct {
 // private temp directory. Prepare must not retain the directory handle.
 type AdhocLaunchScratch struct {
 	PrepareParent func() (string, error)
-	Prepare       func(temp *os.Root) (args []string, caches RunEnvironmentPaths, err error)
+	Prepare       func(temp *os.Root, paths AdhocPaths) (args []string, caches RunEnvironmentPaths, err error)
 }
 
 // WithInProcessTees routes an in-process engine's live output to stderr. The
@@ -246,7 +246,7 @@ func Run(ctx context.Context, inv Invocation) execproc.Result {
 	finished := prepared.finished
 	if inv.AdhocScratch != nil {
 		var cachePaths RunEnvironmentPaths
-		inv.Args, cachePaths, err = prepared.scratch.prepareLaunch(inv.AdhocScratch)
+		inv.Args, cachePaths, err = prepared.scratch.prepareLaunch(inv.AdhocScratch, selectedAdhocPaths(engineEnv))
 		if err != nil {
 			return execproc.Result{Class: execproc.StartError, Err: err, ExitCode: -1}
 		}

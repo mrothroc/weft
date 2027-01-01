@@ -505,7 +505,11 @@ func (h *LeaseHandle) Prepare(ctx context.Context, outcome executor.PreparedOutc
 		frozen.Reports[i].Event.TaskSpec = specs[i]
 		frozen.Reports[i].ProcessDrain = executor.CloneDrainEvidence(outcome.Reports[i].ProcessDrain)
 	}
-	deadline = minDeliveryDeadline(deadline, time.Now().Add(workerDrainBudget))
+	first, scheduled := executor.TerminalPreparationDeadline(ctx)
+	scheduled = scheduled && frozen.Reports[0].Kind == executor.TerminalReportComplete && frozen.Entry != nil && frozen.Progress != nil
+	if !scheduled {
+		deadline = minDeliveryDeadline(deadline, time.Now().Add(workerDrainBudget))
+	}
 	if bound, ok := ctx.Deadline(); ok {
 		deadline = minDeliveryDeadline(deadline, bound)
 	}
@@ -522,7 +526,9 @@ func (h *LeaseHandle) Prepare(ctx context.Context, outcome executor.PreparedOutc
 		h.mu.Unlock()
 		return nil, err
 	}
-	if frozen.Reports[0].Result.ExecutionEvidence != nil && !h.authorityDeadline.IsZero() {
+	if scheduled {
+		deadline = h.terminalAuthorityDeadlineLocked(deadline)
+	} else if frozen.Reports[0].Result.ExecutionEvidence != nil && !h.authorityDeadline.IsZero() {
 		deadline = minDeliveryDeadline(deadline, h.authorityDeadline)
 	}
 	d := &preparedDelivery{handle: h, outcome: frozen, deadline: deadline, key: h.binding.ExecutionID}
@@ -542,6 +548,9 @@ func (h *LeaseHandle) Prepare(ctx context.Context, outcome executor.PreparedOutc
 		h.runs.registerDelivery(d.key, h.binding.TaskID)
 	}
 	h.mu.Unlock()
+	if scheduled {
+		deadline = minDeliveryDeadline(deadline, first)
+	}
 	if err := h.joinTerminal(done, deadline); err != nil {
 		d.Publish(err)
 		d.cancel()

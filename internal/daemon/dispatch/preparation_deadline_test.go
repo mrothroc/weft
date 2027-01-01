@@ -14,6 +14,8 @@ import (
 	"testing"
 	"time"
 
+	"wefthq.dev/weft/internal/daemon/dispatch/adhoctest"
+
 	coreexec "wefthq.dev/weft/core/executor"
 	"wefthq.dev/weft/core/knowledge"
 	"wefthq.dev/weft/core/plugin/daemonproto"
@@ -182,8 +184,8 @@ func deadlineFixture(t *testing.T, entry string) (dispatch.Deps, *deadlineProbe,
 	deps, c := newRedispatchFixture(t)
 	p := &deadlineProbe{collaborators: c.collaborators, lifecycle: c, t: t, seen: map[string]int{}}
 	if entry == "dispatch/adhoc" {
-		var policy *rangeTaskPolicy
-		deps, _, policy = rangedFixture(t, fullRangeBaselineWorkflow, &fullRangeBaselineGates{})
+		var policy *adhoctest.RangeTaskPolicy
+		deps, _, policy = adhoctest.Ranged(t, adhoctest.BaselineWorkflow, &adhoctest.BaselineGates{})
 		p.lifecycle = policy
 		p.start = policy
 		deps.WorkflowStartStateResolver = p

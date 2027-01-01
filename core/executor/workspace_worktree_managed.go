@@ -19,11 +19,17 @@ import (
 // ManagedWorktreeConfig enables durable, independently named workspaces.
 // BaseDir must be absolute and outside the source checkout and Git common dir.
 type ManagedWorktreeConfig struct {
+	// PrivateStore isolates execution from the source repository configuration.
+	PrivateStore bool
+	// PrivateCommitName and PrivateCommitEmail set the host-selected identity
+	// in the execution clone only. Leave both empty to omit local attribution.
+	PrivateCommitName, PrivateCommitEmail string
 	// StartCommit pins a complete commit object in the source repository.
 	StartCommit string
 	// StartResult is the immutable retained branch/head certificate for a successor.
-	StartResult *WorkspaceResultRef
-	BaseDir     string
+	StartResult        *WorkspaceResultRef
+	ExpectedSourceHead string
+	BaseDir            string
 	// SourceRoot pins a caller-selected checkout instead of ProvisionOpts.RepoURL.
 	// Empty preserves explicit per-acquisition source selection.
 	SourceRoot string
@@ -50,15 +56,19 @@ type WorkspaceRenewalRecorder interface {
 }
 
 type managedWorktreeProvisioner struct {
-	mu          sync.Mutex
-	fleet       *fleetGitManagedSource
-	lease       *ManagedWorktreeLease
-	baseDir     string
-	sourceRoot  string
-	startCommit string
-	startResult *WorkspaceResultRef
-	writeRecord func(string, WorktreeRecord) error
-	syncGroup   func(string) error
+	privateStore       bool
+	privateCommitName  string
+	privateCommitEmail string
+	mu                 sync.Mutex
+	fleet              *fleetGitManagedSource
+	lease              *ManagedWorktreeLease
+	baseDir            string
+	sourceRoot         string
+	startCommit        string
+	startResult        *WorkspaceResultRef
+	expectedSourceHead string
+	writeRecord        func(string, WorktreeRecord) error
+	syncGroup          func(string) error
 }
 
 func (p *managedWorktreeProvisioner) persistRecord(path string, record WorktreeRecord) error {
@@ -84,6 +94,12 @@ func (p *managedWorktreeProvisioner) syncGroupDirectory(path string) error {
 // checked cleanup. A nil Lease configuration cannot
 // acquire a workspace; ScopeManagedLease binds it to existing admission evidence.
 func NewManagedWorktreeProvisioner(config ManagedWorktreeConfig) (Provisioner, error) {
+	if (config.PrivateCommitName == "") != (config.PrivateCommitEmail == "") {
+		return nil, errors.New("incomplete private Git commit identity")
+	}
+	if config.ExpectedSourceHead != "" && (config.StartResult == nil || !validResultObjectID(config.ExpectedSourceHead)) {
+		return nil, ErrStartChanged
+	}
 	if config.StartCommit != "" && !validResultObjectID(config.StartCommit) {
 		return nil, errors.New("managed start must be a complete commit object ID")
 	}
@@ -121,7 +137,7 @@ func NewManagedWorktreeProvisioner(config ManagedWorktreeConfig) (Provisioner, e
 			return nil, errors.New("managed start differs from certified head")
 		}
 	}
-	return &managedWorktreeProvisioner{baseDir: filepath.FromSlash(base), sourceRoot: source, startCommit: config.StartCommit, startResult: startResult, lease: lease}, nil
+	return &managedWorktreeProvisioner{privateStore: config.PrivateStore, privateCommitName: config.PrivateCommitName, privateCommitEmail: config.PrivateCommitEmail, baseDir: filepath.FromSlash(base), sourceRoot: source, startCommit: config.StartCommit, startResult: startResult, expectedSourceHead: config.ExpectedSourceHead, lease: lease}, nil
 }
 
 func (*managedWorktreeProvisioner) VerifiesTeardown() {}
@@ -129,6 +145,10 @@ func (*managedWorktreeProvisioner) VerifiesTeardown() {}
 var _ TeardownVerifier = (*managedWorktreeProvisioner)(nil)
 
 func managedGitRead(ctx context.Context, repo string, args ...string) (string, error) {
+	if ctx.Value(privateGitKey{}) != nil {
+		value, err := privateGit(ctx, repo, args...)
+		return strings.TrimSpace(value), err
+	}
 	if adapter, _ := ctx.Value(fleetWorktreeGitKey{}).(*FleetGitAdapter); adapter != nil {
 		return adapter.read(ctx, repo, args...)
 	}
@@ -211,6 +231,9 @@ func (p *managedWorktreeProvisioner) Provision(ctx context.Context, opts Provisi
 	if opts.Branch != "" {
 		return nil, errors.New("managed worktrees choose their own branch")
 	}
+	if p.privateStore {
+		ctx = context.WithValue(ctx, privateGitKey{}, true)
+	}
 	common, err := p.commonDirectory(ctx, opts.RepoURL)
 	if err != nil {
 		return nil, err
@@ -262,7 +285,7 @@ func (p *managedWorktreeProvisioner) Provision(ctx context.Context, opts Provisi
 	}
 	root := filepath.Join(dir, "tree")
 	ws := &Workspace{RunID: opts.RunID, ID: id, Mode: ModeWorktree, RootDir: root, TaskID: opts.TaskID, RepoURL: opts.RepoURL}
-	record := WorktreeRecord{ExternalEffect: &ExternalEffectRecord{Scope: ExternalEffectScope, Status: "unstarted"}, RunID: opts.RunID, Version: WorktreeRecordVersion, WorkspaceID: id, RootDir: root, CommonDir: common, BaseCommit: base, Branch: "weft/lease/" + id, CreatedAt: time.Now().UTC(), State: worktreeRecordAllocating,
+	record := WorktreeRecord{PrivateStore: p.privateStore, ExternalEffect: &ExternalEffectRecord{Scope: ExternalEffectScope, Status: "unstarted"}, RunID: opts.RunID, Version: WorktreeRecordVersion, WorkspaceID: id, RootDir: root, CommonDir: common, BaseCommit: base, Branch: "weft/lease/" + id, CreatedAt: time.Now().UTC(), State: worktreeRecordAllocating,
 		LeaseToken: p.lease.Ref.Token, LeaseGeneration: p.lease.Ref.Generation,
 		TaskID: opts.TaskID, SourceRoot: filepath.ToSlash(source),
 		HeartbeatInterval: p.lease.HeartbeatInterval, LastRenewalServerTime: p.lease.ServerTime,
@@ -294,13 +317,27 @@ func (p *managedWorktreeProvisioner) Provision(ctx context.Context, opts Provisi
 	if err != nil {
 		return ws, err
 	}
+	if p.expectedSourceHead != "" {
+		if _, err = ValidateUnmergedStart(ctx, opts.RepoURL, *p.startResult, p.expectedSourceHead); err != nil {
+			unlock()
+			return ws, err
+		}
+	}
 	args := []string{"worktree", "add", "-b", record.Branch, "--", root, base}
 	var addErr error
-	if p.fleet != nil {
+	if p.privateStore {
+		if addErr = p.allocatePrivate(&record, recordPath); addErr == nil {
+			addErr = record.createPrivate(ctx, p.privateCommitName, p.privateCommitEmail)
+		}
+	} else if p.fleet != nil {
 		_, addErr = p.fleet.adapter.read(ctx, opts.RepoURL, args...)
 	} else {
 		var out []byte
-		out, addErr = exec.CommandContext(ctx, "git", append([]string{"-C", opts.RepoURL}, args...)...).CombinedOutput()
+		cmd := exec.CommandContext(ctx, "git", append([]string{"-C", opts.RepoURL}, args...)...)
+		if p.expectedSourceHead != "" {
+			cmd.Env = append(cmd.Environ(), "GIT_NO_LAZY_FETCH=1")
+		}
+		out, addErr = cmd.CombinedOutput()
 		if addErr != nil {
 			if ctx.Err() != nil {
 				addErr = ctx.Err()
@@ -323,7 +360,7 @@ func (p *managedWorktreeProvisioner) Provision(ctx context.Context, opts Provisi
 	if err := p.validateReadiness(ctx, ws, opts.Lease, common, "refs/heads/"+record.Branch, base); err != nil {
 		return ws, fmt.Errorf("validate managed workspace publication: %w", err)
 	}
-	ws.ManagedIdentity = &ManagedWorkspaceIdentity{RunID: opts.RunID, WorkspaceID: id, RootDir: root, RepositoryCommonDir: common, Branch: "refs/heads/" + record.Branch, BaseCommit: base, Lease: p.lease.Ref, localLeaseBranch: p.fleet == nil, fleet: publication}
+	ws.ManagedIdentity = &ManagedWorkspaceIdentity{privateStore: p.privateStore, storeID: record.StoreID, executionID: record.ExecutionID, RunID: opts.RunID, WorkspaceID: id, RootDir: root, RepositoryCommonDir: common, Branch: "refs/heads/" + record.Branch, BaseCommit: base, Lease: p.lease.Ref, localLeaseBranch: p.fleet == nil, fleet: publication}
 	return ws, nil
 }
 
@@ -342,10 +379,10 @@ func (p *managedWorktreeProvisioner) Cleanup(ctx context.Context, ws *Workspace)
 		}
 		return FinalizeManagedWorktree(ctx, p.baseDir, *record)
 	}
-	return p.cleanup(ctx, ws, false, nil, nil)
+	return p.cleanup(ctx, ws, false, nil, nil, nil)
 }
 
-func (p *managedWorktreeProvisioner) cleanup(ctx context.Context, ws *Workspace, treeOnly bool, expected *WorktreeRecord, evidence *WorkspaceDiscardEvidence) error {
+func (p *managedWorktreeProvisioner) cleanup(ctx context.Context, ws *Workspace, treeOnly bool, expected *WorktreeRecord, evidence *WorkspaceDiscardEvidence, emptyAttempt *uint64) error {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	if ws == nil || ws.RootDir == "" {
@@ -362,6 +399,9 @@ func (p *managedWorktreeProvisioner) cleanup(ctx context.Context, ws *Workspace,
 	}
 	if p.fleet != nil {
 		ctx = p.fleet.gitContext(ctx)
+	}
+	if p.privateStore || (expected != nil && expected.PrivateStore) {
+		ctx = context.WithValue(ctx, privateGitKey{}, true)
 	}
 	common, err := p.commonDirectory(ctx, ws.RepoURL)
 	if err != nil {
@@ -429,6 +469,9 @@ func (p *managedWorktreeProvisioner) cleanup(ctx context.Context, ws *Workspace,
 		if err != nil {
 			return err
 		}
+		if record.PrivateStore != fresh.PrivateStore || record.ExecutionID != fresh.ExecutionID || record.StoreID != fresh.StoreID {
+			return errors.New("private workspace changed during cleanup")
+		}
 		record = fresh
 		if expected == nil && record.LeaseBranchRetentionReason != "" {
 			return errors.New("workspace has a retained lease branch disposition")
@@ -450,6 +493,29 @@ func (p *managedWorktreeProvisioner) cleanup(ctx context.Context, ws *Workspace,
 		if record.ExternalEffectHeld() || (record.EntryClosed && expected == nil) {
 			return errors.New("external effect inspection hold; retaining workspace")
 		}
+		if record.PrivateStore {
+			if record.State == worktreeRecordAllocating {
+				if _, err := os.Lstat(ws.RootDir); os.IsNotExist(err) {
+					return nil
+				}
+			}
+			if err := record.verifyPrivateDirs(); err != nil {
+				return err
+			}
+			if record.State == worktreeRecordReady {
+				branch := "refs/heads/" + record.Branch
+				tip, err := privateGit(ctx, record.executionDir(), "rev-parse", "--verify", branch+"^{commit}")
+				if err != nil {
+					return err
+				}
+				if err := verifyPrivateSourceRef(ctx, common, branch, tip); err != nil {
+					return err
+				}
+			}
+			wsCopy := *ws
+			wsCopy.RepoURL = record.executionDir()
+			ws = &wsCopy
+		}
 		if record.State == worktreeRecordAllocating {
 			registered, err := p.worktreeRegistered(ctx, ws.RepoURL, ws.RootDir)
 			if err != nil {
@@ -470,6 +536,12 @@ func (p *managedWorktreeProvisioner) cleanup(ctx context.Context, ws *Workspace,
 			if err := verifyWorkspaceDiscardEvidence(ctx, *record, *ws.ManagedIdentity.result, *evidence); err != nil {
 				return err
 			}
+		}
+		if emptyAttempt != nil {
+			if err := checkEmptyDiscardLocked(ctx, *record, *ws.ManagedIdentity.result, *emptyAttempt); err != nil {
+				return err
+			}
+			return p.removeWorktreeLocked(ctx, ws, false)
 		}
 		if record.PreEntryDiscardVerified() {
 			return p.cleanupVerifiedPreEntryLocked(ctx, ws, record)
@@ -517,6 +589,13 @@ func (p *managedWorktreeProvisioner) cleanupVerifiedPreEntryLocked(ctx context.C
 	if strings.Contains("\x00"+listing, "\x00branch "+branch+"\x00") {
 		return errors.New("verified pre-entry branch is checked out in another worktree")
 	}
+	if record.PrivateStore {
+		if err := verifyPrivateSourceRef(ctx, record.CommonDir, branch, record.BaseCommit); err != nil {
+			return err
+		}
+		_, err = privateGit(ctx, record.CommonDir, "update-ref", "--no-deref", "-d", branch, record.BaseCommit)
+		return err
+	}
 	_, err = managedGitRead(ctx, ws.RepoURL, "update-ref", "--no-deref", "-d", branch, record.BaseCommit)
 	return err
 }
@@ -524,6 +603,11 @@ func (p *managedWorktreeProvisioner) cleanupVerifiedPreEntryLocked(ctx context.C
 func finalizeManagedRecord(dir, group, recordPath string, record *WorktreeRecord) error {
 	if err := checkEffectManifest(record); err != nil {
 		return err
+	}
+	if record.PrivateStore {
+		if err := record.removePrivateRepos(dir); err != nil {
+			return err
+		}
 	}
 	if err := clearEffectManifests(record); err != nil {
 		return err
@@ -600,7 +684,7 @@ func (p *managedWorktreeProvisioner) RecordWorkspaceRenewal(ctx context.Context,
 var _ WorkspaceRenewalRecorder = (*managedWorktreeProvisioner)(nil)
 
 func (p *managedWorktreeProvisioner) ScopeManagedLease(ref LeaseRef, heartbeat time.Duration, anchor time.Time) (LeaseWorkspaceProvisioner, error) {
-	scoped, err := NewManagedWorktreeProvisioner(ManagedWorktreeConfig{BaseDir: p.baseDir, SourceRoot: p.sourceRoot, StartCommit: p.startCommit, StartResult: p.startResult, Lease: &ManagedWorktreeLease{Ref: ref, HeartbeatInterval: heartbeat, ServerTime: anchor}})
+	scoped, err := NewManagedWorktreeProvisioner(ManagedWorktreeConfig{PrivateStore: p.privateStore, PrivateCommitName: p.privateCommitName, PrivateCommitEmail: p.privateCommitEmail, BaseDir: p.baseDir, SourceRoot: p.sourceRoot, StartCommit: p.startCommit, StartResult: p.startResult, ExpectedSourceHead: p.expectedSourceHead, Lease: &ManagedWorktreeLease{Ref: ref, HeartbeatInterval: heartbeat, ServerTime: anchor}})
 	if err != nil {
 		return nil, err
 	}

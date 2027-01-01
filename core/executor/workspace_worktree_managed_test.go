@@ -630,3 +630,39 @@ func TestManagedWorktreeFactoryCannotAcquireUnbound(t *testing.T) {
 func managedTestLease() *ManagedWorktreeLease {
 	return &ManagedWorktreeLease{Ref: LeaseRef{Token: "fixture-token", Generation: "fixture-generation"}, HeartbeatInterval: time.Second, ServerTime: time.Now().UTC()}
 }
+
+func TestManagedWorktreePrivateStoreReplacement(t *testing.T) {
+	_, source, base := managedWorktreeFixture(t)
+	p, err := NewManagedWorktreeProvisioner(ManagedWorktreeConfig{SourceRoot: source, BaseDir: base, Lease: managedTestLease(), PrivateStore: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := t.Context()
+	ws, err := p.Provision(ctx, ProvisionOpts{RunID: "private", Lease: managedTestLease().Ref})
+	if err != nil {
+		t.Fatal(err)
+	}
+	store := filepath.Join(filepath.Dir(ws.RootDir), "private.git")
+	original := store + ".original"
+	if err := os.Rename(store, original); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(store, 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := ValidateWorkspaceReadiness(ctx, ws, managedTestLease().Ref, true); err == nil {
+		t.Fatal("replacement accepted")
+	}
+	if err := p.Cleanup(ctx, ws); err == nil {
+		t.Fatal("replacement removed")
+	}
+	if err := os.Remove(store); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Rename(original, store); err != nil {
+		t.Fatal(err)
+	}
+	if err := p.Cleanup(ctx, ws); err != nil {
+		t.Fatal(err)
+	}
+}

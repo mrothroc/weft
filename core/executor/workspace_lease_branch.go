@@ -155,6 +155,10 @@ func leaseBranchHistoryReason(ctx context.Context, record WorktreeRecord, ref Wo
 }
 
 func leaseBranchCheckoutReason(ctx context.Context, record WorktreeRecord, ref WorkspaceResultRef) LeaseBranchRetentionReason {
+	return inspectLeaseCheckout(ctx, record, ref, false)
+}
+
+func inspectLeaseCheckout(ctx context.Context, record WorktreeRecord, ref WorkspaceResultRef, emptyDiscard bool) LeaseBranchRetentionReason {
 	root := record.RootDir
 	symbolic, err := snapshotGitOutput(ctx, root, "symbolic-ref", "HEAD")
 	if err != nil || string(symbolic) != ref.Branch+"\n" {
@@ -172,25 +176,40 @@ func leaseBranchCheckoutReason(ctx context.Context, record WorktreeRecord, ref W
 			return leaseBranchEvidenceUnavailable
 		}
 	}
-	status, err := snapshotGitOutput(ctx, root, "-c", "core.fileMode=true", "status", "--porcelain=v1", "-z",
+	// snapshotGitCommand pins the graft file to the null device. Suppress
+	// only the deprecation advice that this setting itself can trigger.
+	cmd := snapshotGitCommand(ctx, root, "-c", "advice.graftFileDeprecated=false", "-c", "core.fileMode=true", "status", "--porcelain=v1", "-z",
 		"--untracked-files=all", "--ignored=matching", "--ignore-submodules=none", "--no-renames")
+	// Git may succeed after warning that a directory was skipped.
+	var warnings bytes.Buffer
+	if emptyDiscard {
+		cmd.Stderr = &discardEvidenceBudget{Writer: &warnings, remaining: 4096}
+	}
+	status, err := runSnapshotGit(ctx, cmd, nil, "status")
+	if err != nil || warnings.Len() != 0 {
+		return leaseBranchEvidenceUnavailable
+	}
+	list, err := snapshotGitOutput(ctx, record.executionDir(), "worktree", "list", "--porcelain", "-z")
 	if err != nil {
 		return leaseBranchEvidenceUnavailable
 	}
-	list, err := snapshotGitOutput(ctx, ref.RepositoryCommonDir, "worktree", "list", "--porcelain", "-z")
-	if err != nil {
-		return leaseBranchEvidenceUnavailable
-	}
-	if len(status) != 0 || !worktreeHasAllocation(list, root, ref.Branch) || countLeaseBranchCheckouts(list, ref.Branch) != 1 {
+	if len(status) != 0 || !worktreeHasAllocation(list, root, ref.Branch, emptyDiscard) || countLeaseBranchCheckouts(list, ref.Branch) != 1 {
 		return leaseBranchCheckoutChanged
 	}
 	return ""
 }
 
-func worktreeHasAllocation(list []byte, root, branch string) bool {
+func worktreeHasAllocation(list []byte, root, branch string, requireUnlocked bool) bool {
 	for entry := range strings.SplitSeq(string(list), "\x00\x00") {
 		first, properties, _ := strings.Cut(entry, "\x00")
 		if first == "worktree "+root && countLeaseBranchCheckouts([]byte(properties+"\x00"), branch) == 1 {
+			if requireUnlocked {
+				for field := range strings.SplitSeq(properties, "\x00") {
+					if field == "locked" || strings.HasPrefix(field, "locked ") {
+						return false
+					}
+				}
+			}
 			return true
 		}
 	}
@@ -243,6 +262,9 @@ func (p *managedWorktreeProvisioner) deleteUnmovedLeaseBranchLocked(ctx context.
 		branch.outcome.Reason = leaseBranchDispositionBlocked
 		return errLeaseBranchRetained
 	}
+	if err := record.verifyPrivateDirs(); err != nil {
+		return errors.Join(errLeaseBranchRetained, err)
+	}
 	if err := p.recordLeaseBranchRetention(ctx, path, record, branch, WorktreeInspectionOnly, leaseBranchDeleteUnconfirmed); err != nil {
 		return errors.Join(errLeaseBranchRetained, err)
 	}
@@ -250,18 +272,23 @@ func (p *managedWorktreeProvisioner) deleteUnmovedLeaseBranchLocked(ctx context.
 	if !branch.authorized(ctx) || branch.blocker() != "" {
 		return errLeaseBranchRetained
 	}
-	if _, err := snapshotGitOutput(ctx, filepath.FromSlash(record.SourceRoot), "worktree", "remove", "--", ws.RootDir); err != nil {
+	if _, err := snapshotGitOutput(ctx, record.executionDir(), "worktree", "remove", "--", ws.RootDir); err != nil {
 		return errors.Join(errLeaseBranchRetained, err)
 	}
 	if err := VerifyTeardown(ws.RootDir); err != nil {
 		return errors.Join(errLeaseBranchRetained, err)
 	}
 	ref := WorkspaceResultRef{RepositoryCommonDir: record.CommonDir, Branch: branch.identity.Branch, BaseCommit: record.BaseCommit}
-	list, err := snapshotGitOutput(ctx, ref.RepositoryCommonDir, "worktree", "list", "--porcelain", "-z")
+	list, err := snapshotGitOutput(ctx, record.executionDir(), "worktree", "list", "--porcelain", "-z")
 	if err != nil || countLeaseBranchCheckouts(list, ref.Branch) != 0 ||
 		bytes.Contains(list, []byte("worktree "+ws.RootDir+"\x00")) ||
 		!branch.authorized(ctx) || branch.blocker() != "" {
 		return errors.Join(errLeaseBranchRetained, err)
+	}
+	if record.PrivateStore {
+		if err := verifyPrivateSourceRef(ctx, ref.RepositoryCommonDir, ref.Branch, ref.BaseCommit); err != nil {
+			return errors.Join(errLeaseBranchRetained, err)
+		}
 	}
 	_, deleteErr := snapshotGitOutput(ctx, ref.RepositoryCommonDir, "update-ref", "--no-deref", "-d", ref.Branch, ref.BaseCommit)
 	head, readErr := readDirectLeaseTip(ctx, ref)

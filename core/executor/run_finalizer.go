@@ -184,6 +184,7 @@ func (f *RunFinalizer) finalize(ctx context.Context, request Finalization, progr
 	f.mu.Unlock()
 	result := f.deliver(ctx, request, progressRefused)
 	if !f.owner.Confirmed() {
+		f.stopPhase(result)
 		result = f.hold(ctx, result)
 	}
 	f.mu.Lock()
@@ -230,7 +231,11 @@ func (f *RunFinalizer) prepareOnce(ctx context.Context, request Finalization, pr
 	f.preparation = make(chan struct{})
 	stop := f.stopOutput
 	f.mu.Unlock()
+	ctx = f.preparationWindow(ctx, request)
 	reportCtx, delivery, cancel, frozen, err := f.prepare(ctx, request, stop, progressRefused)
+	if err != nil {
+		phaseFrom(ctx).finish(err)
+	}
 	f.mu.Lock()
 	f.reportCtx, f.delivery, f.cancel, f.prepared, f.prepareErr = reportCtx, delivery, cancel, frozen, err
 	close(f.preparation)
@@ -265,9 +270,12 @@ func (f *RunFinalizer) prepare(ctx context.Context, request Finalization, stop f
 		return nil, nil, nil, request, errors.New("invalid terminal report selection")
 	}
 	providerReported := request.Payload.Kind == TerminalReportComplete && UsesProviderReportedCompletion(ctx)
-	deadline := time.Now().Add(TerminalDrainBudget)
-	if bound, ok := ctx.Deadline(); ok && bound.Before(deadline) {
-		deadline = bound
+	deadline, scheduled := TerminalPreparationDeadline(ctx)
+	if !scheduled {
+		deadline = time.Now().Add(TerminalDrainBudget)
+		if bound, ok := ctx.Deadline(); ok && bound.Before(deadline) {
+			deadline = bound
+		}
 	}
 	if evidence := request.Payload.Result.ExecutionEvidence; evidence != nil {
 		if err := evidence.validateBinding(f.owner.Binding()); err != nil {
@@ -427,6 +435,11 @@ func (f *RunFinalizer) prepare(ctx context.Context, request Finalization, stop f
 	f.owner.bindFinalization(classification)
 	outcome := PreparedOutcome{Binding: f.owner.Binding(), Reports: []TerminalPayload{frozen.Payload}, Entry: frozen.Entry, Progress: frozen.Progress, NotificationFailure: frozen.NotificationFailure}
 
+	first := deadline
+	phase := phaseFrom(ctx)
+	if phase != nil {
+		deadline = phase.deadline
+	}
 	var delivery TerminalDelivery
 	if f.config.Admission != nil {
 		delivery, err = f.config.Admission.Prepare(ctx, outcome, deadline)
@@ -439,7 +452,12 @@ func (f *RunFinalizer) prepare(ctx context.Context, request Finalization, stop f
 	}
 	reportCtx, cancel := context.WithDeadline(ctx, deadline)
 	if frozen.Payload.Kind != TerminalReportEscalate && !providerReported && (snapshot == nil || snapshot.Ref == nil) {
-		observeWorkspace(reportCtx)
+		observation, stopObserve := context.WithDeadline(reportCtx, first)
+		observeWorkspace(observation)
+		stopObserve()
+	}
+	if phase != nil {
+		reportCtx = context.WithValue(reportCtx, terminalPhaseKey{}, phase)
 	}
 	reportCtx = context.WithValue(reportCtx, providerReportedCompletionKey{}, providerReported)
 	evidence.snapshot = snapshot
@@ -467,33 +485,44 @@ func (f *RunFinalizer) deliver(ctx context.Context, request Finalization, progre
 	defer cancel()
 	payload := request.Payload
 	if err := f.Check(reportCtx, nil); err != nil {
-		if payload.Kind == TerminalReportComplete && payload.Result.ExecutionEvidence != nil &&
+		if payload.Kind == TerminalReportComplete && (payload.Result.ExecutionEvidence != nil || phaseFrom(reportCtx) != nil) &&
 			errors.Is(err, context.DeadlineExceeded) && !errors.Is(err, ErrLeaseLost) {
 			return TerminalDeliveryBudgetExhausted(f.owner.Binding().TaskID)
 		}
 		return err
+	}
+	callCtx, finish := terminalCall(reportCtx, string(payload.Kind))
+	if err := terminalContextError(callCtx); err != nil {
+		finish(err)
+		if !errors.Is(err, context.DeadlineExceeded) {
+			return err
+		}
+		return TerminalDeliveryBudgetExhausted(f.owner.Binding().TaskID)
 	}
 	f.mu.Lock()
 	f.attempted = true
 	f.mu.Unlock()
 	switch payload.Kind {
 	case TerminalReportComplete:
-		err = f.config.Source.Complete(reportCtx, f.config.Lease.LeaseToken, payload.Result)
+		err = f.config.Source.Complete(callCtx, f.config.Lease.LeaseToken, payload.Result)
 	case TerminalReportFail:
-		err = f.config.Source.Fail(reportCtx, f.config.Lease.LeaseToken, payload.Reason)
+		err = f.config.Source.Fail(callCtx, f.config.Lease.LeaseToken, payload.Reason)
 	case TerminalReportEscalate:
-		err = f.config.Source.Escalate(reportCtx, f.config.Lease.LeaseToken, payload.Event)
+		err = f.config.Source.Escalate(callCtx, f.config.Lease.LeaseToken, payload.Event)
 	}
+	finish(err)
 	if delivery != nil {
 		delivery.Publish(err)
 	}
 	if err != nil {
+		phaseFrom(reportCtx).finish(err)
 		if TerminalReportWasUnsubmitted(err) {
 			return err
 		}
 		return TerminalReportFailure(payload.Kind, errors.Join(request.AcceptedResult, err))
 	}
 	_, _ = f.owner.Acknowledge(TerminalReportFacts{Settling: true, ReceiptComplete: true})
+	phaseFrom(reportCtx).finish(nil)
 	inspection := request.InspectionRequired || payload.Kind == TerminalReportEscalate ||
 		(request.managedTimeoutInspection && !f.canCheckCleanTimeoutBranch())
 	if inspection {
@@ -514,6 +543,13 @@ func (f *RunFinalizer) SelectNotificationFailure(ctx context.Context, cause erro
 	if !f.notificationFailureReady() || f.notificationPreparation != nil {
 		f.mu.Unlock()
 		return errors.New("notification fallback was not prepared")
+	}
+	if phaseFrom(f.reportCtx) != nil {
+		oldCancel := f.cancel
+		var cancel context.CancelFunc
+		f.reportCtx, cancel = context.WithTimeout(f.reportCtx, TerminalDrainBudget)
+		f.cancel = func() { cancel(); oldCancel() }
+		ctx = f.reportCtx
 	}
 	reason := f.prepared.NotificationFailure.ReasonPrefix + strings.ToUpper(progress.Outcome) + ": " + cause.Error()
 	f.notificationPreparation = make(chan struct{})
@@ -795,6 +831,7 @@ func (f *RunFinalizer) Stop(ctx context.Context, cause error) error {
 	}
 	f.done = make(chan struct{})
 	f.mu.Unlock()
+	f.stopPhase(cause)
 	result := f.hold(ctx, cause)
 	f.mu.Lock()
 	f.result = result
@@ -906,6 +943,9 @@ func (f *RunFinalizer) FinishRun(ctx context.Context, cause error) error {
 	}
 	if err := f.Check(ctx, cause); err != nil {
 		return f.Stop(ctx, err)
+	}
+	if preparing && (errors.Is(cause, context.DeadlineExceeded) || errors.Is(cause, context.Canceled)) {
+		return f.Stop(ctx, cause)
 	}
 	return f.HoldUnreported(ctx, cause)
 }

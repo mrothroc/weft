@@ -174,7 +174,7 @@ func TestOpenSQLiteMigrationBackupFailureLeavesRollbackStoreUnchanged(t *testing
 	}
 }
 
-func TestOpenSQLiteMigrationBackupSkipsPreservingAndCurrentPaths(t *testing.T) {
+func TestOpenSQLiteMigrationBackupFromV76IncludesDesignRebuild(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "sdlc.db")
 	source := migrationBackupFixture(t, path, 76, false)
 	if err := source.Close(); err != nil {
@@ -187,19 +187,42 @@ func TestOpenSQLiteMigrationBackupSkipsPreservingAndCurrentPaths(t *testing.T) {
 			t.Fatalf("explicit read-only connection accepted an older schema: %v, %v", opened, err)
 		}
 	}
+	// The additive v76 step now shares its upgrade path with the v85
+	// designs rebuild. Admission backs up the original database once.
+	store, err := OpenSQLite(path, filepath.Dir(path), false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer closeStore(t, store)
+	db := store.(interface{ DB() *sql.DB }).DB()
+	var count int
+	if err := db.QueryRow("SELECT count(*) FROM sqlite_schema WHERE name='design_operator_overrides'").Scan(&count); err != nil || count != 1 {
+		t.Fatalf("additive migration did not install its table: %d, %v", count, err)
+	}
+	backups, err := filepath.Glob(path + ".pre-migration-*.backup")
+	if err != nil || len(backups) != 1 || !strings.HasPrefix(backups[0], path+".pre-migration-v76-") {
+		t.Fatalf("expected one v76 backup, got %v, %v", backups, err)
+	}
+}
+
+func TestOpenSQLiteMigrationBackupSkipsPreservingAndCurrentPaths(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "sdlc.db")
+	// Every older schema crosses the v85 rebuild. Exercise a preserving
+	// migration by leaving only the plugin ledger to install on first open.
+	source := migrationBackupFixture(t, path, sqlite.SchemaVersion, false)
+	if _, err := source.Exec("DROP TABLE _weft_plugin_weft_local_migrations"); err != nil {
+		t.Fatal(err)
+	}
+	if err := source.Close(); err != nil {
+		t.Fatal(err)
+	}
 	for range 2 {
 		store, err := OpenSQLite(path, filepath.Dir(path), false)
 		if err != nil {
 			t.Fatal(err)
 		}
-		db := store.(interface{ DB() *sql.DB }).DB()
-		var count int
-		if err := db.QueryRow("SELECT count(*) FROM sqlite_schema WHERE name='design_operator_overrides'").Scan(&count); err != nil || count != 1 {
-			t.Fatalf("additive migration did not install its table: %d, %v", count, err)
-		}
-		if err := store.Close(); err != nil {
-			t.Fatal(err)
-		}
+		assertLedger(t, store.(interface{ DB() *sql.DB }).DB())
+		closeStore(t, store)
 	}
 	backups, err := filepath.Glob(path + ".pre-migration-*.backup")
 	if err != nil || len(backups) != 0 {

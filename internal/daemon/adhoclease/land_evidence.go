@@ -37,10 +37,17 @@ func ReadReviewStop(ctx context.Context, dbPath, source, runID string, attempt i
 	return readLandResult(ctx, dbPath, source, runID, attempt, &ref)
 }
 
+// ReadCompletedResult verifies the latest grant for an exact run using a read-only snapshot.
+func ReadCompletedResult(ctx context.Context, dbPath, source, runID string) (LandResultEvidence, error) {
+	return readResultSnapshot(ctx, dbPath, source, runID, 0, nil)
+}
 func readLandResult(ctx context.Context, dbPath, source, runID string, attempt int, stop *executor.WorkspaceResultRef) (LandResultEvidence, error) {
 	if attempt < 1 {
 		return LandResultEvidence{}, errors.New("a positive ad hoc run attempt is required")
 	}
+	return readResultSnapshot(ctx, dbPath, source, runID, attempt, stop)
+}
+func readResultSnapshot(ctx context.Context, dbPath, source, runID string, attempt int, stop *executor.WorkspaceResultRef) (LandResultEvidence, error) {
 	db, err := sql.Open("sqlite", sqliteuri.File(dbPath, "mode=ro&_pragma=query_only(1)"))
 	if err != nil {
 		return LandResultEvidence{}, err

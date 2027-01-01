@@ -58,7 +58,7 @@ func TestAdhocLocalDeliveryPublication(t *testing.T) {
 				t.Fatal("ad hoc did not settle")
 			}
 			e2eutil.AssertPublicationPrompt(t, f)
-			f.AssertGitExecution()
+			f.AssertPrivateGitExecution()
 			text := string(got.out)
 			if !strings.Contains(text, ` gate="verification"`) {
 				t.Fatalf("missing real gate output: %s %v", text, got.err)

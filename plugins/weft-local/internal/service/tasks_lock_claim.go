@@ -13,7 +13,7 @@ import (
 
 // ClaimForCompletionLock requires the lock's ambient transaction and makes the
 // otherwise best-effort claim audit mandatory for this admission ceremony.
-func (s *TaskService) ClaimForCompletionLock(ctx context.Context, taskID, agentID string) (*model.Task, error) {
+func (s *TaskService) ClaimForCompletionLock(ctx context.Context, taskID, agentID string, opts ...ClaimOption) (*model.Task, error) {
 	if s.inTransaction == nil {
 		return nil, errors.New("completion-lock claim requires transaction")
 	}
@@ -21,7 +21,7 @@ func (s *TaskService) ClaimForCompletionLock(ctx context.Context, taskID, agentI
 	var auditErr error
 	copy.deps.Audit.WorkLog = lockClaimWorkLog{s.deps.Audit.WorkLog, &auditErr}
 	copy.deps.Audit.StatusLog = lockClaimStatusLog{s.deps.Audit.StatusLog, &auditErr}
-	task, err := copy.Claim(ctx, taskID, agentID)
+	task, err := copy.Claim(ctx, taskID, agentID, opts...)
 	if err != nil {
 		return nil, err
 	}

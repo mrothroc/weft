@@ -20,6 +20,7 @@ import (
 	"wefthq.dev/weft/internal/mcp"
 	"wefthq.dev/weft/internal/plugin"
 	"wefthq.dev/weft/internal/testutil/adhocpolicy"
+	"wefthq.dev/weft/internal/testutil/clifixture"
 )
 
 // divergentCoreReport builds the automatic diagnostic assessment for a fixture
@@ -66,7 +67,7 @@ func TestAdhocStrictRefusalDiagnosticShowsCoreDivergence(t *testing.T) {
 		}
 		return provider.Call(ctx, method, raw)
 	}
-	policy := diagnosticPolicy{}
+	policy := clifixture.DiagnosticPolicy{}
 	deps.DispatchDeps = &dispatch.DispatchDeps{Lifecycle: policy, Hydrator: iexecutor.NewMapHydrator()}
 	deps.PrerequisitePolicy = func(context.Context, dispatch.DispatchTask, bool) (dispatch.PrerequisiteResult, error) {
 		return dispatch.PrerequisiteResult{MayBegin: true}, nil

@@ -183,7 +183,7 @@ func (w *Writer) applyReceipt(revision uint64, m executor.RunStateMutation) exec
 func (w *Writer) apply(ctx context.Context, conn *sql.Conn, revision uint64, m executor.RunStateMutation) error {
 	state, err := load(ctx, conn, w.context.Run.RunID)
 	if m.Kind == "init" {
-		if revision != 0 || !errors.Is(err, ErrNotFound) {
+		if m.Input != nil || revision != 0 || !errors.Is(err, ErrNotFound) {
 			return ErrConflict
 		}
 		state = executor.RunState{SchemaVersion: 1, RunID: w.context.Run.RunID, Context: w.context, AffinitySessions: map[string]executor.AffinitySession{}, StageVisits: []executor.RunStateVisit{}, EngineProvenance: w.engineProvenance}
@@ -205,6 +205,9 @@ func (w *Writer) apply(ctx context.Context, conn *sql.Conn, revision uint64, m e
 	return save(ctx, conn, state, revision, m.Kind == "init")
 }
 func update(state *executor.RunState, c executor.RunStateContext, m executor.RunStateMutation) error {
+	if (m.Input != nil) != (m.Kind == "observe_input") {
+		return ErrConflict
+	}
 	if m.Kind != "observe_launch" && (m.LaunchNonce != "" || (m.Adapter != "" && (m.Kind != "begin_visit" || m.Mode != executor.FreshProcessMode))) {
 		return ErrConflict
 	}
@@ -227,13 +230,19 @@ func update(state *executor.RunState, c executor.RunStateContext, m executor.Run
 	if visit.Status != "in_flight" {
 		return ErrConflict
 	}
-	if m.Kind == "observe_launch" || m.Kind == "prepare_terminal" {
+	if m.Kind == "observe_input" || m.Kind == "observe_launch" || m.Kind == "prepare_terminal" {
 		sum := sha256.Sum256([]byte(c.Run.Lease.Token))
 		if visit.Attempt != c.Run.Attempt || visit.Generation != c.Run.Lease.Generation || visit.ExecutionID != c.ExecutionID || visit.GrantFingerprint != hex.EncodeToString(sum[:]) {
 			return ErrConflict
 		}
 	}
 	switch m.Kind {
+	case "observe_input":
+		i := *m.Input
+		if c.Run.Placement != "adhoc" || visit.Number != m.Visit || visit.LaunchNonce != "" || visit.Input != nil || visit.Stage != m.Stage || visit.Anchor != "" || visit.IndependentOf != "" || i.Receipt == "" || (i.StoredRef == "") != (i.Revision == "") || (i.StoredRef == "") != (i.Receipt == executor.StageInputAbsent) {
+			return ErrConflict
+		}
+		visit.Input = &i
 	case "observe_launch":
 		if state.RunID != c.Run.RunID || visit.Number != m.Visit || visit.Stage != m.Stage || visit.ActorRef != m.ActorRef ||
 			visit.SelectedEngine != m.SelectedEngine || visit.Adapter != m.Adapter || visit.LaunchNonce != "" ||

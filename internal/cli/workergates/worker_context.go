@@ -179,7 +179,7 @@ func (a *PluginGateRunnerAdapter) checkBindingsWithDeclarations(ctx context.Cont
 		if !scope.RunDeadline.IsZero() {
 			available, required := time.Until(scope.RunDeadline), transport.GateRequestLimit(d.EvaluationTimeout)
 			if available < required {
-				return nil, nil, fmt.Errorf("gate %q requires %s, worker run has %s remaining", name, required, available)
+				return nil, nil, executor.GateWindowFailure(ctx, scope.RunDeadline, name, required, available)
 			}
 		}
 		if scope.LoadPolicy && d.ValidateEvaluationPolicy {

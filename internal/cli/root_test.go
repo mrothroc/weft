@@ -36,6 +36,7 @@ func TestSkipAppInitContainsCommands(t *testing.T) {
 		"quest-migrate",
 		"run",
 		"scheduler",
+		"skill",
 		"sync",
 		"uninstall",
 		"version",

@@ -90,6 +90,9 @@ func (e Evaluation) BlockReason() string {
 	if e.TimeoutSummary != "" {
 		return e.TimeoutSummary
 	}
+	if e.consumerReason != "" {
+		return e.consumerReason
+	}
 	return e.Findings[0].Message
 }
 

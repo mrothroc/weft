@@ -13,6 +13,7 @@ import (
 	"wefthq.dev/weft/core/gate"
 	coreplugin "wefthq.dev/weft/core/plugin"
 	"wefthq.dev/weft/core/plugin/daemonproto"
+	"wefthq.dev/weft/core/process"
 	"wefthq.dev/weft/core/result"
 	host "wefthq.dev/weft/internal/daemon/daemonproto"
 	"wefthq.dev/weft/internal/plugin"
@@ -31,9 +32,13 @@ func marshal(v any) json.RawMessage {
 }
 
 func main() {
+	if len(os.Args) == 2 && os.Args[1] == "artifact" {
+		artifactPeers()
+		return
+	}
 	const name = "fixture"
 	audit := executor.GateEvaluationRecord{
-		SchemaVersion: 1, EvaluationID: "evaluation", TaskID: "task", GateName: name,
+		SchemaVersion: executor.GateEvaluationSchemaVersion, EvaluationID: "evaluation", TaskID: "task", GateName: name,
 		FromState: "work", ToState: "done", Engine: "engine", Model: "model", Attempt: 1,
 		ReviewedHead: strings.Repeat("a", 40),
 	}
@@ -41,6 +46,19 @@ func main() {
 		Accepted: true, Reason: "approved", Violations: []gate.Violation{},
 		Results: []gate.GateResult{{Passed: true, GateName: name, Provider: "reviewer"}},
 	})
+	profile := daemonproto.GateAuditFor(nil)
+	if len(os.Args) == 2 && os.Args[1] == "effort" {
+		audit.Effort = "high"
+		if _, err := profile.Project(audit); err == nil {
+			log.Fatal("undeclared peer accepted effort")
+		}
+		profile = daemonproto.GateAuditFor([]coreplugin.CapabilityDecl{{Name: daemonproto.CapabilityGateEvaluationV2}})
+	}
+	audit, err := profile.Project(audit)
+	must(err)
+	if audit.Effort == "" && audit.SchemaVersion != 1 {
+		log.Fatal("legacy audit not projected")
+	}
 	command := marshal(daemonproto.TaskAdhocCommand{Gate: &audit})
 	cmd, err := daemonproto.DecodeTaskAdhocCommand(command)
 	must(err)
@@ -64,6 +82,15 @@ func main() {
 	must(err)
 
 	checkAudit(params.Record)
+	if len(os.Args) == 2 && os.Args[1] == "effort" {
+		for _, r := range []executor.GateEvaluationRecord{*cmd.Gate, params.Record} {
+			if r.Effort != "high" || r.SchemaVersion != 2 {
+				log.Fatal("current decoder dropped effort")
+			}
+		}
+		must(json.NewEncoder(os.Stdout).Encode(map[string]json.RawMessage{"TaskAdhocCommand": command, host.MethodWorkerGateEvaluation: worker}))
+		return
+	}
 	if params.Record.Provider != "" || params.Run == nil || params.Lease == nil {
 		log.Fatal("invalid worker fixture")
 	}
@@ -91,4 +118,38 @@ func checkAudit(r executor.GateEvaluationRecord) {
 	if !r.Passed || r.EvaluatedPass == nil || !*r.EvaluatedPass || r.Outcome != executor.GateEvaluationOutcomePassed || len(r.ReviewedHead) != 40 {
 		log.Fatal("expected managed passing audit with reviewed_head")
 	}
+}
+
+// Keep the selected command out of the cases promised to older readers.
+// Only the misrouting control sends that command to the pinned decoder.
+func artifactPeers() {
+	now := time.Unix(100, 0).UTC()
+	contract := daemonproto.ArtifactHookContract{Version: 1, Supported: true, Handlers: []string{"opaque"}, Extensions: []string{daemonproto.ArtifactEscalationExtension}}
+	scope := daemonproto.AdhocAttachmentScope{Audience: "plugin", ProviderNamespace: "ns", StoreID: "store", ProviderPartition: "partition", SourceRoot: "/repo"}.Task("task", "life", "1")
+	r := executor.ArtifactRequest{Version: 1, Phase: "publish", Hook: process.ArtifactHook{Version: 1, Handler: "opaque"}, Binding: executor.ArtifactBinding{Actor: "actor", TaskRef: "task", RunID: "run", Attempt: 1, Generation: "1", Stage: "work", Visit: 1, WorkflowDigest: "sha"}}
+	executor.SealArtifactRequest(&r)
+	cmd := daemonproto.TaskAdhocCommand{Artifact: &r}
+	op := daemonproto.AdhocEffectOperation{Version: 2, Scope: scope, Command: marshal(cmd)}
+	op.AdhocCorrelation = daemonproto.AdhocCorrelation{
+		Run:         daemonproto.AdhocRunBinding{RunID: "run", Attempt: 1, DispatchedAt: now, Placement: "adhoc"},
+		ExecutionID: "exec", LeaseFingerprint: strings.Repeat("a", 64), LeaseGeneration: "1",
+		BindingID: "binding", ReservationID: "reservation", ActorID: "actor", OperationID: r.OperationKey, Kind: "artifact"}
+	op.Mode, op.BindingPhase, op.BindingRevision = "active", "active", 1
+	digest, err := daemonproto.AdhocOperationDigest(op)
+	must(err)
+	p := daemonproto.AdhocEffectParams{Operation: op}
+	p.Reference.Claims = daemonproto.AdhocEffectClaims{Version: 1, IssuerID: "issuer", IssuerEpoch: "epoch", KeyID: "key", ReferenceID: strings.Repeat("A", 43), AdhocEffectScope: scope, AdhocEffectBinding: op.AdhocEffectBinding, RequestDigest: digest, IssuedAt: now, NotBefore: now, AdmitUntil: now.Add(time.Minute)}
+	receipt, err := daemonproto.NewAdhocEffectReceipt(p, "refused", "review stopped")
+	must(err)
+	receipt.ArtifactReason = "ARTIFACT_HOOK_FAILED"
+	result := daemonproto.AdhocEffectResult{Version: 2, Receipt: receipt}
+	plain := marshal(result)
+	_, err = daemonproto.DecodeAdhocEffectResult(plain, p)
+	must(err)
+	result.Receipt.Event = &executor.EscalationEvent{TaskID: "task", Reason: executor.EscalationReasonHumanReviewRequest, Question: "Proceed?", Options: []string{"Yes", "No"}, Metadata: map[string]string{"review_session_id": "review-42"}}
+	cmd.ArtifactEscalationVersion = daemonproto.ArtifactEscalationVersion
+	selected := marshal(cmd)
+	_, err = daemonproto.DecodeTaskAdhocCommand(selected)
+	must(err)
+	must(json.NewEncoder(os.Stdout).Encode(map[string]any{"contract": contract, "request": p, "plain": plain, "question": result, "selected": selected}))
 }

@@ -143,16 +143,16 @@ retained workspaces and read-only recovery guidance; `weft adhoc recover-binding
 audits and settles one retained task binding. Never edit runtime authority files
 by hand.
 
-### The quiet-mirror interim rule
+### The private ad hoc store
 
-Until the external-effect write-boundary redesign lands, dispatch ad hoc runs on
-an active repository from an enrolled clone whose origin is a local mirror that
-nobody else pushes to. Refresh the mirror before dispatch, never during a run.
-The core external-effect guard observes the run's remotes, so any concurrent
-push to a shared remote ends the run with `EXTERNAL_EFFECT_RECOVERY_REQUIRED`
-attribution `attribution_unavailable`. The rule comes from the core guard, so it
-applies to OSS users too. See KB fab55071, and KB 3a20cf96 for the operating
-practice.
+Ad hoc dispatch always provisions a private Git store for the lease, so users no longer need a separate clone whose origin is a local mirror
+refreshed before dispatch. Enrollment (`weft adhoc enroll`) is still required. The store isolates configured remote destinations under cooperative
+execution; it provides no network confinement. Runs never push, and the result
+still lands on a local branch `weft/lease/<id>` in the source repository. See
+[ad hoc private-store behavior](https://github.com/mrothroc/weft/blob/main/docs/architecture/adhoc-private-store.md).
+Hosts older than the first weft release containing the private store still need
+the historical quiet-mirror setup: an enrolled clone whose origin is a local
+mirror nobody else pushes to, refreshed before dispatch and never during a run.
 
 ## Required Check: The Parent Release Is in_progress
 
@@ -345,6 +345,17 @@ Every spawned agent prompt MUST include:
   ADR 0001 anticipates exactly that. The sanctioned route is an AUDITED
   WAIVER supplied at claim time, with BOTH halves together:
 
+  For a stored task with a provider supporting `daemon:adhoc-claim-v1`,
+  let the run claim it. Check `authorship.outcome` in the dispatch result.
+  An older provider reports `authorship_status=unavailable` on ordinary
+  dispatch and requires an upgrade for a handoff.
+
+      weft tasks dispatch --task-id <id> --placement adhoc \
+        --design-cleared-by <who-authorised> \
+        --design-cleared-reason "<why the author cannot continue>"
+
+  For an executor claiming directly outside dispatch:
+
       weft tasks claim --task-id <id> --agent-id <new-agent> \
         --design-cleared-by <who-authorised> \
         --design-cleared-reason "<why the author cannot continue>"
@@ -358,6 +369,10 @@ Every spawned agent prompt MUST include:
   shows who authorised the handoff and why. It CANNOT launder a design
   whose author was never recorded: that case reports UNDETERMINED and is
   admitted on its own terms, without a handoff record being written.
+
+  The waiver's actor is recorded as the caller typed it; nothing verifies
+  it. An agent must not name the operator in `--design-cleared-by` unless
+  the operator approved that exact waiver.
 
   What happens WITHOUT a waiver depends on one operator setting. By
   default the mismatch is classified and ADMITTED, and the claim response
@@ -516,22 +531,33 @@ tasks action=complete task_id="<task_id>" agent_id="<id>" summary="<evidence>"
 The release's deploy gate needs one complete review of every related
 file at once (see `plan-breakdown` § "Size Each Release For One
 Review"). Watch that scope while work merges, not only at deploy time.
-After each PR merges, measure what the release review will have to cover:
+After each merge, compare the cumulative release diff —
+`git diff <base> HEAD | wc -c` and the changed file count — against the limits
+named in your review provider's most recent size report or refusal:
 
 ```text
-git diff --stat <commit just before the release's first PR> HEAD
-git diff <same base> HEAD | wc -c
+git diff <base> HEAD | wc -c
+git diff --name-only <base> HEAD | wc -l
 ```
 
-When the file count or diff size approaches what your review provider
-can cover in one call, stop adding work to this release. Do not count on
-the provider splitting an oversized release review unless its docs say it
-does. If the deploy review will use a `release_range`, other work merged
-in the same window counts toward the size too. Move the
-remaining unstarted tasks to a follow-up release with an explicit
-dependency, and say so in both release descriptions. Moving tasks is
-cheap during burndown; at deploy the only options left are an incomplete
-review or an operator bypass.
+Use the commit just before the release's first PR as `<base>`. Take the
+provider's limits from the provider's most recent size report or refusal, never
+from a copied number; an `INCOMPLETE` result names the files it covered and the
+ones it did not. Do not count on the provider splitting an oversized release
+review unless its docs say it does. If the deploy review will use a
+`release_range`, a range-scoped review counts every first-parent commit in its
+window, including interleaved commits from other releases, so other work merged
+in the same window counts toward the size too.
+
+Move the remaining unstarted tasks to a follow-up release with an explicit
+dependency before crossing them, and say so in both release descriptions.
+Moving tasks is cheap during burndown; at deploy the only options left are an
+incomplete review or an operator bypass.
+
+Split a release before its tasks merge. Never move a completed (merged) task
+between releases: change evidence is bound to the release named at review time
+and cannot be renewed after main passes the squash. If a merged release is too
+big, keep its tasks together and bring the size decision to the operator.
 
 Avoid adding tasks to an in-progress release: add one only when the work is
 critical, and only with explicit operator approval of that specific addition.
@@ -553,7 +579,11 @@ Supply the task argument or a prompt.
 | --- | --- | --- | --- |
 | `--admission-key` | string | — | producer admission key (generated when omitted; returned with run identity) |
 | `--commit-identity` | string | — | ad hoc Git author and committer as Name <email>, overriding managed.commit_identity for this run |
+| `--design-cleared-by` | string | — | who authorised this stored task handoff (adhoc only, requires --design-cleared-reason) |
+| `--design-cleared-reason` | string | — | why the design author cannot continue (adhoc only, requires --design-cleared-by) |
 | `--executor` | string | — | executor selected for the run. Required for push-based remote execution. For local pool and ad hoc dispatch, an explicit executor wins; otherwise daemon.yaml default_executor selects a registered executor (refusing if unavailable), or, without a default, exactly one automatic inventory executor is selected and zero or several require an executor. |
+| `--fix-base` | string | — | unmerged local retained result ref for this task (requires --fix-feedback-file) |
+| `--fix-feedback-file` | string | — | UTF-8 reviewer feedback file, up to 64 KiB (requires --fix-base) |
 | `--force` | bool | `false` | apply force to stored-task prerequisite policy after workflow resolution; skip automatic selection for taskless ad hoc prompts |
 | `--id` | string | — | alias for --task-id |
 | `--image-selection` | string | — | optional image reference for a named placement |

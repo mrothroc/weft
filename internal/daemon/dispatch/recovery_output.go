@@ -23,11 +23,8 @@ type AdhocRecovery struct {
 func retainedAdhocMaterial(ctx context.Context, authority *adhoclease.Store, layout runtimepath.Layout, inputs runtimepath.Inputs, grant adhoclease.Grant, binding *adhoclease.TaskBinding, workspacePossible bool) *AdhocRecovery {
 	recovery := &AdhocRecovery{}
 	var steps []string
-	env := "WEFT_RUNTIME_DIR=" + shellWord(layout.Root) + " "
-	if root, err := inputs.ExistingAuthorityRoot(); err == nil {
-		env += "WEFT_ADHOC_AUTHORITY_ROOT=" + shellWord(root) + " "
-	}
-	list := "Run " + env + "weft workspace recovery-list --root " + shellWord(grant.SourceRoot) + "."
+	env := recoveryEnvironment(layout, inputs)
+	list := workspaceListAdvice(layout, inputs, grant.SourceRoot)
 	if binding != nil {
 		row, err := authority.RetainedBinding(ctx, grant.SourceRoot, binding.ID)
 		switch {
@@ -35,13 +32,7 @@ func retainedAdhocMaterial(ctx context.Context, authority *adhoclease.Store, lay
 			recovery.BindingScan = "unavailable"
 			steps = append(steps, "The binding inventory could not be read. "+list)
 		case row != nil:
-			recovery.BindingID = row.ID
-			command := append([]string(nil), row.Command...)
-			for i, word := range command {
-				command[i] = shellWord(word)
-			}
-			recovery.BindingCommand = env + strings.Join(command, " ")
-			steps = append(steps, "A task binding is retained. Run "+recovery.BindingCommand+" and replace the reason placeholder with your audit reason.")
+			steps = append(steps, recovery.bindingAdvice(row, env))
 		}
 	}
 	if workspacePossible {
@@ -64,7 +55,7 @@ func retainedAdhocMaterial(ctx context.Context, authority *adhoclease.Store, lay
 				recovery.WorkspaceScan = "incomplete"
 			}
 		}
-		if len(recovery.Workspaces) != 0 || recovery.WorkspaceScan != "" {
+		if recovery.hasWorkspace() {
 			steps = append(steps, list)
 		}
 	}
@@ -73,4 +64,30 @@ func retainedAdhocMaterial(ctx context.Context, authority *adhoclease.Store, lay
 	}
 	recovery.NextStep = strings.Join(steps, " ")
 	return recovery
+}
+
+func recoveryEnvironment(layout runtimepath.Layout, inputs runtimepath.Inputs) string {
+	env := "WEFT_RUNTIME_DIR=" + shellWord(layout.Root) + " "
+	if root, err := inputs.ExistingAuthorityRoot(); err == nil {
+		env += "WEFT_ADHOC_AUTHORITY_ROOT=" + shellWord(root) + " "
+	}
+	return env
+}
+
+func workspaceListAdvice(layout runtimepath.Layout, inputs runtimepath.Inputs, source string) string {
+	return "Run " + recoveryEnvironment(layout, inputs) + "weft workspace recovery-list --root " + shellWord(source) + "."
+}
+
+func (a *AdhocRecovery) hasWorkspace() bool {
+	return a != nil && (len(a.Workspaces) != 0 || a.WorkspaceScan != "")
+}
+
+func (a *AdhocRecovery) bindingAdvice(row *adhoclease.BindingRecoveryEntry, env string) string {
+	a.BindingID = row.ID
+	command := append([]string(nil), row.Command...)
+	for i, word := range command {
+		command[i] = shellWord(word)
+	}
+	a.BindingCommand = env + strings.Join(command, " ")
+	return "A task binding is retained. Run " + a.BindingCommand + " and replace the reason placeholder with your audit reason."
 }

@@ -33,8 +33,8 @@ func (e Evaluation) RejectionDiagnostic() string {
 
 func environmentDiagnostic(kind string) string {
 	switch kind {
-	case moduleOutsideWorkspaceKind:
-		return moduleOutsideWorkspaceKind
+	case moduleOutsideWorkspaceKind, unresolvedKind, replacementKind, cacheMissingKind:
+		return kind
 	case "verification_cache":
 		return "verification cache unavailable"
 	default:

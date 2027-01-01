@@ -43,7 +43,7 @@ func TestRunInspectReportsGateProviderForNonProjectRoot(t *testing.T) {
 		t.Fatal(err)
 	}
 	fail := `{"version":1,"kind":"fail","value":{"reason":"fixture failure"}}`
-	served := `{"version":1,"kind":"gate_evaluation","value":{"schema_version":1,"evaluation_id":"one","outcome":"passed","policy_action":"none","unavailable_reason":"","diagnostic":"","task_id":"","engine":"pig","model":"m","provider":"fixture-review","gate_name":"code_review","attempt":1,"passed":true,"violations":[]}}`
+	served := `{"version":1,"kind":"gate_evaluation","value":{"schema_version":2,"effort":"high","evaluation_id":"one","outcome":"passed","policy_action":"none","unavailable_reason":"","diagnostic":"","task_id":"","engine":"pig","model":"m","provider":"fixture-review","gate_name":"code_review","attempt":1,"passed":true,"violations":[]}}`
 	unserved := `{"version":1,"kind":"gate_evaluation","value":{"schema_version":1,"evaluation_id":"two","outcome":"unavailable","policy_action":"fail","unavailable_reason":"provider_unavailable","diagnostic":"","task_id":"","engine":"pig","model":"m","provider":"","gate_name":"code_review","attempt":2,"passed":false,"violations":[]}}`
 	if _, err := db.ExecContext(t.Context(), "INSERT INTO adhoc_operations VALUES ('op-terminal','fixture',1,'fail','confirmed',?),('op-gate-one','fixture',1,'gate_evaluation','confirmed',?),('op-gate-two','fixture',2,'gate_evaluation','confirmed',?)", fail, served, unserved); err != nil {
 		t.Fatal(err)
@@ -64,9 +64,10 @@ func TestRunInspectReportsGateProviderForNonProjectRoot(t *testing.T) {
 	var report struct {
 		RunID           string `json:"run_id"`
 		GateEvaluations []struct {
-			GateName string `json:"gate_name"`
-			Provider string `json:"provider"`
-			Outcome  string `json:"outcome"`
+			Effort   *string `json:"effort"`
+			GateName string  `json:"gate_name"`
+			Provider string  `json:"provider"`
+			Outcome  string  `json:"outcome"`
 		} `json:"gate_evaluations"`
 	}
 	if err := json.Unmarshal(output.Bytes(), &report); err != nil {
@@ -74,6 +75,9 @@ func TestRunInspectReportsGateProviderForNonProjectRoot(t *testing.T) {
 	}
 	if report.RunID != "fixture" || len(report.GateEvaluations) != 2 {
 		t.Fatalf("run inspect gate evaluations: %+v", report)
+	}
+	if e := report.GateEvaluations[0].Effort; e == nil || *e != "high" || report.GateEvaluations[1].Effort != nil {
+		t.Fatal(output.String())
 	}
 	if report.GateEvaluations[0].Provider != "fixture-review" || report.GateEvaluations[0].GateName != "code_review" {
 		t.Fatalf("served evaluation lost its provider: %+v", report.GateEvaluations[0])

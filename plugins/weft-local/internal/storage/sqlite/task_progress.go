@@ -83,6 +83,10 @@ func listTaskProgress(ctx context.Context, q querier, filter storage.TaskProgres
 	var args []any
 	var conditions []string
 
+	if filter.ProjectID != "" {
+		conditions = append(conditions, "task_id IN (SELECT id FROM tasks WHERE project_id = ?)")
+		args = append(args, filter.ProjectID)
+	}
 	if filter.TaskID != "" {
 		conditions = append(conditions, "task_id = ?")
 		args = append(args, filter.TaskID)

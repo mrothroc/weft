@@ -41,6 +41,7 @@ type AuditEvent struct {
 	Evidence  json.RawMessage `json:"evidence"`
 }
 type RecoveryView struct {
+	RefusalHint      string                 `json:"refusal_hint,omitempty"`
 	Record           Record                 `json:"record"`
 	Submission       Submission             `json:"submission"`
 	WorkspaceState   string                 `json:"workspace_state,omitempty"`
@@ -168,6 +169,9 @@ func (s *Store) recoveryTransaction(ctx context.Context, sel RecoverySelector, f
 }
 func (s *Store) InspectRecovery(ctx context.Context, sel RecoverySelector, actor string) (RecoveryView, error) {
 	view, err := s.recoveryTransaction(ctx, sel, func(c *sql.Conn, _ Record, v *RecoveryView) error {
+		if _, e := refusalLookup(ctx, c, v); e == nil {
+			v.RefusalHint = "Use weft dispatch-recovery settle-refused with the same selector, --actor and --reason. The provider must confirm final refusal and no active session or lease."
+		}
 		return appendAudit(ctx, c, v, actor, "inspect", nil)
 	})
 	return publicRecoveryView(view), err

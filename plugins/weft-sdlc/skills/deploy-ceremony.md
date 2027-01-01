@@ -67,14 +67,31 @@ the doc wins.
 
 ## Measure The Release Diff Before The First Review Call
 
-Before the first release-scoped review call, measure the release diff (the
-release's base ref to the deploy commit) and compare it with your review
-provider's per-call capacity. Take that capacity from the provider itself, for
-example from an INCOMPLETE result, which names the files it covered and the
-ones it did not; never from a number copied into a doc. Estimate the number of
-review calls as the diff divided by that capacity.
+When the active provider offers its own release review, run it and act on its
+answer. Total diff size alone is never a reason to skip that review or to
+request the audited bypass. Size goes to the operator only after the provider
+itself refuses or returns INCOMPLETE.
 
-If the estimate is more than a few calls, bring the scope decision to the
+Before the first release-scoped review call, measure the release diff (the
+release's base ref to the deploy commit) with `git diff <base> HEAD | wc -c`
+and the changed file count, and compare both with the limits named in your
+review provider's most recent size report or refusal. Take that capacity from
+the provider itself, for example from an INCOMPLETE result, which names the
+files it covered and the ones it did not; never from a number copied into a
+doc. One complete release review must cover the release.
+
+**Size by the subset the provider actually reviews.** When the review
+provider's release review selects and reports a subset of the release diff,
+size the release by that reported subset and the provider's limits for it. The
+whole-diff comparison remains for providers that review every file, including
+weft-local's default static pass. Subset sizing helps only the release review:
+each task's change review still covers its whole change, so a large task still
+needs splitting. At planning time the subset is an estimate of the files
+several tasks will touch, so related tasks are still grouped and a release of
+unrelated tasks risks a full read.
+
+If the cumulative diff exceeds the provider's limits, move unstarted tasks to a
+follow-up release before crossing them, and bring the scope decision to the
 operator up front, before spending any review calls. Follow Operator decisions
 below. The operator can split the release or accept
 the cost knowingly. Discovering it after a run of INCOMPLETE reviews
@@ -160,6 +177,21 @@ The checks:
    belong to the active review and storage provider, not this generic skill.
    Follow the active provider's shipped ceremony skill when it provides one;
    that provider skill supersedes this procedure wherever they differ.
+
+   First determine whether the active review provider supports a release
+   review kind: run `weft code review --help` and check whether it lists
+   `--review-kind` with a description that accepts `release`. When it does,
+   use the release-kind command:
+   ```text
+   weft code review --review-kind release --release-id <id> \
+     --root <absolute-deploy-root> \
+     --code-files '["path/one.go","path/two.go"]' \
+     --guidance "<what shipped + what the reviewer should scrutinize>"
+   ```
+   Do not pass `--base-ref` with the release kind. Follow the provider's
+   ceremony skill for any window argument and for which paths to list.
+   Otherwise, use the existing release-scoped command without
+   `--review-kind`, shown below for weft-local.
 
    For weft-local, derive the file set from the release's merged pull
    requests, confirming the task appears in each PR's title or body, then diff

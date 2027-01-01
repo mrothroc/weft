@@ -258,21 +258,26 @@ workspaces and read-only recovery guidance; `weft adhoc recover-binding` audits
 and settles one retained task binding. Never edit runtime authority files by
 hand.
 
-The run's final outcome line prints `gate_evaluations_command` for a
-stored-task run. Run that command, or
+When the plugin serving the `tasks` tool declares the `list_gate_evaluations`
+action (as weft-local does), the run's final outcome line prints
+`gate_evaluations_command` for a stored-task run. Run that command, or
 `weft tasks list_gate_evaluations --task-id <id>`, to list the run's gate
-evaluations and their outcomes.
+evaluations and their outcomes. When the serving plugin does not declare that
+action, the text outcome instead gives a hint pointing to
+`weft run inspect --run-id <id>` and the JSON outcome omits
+`gate_evaluations_command`; the run's gate verdicts stay readable in the
+existing run output and through `weft run inspect --run-id <id>`.
 
-#### The quiet-mirror interim rule
+#### The private ad hoc store
 
-Until the external-effect write-boundary redesign lands, dispatch ad hoc runs on
-an active repository from an enrolled clone whose origin is a local mirror that
-nobody else pushes to. Refresh the mirror before dispatch, never during a run.
-The core external-effect guard observes the run's remotes, so any concurrent
-push to a shared remote ends the run with `EXTERNAL_EFFECT_RECOVERY_REQUIRED`
-attribution `attribution_unavailable`. The rule comes from the core guard, so it
-applies to OSS users too. See KB fab55071, and KB 3a20cf96 for the operating
-practice.
+Ad hoc dispatch always provisions a private Git store for the lease, so users no longer need a separate clone whose origin is a local mirror
+refreshed before dispatch. Enrollment (`weft adhoc enroll`) is still required. The store isolates configured remote destinations under cooperative
+execution; it provides no network confinement. Runs never push, and the result
+still lands on a local branch `weft/lease/<id>` in the source repository. See
+[ad hoc private-store behavior](https://github.com/mrothroc/weft/blob/main/docs/architecture/adhoc-private-store.md).
+Hosts older than the first weft release containing the private store still need
+the historical quiet-mirror setup: an enrolled clone whose origin is a local
+mirror nobody else pushes to, refreshed before dispatch and never during a run.
 
 ## 4. Choose the next benefit
 

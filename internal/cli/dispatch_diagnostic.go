@@ -68,14 +68,27 @@ func formatDispatchDiagnosticLine(line string, d *dispatch.AdhocDiagnostic, reco
 	return strings.TrimSuffix(line, "\n") + suffix.String() + "\n"
 }
 
+// dispatchRenderOptions carries CLI-only presentation state resolved from the
+// serving plugin catalog, separate from the dispatch use case's outcome.
+type dispatchRenderOptions struct {
+	gateEvaluationsActionDeclared bool
+}
+
+func dispatchRenderOptionsFor(options []dispatchRenderOptions) dispatchRenderOptions {
+	if len(options) == 0 {
+		return dispatchRenderOptions{}
+	}
+	return options[0]
+}
+
 // renderDispatchAs is the one foreground renderer: it selects the final JSON
 // object for --output-format json and the text line otherwise. Callers name it
 // directly so the dispatch ingress guard can see the outcome reach it.
-func renderDispatchAs(format string, out io.Writer, result dispatch.DispatchOutcome, err error) error {
+func renderDispatchAs(format string, out io.Writer, result dispatch.DispatchOutcome, err error, options ...dispatchRenderOptions) error {
 	if format == "json" {
-		return renderDispatchJSON(out, result, err)
+		return renderDispatchJSON(out, result, err, options...)
 	}
-	return renderDispatchOutcome(out, result, err)
+	return renderDispatchOutcome(out, result, err, options...)
 }
 
 func poolAdmissionRefusalLine(output string, diagnostic *dispatch.AdhocDiagnostic) string {
@@ -106,7 +119,8 @@ func dispatchDisputeDiagnostics(result dispatch.DispatchOutcome) []executor.Gate
 	return diagnostics
 }
 
-func renderDispatchJSON(out io.Writer, result dispatch.DispatchOutcome, err error) error {
+func renderDispatchJSON(out io.Writer, result dispatch.DispatchOutcome, err error, options ...dispatchRenderOptions) error {
+	opts := dispatchRenderOptionsFor(options)
 	status, code := classifyDispatch(result, err)
 	resultRef := result.Result
 	if resultRef != nil {
@@ -122,6 +136,7 @@ func renderDispatchJSON(out io.Writer, result dispatch.DispatchOutcome, err erro
 		return outcomePublicationError(publishErr, err)
 	}
 	observation := struct {
+		dispatch.ClaimReport
 		DetachedWarning *dispatch.DetachedWarning `json:"detached_process_warning,omitempty"`
 		dispatch.EnqueueResult
 		Outcome           string                        `json:"outcome"`
@@ -156,8 +171,8 @@ func renderDispatchJSON(out io.Writer, result dispatch.DispatchOutcome, err erro
 		StageProvenance        []executor.StageEngineProvenance `json:"stage_provenance,omitempty"`
 		*dispatch.AdhocDiagnostic
 	}{
-		DetachedWarning: result.DetachedWarning,
-		EnqueueResult:   view.EnqueueResult, Outcome: status, ExitCode: code, Placement: "adhoc", RunID: result.RunID,
+		ClaimReport: result.ClaimReport, DetachedWarning: result.DetachedWarning,
+		EnqueueResult: view.EnqueueResult, Outcome: status, ExitCode: code, Placement: "adhoc", RunID: result.RunID,
 		AdmissionKey: result.AdmissionKey, DispatchedAt: result.DispatchedAt,
 		ProviderTerminal: view.Provider, ReportKind: view.Kind, CodeReviewStatus: view.CodeReviewStatus, Result: resultRef, Range: result.RangeCompletion,
 		Gates: dispatchGateRoster(result.Observation), GateRosterSource: dispatchGateRosterSource(result.Observation),
@@ -169,7 +184,7 @@ func renderDispatchJSON(out io.Writer, result dispatch.DispatchOutcome, err erro
 		RunTimeout:             result.RunTimeout,
 		GateDiagnostics:        result.GateDiagnostics(),
 		DisputeDiagnostics:     dispatchDisputeDiagnostics(result),
-		GateEvaluationsCommand: gateEvaluationsCommand(result.TaskID),
+		GateEvaluationsCommand: gateEvaluationsCommand(result.TaskID, opts.gateEvaluationsActionDeclared),
 		AdhocDiagnostic:        view.Diagnostic,
 	}
 	if result.Observation != nil {
@@ -212,6 +227,7 @@ type gateEvaluationJSON struct {
 	TaskID              string                   `json:"task_id"`
 	Engine              string                   `json:"engine"`
 	Model               string                   `json:"model"`
+	Effort              string                   `json:"effort,omitempty"`
 	Provider            string                   `json:"provider"`
 	GateName            string                   `json:"gate_name"`
 	Attempt             int                      `json:"attempt"`
@@ -219,6 +235,8 @@ type gateEvaluationJSON struct {
 	EvaluatedPass       *bool                    `json:"evaluated_pass,omitempty"`
 	Violations          []gate.Violation         `json:"violations"`
 	NotApplicableGates  []string                 `json:"not_applicable_gates,omitempty"`
+	StartedAt           string                   `json:"started_at,omitempty"`
+	FinishedAt          string                   `json:"finished_at,omitempty"`
 }
 
 func newGateEvaluationJSON(record executor.GateEvaluationRecord) gateEvaluationJSON {
@@ -228,7 +246,7 @@ func newGateEvaluationJSON(record executor.GateEvaluationRecord) gateEvaluationJ
 		FromState: record.FromState, ToState: record.ToState, Outcome: record.Outcome,
 		PolicyAction: record.PolicyAction, GateReason: record.GateReason,
 		UnavailableReason: record.UnavailableReason, Diagnostic: record.Diagnostic,
-		TaskID: record.TaskID, Engine: record.Engine, Model: record.Model,
+		TaskID: record.TaskID, Engine: record.Engine, Model: record.Model, Effort: record.Effort,
 		Provider: record.Provider, GateName: record.GateName, Attempt: record.Attempt,
 		Passed: record.Passed, EvaluatedPass: record.EvaluatedPass,
 		Violations: record.Violations, NotApplicableGates: record.NotApplicableGates,

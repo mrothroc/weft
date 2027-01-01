@@ -61,7 +61,24 @@ func DecodeAdhocAuditedReleaseCommand(raw json.RawMessage) (AdhocAuditedReleaseC
 // acquisition. Audited release never carries ordinary command fields.
 func DecodeAdhocOperationCommand(op AdhocEffectOperation) (TaskAdhocCommand, error) {
 	if op.Kind != AdhocAuditedRelease {
-		return DecodeTaskAdhocCommand(op.Command)
+		cmd, err := DecodeTaskAdhocCommand(op.Command)
+		if err != nil {
+			return cmd, err
+		}
+		if cmd.ArtifactEscalationVersion != 0 {
+			b := cmd.Artifact.Binding
+			if op.Kind != "artifact" || op.Run.Placement != "adhoc" || op.OperationID != cmd.Artifact.OperationKey ||
+				b.TaskRef != op.Scope.TaskRef || b.RunID != op.Run.RunID || b.Attempt != op.Run.Attempt || b.Generation != op.LeaseGeneration {
+				return TaskAdhocCommand{}, AdhocReferenceFailure("adhoc_reference_invalid")
+			}
+		}
+		if cmd.Fix != nil && (op.Kind != "reserve" || op.Scope != cmd.Fix.Position.Scope || op.Run.PredecessorRunID != cmd.Fix.Position.RunID || op.Run.Placement != "adhoc") {
+			return TaskAdhocCommand{}, AdhocReferenceFailure("adhoc_reference_invalid")
+		}
+		if policy := cmd.ClaimPolicy; policy != nil && (op.Kind != "reserve" || policy.Version != 1 || (policy.Handoff != nil && !policy.Handoff.Valid())) {
+			return TaskAdhocCommand{}, AdhocReferenceFailure("adhoc_reference_invalid")
+		}
+		return cmd, err
 	}
 	c, err := DecodeAdhocAuditedReleaseCommand(op.Command)
 	if err != nil || c.Owner != (AdhocReleaseOwner{op.BindingID, op.ReservationID, op.ActorID}) || c.Receipt.RunID != op.Run.RunID || c.Receipt.Attempt != op.Run.Attempt || c.Receipt.Generation != op.LeaseGeneration {

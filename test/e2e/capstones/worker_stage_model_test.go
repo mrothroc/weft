@@ -32,7 +32,7 @@ func asStageModelReceivedLease(t *testing.T, binary string) {
 			// `execution: {}` stage runs a codex native session with --json, so the
 			// fake already emits the native event stream and the positive control
 			// needs no private patch. The launch witness stays in the shared fake.
-			shadow := asInstallShadowPlugin(t, f, "passthrough")
+			shadow := asInstallShadowPlugin(t, f, "")
 			real := filepath.Join(shadow, "bin", "weft-local.real")
 			// Build the provider worker from this source, never an old staged payload.
 			// It is private fixture output; the tracked bundled tree remains untouched.

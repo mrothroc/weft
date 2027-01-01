@@ -138,6 +138,10 @@ func (b *pluginSchedulerBackend) RecordGateEvaluation(ctx context.Context, recor
 	// The serving plugin id is host-side evidence, not scheduler wire data: an
 	// external provider records the verdict, not which local plugin served it.
 	// Clearing it keeps the scheduler digest and encoding profile unchanged.
+	record, err := daemonproto.GateAuditFor(b.router.Binding("daemon").Capabilities).Project(record)
+	if err != nil {
+		return err
+	}
 	record.Provider = ""
 	return newPluginLifecycleBackend(b.router).schedulerCommand(ctx, record.TaskID, daemonproto.SchedulerLifecycleCommand{Kind: "gate_evaluation", Record: &record}, nil)
 }

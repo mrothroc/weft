@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/exec"
 	"strings"
+	"time"
 
 	"wefthq.dev/weft/core/executor"
 	"wefthq.dev/weft/core/gate"
@@ -161,6 +162,10 @@ func (w *WorkflowRunner) executeWorkAttempt(
 	}
 	state := def.States[workState]
 	state.Name = workState
+	hasInput := w.stageInput.matches(def, state)
+	if hasInput && len(state.Outputs) > 0 {
+		return gate.StageOutput{}, executor.ArtifactFailure("ARTIFACT_DECLARATION_INVALID", nil)
+	}
 	if w.placementProfile == (executor.PlacementExecutionProfile{}) {
 		if err := executor.CheckStageExecution(w.executionMode(), lease.Run.Placement, state); err != nil {
 			return gate.StageOutput{}, err
@@ -247,8 +252,16 @@ func (w *WorkflowRunner) executeWorkAttempt(
 			return gate.StageOutput{}, err
 		}
 	}
-	execCtx, releaseExec := executor.ExecutionLaunchAttemptContext(ctx, executor.EffectiveExecutionTimeout(*lease))
 	invocation := *lease
+	if hasInput {
+		if err := w.applyStageInput(ctx, &invocation, visit); err != nil {
+			return gate.StageOutput{}, w.artifactStageError(ctx, lease, workspace, workState, err)
+		}
+	}
+	if err := w.applyInitialWork(ctx, &invocation, workState, visit, hasInput); err != nil {
+		return gate.StageOutput{}, w.artifactStageError(ctx, lease, workspace, workState, err)
+	}
+	execCtx, releaseExec := executor.ExecutionLaunchAttemptContext(ctx, executor.EffectiveExecutionTimeout(*lease))
 	if artifacts != nil {
 		instructions, _ := json.Marshal(artifacts.request.Outputs)
 		extractor := w.promptExtractor()
@@ -441,9 +454,11 @@ func (w *WorkflowRunner) evaluateGateSequence(
 			"to", gateTo,
 			"attempt", attempt+1,
 		)
+		gateStarted := time.Now().UTC()
 		routeCtx := observeGateRoute(ctx, gn)
 		gateCtx := w.dispute.gateContext(routeCtx, gateFrom, gateTo, gn)
 		result, gateErr := w.retryWorkflowGate(gateCtx, workState, gn, gateOutput, lease, workspace, passedGateResults, attempt, progressPct, plan)
+		executor.RecordGateStepTiming(ctx, gn, gateFrom, gateTo, attempt+1, gateStarted, time.Now().UTC())
 		if executor.RunDeadlineExceeded(ctx) {
 			return gateSequenceResult{}, errors.Join(context.DeadlineExceeded, gateErr)
 		}
@@ -624,7 +639,13 @@ func (w *WorkflowRunner) handleGateRejection(
 
 	// Check omega-based early escalation only when human policy did not end the lease.
 	if w.omegaQuerier != nil {
-		omega, stable := w.omegaQuerier.GetEngineOmegaAtGate(ctx, lease.RequiredEngine, rejectedGate)
+		var omega float64
+		var stable bool
+		if q, ok := w.omegaQuerier.(ScopedOmegaQuerier); ok {
+			omega, stable = q.GetOmega(ctx, OmegaQuery{TaskID: lease.TaskID, Engine: lease.RequiredEngine, Model: lease.Contract.Model, Effort: lease.StageEffort(), GateName: rejectedGate})
+		} else if lease.StageEffort() == "" {
+			omega, stable = w.omegaQuerier.GetEngineOmegaAtGate(ctx, lease.RequiredEngine, rejectedGate)
+		}
 		if stable && omega > w.getOmegaThreshold() {
 			slog.Info("omega exceeds threshold, escalating",
 				"task_id", lease.TaskID,

@@ -2,7 +2,9 @@ package dispatch
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"math"
 	"time"
 
 	"wefthq.dev/weft/core/executor"
@@ -135,16 +137,9 @@ func (s *Service) observeAdhocGateLimit(ctx context.Context, wf *executor.Workfl
 	if wf == nil || s.deps.GateContextValidator == nil {
 		return "", 0, nil
 	}
-	def, err := wf.EffectiveDefinition()
-	if err != nil {
-		return "", 0, err
-	}
-	mode, err := executor.ExecutionModeForPlacement(placement, def, contract, wf.StartState, wf.TargetState)
-	if err != nil {
-		return "", 0, err
-	}
 	capture := &gateContextCapture{inner: s.deps.GateContextValidator}
-	if err := worker.ValidateWorkerGateContext(ctx, def, wf.StartState, wf.TargetState, mode, plan, capture); err != nil {
+	def, err := s.validateGateContext(ctx, wf, placement, contract, plan, capture)
+	if err != nil {
 		return "", 0, err
 	}
 	names := adhocBoundGateNames(def)
@@ -197,4 +192,54 @@ func largestGateRequestLimit(names []string, declarations map[string]process.Gat
 		}
 	}
 	return gate, required
+}
+
+func gateBudgetFailure(out DispatchOutcome, err error) (*executor.GateRunBudgetError, bool) {
+	var budget *executor.GateRunBudgetError
+	var handled *executor.HandledRunError
+	if out.Placement != "adhoc" || !errors.As(err, &budget) || !errors.As(err, &handled) || handled.Reason != executor.GateRunBudgetReason {
+		return nil, false
+	}
+	// A joined delivery or recovery error takes precedence over the cause.
+	if outcome, _ := ClassifyOutcome(out, err); outcome != "failed" {
+		return nil, false
+	}
+	return budget, true
+}
+
+// Recommend the next full minute beyond the observed prefix plus one request.
+func gateRetryTimeout(b *executor.GateRunBudgetError) time.Duration {
+	spent := b.Effective - b.Remaining
+	const maxDuration = time.Duration(math.MaxInt64)
+	if spent > maxDuration-b.Required {
+		return 0
+	}
+	minimum := spent + b.Required
+	if minimum >= maxDuration.Truncate(time.Minute) {
+		return maxDuration
+	}
+	return minimum.Truncate(time.Minute) + time.Minute
+}
+
+func (d *AdhocDiagnostic) setGateBudget(out DispatchOutcome, b *executor.GateRunBudgetError) {
+	d.ErrorKind = "adhoc_dispatch_gate_budget_exhausted"
+	d.ReasonCode = executor.GateRunBudgetReason
+	d.Cause = fmt.Sprintf("The run budget ran out for starting gate %q. It needed %s and had %s remaining.", b.Gate, b.Required, b.Remaining)
+	d.Message = b.Error()
+	d.Details = map[string]any{"gate": b.Gate, "required": b.Required.String(), "remaining": b.Remaining.String(), "effective": b.Effective.String()}
+	d.NextStep = "The observed work and request exceed the maximum representable --timeout."
+	if retry := gateRetryTimeout(b); retry > 0 {
+		d.Details["recommended_timeout"] = retry.String()
+		d.NextStep = fmt.Sprintf("Retry with --timeout %s for the work observed so far. Allow more for further stages or revisions.", retry)
+	}
+	d.NextStep += " Inspect any partial result first. A fresh run does not reuse the failed workspace or head."
+	if out.TaskID != "" && (out.Recovery == nil || (out.Recovery.BindingID == "" && out.Recovery.BindingScan == "")) {
+		id := shellWord(out.TaskID)
+		d.NextStep += " Check `weft tasks get --task-id=" + id + "`."
+		if out.previousStatus != "" {
+			command := "weft tasks update --task-id=" + id + " --status=" + shellWord(out.previousStatus) + ` --agent-id="$(id -un)" --reason='Run budget exhausted before gate evaluation'`
+			d.Details["restore_command"] = command
+			d.NextStep += " If unclaimed and no longer claimable, restore the prior status only if the provider permits it. Use `" + command + "`."
+		}
+	}
 }

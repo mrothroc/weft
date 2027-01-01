@@ -186,7 +186,7 @@ func (h *Handler) Claim(ctx context.Context, taskID string, actor Actor, opts ..
 			// authorship mechanism — an operator reading "task X: ... : task X:
 			// ..." learns nothing from the repetition and trusts the message
 			// less for it.
-			return nil, fmt.Errorf("%s: %w", res.Reason, ErrInvalid)
+			return nil, &ClaimAuthorshipDenied{Outcome: res.Outcome, Reason: res.Reason}
 		}
 		authorship = &ClaimAuthorshipSummary{Outcome: res.Outcome, Reason: res.Reason}
 		if res.Outcome != ClaimAuthorshipOutcomeMatch && res.Outcome != ClaimAuthorshipOutcomeNotApplicable {

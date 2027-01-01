@@ -186,6 +186,10 @@ func (b *pluginWorkerBackend) RecordGateEvaluation(ctx context.Context, record e
 	// The serving plugin id is host-side evidence, not worker wire data; the
 	// plugin store records the verdict, not which local plugin served it, and an
 	// empty field stays out of the shared record encoding.
+	record, err := daemonproto.GateAuditFor(b.router.Binding("daemon").Capabilities).Project(record)
+	if err != nil {
+		return err
+	}
 	record.Provider = ""
 	return b.route(ctx, hostproto.MethodWorkerGateEvaluation, hostproto.WorkerGateEvaluationParams{WorkerExecutionBinding: daemonproto.BindingFromContext(ctx), Record: record}, nil)
 }

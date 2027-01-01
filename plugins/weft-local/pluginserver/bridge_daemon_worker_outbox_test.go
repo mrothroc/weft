@@ -406,3 +406,59 @@ func TestStoredFindingRedacted(t *testing.T) {
 		}
 	}
 }
+
+func TestGateFindingDetailInPendingLists(t *testing.T) {
+	s, root := newEscalateCrashStore(t)
+	b := newEscalateCrashBackend(t, s, root)
+	task := seedEscalateCrashTask(t, b, s, t.Context())
+	ctx := executor.WithDiagnosticSanitizer(t.Context(), func(raw string) string {
+		return redaction.SanitizeDiagnosticForPublication(raw, []string{root})
+	})
+	secret := "sk-" + strings.Repeat("x", 20)
+	msg := strings.Repeat("cache over budget. ", 35) + secret + " " + root + "/config GOCACHE='/private/cache/build' go clean -cache"
+	e := outboxEvent()
+	executor.GateReviewPrompt(ctx, executor.EscalationPromptInput{Gate: "verification", Findings: []gate.Violation{{Description: msg}}}, []any{workflow.ViolationPolicy{ActionClass: workflow.ActionEscalate, Question: "Retry?"}}, workflow.NewProvider()).Apply(&e)
+	if err := sendOutboxEvent(b, task.ID, e); err != nil {
+		t.Fatal(err)
+	}
+	p, err := weftlocal.New("", weftlocal.WithStore(s), weftlocal.WithProjectRoot(root))
+	if err != nil {
+		t.Fatal(err)
+	}
+	read := func(tool string, params map[string]string, dst any) {
+		t.Helper()
+		params["task_id"] = task.ID
+		args, err := json.Marshal(params)
+		if err != nil {
+			t.Fatal(err)
+		}
+		raw, err := p.HandleRequest(t.Context(), tool, args)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := json.Unmarshal(raw, dst); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var page struct{ Items []model.HumanDecisionRequest }
+	read("decisions", map[string]string{"action": "list", "view": "requests", "project_id": task.ProjectID}, &page)
+	var inbox struct{ Data []daemonesc.Escalation }
+	read("tasks", map[string]string{"action": "list_escalations"}, &inbox)
+	if len(page.Items) != 1 || len(inbox.Data) != 1 {
+		t.Fatalf("requests=%d pending=%d", len(page.Items), len(inbox.Data))
+	}
+	req, row := page.Items[0], inbox.Data[0]
+	if req.EscalationID != row.ID || req.Question != row.Question || req.State != "pending" || !strings.HasPrefix(req.Question, "Retry? ") || !strings.Contains(req.Question, "Question shortened.") || !strings.Contains(req.Question, "weft worker escalations") || !strings.Contains(req.Question, "metadata.finding_detail") {
+		t.Fatal(req.Question)
+	}
+	detail := row.Metadata["finding_detail"]
+	if !strings.HasSuffix(detail, "[REDACTED] <root>/config GOCACHE='<path>' go clean -cache") || strings.Contains(detail, secret) || strings.Contains(detail, root) || strings.Contains(detail, "/private/cache") {
+		t.Fatalf("unexpected published fixture: %q", detail)
+	}
+	store := daemonesc.NewLazyStore(filepath.Join(root, ".weft", "daemon.db"))
+	defer func() { _ = store.Close() }()
+	report, err := daemonesc.NewPendingReader(store, nil, nil).Read(t.Context())
+	if err != nil || len(report.Escalations) != 1 || report.Escalations[0].ID != row.ID || report.Escalations[0].Metadata["finding_detail"] != detail {
+		t.Fatalf("worker lookup failed: %v", err)
+	}
+}

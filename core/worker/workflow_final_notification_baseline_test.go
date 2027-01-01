@@ -90,6 +90,10 @@ func TestWorkflowFinalNotificationBaseline(t *testing.T) {
 					if deadline.IsZero() || time.Until(deadline) > executor.TerminalDrainBudget {
 						t.Fatalf("final entry lacks bounded window: %v", deadline)
 					}
+					if prepared.deadline.Before(deadline) || time.Until(prepared.deadline) > 3*executor.TerminalDrainBudget {
+						t.Fatal("invalid phase deadline")
+					}
+					deadline = prepared.deadline
 					cancel()
 					if ctx.Err() != nil {
 						t.Fatalf("authorized final entry canceled by shutdown: %v", ctx.Err())

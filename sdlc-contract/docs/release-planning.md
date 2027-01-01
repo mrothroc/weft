@@ -150,7 +150,7 @@ friction logs observed each item here as a prerequisite or friction point.
 | Engine CLI installed and registered | `command -v <engine>` for a built-in adapter (`claude`, `codex`, `pi`, `opencode`). If the executable name differs from the adapter, register it with `weft init add-executor <name> --adapter <adapter> --binary <absolute-path>`, then check `.weft/daemon.yaml` with `grep -nE 'adapter:\|binary_path:' .weft/daemon.yaml`. |
 | Engine logged in and authenticated | `claude auth status` or `codex login status`; for `pi` and `opencode`, check the engine's own provider login or config because they have no login-status command. |
 | A model selected for a native-session adapter (`codex` or `pi`) | `weft tasks dispatch --help` (for `--model`); check configured defaults with `grep -n 'model:' .weft/daemon.yaml` and `weft workflow show \| grep -n 'model:'`; pass `--model <model>` supported by the user's account. |
-| A committed, clean baseline in the source checkout | `git rev-parse HEAD` and `git status --porcelain` (empty output). For an active repository, also follow the quiet-mirror interim rule in `executor-adapters` or `first-use`. |
+| A committed, clean baseline in the source checkout | `git rev-parse HEAD` and `git status --porcelain` (empty output). Ad hoc dispatch provisions a private store, so no separate mirror clone is needed ([ad hoc private-store behavior](https://github.com/mrothroc/weft/blob/main/docs/architecture/adhoc-private-store.md)); hosts older than the first weft release containing it still need the historical quiet-mirror setup. |
 | Repository Git hooks installed and caches writable inside the engine sandbox | `test -x "$(git rev-parse --git-path hooks/pre-commit)"` (or the repository's hook-install command, such as `make hooks`); check `go env GOCACHE` and `printf '%s\n' "${GOCACHE:-}" "${GOLANGCI_LINT_CACHE:-}"`, pointing caches at `TMPDIR` or an allowlisted path if the engine's sandbox denies the default. |
 | Task prerequisites and acceptance commands | `command -v <tool>` for every tool the task names, and run each acceptance command (`<acceptance-command>`) before dispatch. |
 | Ad hoc issuer authority enrolled | `weft adhoc enroll --root <absolute-existing-checkout>` and verify with `weft adhoc enroll --root <checkout> --json`. A storage provider may require its own issuer enrollment; `weft auth status` names the active provider. |
@@ -286,18 +286,33 @@ and "Planning From the Backlog" below.
 
 ### Release Size and Deploy-Review Cost
 
-A release deploys only after one complete release-scoped code review, so its
-size sets its review cost. Estimate that cost while planning, and again whenever
-the release grows: the number of review calls is about the total release diff
-divided by your review provider's per-call capacity. Take that capacity from
-your own provider's report, never from a number in this doc. A provider's
-INCOMPLETE result names the files it covered and the ones it did not, which
-shows where its capacity ran out. This matches plan-breakdown's rule: know your
-provider's limits from the provider, not from the skill.
+A release deploys only after one complete release-scoped code review. One
+complete release review must cover the release at the deploy commit; approvals
+from separate calls or themed groups do not combine on weft-local. A release's
+size therefore sets its review cost. Task count does not predict review size:
+the roster advisory above is not a review-size estimate. Size by the reviewed
+diff instead, measuring the cumulative release diff with
+`git diff <base> HEAD | wc -c` and its changed file count, and compare both
+with the limits named in your review provider's most recent size report or
+refusal. Take those limits from your own provider's report, never from a number
+in this doc. A provider's INCOMPLETE result names the files it covered and the
+ones it did not, which shows where its capacity ran out. This matches
+plan-breakdown's rule: know your provider's limits from the provider, not from
+the skill.
 
-A release whose estimate exceeds a few review calls must be split before it
-starts. One release that kept absorbing work, about 84 tasks over three weeks,
-needed about 60 review calls at deploy time; the cost was spent because nobody
+A range-scoped review counts every first-parent commit in its window,
+including interleaved commits from other releases, not only the release's own
+merged PRs. Re-measure the cumulative release diff after each merge and move
+unstarted tasks to a follow-up release before crossing the provider's limits.
+
+Split a release before its tasks merge. Never move a completed (merged) task
+between releases: change evidence is bound to the release named at review time
+and cannot be renewed after main passes the squash. If a merged release is too
+big, keep its tasks together and bring the size decision to the operator
+instead of splitting completed tasks across releases.
+
+One release that kept absorbing work, about 84 tasks over three weeks, needed
+about 60 review calls at deploy time; the cost was spent because nobody
 measured it while the release was still small enough to split.
 
 ### Release Verification Is Proportionate

@@ -6,7 +6,8 @@ import (
 	"time"
 )
 
-// TerminalDrainBudget bounds terminal delivery and checkpoint cleanup.
+// TerminalDrainBudget bounds each terminal write and checkpoint cleanup.
+// Prepared workflow completion has at most three such intervals in total.
 const TerminalDrainBudget = 5 * time.Second
 
 // TerminalReportKind identifies a terminal operation submitted to TaskSource.

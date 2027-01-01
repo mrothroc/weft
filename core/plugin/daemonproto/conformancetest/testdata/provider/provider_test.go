@@ -15,6 +15,7 @@ import (
 	"wefthq.dev/weft/core/executor"
 	"wefthq.dev/weft/core/plugin/daemonproto"
 	"wefthq.dev/weft/core/plugin/daemonproto/conformancetest"
+	"wefthq.dev/weft/core/process"
 )
 
 type reservation struct {
@@ -289,8 +290,36 @@ func TestConformance(t *testing.T) {
 	})
 	p := newProvider()
 	conformancetest.RunArtifactHooks(t, p.invoke)
+	t.Run("artifact-protected-prepare", func(t *testing.T) {
+		r := executor.ArtifactRequest{
+			Version: 1, Phase: "prepare", Hook: process.ArtifactHook{Version: 1, Handler: "opaque"},
+			Binding: executor.ArtifactBinding{Actor: "candidate", TaskRef: "subject", RunID: "attempt", Attempt: 1, Generation: "1", Stage: "compose", Visit: 1, WorkflowDigest: "sha"},
+		}
+		executor.SealArtifactRequest(&r)
+		hooks := protectedArtifact{owner: "incumbent", publishOnly: os.Getenv("CONFORMANCE_FAULT") == "artifact-publish-only"}
+		conformancetest.RunArtifactPrepareConflict(t, hooks, r, hooks.owner, "release")
+		r.Binding.Actor, r.Binding.RunID = hooks.owner, "owner-run"
+		executor.SealArtifactRequest(&r)
+		conformancetest.RunArtifactPrepareAllowed(t, hooks, r, "protected", "original")
+	})
 }
 
 func TestResolvePoolOptionsWire(t *testing.T) {
 	conformancetest.RunResolvePoolOptionsWire(t)
+}
+
+// The faulty implementation advertises the same capabilities and would
+// reject a stale writer at publication, after the cost of running it.
+type protectedArtifact struct {
+	owner       string
+	publishOnly bool
+}
+
+func (protectedArtifact) Contract(context.Context) error { return nil }
+
+func (h protectedArtifact) Invoke(_ context.Context, r executor.ArtifactRequest) (executor.ArtifactAck, error) {
+	if os.Getenv("CONFORMANCE_FAULT") == "artifact-refuse-all" || r.Binding.Actor != h.owner && (r.Phase == "publish" || !h.publishOnly) {
+		return executor.ArtifactAck{}, executor.ArtifactFailure("ARTIFACT_REVISION_CONFLICT", errors.New("wait for "+h.owner+" to release the artifact"))
+	}
+	return executor.ArtifactAck{Version: r.Version, Phase: r.Phase, Binding: r.Binding, OperationKey: r.OperationKey, InputDigest: r.InputDigest, StoredRef: "protected", Revision: "original"}, nil
 }

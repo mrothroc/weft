@@ -8,8 +8,10 @@ import (
 	"log/slog"
 	"strings"
 
+	coreexec "wefthq.dev/weft/core/executor"
 	"wefthq.dev/weft/internal/daemon"
 	"wefthq.dev/weft/internal/executor"
+	"wefthq.dev/weft/plugins/weft-local/internal/designapproval"
 	"wefthq.dev/weft/plugins/weft-local/internal/executorprompt"
 	"wefthq.dev/weft/plugins/weft-local/internal/model"
 	pluginreview "wefthq.dev/weft/plugins/weft-local/internal/review"
@@ -157,13 +159,25 @@ func (h *SDLCHydrator) Hydrate(ctx context.Context, contextMap map[string]any) (
 	// weft must not invent an AC key space — this measures a length only.
 	complexitySignal += acItemsComplexity(countAcceptanceItems(task.AcceptanceCriteria))
 	design, err := h.store.GetDesignByTaskID(ctx, taskID)
-	if err != nil && !isNotFoundError(err) {
-		return nil, fmt.Errorf("hydrating design for task %s: %w", taskID, err)
+	if err == nil && design == nil {
+		err = errors.New("empty design lookup result")
 	}
+	if err != nil && !isNotFoundError(err) {
+		return nil, coreexec.ArtifactFailure("ARTIFACT_READ_FAILED", fmt.Errorf("hydrating design for task %s: %w", taskID, err))
+	}
+	input := coreexec.StageInput{Stage: "in_progress", Action: "implement", SourceHandler: "design.store_review", SupersededExtraKey: WeftLocalDesignKey}
+	if err == nil && design.Status == string(model.DesignStatusApproved) {
+		input.StoredRef = design.ID
+		input.Revision = designapproval.ArtifactRevision(design)
+	}
+	extra[coreexec.StageInputKey] = input
+	delete(extra, WeftLocalDesignKey)
 	if err == nil {
-		quest.Context.Extra[WeftLocalDesignKey] = DesignContext{
-			Content:        design.Content,
-			ReviewFeedback: h.latestDesignReviewFeedback(ctx, taskID),
+		if input.StoredRef == "" || len(design.Content) <= coreexec.MaxArtifactBytes {
+			quest.Context.Extra[WeftLocalDesignKey] = DesignContext{
+				Content:        design.Content,
+				ReviewFeedback: h.latestDesignReviewFeedback(ctx, taskID),
+			}
 		}
 		complexitySignal += 2
 	}

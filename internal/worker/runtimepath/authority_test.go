@@ -4,6 +4,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -102,6 +103,38 @@ func TestAuthorityRootRefusesStateAliasOutsideTestHome(t *testing.T) {
 	entries, readErr := os.ReadDir(external)
 	if readErr != nil || len(entries) != 0 {
 		t.Fatalf("authority state alias wrote outside HOME: %v %v", entries, readErr)
+	}
+}
+
+func TestAdhocAuthorityRootModeRefusalNamesAuthorityEnv(t *testing.T) {
+	root := filepath.Join(t.TempDir(), "authority")
+	if err := os.Mkdir(root, 0755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv(AuthorityEnv, root)
+	_, err := AuthorityRoot()
+	if err == nil {
+		t.Fatal("accepted authority root at mode 0755")
+	}
+	if !strings.Contains(err.Error(), AuthorityEnv) {
+		t.Fatalf("authority refusal does not name %s: %v", AuthorityEnv, err)
+	}
+	if strings.Contains(err.Error(), Env) {
+		t.Fatalf("authority refusal names %s instead of %s: %v", Env, AuthorityEnv, err)
+	}
+}
+
+func TestRuntimeDirModeRefusalStillNamesRuntimeEnv(t *testing.T) {
+	root := filepath.Join(t.TempDir(), "runtime")
+	if err := os.Mkdir(root, 0755); err != nil {
+		t.Fatal(err)
+	}
+	_, err := Resolve(root, "")
+	if err == nil {
+		t.Fatal("accepted runtime root at mode 0755")
+	}
+	if !strings.Contains(err.Error(), Env) {
+		t.Fatalf("runtime refusal does not name %s: %v", Env, err)
 	}
 }
 

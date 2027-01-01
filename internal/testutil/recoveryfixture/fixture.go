@@ -14,6 +14,7 @@ import (
 
 	"wefthq.dev/weft/core/execproc"
 	"wefthq.dev/weft/core/executor"
+	"wefthq.dev/weft/core/gate"
 	"wefthq.dev/weft/core/plugin/daemonproto"
 	"wefthq.dev/weft/core/timefmt"
 	"wefthq.dev/weft/internal/daemon/adhoclease"
@@ -25,11 +26,12 @@ import (
 type OpenAttachment func(context.Context, string, runtimepath.Layout, runtimepath.Inputs) (*adhoclease.EffectAttachment, error)
 
 type Fixture struct {
-	Source   string
-	Layout   runtimepath.Layout
-	Host     *adhoclease.Store
-	newStore func(string) *admissionstore.Store
-	open     OpenAttachment
+	Source          string
+	Layout          runtimepath.Layout
+	Host            *adhoclease.Store
+	IssuerDirectory string
+	newStore        func(string) *admissionstore.Store
+	open            OpenAttachment
 }
 
 func New(t *testing.T, newStore func(string) *admissionstore.Store, open OpenAttachment) *Fixture {
@@ -65,7 +67,7 @@ func New(t *testing.T, newStore func(string) *admissionstore.Store, open OpenAtt
 			t.Error(err)
 		}
 	})
-	return &Fixture{Source: source, Layout: layout, Host: host, newStore: newStore, open: open}
+	return &Fixture{Source: source, Layout: layout, Host: host, IssuerDirectory: authorityConfig.IssuerDirectory, newStore: newStore, open: open}
 }
 
 func (f *Fixture) Workspace(t *testing.T, name, fault string) (executor.WorktreeRecord, string) {
@@ -87,6 +89,14 @@ func (f *Fixture) Workspace(t *testing.T, name, fault string) (executor.Worktree
 	if err != nil {
 		t.Fatal(err)
 	}
+	emptyFailure := fault == "empty-fail" || strings.HasPrefix(fault, "provider-empty-fail")
+	if emptyFailure {
+		if err := os.WriteFile(filepath.Join(f.Source, "README"), []byte("base\n"), 0600); err != nil {
+			t.Fatal(err)
+		}
+		clifixture.WorkspaceGit(t, f.Source, "add", "README")
+		clifixture.WorkspaceGit(t, f.Source, "-c", "user.name=Test", "-c", "user.email=test@example.invalid", "-c", "commit.gpgsign=false", "commit", "-m", "base")
+	}
 	ref := g.Run.Lease
 	if fault == "pool" {
 		ref.Token = "pool-token"
@@ -99,8 +109,10 @@ func (f *Fixture) Workspace(t *testing.T, name, fault string) (executor.Worktree
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(ws.RootDir, "retained-output"), bytes.Repeat([]byte("x"), 8192), 0600); err != nil {
-		t.Fatal(err)
+	if !emptyFailure {
+		if err := os.WriteFile(filepath.Join(ws.RootDir, "retained-output"), bytes.Repeat([]byte("x"), 8192), 0600); err != nil {
+			t.Fatal(err)
+		}
 	}
 	if fault == "non-held" {
 		if err := p.(executor.WorkspaceDispositionRecorder).RecordWorkspaceDisposition(t.Context(), ws, executor.WorktreeCleanupReady); err != nil {
@@ -125,7 +137,12 @@ func (f *Fixture) Workspace(t *testing.T, name, fault string) (executor.Worktree
 		if err := f.Host.Fence(t.Context(), g); err != nil {
 			t.Fatal(err)
 		}
-	} else if fault == "terminal-fail" || fault == "drain-recovered-terminal" {
+	} else if emptyFailure && taskRef != "" {
+		f.providerTerminal(t, g, ws, nil, fault == "provider-empty-fail-refused")
+	} else if fault == "empty-fail" || fault == "terminal-fail" || fault == "drain-recovered-terminal" {
+		if emptyFailure {
+			f.observeEmpty(t, g, ws)
+		}
 		op, err := adhoclease.NewOperation("fail", map[string]string{"reason": "fixture failure"})
 		if err != nil {
 			t.Fatal(err)
@@ -156,7 +173,7 @@ func (f *Fixture) Workspace(t *testing.T, name, fault string) (executor.Worktree
 			event.Reason = executor.EscalationReasonGateInvocationBlocked
 		}
 		if taskRef != "" {
-			f.providerEscalation(t, g, event, fault == "provider-refused")
+			f.providerTerminal(t, g, ws, &event, fault == "provider-refused")
 		} else {
 			if err := f.Host.NewReporter(g, nil).AckTask(executor.WithLeaseBinding(t.Context(), g.Binding()), g.Run.Lease.Token); err != nil {
 				t.Fatal(err)
@@ -252,7 +269,7 @@ func (f *Fixture) insertRecoveredDrain(t *testing.T, g adhoclease.Grant) {
 	}
 }
 
-func (f *Fixture) providerEscalation(t *testing.T, g adhoclease.Grant, event executor.EscalationEvent, refused bool) {
+func (f *Fixture) providerTerminal(t *testing.T, g adhoclease.Grant, ws *executor.Workspace, event *executor.EscalationEvent, refused bool) {
 	t.Helper()
 	ctx := t.Context()
 	b, err := f.Host.RequestTaskBinding(ctx, g, "provider", "store", "operator")
@@ -266,7 +283,11 @@ func (f *Fixture) providerEscalation(t *testing.T, g adhoclease.Grant, event exe
 	scope := daemonproto.AdhocEffectScope{Audience: "provider", ProviderNamespace: "namespace", StoreID: "store", ProviderPartition: "partition", TaskRef: g.TaskRef, TaskLifetime: "lifetime", TaskGeneration: "1", SourceRoot: g.SourceRoot}
 	effect := func(kind, phase, refusal string, archivedEvent *executor.EscalationEvent) {
 		t.Helper()
-		command, err := json.Marshal(daemonproto.TaskAdhocCommand{Event: archivedEvent})
+		cmd := daemonproto.TaskAdhocCommand{Event: archivedEvent}
+		if kind == "fail" {
+			cmd.Message = "fixture failure"
+		}
+		command, err := json.Marshal(cmd)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -293,13 +314,42 @@ func (f *Fixture) providerEscalation(t *testing.T, g adhoclease.Grant, event exe
 	if err := f.Host.ActivateTaskBinding(ctx, g, b); err != nil {
 		t.Fatal(err)
 	}
+	kind := "escalate"
+	if event == nil {
+		f.observeEmpty(t, g, ws)
+		kind = "fail"
+	}
 	if refused {
-		effect("escalate", "refused", "fixture policy refusal", &event)
+		effect(kind, "refused", "fixture policy refusal", event)
 	} else {
-		effect("escalate", "closing", "", &event)
+		effect(kind, "closing", "", event)
 	}
 	if err := f.Host.Fence(ctx, g); err != nil {
 		t.Fatal(err)
 	}
 	effect("release", "closed", "", nil)
+}
+
+type emptyEngine struct{}
+
+func (emptyEngine) Execute(context.Context, executor.TaskLease, *executor.Workspace) (gate.StageOutput, error) {
+	return gate.StageOutput{}, nil
+}
+
+func (f *Fixture) observeEmpty(t *testing.T, g adhoclease.Grant, ws *executor.Workspace) {
+	t.Helper()
+	ctx := executor.WithLeaseBinding(t.Context(), g.Binding())
+	ctx = executor.WithManagedEntryCheck(ctx, func(ctx context.Context) error { _, err := f.Host.Renew(ctx, g); return err })
+	lease := executor.TaskLease{Run: g.Run, TaskID: g.TaskRef, LeaseToken: g.Run.Lease.Token, LeaseGeneration: g.Run.Lease.Generation}
+	observer := f.Host.NewProcessObserver(g)
+	nonce := ws.ID
+	if err := observer.BeforeStart(ctx, nonce); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := executor.ExecuteObserved(ctx, ctx, emptyEngine{}, lease, ws, executor.ExternalEffectInvocation{Required: true}); err != nil {
+		t.Fatal(err)
+	}
+	if err := observer.Finished(ctx, execproc.ProcessEvidence{Nonce: nonce, Joined: true, DrainKnown: true}); err != nil {
+		t.Fatal(err)
+	}
 }

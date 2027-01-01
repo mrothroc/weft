@@ -36,7 +36,12 @@ func ReserveAdhocReferenceGuard(ctx context.Context, tx storage.Store, p daemonp
 	if count != 1 {
 		return model.ErrConflict
 	}
-	return nil
+	// Capture the unclaimed entry state before ClaimForCompletionLock changes it.
+	// Reservation, claim and lock share the coordinator's savepoint.
+	_, err = q.ExecContext(ctx, `UPDATE designs SET replacement_binding=?,replacement_revision=NULL
+ WHERE task_id IN (SELECT id FROM tasks WHERE id=? AND status='needs_design' AND coalesce(claimed_by,'')='')
+ AND retired=0 AND status='draft' AND author<>?`, c.BindingID, c.TaskRef, c.ActorID)
+	return err
 }
 
 func RequireAdhocReferenceGuard(ctx context.Context, tx storage.Store, p daemonproto.AdhocEffectParams) (string, error) {

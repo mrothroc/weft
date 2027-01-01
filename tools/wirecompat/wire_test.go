@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -135,5 +136,24 @@ func TestWireCompatibility(t *testing.T) {
 	}
 	for k := range rows {
 		t.Errorf("unused break for %s %s %s", decoder, k.record, k.path)
+	}
+}
+
+// A selected v2 frame must never be sent to an unadvertised strict peer.
+func TestGateAuditPeerMatrix(t *testing.T) {
+	root, err := filepath.Abs("../..")
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw := goOutput(t, root, filepath.Join(root, "go.work"), "run", "-mod=readonly", "./tools/wirecompat/testdata/current.go", "effort")
+	var cases map[string]json.RawMessage
+	if err := json.Unmarshal(raw, &cases); err != nil {
+		t.Fatal(err)
+	}
+	for name, path := range map[string]string{command: "$.gate.effort", worker: "$.record.effort"} {
+		var detail *jsonstrict.Error
+		if err := decode(name, cases[name]); !errors.As(err, &detail) || detail.Rule != "unknown_field" || detail.Path != path {
+			t.Fatalf("misrouted %s: %v", name, err)
+		}
 	}
 }

@@ -148,10 +148,10 @@ func testIssuerTasklessActivation(t *testing.T, complete bool) {
 			t.Fatal("export queried inspect/attach/effects rather than only contract")
 		}
 	}
-	if complete && engine.calls != 2 {
+	if complete && engine.Calls != 2 {
 		t.Fatal("two distinct taskless executions did not reach the engine")
 	}
-	if !complete && engine.calls != 0 {
+	if !complete && engine.Calls != 0 {
 		t.Fatal("boundary control unexpectedly executed an engine")
 	}
 }

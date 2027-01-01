@@ -21,9 +21,9 @@ import (
 	"wefthq.dev/weft/internal/daemon/dispatch"
 	"wefthq.dev/weft/internal/daemon/runcomposition"
 	iexecutor "wefthq.dev/weft/internal/executor"
-	"wefthq.dev/weft/internal/mcp"
 	"wefthq.dev/weft/internal/process"
 	"wefthq.dev/weft/internal/testutil/adhocpolicy"
+	"wefthq.dev/weft/internal/testutil/clifixture"
 	"wefthq.dev/weft/internal/worker/runtimepath"
 )
 
@@ -118,12 +118,16 @@ func TestTasksDispatchRangeReachesForegroundService(t *testing.T) {
 			policy := cliRangePolicy{current: tc.current}
 			gates := &cliRangeGates{}
 			calls := 0
-			provider := adhocpolicy.New(daemonproto.AdhocAttachmentScope{Audience: "fixture", ProviderNamespace: "namespace", StoreID: "store", ProviderPartition: "partition", SourceRoot: root}, func(context.Context, daemonproto.AdhocEffectParams) (string, error) {
+			provider := adhocpolicy.New(daemonproto.AdhocAttachmentScope{Audience: "fixture", ProviderNamespace: "namespace", StoreID: "store", ProviderPartition: "partition", SourceRoot: root}, func(_ context.Context, p daemonproto.AdhocEffectParams) (string, error) {
+				cmd, err := daemonproto.DecodeAdhocOperationCommand(p.Operation)
+				if err != nil || cmd.RangePrecondition == nil || cmd.ClaimPolicy == nil || cmd.ClaimPolicy.Handoff == nil || *cmd.ClaimPolicy.Handoff != (daemonproto.ClaimHandoff{Actor: "X", Reason: "Y"}) {
+					t.Errorf("range reserve lost handoff or precondition: %+v %v", cmd, err)
+				}
 				return "", fmt.Errorf("fixture reserve boundary")
 			})
 			svc := dispatch.NewService(dispatch.Deps{ProjectRoot: root, ProcessResolver: resolver, Hydration: &dispatch.DispatchDeps{Lifecycle: policy, Hydrator: iexecutor.NewMapHydrator()}, WorkflowStartStateResolver: policy, PrerequisitePolicy: func(context.Context, dispatch.DispatchTask, bool) (dispatch.PrerequisiteResult, error) {
 				return dispatch.PrerequisiteResult{MayBegin: true}, nil
-			}, Adhoc: &dispatch.AdhocDeps{RuntimeInputs: runtimepath.Capture(), Capabilities: runcomposition.Capabilities{Gates: gates, Prompts: worker.DefaultPromptContextExtractor()}, TaskOwner: "fixture", ReferenceBootstrap: func(ctx context.Context, authority *adhoclease.Store) (daemonproto.AdhocIssuerBootstrap, error) {
+			}, Adhoc: &dispatch.AdhocDeps{ClaimReporting: true, RuntimeInputs: runtimepath.Capture(), Capabilities: runcomposition.Capabilities{Gates: gates, Prompts: worker.DefaultPromptContextExtractor()}, TaskOwner: "fixture", ReferenceBootstrap: func(ctx context.Context, authority *adhoclease.Store) (daemonproto.AdhocIssuerBootstrap, error) {
 				return authority.ReferenceBootstrap(ctx, "fixture")
 			}, EngineFactory: func(string) (executor.RuntimeEngine, error) {
 				t.Fatal("range admission invoked engine")
@@ -140,9 +144,9 @@ func TestTasksDispatchRangeReachesForegroundService(t *testing.T) {
 				}
 			}}})
 			previous := tasksDispatchInvokerFactory
-			tasksDispatchInvokerFactory = func() (dispatchInvoker, error) { return &cliRangeInvoker{service: svc}, nil }
+			tasksDispatchInvokerFactory = func() (dispatchInvoker, error) { return &clifixture.ForegroundInvoker{Service: svc}, nil }
 			t.Cleanup(func() { tasksDispatchInvokerFactory = previous })
-			tasksDispatchCmd.SetArgs([]string{"task", "--placement", "adhoc", "--executor", "fixture", "--workflow", "opaque", "--root", root, "--stage-range", tc.token})
+			tasksDispatchCmd.SetArgs([]string{"task", "--placement", "adhoc", "--executor", "fixture", "--workflow", "opaque", "--root", root, "--stage-range", tc.token, "--design-cleared-by", " X ", "--design-cleared-reason", " Y "})
 			err = tasksDispatchCmd.Execute()
 			if err == nil || !strings.Contains(err.Error(), tc.reason) {
 				t.Fatalf("range did not reach foreground Service: %v", err)
@@ -169,12 +173,8 @@ transitions:
 `
 
 type cliRangePolicy struct {
-	dispatch.DispatchLifecycle
+	clifixture.TaskLifecycle
 	current string
-}
-
-func (cliRangePolicy) Get(context.Context, string) (*dispatch.DispatchTask, error) {
-	return &dispatch.DispatchTask{ID: "task", Status: "opaque-status"}, nil
 }
 
 func (p cliRangePolicy) ResolveWorkflowStartState(_ context.Context, r dispatch.WorkflowStartStateRequest) (dispatch.WorkflowStartStateAnswer, error) {
@@ -189,16 +189,6 @@ type cliRangeGates struct{ calls int }
 func (g *cliRangeGates) RunGates(context.Context, []string, gate.StageOutput) (*gate.RunResult, error) {
 	g.calls++
 	return nil, fmt.Errorf("unexpected gate")
-}
-
-type cliRangeInvoker struct{ service *dispatch.Service }
-
-func (*cliRangeInvoker) DispatchTask(context.Context, mcp.DispatchParams) (string, error) {
-	return "", fmt.Errorf("foreground request reached pool")
-}
-
-func (i *cliRangeInvoker) ForegroundDispatchService(func(executor.EventSink) executor.EventSink) *dispatch.Service {
-	return i.service
 }
 
 func TestTasksDispatchRangeFlagFixtureRoundTrip(t *testing.T) {

@@ -115,7 +115,7 @@ func TestM0OwnerNoOpenTimeRepair(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err = store.db.Exec(`DROP VIEW escalations`); err != nil {
+	if _, err = store.db.Exec(`DROP TABLE decision_inbox`); err != nil {
 		t.Fatal(err)
 	}
 	if err = store.Close(); err != nil {
@@ -134,7 +134,7 @@ func TestM0OwnerNoOpenTimeRepair(t *testing.T) {
 	}
 	defer func() { _ = db.Close() }()
 	var count int
-	if err = db.QueryRow(`SELECT count(*) FROM sqlite_master WHERE name='escalations'`).Scan(&count); err != nil || count != 0 {
+	if err = db.QueryRow(`SELECT count(*) FROM sqlite_master WHERE name='decision_inbox'`).Scan(&count); err != nil || count != 0 {
 		t.Fatal("administrative open repaired namespace", count, err)
 	}
 }

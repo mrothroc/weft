@@ -1,8 +1,7 @@
 package escalation
 
 // HistoryTableName and MetadataTableName identify the current physical store.
-// Diagnostic views at historical names are not data readers. Consumers needing
-// direct SQL for schema verification must use this inventory.
+// Consumers needing direct SQL for schema verification must use this inventory.
 const (
 	HistoryTableName  = "decision_inbox"
 	MetadataTableName = "_decision_inbox_meta"

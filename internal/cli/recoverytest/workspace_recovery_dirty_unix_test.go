@@ -382,7 +382,7 @@ func TestWorkspaceRecoveryDiscardRejectsIncompleteDirtyEvidence(t *testing.T) {
 				}
 				barrier = "evidence exceeds 10,000 untracked entries"
 			case "unsupported-filter":
-				clifixture.WorkspaceGit(t, f.source, "config", "filter.fixture.clean", "false")
+				clifixture.WorkspaceGit(t, f.row.Root, "config", "filter.fixture.clean", "false")
 				barrier = "executable Git clean or process filters are configured"
 			case "replaced-archive":
 				prepareDiscardGitHook(t, `
@@ -400,7 +400,7 @@ fi
 			if _, statErr := os.Stat(f.row.Root); statErr != nil {
 				t.Fatalf("discard removed the workspace without matching complete evidence: %v", statErr)
 			}
-			if got := clifixture.WorkspaceGit(t, f.source, "worktree", "list", "--porcelain"); !strings.Contains(got, f.row.Root) {
+			if got := clifixture.WorkspaceGit(t, f.row.Root, "worktree", "list", "--porcelain"); !strings.Contains(got, "worktree "+f.row.Root+"\n") {
 				t.Fatal("discard removed the registration without matching complete evidence")
 			}
 			if got := clifixture.WorkspaceGit(t, f.source, "rev-parse", "refs/heads/"+f.row.Branch); got == "" {
@@ -426,13 +426,15 @@ func prepareDiscardGitHook(t *testing.T, hook string) string {
 		t.Fatal(err)
 	}
 	dir := t.TempDir()
-	script := "#!/bin/sh\nset -eu\n" + hook + "\nexec \"$WEFT_TEST_REAL_GIT\" \"$@\"\n"
+	// Private Git commands receive a minimal environment. Bind the test
+	// paths in the shim so the same witness works for both Git environments.
+	witness := filepath.Join(dir, "witness")
+	quote := func(path string) string { return "'" + strings.ReplaceAll(path, "'", `'\''`) + "'" }
+	script := "#!/bin/sh\nset -eu\nWEFT_RUNTIME_DIR=" + quote(os.Getenv(runtimepath.Env)) +
+		"\nWEFT_TEST_DISCARD_WITNESS=" + quote(witness) + "\n" + hook + "\nexec " + quote(git) + " \"$@\"\n"
 	if err := os.WriteFile(filepath.Join(dir, "git"), []byte(script), 0700); err != nil {
 		t.Fatal(err)
 	}
-	t.Setenv("WEFT_TEST_REAL_GIT", git)
-	witness := filepath.Join(t.TempDir(), "witness")
-	t.Setenv("WEFT_TEST_DISCARD_WITNESS", witness)
 	t.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
 	return witness
 }

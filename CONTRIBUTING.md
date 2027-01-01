@@ -431,9 +431,6 @@ The hooks:
     commit made before these hooks were installed is still caught. Proven by
     `make verify-hook-gofmt-selftest`
     (`internal/scripts/hook-gofmt-selftest`).
-  - `make lint-m0-source-inventory` checks each outgoing head whose commits
-    touch a [fingerprinted input](internal/daemon/escalation/testdata/m0-source-inputs.txt).
-    Run `make verify-hook-m0-inventory-selftest` to exercise the hook's skip and refusal paths.
   - `make verify-generated` — fails if the committed generated artifacts
     (`*_generated.go`, `plugins/weft-local/schemas/tasks.json`) differ from what
     `make generate` produces in a private snapshot. It also refuses working-tree

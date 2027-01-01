@@ -69,6 +69,9 @@ func newCoordCheckedWorkFixture(t *testing.T) *coordFixture {
 }
 
 func newCoordFixtureWithProcess(t *testing.T, workflow string, legacy ...bool) *coordFixture {
+	return newCoordFixtureWithOptions(t, workflow, nil, legacy...)
+}
+func newCoordFixtureWithOptions(t *testing.T, workflow string, options []weftlocal.Option, legacy ...bool) *coordFixture {
 	t.Helper()
 	// This test composition root owns every path and the child environment.
 	base, err := filepath.EvalSymlinks(t.TempDir())
@@ -136,7 +139,7 @@ func newCoordFixtureWithProcess(t *testing.T, workflow string, legacy ...bool) *
 	if err != nil {
 		t.Fatal(err)
 	}
-	plugin, err := weftlocal.New("", weftlocal.WithStore(s), weftlocal.WithProjectRoot(root), weftlocal.WithRuntimeInputs(inputs))
+	plugin, err := weftlocal.New("", append(options, weftlocal.WithStore(s), weftlocal.WithProjectRoot(root), weftlocal.WithRuntimeInputs(inputs))...)
 	if err != nil {
 		t.Fatal(err)
 	}

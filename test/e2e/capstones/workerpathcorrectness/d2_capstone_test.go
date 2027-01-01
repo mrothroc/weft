@@ -113,7 +113,7 @@ func workflowVerdicts(t *testing.T) {
 		if i == 1 {
 			want = "passed"
 		}
-		if r.TaskID != f.Task || r.GateName != "verification" || r.FromState != "working" || r.ToState != "delivered" || r.Outcome != want || r.Passed != (i == 1) || r.Attempt != i+1 || r.Engine != "codex" || r.Model != "" || r.SchemaVersion != 1 || r.EvaluationID == "" || r.ProgressID == "" || r.PolicyAction != "none" {
+		if r.TaskID != f.Task || r.GateName != "verification" || r.FromState != "working" || r.ToState != "delivered" || r.Outcome != want || r.Passed != (i == 1) || r.Attempt != i+1 || r.Engine != "codex" || r.Model != "" || r.SchemaVersion != 2 || r.EvaluationID == "" || r.ProgressID == "" || r.PolicyAction != "none" {
 			t.Errorf("verdict %d: %+v; expected %s", i, r, want)
 		}
 	}

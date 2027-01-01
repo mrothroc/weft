@@ -18,6 +18,11 @@ import (
 // tells an engine the report exists and when to use it.
 const EnvironmentProblemInstruction = "Report an environment problem only when a required tool, credential, or workspace precondition is missing from the host: print one line `ENVIRONMENT_PROBLEM/v1 <kind> <detail>` with kind `missing_input`, `credential`, `tool_failure`, or `other` and a detail safe to share."
 
+// ImplementationVerificationInstruction qualifies the shared managed preamble
+// by activity because composition also serves design and review turns.
+const ImplementationVerificationInstruction = "When implementing changes, run scoped tests for the behavior you changed. In workflows with verification, leave the full suite and end-to-end (e2e) tests to the runner's verification gate outside the engine sandbox. The workflow determines which checks run.\n" +
+	"Sandbox denials of process census, loopback binding or fixture temporary directory creation are not host environment problems. Describe skipped checks in your summary without emitting an environment report for sandbox restrictions alone. Report actual test failures accurately. If the work is complete, finish normally so the runner can evaluate it."
+
 // EnvironmentProblemStatus is the result of scanning engine output for a
 // report. Malformed means a line attempted the report grammar but did not
 // decode, so callers must settle it as a plain failure.

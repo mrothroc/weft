@@ -1,6 +1,7 @@
 package gatecache
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"os"
@@ -38,7 +39,7 @@ func TestPrivatePair(t *testing.T) {
 		}
 		source, workspace := t.TempDir(), t.TempDir()
 		provide := New(inputs, source)
-		get := func() (Paths, error) { return provide(t.Context(), workspace, filepath.Join(source, ".git")) }
+		get := func() (Paths, error) { return provide(testScope(t), workspace, filepath.Join(source, ".git")) }
 		paths, err := get()
 		if err != nil {
 			t.Fatal(err)
@@ -81,7 +82,7 @@ func TestCacheAdmissionBudget(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer root.Close()
-	paths, err := prepare(t.Context(), root, "cache", 2)
+	paths, err := prepare(testScope(t), root, "cache", 2)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -90,10 +91,10 @@ func TestCacheAdmissionBudget(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if _, err := prepare(t.Context(), root, "cache", 2); !errors.Is(err, errOverBudget) {
+	if _, err := prepare(testScope(t), root, "cache", 2); !errors.Is(err, errOverBudget) {
 		t.Fatalf("at limit: %v", err)
 	}
-	if _, err := prepare(t.Context(), root, "cache", 3); err != nil {
+	if _, err := prepare(testScope(t), root, "cache", 3); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -109,7 +110,7 @@ func TestCacheBudgetRefusal(t *testing.T) {
 		}
 	})
 	const name = "cache user's $dir"
-	paths, err := prepare(t.Context(), root, name, 10)
+	paths, err := prepare(testScope(t), root, name, 10)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -128,13 +129,13 @@ func TestCacheBudgetRefusal(t *testing.T) {
 				t.Fatal(err)
 			}
 		}
-		_, err := prepare(t.Context(), root, name, tc.limit)
+		_, err := prepare(testScope(t), root, name, tc.limit)
 		total := tc.build + tc.mod
 		want := fmt.Sprintf("'%s' uses %d bytes (build %d bytes, mod %d bytes, limit %d bytes). Stop new evaluations and wait for all cache users to exit. ", dir, total, tc.build, tc.mod, tc.limit) + fmt.Sprintf(tc.suffix, dir)
 		if !errors.Is(err, errOverBudget) || err.Error() != want {
 			t.Errorf("got %v, want %s", err, want)
 		}
-		if _, err := prepare(t.Context(), root, name, int64(total+1)); err != nil {
+		if _, err := prepare(testScope(t), root, name, int64(total+1)); err != nil {
 			t.Fatal(err)
 		}
 		for leaf, n := range map[string]int{paths.Build: tc.build, paths.Mod: tc.mod} {
@@ -143,4 +144,11 @@ func TestCacheBudgetRefusal(t *testing.T) {
 			}
 		}
 	}
+}
+
+// Keep earlier admissions active through subsequent refusal checks.
+func testScope(t *testing.T) context.Context {
+	ctx, s := WithScope(t.Context())
+	t.Cleanup(func() { s.Finish(ctx, true) })
+	return ctx
 }

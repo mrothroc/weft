@@ -59,7 +59,7 @@ func (e *IncompatibleDatabaseError) Error() string {
 // plugin chronology so a host-stamped v33 DB upgrades cleanly to the
 // current plugin version. See the v9.1 storage drift-audit
 // (section 5 item M1) for the full migration-renumbering rationale.
-const SchemaVersion = environmentProblemSchemaVersion
+const SchemaVersion = designHistorySchemaVersion
 
 var (
 	releaseStatusDefaultSQL = quoteSQLString(string(model.ReleaseStatusPlanned))
@@ -67,6 +67,21 @@ var (
 	designStatusDefaultSQL  = quoteSQLString(string(model.DesignStatusDraft))
 	designStatusCheckSQL    = quoteSQLStrings(model.DesignStatuses())
 )
+
+var designTableDefinition = fmt.Sprintf(`(
+    id          TEXT PRIMARY KEY,
+    task_id     TEXT NOT NULL REFERENCES tasks(id) ON DELETE CASCADE,
+    content     TEXT NOT NULL,
+    author      TEXT NOT NULL DEFAULT '',
+    status      TEXT NOT NULL DEFAULT %s
+                CHECK(status IN (%s)),
+    reviewed_at TEXT,
+    created_at  TEXT NOT NULL,
+    updated_at  TEXT NOT NULL,
+    retired     INTEGER NOT NULL DEFAULT 0 CHECK(retired IN (0,1)),
+    replacement_binding TEXT REFERENCES adhoc_task_guards(binding_id) ON DELETE SET NULL,
+    replacement_revision TEXT
+)`, designStatusDefaultSQL, designStatusCheckSQL)
 
 const currentTaskTableDefinition = `(
     id              TEXT PRIMARY KEY,
@@ -273,17 +288,7 @@ CREATE TABLE IF NOT EXISTS work_logs (
 CREATE INDEX IF NOT EXISTS idx_work_logs_task ON work_logs(task_id);
 CREATE INDEX IF NOT EXISTS idx_work_logs_agent ON work_logs(agent_name);
 
-CREATE TABLE IF NOT EXISTS designs (
-    id          TEXT PRIMARY KEY,
-    task_id     TEXT NOT NULL UNIQUE REFERENCES tasks(id) ON DELETE CASCADE,
-    content     TEXT NOT NULL,
-    author      TEXT NOT NULL DEFAULT '',
-    status      TEXT NOT NULL DEFAULT %s
-                CHECK(status IN (%s)),
-    reviewed_at TEXT,
-    created_at  TEXT NOT NULL,
-    updated_at  TEXT NOT NULL
-);
+CREATE TABLE IF NOT EXISTS designs %s;
 
 CREATE TABLE IF NOT EXISTS task_dependencies (
     id                  TEXT PRIMARY KEY,
@@ -403,7 +408,7 @@ CREATE TABLE IF NOT EXISTS knowledge_history (
     changed_at    TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_knowledge_history_decision ON knowledge_history(decision_id);
-`, releaseStatusDefaultSQL, releaseStatusCheckSQL, designStatusDefaultSQL, designStatusCheckSQL) + workSessionsSchemaDDL + workspaceSchemaDDL + workerLivenessSchemaDDL + pendingEscalationsSchemaDDL + designAttestationSchemaDDL + adhocTaskSchemaDDL + schedulerCancelSchemaDDL + decisionRepositoryDDL + decisionClaimsSchemaDDL + processHoldSchemaDDL + decisionMigrationDDL + poolCoordinationDDL + worktreeClearanceHoldDDL + ";\n" + humanDecisionDDL + ";\n" + releaseReviewSchemaDDL + ";\n" + continuationDDL + ";\n" + environmentProblemDDL
+`, releaseStatusDefaultSQL, releaseStatusCheckSQL, designTableDefinition) + workSessionsSchemaDDL + workspaceSchemaDDL + workerLivenessSchemaDDL + pendingEscalationsSchemaDDL + designAttestationSchemaDDL + adhocTaskSchemaDDL + schedulerCancelSchemaDDL + decisionRepositoryDDL + decisionClaimsSchemaDDL + processHoldSchemaDDL + decisionMigrationDDL + poolCoordinationDDL + worktreeClearanceHoldDDL + ";\n" + humanDecisionDDL + ";\n" + releaseReviewSchemaDDL + ";\n" + continuationDDL + ";\n" + environmentProblemDDL + designHistoryDDL
 
 func quoteSQLString(value string) string {
 	return "'" + strings.ReplaceAll(value, "'", "''") + "'"
@@ -448,6 +453,9 @@ func (s *SQLiteStore) initSchema(open schemaMigrationOpen, upgraded bool) error 
 			return err
 		}
 	} else if err := s.verifySchemaVersion(open, upgraded); err != nil {
+		return err
+	}
+	if err := verifyDesignHistory(s.db); err != nil {
 		return err
 	}
 	if err := verifyEnvironmentProblems(s.db); err != nil {

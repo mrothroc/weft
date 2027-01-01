@@ -51,6 +51,50 @@ enrolltest TestAdhocEnrollSupportedMarker unix
 enrolltest TestAdhocEnrollThenLazyDispatchKeepsIssuer darwin || linux
 enrolltest TestB1EnrollmentCompilerIsolation unix
 enrolltest TestB1EnrollmentInputIsolation unix
+foregroundtest TestAdhocCompletionAutoEnqueuesTaskResult darwin || linux
+foregroundtest TestAdhocDispatchRetainsRedactedEngineStderrTail darwin || linux
+foregroundtest TestAdhocEngineProvenanceReportsEffectiveStageModel darwin || linux
+foregroundtest TestAdhocPromptIncludesLocalCommitRule darwin || linux
+foregroundtest TestAdhocResultKeepsRunDefaultEngineProvenance darwin || linux
+foregroundtest TestAdhocTimeoutIsARunDeadline darwin || linux
+foregroundtest TestAdhocWorkflowPromptIncludesLocalCommitRule darwin || linux
+foregroundtest TestAutoEnqueueAdmissionRefused darwin || linux
+foregroundtest TestAutoEnqueueConflictingTerminalReports darwin || linux
+foregroundtest TestAutoEnqueueDefaultOffAllowsOnlyExactManualAttempt darwin || linux
+foregroundtest TestAutoEnqueueOnlyCleanHumanReview darwin || linux
+foregroundtest TestAutoEnqueuePolicyAndRedelivery darwin || linux
+foregroundtest TestAutoEnqueueQueueBusy darwin || linux
+foregroundtest TestAutoEnqueueStoreError darwin || linux
+foregroundtest TestAutoEnqueueTasklessJSON darwin || linux
+foregroundtest TestCLIAdhocEngineProvenanceExecutorDefaultModel darwin || linux
+foregroundtest TestCLIAdhocEngineProvenanceTextAndJSON darwin || linux
+cli TestDispatchAuthorityRootRefusalDiagnostics darwin || linux
+foregroundtest TestDispatchCompleteRefusalOutcome darwin || linux
+foregroundtest TestDispatchRefusalDiagnostics darwin || linux
+foregroundtest TestDispatchRetainedTaskBindingRefusesAcrossLinkedWorktrees darwin || linux
+foregroundtest TestDispatchRetainedTaskBindingRefusesBeforeEffects darwin || linux
+foregroundtest TestEscalatedIngressRequiresHumanAcceptance darwin || linux
+foregroundtest TestFailedOrRefusedRunNeverEnqueues darwin || linux
+foregroundtest TestLandIngressJournalOwnsRepeatImport darwin || linux
+foregroundtest TestPendingReviewCanNeverLand darwin || linux
+cli TestRunWaitUnknownID darwin || linux
+cli TestRunWaitJSONDispatch darwin || linux
+foregroundtest TestRunWaitAlreadyFinished darwin || linux
+foregroundtest TestRunWaitFinishesWhileWaiting darwin || linux
+foregroundtest TestRunWaitInvalidTimeout darwin || linux
+foregroundtest TestRunWaitNonzeroOutcome darwin || linux
+foregroundtest TestRunWaitRejectsUnpublishedAndCorrupt darwin || linux
+foregroundtest TestRunWaitSIGINT darwin || linux
+foregroundtest TestRunWaitSIGTERM darwin || linux
+foregroundtest TestRunWaitTimeout darwin || linux
+foregroundtest TestSingleShotWorkflowDispute darwin || linux
+foregroundtest TestSingleShotWorkflowLiveOutput darwin || linux
+foregroundtest TestSingleShotWorkflowOutcomes darwin || linux
+foregroundtest TestTasksDispatchAdhocFlagsRefusedForPoolAndNamed darwin || linux
+foregroundtest TestTasksDispatchAdhocPromptFileStdinAndTimeout darwin || linux
+foregroundtest TestTasksDispatchNoRangeBaseline darwin || linux
+foregroundtest TestTerminalPhaseBoundedByLeaseAndParentDeadline darwin || linux
+foregroundtest TestTerminalPhaseRoundTripsDelayedCompleteWithoutRetainedBinding darwin || linux
 recoverytest TestRecoveryListDispositionAgreesWithDiscard -
 recoverytest TestWorkspaceRecoveryDiscardConcurrentOperators unix
 recoverytest TestWorkspaceRecoveryDiscardDirtyResultRequiresJoinedLaunch darwin || linux

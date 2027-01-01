@@ -131,7 +131,7 @@ func (b *DecisionPublicationBackend) Publish(ctx context.Context, p daemonproto.
 		return out, errors.New("signed publication owner unavailable")
 	}
 	effect := p.Authority.Adhoc.Effect
-	result, err := b.Adhoc.applyWithStep(ctx, effect, func(ctx context.Context, tx storage.Store, pEffect daemonproto.AdhocEffectParams, cmd AdhocTaskCommand) (string, error) {
+	result, err := b.Adhoc.applyWithStep(ctx, effect, func(ctx context.Context, tx storage.Store, pEffect daemonproto.AdhocEffectParams, cmd AdhocTaskCommand, _ *ClaimReceipt) (string, error) {
 		phase, e := sqlite.RequireAdhocReferenceGuard(ctx, tx, pEffect)
 		if e != nil {
 			return "", e

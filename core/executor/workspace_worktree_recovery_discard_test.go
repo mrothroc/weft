@@ -3,9 +3,12 @@ package executor
 import (
 	"context"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"wefthq.dev/weft/core/gate"
 )
 
 // inspectionOnlyRecord provisions one managed worktree and retains it for
@@ -106,6 +109,81 @@ func TestInspectManagedWorktreeSettledDiscardEligibility(t *testing.T) {
 			changed.RecoveryDisposition = disposition
 			if ref, err := InspectManagedWorktreeSettledDiscard(t.Context(), changed); err == nil || ref != nil {
 				t.Fatalf("settled entry accepted %q: %v, %v", disposition, ref, err)
+			}
+		})
+	}
+}
+
+func TestEmptyDiscardRechecksLockedCheckout(t *testing.T) {
+	for _, change := range []string{"clean", "ignored", "commit", "locked", "manifest", "no-history", "warning"} {
+		t.Run(change, func(t *testing.T) {
+			ctx := t.Context()
+			_, ws := resultFixture(t)
+			lease := effectLease(ws)
+			engine := &flatProbeEngine{run: func(*Workspace, int) (gate.StageOutput, error) { return gate.StageOutput{}, nil }}
+			if _, err := executeObservedFixture(ctx, ctx, engine, lease, ws, ExternalEffectInvocation{Required: true}); err != nil {
+				t.Fatal(err)
+			}
+			slot := filepath.Dir(ws.RootDir)
+			record, err := readWorktreeRecord(filepath.Join(slot, worktreeRecordFileName))
+			if err != nil {
+				t.Fatal(err)
+			}
+			ref, err := InspectManagedWorktreeEmptyDiscard(ctx, *record, lease.Run.Attempt)
+			if err != nil {
+				t.Fatal(err)
+			}
+			git, err := exec.LookPath("git")
+			if err != nil {
+				t.Fatal(err)
+			}
+			log := filepath.Join(t.TempDir(), "removal")
+			t.Setenv("REAL_GIT", git)
+			t.Setenv("CHECKOUT_CHANGE", change)
+			t.Setenv("REMOVAL_LOG", log)
+			installGitWrapper(t, `#!/bin/sh
+case "$CHECKOUT_CHANGE $*" in
+ no-history*"reflog show "*) exit 0 ;;
+ warning*"status --porcelain"*) echo "directory skipped" >&2 ;;
+ *"worktree remove "*) echo "$*" >> "$REMOVAL_LOG" ;;
+esac
+exec "$REAL_GIT" "$@"
+`)
+			switch change {
+			case "ignored":
+				worktreeCharacterizationGit(t, ws.RootDir, "config", "core.excludesFile", filepath.Join(slot, "exclude"))
+				if err := os.WriteFile(filepath.Join(slot, "exclude"), []byte("notes\n"), 0600); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(filepath.Join(ws.RootDir, "notes"), []byte("work"), 0600); err != nil {
+					t.Fatal(err)
+				}
+			case "commit":
+				managedCommit(t, ws.RootDir, "changed")
+			case "locked":
+				worktreeCharacterizationGit(t, ws.RootDir, "worktree", "lock", ws.RootDir)
+			case "manifest":
+				path, err := effectManifestPath(ws.RootDir, record.ExternalEffect.ManifestDigest)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if err := os.Remove(path); err != nil {
+					t.Fatal(err)
+				}
+			}
+			err = RemoveEmptyManagedWorktreeTree(ctx, filepath.Dir(filepath.Dir(slot)), *record, ref, lease.Run.Attempt)
+			calls, readErr := os.ReadFile(log)
+			if change == "clean" {
+				if err != nil || readErr != nil || strings.Contains(string(calls), "--force") {
+					t.Fatalf("clean removal %q: %v %v", calls, err, readErr)
+				}
+				return
+			}
+			if err == nil || !os.IsNotExist(readErr) {
+				t.Fatalf("unsafe removal %q: %v", calls, err)
+			}
+			if _, err := os.Stat(ws.RootDir); err != nil {
+				t.Fatal(err)
 			}
 		})
 	}

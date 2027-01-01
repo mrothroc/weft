@@ -15,9 +15,11 @@ func TestManagedCodexFixtureArgs(t *testing.T) {
 	const cwd, host = "/fixture/worktree", "/fixture/driver"
 	valid := []string{
 		"exec", "-c", `approval_policy="never"`, "-c", `sandbox_mode="workspace-write"`, "-m", "deadline-fixture-model", "-C", cwd,
-		"-c", `sandbox_workspace_write.writable_roots=["/fixture/git/worktrees/tree","` + goCache + `","` + lintCache + `"]`,
+		"-c", `sandbox_workspace_write.writable_roots=["/fixture/git/worktrees/tree","` + goCache + `","` + lintCache + `","` + tempDir + `","` + runtimeRoot + `/maintenance"]`,
 		"-c", `mcp_servers.weft.command="` + host + `"`, "-c", `mcp_servers.weft.args=["mcp","--docs-only"]`,
 		"-c", `shell_environment_policy.set.GOCACHE="` + goCache + `"`, "-c", `shell_environment_policy.set.GOLANGCI_LINT_CACHE="` + lintCache + `"`,
+		"-c", "sandbox_workspace_write.exclude_slash_tmp=true", "-c", "sandbox_workspace_write.exclude_tmpdir_env_var=true",
+		"-c", `shell_environment_policy.set.TMPDIR="` + tempDir + `"`, "-c", `shell_environment_policy.set.GOTMPDIR="` + tempDir + `"`, "-c", `shell_environment_policy.set.WEFT_RUNTIME_DIR="` + runtimeRoot + `"`,
 		"--json", "-",
 	}
 	if err := checkEngineArgs(valid, cwd, host, runtimeRoot, tempDir); err != nil {
@@ -36,7 +38,7 @@ func TestManagedCodexFixtureArgs(t *testing.T) {
 			return a
 		}},
 		{"missing Go cache grant", func(a []string) []string {
-			a[10] = `sandbox_workspace_write.writable_roots=["/fixture/git/worktrees/tree","` + lintCache + `"]`
+			a[10] = `sandbox_workspace_write.writable_roots=["/fixture/git/worktrees/tree","` + lintCache + `","` + tempDir + `","` + runtimeRoot + `/maintenance"]`
 			return a
 		}},
 		{"missing lint cache grant", func(a []string) []string {

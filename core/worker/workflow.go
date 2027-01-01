@@ -22,6 +22,15 @@ type OmegaQuerier interface {
 	GetEngineOmegaAtGate(ctx context.Context, engine, gateName string) (omega float64, stable bool)
 }
 
+// OmegaQuery identifies the work that produced a rejected gate evaluation.
+type OmegaQuery struct{ TaskID, Engine, Model, Effort, GateName string }
+
+// ScopedOmegaQuerier lets a provider resolve task scope even when the model is unknown.
+type ScopedOmegaQuerier interface {
+	OmegaQuerier
+	GetOmega(context.Context, OmegaQuery) (float64, bool)
+}
+
 // DefaultOmegaEscalationThreshold is the omega above which an engine is
 // considered too weak and should be escalated immediately.
 const DefaultOmegaEscalationThreshold = 0.5
@@ -32,11 +41,13 @@ const DefaultOmegaEscalationThreshold = 0.5
 const WorkflowTerminalFailureReason = "WORKFLOW_TERMINAL_FAILURE"
 
 type WorkflowRunner struct {
+	initialWork                *InitialWork
 	gateContextValidator       GateContextValidator
 	gateContextChecks          []func(context.Context) error
 	gateContextObserved        map[int]bool
 	rangePlan                  *WorkflowRangePlan
 	artifactHooks              executor.ArtifactHooks
+	stageInput                 *stageInput
 	stageIdentityResolver      StageIdentityResolver
 	stageBaseline              *executor.TaskLease
 	stateStarted               bool
@@ -240,6 +251,10 @@ func (w *WorkflowRunner) runWithFinalizer(ctx context.Context, lease *executor.T
 		return run.prepareTerminalRunState(ctx, lease, request)
 	}); err != nil {
 		return provenance, &executor.RunStateRecoveryError{Err: err}
+	}
+	run.stageInput, runErr = frozenStageInput(lease.TaskSpec)
+	if runErr != nil {
+		return provenance, runErr
 	}
 	return provenance, run.runWorkflow(ctx, lease)
 }

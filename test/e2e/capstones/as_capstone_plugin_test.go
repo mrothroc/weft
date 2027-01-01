@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"wefthq.dev/weft/core/plugin/daemonproto"
 	"wefthq.dev/weft/internal/testutil/bundledprereq"
 	"wefthq.dev/weft/test/e2e/internal/e2eutil"
 )
@@ -29,7 +30,7 @@ import (
 func asPluginWithoutWorkflowState(t *testing.T, binary string) {
 	// The withheld path: the workflow-state acknowledgment is unavailable.
 	t.Run("withheld", func(t *testing.T) {
-		f := asShadowPluginFixture(t, binary, "rename")
+		f := asShadowPluginFixture(t, binary, daemonproto.MethodWorkerWorkflowState)
 		// The shadow must actually be active, and still the only storage
 		// provider: a project-local weft-local overriding the bundled one.
 		asAssertShadowProvider(t, f)
@@ -102,7 +103,7 @@ func asPluginWithoutWorkflowState(t *testing.T, binary string) {
 	// complete and the engine run. This proves the proxy itself is not what
 	// breaks the refused path.
 	t.Run("passthrough_nonvacuity", func(t *testing.T) {
-		f := asShadowPluginFixture(t, binary, "passthrough")
+		f := asShadowPluginFixture(t, binary, "")
 		asAssertShadowProvider(t, f)
 		taskID := asRunPlainThroughWorker(t, f, "as j passthrough")
 		if lines := f.execLines(t); !asHasLine(lines, "start "+taskID) {
@@ -116,11 +117,11 @@ func asPluginWithoutWorkflowState(t *testing.T, binary string) {
 
 // asPluginProxyTemplate is the in-test stdio proxy. It is deliberately tiny: it
 // execs the real plugin with the SAME args and environment, copies stdout and
-// stderr through byte-for-byte, and (in rename mode) rewrites one request method
+// stderr through byte-for-byte, and optionally rewrites one request method
 // on the way in. It DECODES the JSON envelope rather than doing byte
 // substitution, so only a real "method" field is ever changed. The real binary
-// path and the mode are baked in at build time by asBuildPluginProxy: the plugin
-// subprocess runs with a restricted env, so it cannot be handed them at runtime.
+// path and the withheld method are baked in by asBuildPluginProxy because the
+// plugin subprocess runs with a restricted environment.
 const asPluginProxyTemplate = `package main
 
 import (
@@ -131,14 +132,11 @@ import (
 	"os/exec"
 )
 
-const renameFrom = "worker_workflow_state"
-const renameTo = "worker_workflow_state_absent"
-
 // realBinary is the materialized plugin this proxy wraps.
 const realBinary = %q
 
-// rename selects whether the withheld-method rewrite is applied.
-const rename = %t
+const renameFrom = %q
+const renameTo = renameFrom + "_absent"
 
 func main() {
 	cmd := exec.Command(realBinary, os.Args[1:]...)
@@ -168,7 +166,7 @@ func main() {
 			line, rerr := src.ReadBytes('\n')
 			if len(line) > 0 {
 				out := line
-				if rename {
+				if renameFrom != "" {
 					out = rewrite(line)
 				}
 				if _, werr := dst.Write(out); werr != nil {
@@ -221,19 +219,18 @@ func rewrite(line []byte) []byte {
 `
 
 // asShadowPluginFixture builds the fixture, shadows the bundled plugin, and
-// returns the fixture. `mode` selects the proxy's behavior ("rename" withholds
-// worker_workflow_state; "passthrough" changes nothing).
-func asShadowPluginFixture(t *testing.T, binary, mode string) *asFixture {
+// returns the fixture. An empty method name selects pass-through.
+func asShadowPluginFixture(t *testing.T, binary, withhold string) *asFixture {
 	t.Helper()
 	f := asProgressFixture(t, binary)
-	asInstallShadowPlugin(t, f, mode)
+	asInstallShadowPlugin(t, f, withhold)
 	return f
 }
 
 // asInstallShadowPlugin materializes the bundled plugin once (through the
 // fixture's own binary), then projects it into a project-local plugin directory
 // whose binary is the proxy. It returns the shadow directory.
-func asInstallShadowPlugin(t *testing.T, f *asFixture, mode string) string {
+func asInstallShadowPlugin(t *testing.T, f *asFixture, withhold string) string {
 	t.Helper()
 
 	// Materialize the bundled plugin into the fixture's cache with one real
@@ -252,7 +249,7 @@ func asInstallShadowPlugin(t *testing.T, f *asFixture, mode string) string {
 	if err := os.Rename(realBin, bakBin); err != nil {
 		t.Fatalf("rename real plugin binary aside: %v", err)
 	}
-	asBuildPluginProxy(t, bakBin, realBin, mode == "rename")
+	asBuildPluginProxy(t, bakBin, realBin, withhold)
 	return shadow
 }
 
@@ -355,14 +352,14 @@ func envValue(env []string, key string) string {
 }
 
 // asBuildPluginProxy compiles the proxy with the real `go` on the test's PATH and
-// installs it at out. The real binary path and the rename flag are baked into
+// installs it at out. The real binary path and the withheld method are baked into
 // the source: the plugin subprocess runs with a restricted env (see
 // internal/plugin/transport_stdio_cleanenv_test.go), so runtime env handoff is
 // not available.
-func asBuildPluginProxy(t *testing.T, realBin, out string, rename bool) {
+func asBuildPluginProxy(t *testing.T, realBin, out, withhold string) {
 	t.Helper()
 	srcDir := t.TempDir()
-	if err := os.WriteFile(filepath.Join(srcDir, "main.go"), []byte(fmt.Sprintf(asPluginProxyTemplate, realBin, rename)), 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(srcDir, "main.go"), []byte(fmt.Sprintf(asPluginProxyTemplate, realBin, withhold)), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.WriteFile(filepath.Join(srcDir, "go.mod"), []byte("module asproxy\n\ngo 1.21\n"), 0o644); err != nil {

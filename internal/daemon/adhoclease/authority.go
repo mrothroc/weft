@@ -104,40 +104,44 @@ func (s *Store) revokeGrant(ctx context.Context, q *sql.Conn, g Grant) error {
 // Fence retires this exact grant under the same gate as every physical effect.
 // It advances generation independently of attempt; repeated retirement is inert.
 func (s *Store) Fence(ctx context.Context, g Grant) error {
-	predicate, args, err := s.identity(g)
-	if err != nil {
-		return err
-	}
-	if err = s.RequestRevocation(ctx, g); err != nil {
+	if err := s.RequestRevocation(ctx, g); err != nil {
 		return err
 	}
 	return s.withGate(ctx, g.Run.RunID, false, func() error {
 		return s.write(ctx, func(conn *sql.Conn) error {
-			if e := s.unresolvedReferences(ctx, conn, g.Run.Lease.Token); e != nil {
-				return e
-			}
-			var state string
-			if e := conn.QueryRowContext(ctx, `SELECT state FROM adhoc_grants WHERE `+predicate, args...).Scan(&state); e != nil {
-				return e
-			}
-			if GrantReleased(state) {
-				return nil
-			}
-			result, e := conn.ExecContext(ctx, `UPDATE adhoc_run_epochs SET generation_counter=generation_counter+1 WHERE run_id=? AND generation_counter=? AND generation_counter<?`, g.Run.RunID, g.Run.Lease.Generation, maxCounter)
-			if e != nil {
-				return e
-			}
-			n, e := result.RowsAffected()
-			if e != nil {
-				return e
-			}
-			if n != 1 {
-				return ErrConflict
-			}
-			_, e = conn.ExecContext(ctx, `UPDATE adhoc_grants SET state='revoked' WHERE `+predicate, args...)
-			return e
+			return s.retireGrant(ctx, conn, g)
 		})
 	})
+}
+
+func (s *Store) retireGrant(ctx context.Context, conn *sql.Conn, g Grant) error {
+	predicate, args, err := s.identity(g)
+	if err != nil {
+		return err
+	}
+	if e := s.unresolvedReferences(ctx, conn, g.Run.Lease.Token); e != nil {
+		return e
+	}
+	var state string
+	if e := conn.QueryRowContext(ctx, `SELECT state FROM adhoc_grants WHERE `+predicate, args...).Scan(&state); e != nil {
+		return e
+	}
+	if GrantReleased(state) {
+		return nil
+	}
+	result, e := conn.ExecContext(ctx, `UPDATE adhoc_run_epochs SET generation_counter=generation_counter+1 WHERE run_id=? AND generation_counter=? AND generation_counter<?`, g.Run.RunID, g.Run.Lease.Generation, maxCounter)
+	if e != nil {
+		return e
+	}
+	n, e := result.RowsAffected()
+	if e != nil {
+		return e
+	}
+	if n != 1 {
+		return ErrConflict
+	}
+	_, e = conn.ExecContext(ctx, `UPDATE adhoc_grants SET state='revoked' WHERE `+predicate, args...)
+	return e
 }
 
 // Mode separates ordinary execution from acquisition and bounded settlement.

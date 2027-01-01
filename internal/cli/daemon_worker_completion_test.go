@@ -43,7 +43,7 @@ func TestEvidenceCompleteRetriesOnlyProvenResponses(t *testing.T) {
 	}{
 		{"refusal", []*plugin.ProtocolError{refused}, true},
 		{"matching_text", []*plugin.ProtocolError{{Code: "INTERNAL", Message: refused.Error()}}, false},
-		{"malformed", []*plugin.ProtocolError{{Code: "COMPLETE_DELIVERY", Details: map[string]any{"error_kind": "rejected", "reason": "unknown"}}}, false},
+		{"malformed", []*plugin.ProtocolError{{Code: "COMPLETE_DELIVERY", Details: map[string]any{"error_kind": "rejected", "reason": ""}}}, false},
 		{"transient_success", []*plugin.ProtocolError{transient, nil}, false},
 		{"transient_refusal", []*plugin.ProtocolError{transient, refused}, true},
 		{"transient_exhaustion", []*plugin.ProtocolError{transient, transient}, true},

@@ -68,7 +68,14 @@ type RunStateTermination struct {
 	Reason           string             `json:"reason"`
 }
 
+// VisitInput records the verified input separately from the stage's output.
+type VisitInput struct {
+	StoredRef string `json:"stored_ref,omitempty"`
+	Revision  string `json:"revision,omitempty"`
+	Receipt   string `json:"receipt"`
+}
 type RunStateVisit struct {
+	Input                     *VisitInput          `json:"input,omitempty"`
 	Termination               *RunStateTermination `json:"termination,omitempty"`
 	Adapter                   string               `json:"adapter,omitempty"`
 	LaunchNonce               string               `json:"launch_nonce,omitempty"`
@@ -120,6 +127,7 @@ type RunState struct {
 // Mutations append visits and observe/complete only the current open visit.
 // Init creates an empty record; importing requires the separately certified seam.
 type RunStateMutation struct {
+	Input                     *VisitInput          `json:"input,omitempty"`
 	Termination               *RunStateTermination `json:"termination,omitempty"`
 	Adapter                   string               `json:"adapter,omitempty"`
 	LaunchNonce               string               `json:"launch_nonce,omitempty"`

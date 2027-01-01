@@ -24,7 +24,7 @@ const (
 	// disposition the discard preflight rejects.
 	WorkspaceDiscardDispositionUnsupported = "discard_disposition_unsupported"
 	// WorkspaceDiscardUnsettledIneligible marks a recovery-unsettled workspace
-	// that is neither a dirty result nor a settled binding recovery.
+	// that lacks a qualifying recovery receipt or proof of an empty failed checkout.
 	WorkspaceDiscardUnsettledIneligible = "discard_unsettled_ineligible"
 	// WorkspaceRemovalUnresolved marks a workspace whose earlier removal
 	// operation never finished; nothing resumes it yet.
@@ -74,7 +74,7 @@ func workspaceDiscardRefusalReason(code string) string {
 	case WorkspaceDiscardDispositionUnsupported:
 		return "this workspace's recorded disposition does not permit discard"
 	case WorkspaceDiscardUnsettledIneligible:
-		return "this recovery-unsettled workspace is neither a dirty result nor a settled binding recovery"
+		return "this recovery-unsettled workspace lacks a qualifying recovery receipt or proof of an empty failed checkout"
 	case WorkspaceRemovalUnresolved:
 		return "an earlier removal of this workspace started and did not finish, and no supported command resumes it yet"
 	default:

@@ -4,17 +4,15 @@ package dispatch_test
 
 import (
 	"context"
-	"database/sql"
 	"errors"
 	"os"
-	"os/exec"
 	"path/filepath"
-	"strings"
 	"testing"
 	"time"
 
 	"wefthq.dev/weft/internal/adhocstate"
 	"wefthq.dev/weft/internal/daemon/dispatch"
+	"wefthq.dev/weft/internal/daemon/dispatch/adhoctest"
 	iexecutor "wefthq.dev/weft/internal/executor"
 )
 
@@ -66,54 +64,15 @@ func probeRegistry(t *testing.T, name string, adapter iexecutor.Executor) *iexec
 	return registry
 }
 
-func leaseRefs(t *testing.T, root string) string {
-	t.Helper()
-	cmd := exec.CommandContext(t.Context(), "git", "-C", root, "for-each-ref", "--format=%(refname)", "refs/heads/weft/lease")
-	out, err := cmd.CombinedOutput()
-	if err != nil {
-		t.Fatalf("git for-each-ref: %v\n%s", err, out)
-	}
-	return strings.TrimSpace(string(out))
-}
-
-func admissionRowCount(t *testing.T, root string) int {
-	t.Helper()
-	path := filepath.Join(root, ".weft", "daemon.db")
-	if _, err := os.Stat(path); errors.Is(err, os.ErrNotExist) {
-		return 0
-	}
-	db, err := sql.Open("sqlite", path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer func() {
-		if closeErr := db.Close(); closeErr != nil {
-			t.Error(closeErr)
-		}
-	}()
-	var tables int
-	if err := db.QueryRow(`SELECT count(*) FROM sqlite_master WHERE type='table' AND name='dispatch_admissions'`).Scan(&tables); err != nil {
-		t.Fatal(err)
-	}
-	if tables == 0 {
-		return 0
-	}
-	var rows int
-	if err := db.QueryRow(`SELECT count(*) FROM dispatch_admissions`).Scan(&rows); err != nil {
-		t.Fatal(err)
-	}
-	return rows
-}
-
 // AC1: a foreground ad hoc dispatch whose probe reports Unavailable refuses with
 // ENGINE_AUTH_UNAVAILABLE before any admission row, lease, workspace, branch or
 // task-status effect.
 func TestAdhocDispatchRefusesWithoutEngineAuthBeforeEffects(t *testing.T) {
-	root, engine, _, _, deps := adhocFixture(t, false)
+	root, engine, _, _, deps := adhoctest.New(t, false)
 	adapter := &readinessAdapter{state: iexecutor.ReadinessUnavailable}
 	deps.Registry = probeRegistry(t, "probe", adapter)
 
-	out, err := dispatch.NewService(deps).Dispatch(t.Context(), adhocInput())
+	out, err := dispatch.NewService(deps).Dispatch(t.Context(), adhoctest.Input())
 	var refusal *iexecutor.EngineAuthUnavailableError
 	if !errors.As(err, &refusal) {
 		t.Fatalf("want typed ENGINE_AUTH_UNAVAILABLE, got %v", err)
@@ -121,13 +80,13 @@ func TestAdhocDispatchRefusesWithoutEngineAuthBeforeEffects(t *testing.T) {
 	if adapter.calls != 1 {
 		t.Fatalf("probe calls = %d, want exactly 1", adapter.calls)
 	}
-	if len(engine.roots) != 0 {
-		t.Fatalf("refusal launched the engine: %v", engine.roots)
+	if len(engine.Roots()) != 0 {
+		t.Fatalf("refusal launched the engine: %v", engine.Roots())
 	}
-	if refs := leaseRefs(t, root); refs != "" {
+	if refs := adhoctest.LeaseRefs(t, root); refs != "" {
 		t.Fatalf("refusal created lease branches: %s", refs)
 	}
-	if rows := admissionRowCount(t, root); rows != 0 {
+	if rows := adhoctest.AdmissionRowCount(t, root); rows != 0 {
 		t.Fatalf("refusal wrote %d admission rows", rows)
 	}
 	if got, code := dispatch.ClassifyOutcome(out, err); got != "refused" || code != 2 {
@@ -138,7 +97,7 @@ func TestAdhocDispatchRefusesWithoutEngineAuthBeforeEffects(t *testing.T) {
 // AC1 (task-backed): the same refusal must leave the stored task unclaimed.
 func TestAdhocDispatchAuthRefusalLeavesTaskUnclaimed(t *testing.T) {
 	deps, _, engine := storedWorkflowFixture(t)
-	policy := deps.Hydration.Lifecycle.(*rangeTaskPolicy)
+	policy := deps.Hydration.Lifecycle.(*adhoctest.RangeTaskPolicy)
 	adapter := &readinessAdapter{state: iexecutor.ReadinessUnavailable}
 	deps.Registry = probeRegistry(t, "probe", adapter)
 
@@ -152,12 +111,12 @@ func TestAdhocDispatchAuthRefusalLeavesTaskUnclaimed(t *testing.T) {
 	if engine.calls != 0 {
 		t.Fatalf("refusal launched the engine: %d calls", engine.calls)
 	}
-	for _, call := range policy.calls {
+	for _, call := range policy.Calls {
 		if call == "reserve" || call == "activate" {
-			t.Fatalf("refusal claimed the task: %v", policy.calls)
+			t.Fatalf("refusal claimed the task: %v", policy.Calls)
 		}
 	}
-	if refs := leaseRefs(t, deps.ProjectRoot); refs != "" {
+	if refs := adhoctest.LeaseRefs(t, deps.ProjectRoot); refs != "" {
 		t.Fatalf("refusal created lease branches: %s", refs)
 	}
 }
@@ -166,7 +125,7 @@ func TestAdhocDispatchAuthRefusalLeavesTaskUnclaimed(t *testing.T) {
 // runtime store is ensured, so an unavailable engine leaves the runtime root's
 // adhoc-states directory and the source untouched.
 func TestAdhocNonProjectReadinessRefusalCreatesNoRuntimeState(t *testing.T) {
-	root, deps := nonProjectAdhocFixture(t)
+	root, deps := adhoctest.NonProject(t)
 	adapter := &readinessAdapter{state: iexecutor.ReadinessUnavailable}
 	deps.Registry = probeRegistry(t, "probe", adapter)
 	resolved, err := adhocstate.Resolve(t.Context(), deps.Adhoc.RuntimeInputs, root)
@@ -177,7 +136,7 @@ func TestAdhocNonProjectReadinessRefusalCreatesNoRuntimeState(t *testing.T) {
 		t.Fatalf("fixture source must be non-project: %+v", resolved)
 	}
 
-	_, err = dispatch.NewService(deps).Dispatch(t.Context(), adhocInput())
+	_, err = dispatch.NewService(deps).Dispatch(t.Context(), adhoctest.Input())
 	var refusal *iexecutor.EngineAuthUnavailableError
 	if !errors.As(err, &refusal) {
 		t.Fatalf("want typed ENGINE_AUTH_UNAVAILABLE, got %v", err)
@@ -195,7 +154,7 @@ func TestAdhocNonProjectReadinessRefusalCreatesNoRuntimeState(t *testing.T) {
 
 // AC2: an adapter without a probe proceeds unchanged.
 func TestAdhocDispatchProceedsWithoutReadinessProbe(t *testing.T) {
-	_, engine, _, _, deps := adhocFixture(t, false)
+	_, engine, _, _, deps := adhoctest.New(t, false)
 	deps.Registry = probeRegistry(t, "plain", plainAdapter{})
 	assertAdhocProceeds(t, deps, engine)
 }
@@ -214,7 +173,7 @@ func TestAdhocDispatchNonUnavailableProbeProceeds(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			_, engine, _, _, deps := adhocFixture(t, false)
+			_, engine, _, _, deps := adhoctest.New(t, false)
 			deps.Registry = probeRegistry(t, "probe", tc.adapter)
 			deps.ReadinessProbeTimeout = tc.bound
 			assertAdhocProceeds(t, deps, engine)
@@ -224,12 +183,12 @@ func TestAdhocDispatchNonUnavailableProbeProceeds(t *testing.T) {
 
 // A replay is already admitted: the preflight must not run (or refuse) again.
 func TestAdhocDispatchReplaySkipsEngineAuthPreflight(t *testing.T) {
-	_, engine, _, _, deps := adhocFixture(t, false)
+	_, engine, _, _, deps := adhoctest.New(t, false)
 	adapter := &readinessAdapter{state: iexecutor.ReadinessReady}
 	deps.Registry = probeRegistry(t, "probe", adapter)
 
 	svc := dispatch.NewService(deps)
-	input := adhocInput()
+	input := adhoctest.Input()
 	input.AdmissionKey = "replay-auth"
 	first, err := svc.Dispatch(t.Context(), input)
 	if err != nil {
@@ -245,21 +204,21 @@ func TestAdhocDispatchReplaySkipsEngineAuthPreflight(t *testing.T) {
 	if adapter.calls != callsAfterFirst {
 		t.Fatalf("replay ran the preflight: calls %d -> %d", callsAfterFirst, adapter.calls)
 	}
-	if len(engine.roots) != 1 {
-		t.Fatalf("replay executed the engine: %d runs", len(engine.roots))
+	if len(engine.Roots()) != 1 {
+		t.Fatalf("replay executed the engine: %d runs", len(engine.Roots()))
 	}
 }
 
-func assertAdhocProceeds(t *testing.T, deps dispatch.Deps, engine *adhocEngine) {
+func assertAdhocProceeds(t *testing.T, deps dispatch.Deps, engine *adhoctest.Engine) {
 	t.Helper()
-	out, err := dispatch.NewService(deps).Dispatch(t.Context(), adhocInput())
+	out, err := dispatch.NewService(deps).Dispatch(t.Context(), adhoctest.Input())
 	if err != nil {
 		t.Fatalf("run must proceed, got %v", err)
 	}
 	if out.Observation == nil || !out.Observation.Terminal.Confirmed {
 		t.Fatalf("run did not complete: %+v", out.Observation)
 	}
-	if len(engine.roots) != 1 {
-		t.Fatalf("engine runs = %d, want 1", len(engine.roots))
+	if len(engine.Roots()) != 1 {
+		t.Fatalf("engine runs = %d, want 1", len(engine.Roots()))
 	}
 }

@@ -35,6 +35,8 @@ func TestDispatchIngressMutation(t *testing.T) {
 		name, path, old, replacement, finding, helperPath, helper string
 	}{
 		{"executor import", cliIngress, "import (", "import (\n direct \"" + dispatchModule + "internal/executor\"", "prohibited dispatch import", "", ""},
+		{"reconcile bypass", "internal/cli/reconcile.go", "service := cliApp.DaemonTool().ForegroundDispatchService(nil)", "fixtureBypass()\n service := cliApp.DaemonTool().ForegroundDispatchService(nil)", "unclassified call internal/cli.fixtureBypass",
+			"internal/cli/reconcile.go", "func fixtureBypass() {}"},
 		{"cli bypass", cliIngress, "if _, err := stageRangeFromFlags(cmd);", "fixtureBypass()\n if _, err := stageRangeFromFlags(cmd);", "unclassified call internal/cli.fixtureBypass",
 			"internal/cli/tasks_dispatch_foreground.go", "func fixtureBypass() { _ = worker.NewRunOnceExecutor(worker.RunOnceConfig{}) }"},
 		{"mcp bypass", mcpIngress, "service := t.dispatchService()", "fixtureBypass()\n service := t.dispatchService()", "unclassified call internal/mcp.fixtureBypass",
@@ -187,6 +189,10 @@ type dispatchCalls struct {
 }
 
 var dispatchIngressCalls = map[string]dispatchCalls{
+	"internal/cli.submitReconcile": {
+		"(*internal/app.App).DaemonTool (*internal/mcp.DaemonTool).ForegroundDispatchService (*internal/daemon/dispatch.Service).Dispatch",
+		"errors.New", // Missing composition is a refusal before dispatch.
+	},
 	"internal/cli.runTasksDispatchCommand": {
 		"internal/cli.runTasksForeground internal/cli.runTasksDispatch internal/cli.tasksDispatchInvokerFactory",
 		"internal/cli.stageRangeFromFlags internal/cli.renderDispatchOutcome internal/cli.dispatchParamsFromFlags (*github.com/spf13/cobra.Command).OutOrStdout (*github.com/spf13/cobra.Command).Flags (*github.com/spf13/cobra.Command).Context (*github.com/spf13/pflag.FlagSet).GetString (*github.com/spf13/pflag.FlagSet).Changed fmt.Errorf",
@@ -210,8 +216,16 @@ var dispatchIngressCalls = map[string]dispatchCalls{
 		"internal/cli.tasksDispatchInvokerFactory (*internal/app.App).DaemonTool (internal/cli.foregroundServiceProvider).ForegroundDispatchService (*internal/daemon/dispatch.Service).Dispatch internal/cli.renderDispatchAs",
 		// Parsing (GetString), input classification (InvalidAdhocInput) and
 		// rendering (renderDispatchOutcome, dispatchDiagnosticLine): no effect
-		// before dispatch.Service.
-		"(*github.com/spf13/pflag.FlagSet).GetString internal/daemon/dispatch.InvalidAdhocInput internal/cli.renderDispatchOutcome internal/cli.dispatchDiagnosticLine internal/cli.stageRangeFromFlags internal/cli.dispatchParamsFromFlags (*github.com/spf13/cobra.Command).OutOrStdout (*github.com/spf13/cobra.Command).Flags (*github.com/spf13/pflag.FlagSet).Changed fmt.Errorf internal/cli.projectRoot path/filepath.Abs path/filepath.EvalSymlinks os/signal.NotifyContext (*github.com/spf13/cobra.Command).Context cancel internal/cli.newDispatchOutput strings.TrimSuffix internal/cli.dispatchTerminalLine (*internal/cli.dispatchOutput).Close errors.Is internal/cli.newForegroundApp errors.New (*internal/cli.dispatchOutput).finish closeApp errors.Join (*internal/cli.dispatchOutput).failure internal/cli.classifyDispatch errors.As",
+		// before dispatch.Service. WithTerminalTimingLogger only attaches a
+		// stderr logger (newCLILogger) to the context: no effect either.
+		// ActiveBundleTools reads the already loaded tool catalog and
+		// taskToolDeclaresAction scans it, after dispatch returns, to choose
+		// the gate evaluations hint: no effect.
+		// NewLeaseRootRegistry and Close manage the foreground verifier socket.
+		// WithLeaseRootRegistrar only attaches it to the context. None admits
+		// a lease, registers a workspace or runs an engine outside the service.
+		"internal/plugin.NewLeaseRootRegistry (*internal/plugin.LeaseRootRegistry).Close core/plugin.WithLeaseRootRegistrar " +
+			"(*internal/app.App).ActiveBundleTools internal/cli.taskToolDeclaresAction core/executor.WithTerminalTimingLogger internal/cli.newCLILogger (*github.com/spf13/pflag.FlagSet).GetString internal/daemon/dispatch.InvalidAdhocInput internal/cli.renderDispatchOutcome internal/cli.dispatchDiagnosticLine internal/cli.stageRangeFromFlags internal/cli.dispatchParamsFromFlags (*github.com/spf13/cobra.Command).OutOrStdout (*github.com/spf13/cobra.Command).Flags (*github.com/spf13/pflag.FlagSet).Changed fmt.Errorf internal/cli.projectRoot path/filepath.Abs path/filepath.EvalSymlinks os/signal.NotifyContext (*github.com/spf13/cobra.Command).Context cancel internal/cli.newDispatchOutput strings.TrimSuffix internal/cli.dispatchTerminalLine (*internal/cli.dispatchOutput).Close errors.Is internal/cli.newForegroundApp errors.New (*internal/cli.dispatchOutput).finish closeApp errors.Join (*internal/cli.dispatchOutput).failure internal/cli.classifyDispatch errors.As",
 	},
 	"(*internal/mcp.DaemonTool).DispatchTask": {
 		"(*internal/mcp.DaemonTool).handle",
@@ -351,6 +365,8 @@ func (c checkedDispatchIngress) checkDispatchBindings(name string, body *ast.Blo
 	var pairs [][2]string
 	var renders map[string]string
 	switch name {
+	case "internal/cli.submitReconcile":
+		pairs = [][2]string{{"(*internal/daemon/dispatch.Service).Dispatch", "(*internal/mcp.DaemonTool).ForegroundDispatchService"}}
 	case "internal/cli.runTasksForeground":
 		pairs = [][2]string{{"(*internal/daemon/dispatch.Service).Dispatch", "(internal/cli.foregroundServiceProvider).ForegroundDispatchService"}}
 		renders = map[string]string{"internal/cli.renderDispatchAs": "(*internal/daemon/dispatch.Service).Dispatch"}

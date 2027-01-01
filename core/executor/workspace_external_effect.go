@@ -81,7 +81,11 @@ func effectGitInput(ctx context.Context, git, root string, env []string, input i
 }
 
 func effectConfigCommand(ctx context.Context, git, root string) (*exec.Cmd, *effectBuffer, *execproc.Capture) {
-	cmd := exec.CommandContext(ctx, git, "config", "--null", "--get-regexp", `^(remote\.|url\.|credential\.|http\.)`)
+	pattern := `^(remote\.|url\.|credential\.|http\.)`
+	if ctx.Value(privateObservationKey{}) != nil {
+		pattern += `|^(include\.|includeif\.|core\.sshcommand$)`
+	}
+	cmd := exec.CommandContext(ctx, git, "config", "--null", "--get-regexp", pattern)
 	cmd.Dir = root
 	stderr := execproc.NewCapture(64<<10, nil)
 	cmd.Stderr = stderr
@@ -95,8 +99,17 @@ func effectDestinations(ctx context.Context, git, root string) (string, []string
 	return effectDestinationsWithLocators(ctx, git, root, nil)
 }
 
+type privateObservationKey struct{}
+
+func observationEnv(ctx context.Context) []string {
+	if ctx.Value(privateObservationKey{}) != nil {
+		return privateEnv()
+	}
+	return os.Environ()
+}
+
 func effectDestinationsWithLocators(ctx context.Context, git, root string, locators map[string]string) (string, []string, error) {
-	names, err := effectGit(ctx, git, root, os.Environ(), "remote")
+	names, err := effectGit(ctx, git, root, observationEnv(ctx), "remote")
 	if err != nil {
 		return "", nil, err
 	}
@@ -104,6 +117,7 @@ func effectDestinationsWithLocators(ctx context.Context, git, root string, locat
 	var destinations []string
 	// Includes and URL rewriting can change without changing a remote nickname.
 	cmd, out, stderr := effectConfigCommand(ctx, git, root)
+	cmd.Env = observationEnv(ctx)
 	err = cmd.Run()
 	var exit *exec.ExitError
 	if err != nil && (!errors.As(err, &exit) || exit.ExitCode() != 1) {
@@ -115,6 +129,11 @@ func effectDestinationsWithLocators(ctx context.Context, git, root string, locat
 	fingerprint = append(fingerprint, out.String())
 	remoteNames := strings.Fields(names)
 	sort.Strings(remoteNames)
+	private := ctx.Value(privateObservationKey{}) != nil
+	store := filepath.Join(filepath.Dir(root), "private.git")
+	if private && (out.String() != "remote.origin.url\n"+store+"\x00" || len(remoteNames) != 1 || remoteNames[0] != "origin") {
+		return "", nil, errors.New("unexpected private remote")
+	}
 	for ordinal, name := range remoteNames {
 		if strings.HasPrefix(name, "-") {
 			return "", nil, errors.New("unsafe destination name")
@@ -125,9 +144,12 @@ func effectDestinationsWithLocators(ctx context.Context, git, root string, locat
 				args = append(args, "--push")
 			}
 			args = append(args, name)
-			resolved, err := effectGit(ctx, git, root, os.Environ(), args...)
+			resolved, err := effectGit(ctx, git, root, observationEnv(ctx), args...)
 			if err != nil {
 				return "", nil, err
+			}
+			if private && resolved != store+"\n" {
+				return "", nil, errors.New("private destination changed")
 			}
 			fingerprint = append(fingerprint, name, resolved)
 			for index, destination := range strings.Split(strings.TrimSuffix(resolved, "\n"), "\n") {
@@ -200,7 +222,7 @@ func newEffectSnapshot(ctx context.Context, root string, options ExternalEffectC
 	if err != nil {
 		return nil, effectReadFailure(ctx, "git_executable", err)
 	}
-	if err := gitcompat.Check(ctx, git, root, os.Environ()); err != nil {
+	if err := gitcompat.Check(ctx, git, root, observationEnv(ctx)); err != nil {
 		return nil, effectReadFailure(ctx, "compatibility_probe", effectProbeFailure(err))
 	}
 	locators := make(map[string]string)
@@ -229,6 +251,9 @@ func newEffectSnapshot(ctx context.Context, root string, options ExternalEffectC
 		}
 	}
 	s.remoteEnv = append(s.remoteEnv, "GIT_TERMINAL_PROMPT=0", "GIT_ASKPASS=/usr/bin/false", "SSH_ASKPASS=/usr/bin/false", "GIT_ALLOW_PROTOCOL=file:https:ssh", "GIT_SSH_COMMAND=ssh -oBatchMode=yes -oStrictHostKeyChecking=yes -oConnectTimeout=10", "LC_ALL=C")
+	if ctx.Value(privateObservationKey{}) != nil {
+		s.env, s.remoteEnv = privateEnv(), privateEnv()
+	}
 	s.refs, err = s.postcheck(ctx, root, options)
 	if err != nil {
 		s.close()
@@ -243,6 +268,11 @@ func (s *effectSnapshot) postcheck(ctx context.Context, _ string, options Extern
 	result := make(map[string]map[string]string)
 	var failures []error
 	total := 0
+	if id, ok := ctx.Value(privateObservationKey{}).(*ManagedWorkspaceIdentity); ok {
+		if err := id.verifyPrivateLayout(ctx); err != nil {
+			return result, effectReadFailure(ctx, "repository_identity", err)
+		}
+	}
 	var credentials *effectCredentialView
 	if len(s.destinations) != 0 {
 		var err error

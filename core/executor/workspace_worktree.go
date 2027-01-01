@@ -115,7 +115,11 @@ func cleanupWorktreeLocked(ctx context.Context, ws *Workspace, force bool) error
 		args = append(args, "--force")
 	}
 	// #nosec G204 -- Git and its operation are fixed. The checked root is passed after the option delimiter.
-	out, err := exec.CommandContext(ctx, "git", append(args, "--", ws.RootDir)...).CombinedOutput()
+	cmd := exec.CommandContext(ctx, "git", append(args, "--", ws.RootDir)...)
+	if ctx.Value(privateGitKey{}) != nil {
+		cmd.Env = privateEnv()
+	}
+	out, err := cmd.CombinedOutput()
 	if err != nil {
 		if ctx.Err() != nil {
 			err = ctx.Err()
@@ -138,6 +142,9 @@ func worktreeRegistered(ctx context.Context, repo, root string) (bool, error) {
 		return false, err
 	}
 	cmd := exec.CommandContext(ctx, "git", "-C", repo, "worktree", "list", "--porcelain", "-z")
+	if ctx.Value(privateGitKey{}) != nil {
+		cmd.Env = privateEnv()
+	}
 	if err := gitcompat.CheckCommand(ctx, cmd); err != nil {
 		return false, err
 	}

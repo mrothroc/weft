@@ -10,10 +10,12 @@ import (
 	"wefthq.dev/weft/core/executor"
 	"wefthq.dev/weft/core/timefmt"
 	designgate "wefthq.dev/weft/plugins/weft-local/gates/design"
+	"wefthq.dev/weft/plugins/weft-local/internal/designapproval"
 	"wefthq.dev/weft/plugins/weft-local/internal/inputvalidator"
 	"wefthq.dev/weft/plugins/weft-local/internal/model"
 	pluginreview "wefthq.dev/weft/plugins/weft-local/internal/review"
 	"wefthq.dev/weft/plugins/weft-local/internal/storage"
+	"wefthq.dev/weft/plugins/weft-local/internal/storage/sqlite"
 	shareddesigns "wefthq.dev/weft/plugins/weft-local/sharedhandlers/designs"
 )
 
@@ -26,7 +28,7 @@ type ArtifactHookService struct {
 }
 
 func designArtifactRevision(d *model.Design) string {
-	return executor.ArtifactDigest([]string{d.ID, timefmt.Format(d.UpdatedAt), d.Content, d.Author, d.Status})
+	return designapproval.ArtifactRevision(d)
 }
 func (s ArtifactHookService) Invoke(ctx context.Context, r executor.ArtifactRequest, actor string) (executor.ArtifactAck, error) {
 	a := executor.ArtifactAck{Version: 1, Phase: r.Phase, Binding: r.Binding, OperationKey: r.OperationKey, InputDigest: r.InputDigest}
@@ -35,6 +37,9 @@ func (s ArtifactHookService) Invoke(ctx context.Context, r executor.ArtifactRequ
 	}
 	if r.Binding.Actor != actor || actor == "" {
 		return fail("ARTIFACT_IDENTITY_MISMATCH", nil)
+	}
+	if r.Hook.Handler == executor.StageInputHandler {
+		return s.implementationInput(ctx, r, a)
 	}
 	if r.Hook.Handler == "design.attest" {
 		return s.attestDesign(ctx, r, actor)
@@ -66,8 +71,30 @@ func (s ArtifactHookService) Invoke(ctx context.Context, r executor.ArtifactRequ
 		a.Files = []executor.ArtifactFile{{Name: "stored", Content: []byte(d.Content), Digest: pluginreview.DesignContentSHA(d.Content)}}
 		return a, nil
 	}
-	if d != nil && (d.Author != actor || d.Status != string(model.DesignStatusDraft)) {
-		return fail("ARTIFACT_REVISION_CONFLICT", fmt.Errorf("existing draft belongs to a different author or immutable cycle"))
+	if d != nil && d.Status != string(model.DesignStatusDraft) {
+		remedy := "ask the operator to start a new design cycle"
+		if d.Status == string(model.DesignStatusApproved) {
+			remedy = "use the approved implementation path or " + remedy
+		}
+		return fail("ARTIFACT_REVISION_CONFLICT", fmt.Errorf("design %q by %.128q is %q; %s", d.ID, d.Author, d.Status, remedy))
+	}
+	if d != nil && d.Author != actor {
+		task, err := s.Store.GetTask(ctx, d.TaskID)
+		if err != nil {
+			return fail("ARTIFACT_HOOK_FAILED", err)
+		}
+		if task.ClaimedBy != "" && task.ClaimedBy != actor {
+			return fail("ARTIFACT_REVISION_CONFLICT", fmt.Errorf("draft %q by %.128q is held by %.128q; wait for the claimant to release it before redispatching", d.ID, d.Author, task.ClaimedBy))
+		}
+		allowed, err := sqlite.ReplaceFailedDraft(ctx, s.Store, d, a.Revision, r)
+		if err != nil {
+			return fail("ARTIFACT_HOOK_FAILED", err)
+		}
+		if !allowed {
+			return fail("ARTIFACT_REVISION_CONFLICT", fmt.Errorf("draft %q belongs to %.128q; ask the operator to inspect the original publication, failure and release, or discard the draft with `designs delete`; warning: designs delete can remove linked attestations", d.ID, d.Author))
+		}
+		// The old ID stays readable. Publish creates a new authorship cycle.
+		d = nil
 	}
 	if r.Phase == "prepare" {
 		return a, nil

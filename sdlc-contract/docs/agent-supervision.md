@@ -40,6 +40,26 @@ Never answer for them. Empty results, failures and timeouts stay silent.
 To inspect pending requests directly use
 `{{invoke "decisions" "list" "view" "\"requests\"" "state" "\"pending\""}}`.
 
+## Dispatch ready work from a release
+
+With weft-local, inspect the release before committing to foreground work.
+
+    weft reconcile --kind release --id RID --target deployed
+    weft reconcile --kind release --id RID --target deployed --apply --json
+
+The first command is report-only. With `--apply`, eligible stored tasks from
+the original report run serially through ad hoc placement using the checkout's
+workflow and executor defaults. Use the enrollment and execution setup below.
+Start the release first. Incomplete blockers, active claims and missing required
+design approval produce skips. The report preserves the original gate findings.
+Each dispatch has a run ID and admission key. Repeating an unchanged occurrence
+cannot launch another run. Inspect an uncertain run before trying again.
+
+Apply exits 0 for all performed or no items, 2 for skips including confirmed
+replays, and 1 for failures. A definite individual placement failure allows
+other ready tasks to continue. Lost authority or uncertain delivery stops work.
+Reconciliation never deploys a release or executes suggested commands.
+
 ## Prefer foreground ad hoc dispatch
 
 Run `weft tasks dispatch --help` to see the placement options and exit table.
@@ -116,16 +136,16 @@ and any gate verdicts separately. Independently review the recorded base-to-head
 diff and rerun the acceptance checks before completing a task or integrating
 the result.
 
-### The quiet-mirror interim rule
+### The private ad hoc store
 
-Until the external-effect write-boundary redesign lands, dispatch ad hoc runs on
-an active repository from an enrolled clone whose origin is a local mirror that
-nobody else pushes to. Refresh the mirror before dispatch, never during a run.
-The core external-effect guard observes the run's remotes, so any concurrent
-push to a shared remote ends the run with `EXTERNAL_EFFECT_RECOVERY_REQUIRED`
-attribution `attribution_unavailable`. The rule comes from the core guard, so it
-applies to OSS users too. See KB fab55071, and KB 3a20cf96 for the operating
-practice.
+Ad hoc dispatch always provisions a private Git store for the lease, so users no longer need a separate clone whose origin is a local mirror
+refreshed before dispatch. Enrollment (`weft adhoc enroll`) is still required. The store isolates configured remote destinations under cooperative
+execution; it provides no network confinement. Runs never push, and the result
+still lands on a local branch `weft/lease/<id>` in the source repository. See
+[ad hoc private-store behavior](https://github.com/mrothroc/weft/blob/main/docs/architecture/adhoc-private-store.md).
+Hosts older than the first weft release containing the private store still need
+the historical quiet-mirror setup: an enrolled clone whose origin is a local
+mirror nobody else pushes to, refreshed before dispatch and never during a run.
 
 ## Credentials for guarded executors
 
@@ -457,7 +477,11 @@ Supply the task argument or a prompt.
 | --- | --- | --- | --- |
 | `--admission-key` | string | — | producer admission key (generated when omitted; returned with run identity) |
 | `--commit-identity` | string | — | ad hoc Git author and committer as Name <email>, overriding managed.commit_identity for this run |
+| `--design-cleared-by` | string | — | who authorised this stored task handoff (adhoc only, requires --design-cleared-reason) |
+| `--design-cleared-reason` | string | — | why the design author cannot continue (adhoc only, requires --design-cleared-by) |
 | `--executor` | string | — | executor selected for the run. Required for push-based remote execution. For local pool and ad hoc dispatch, an explicit executor wins; otherwise daemon.yaml default_executor selects a registered executor (refusing if unavailable), or, without a default, exactly one automatic inventory executor is selected and zero or several require an executor. |
+| `--fix-base` | string | — | unmerged local retained result ref for this task (requires --fix-feedback-file) |
+| `--fix-feedback-file` | string | — | UTF-8 reviewer feedback file, up to 64 KiB (requires --fix-base) |
 | `--force` | bool | `false` | apply force to stored-task prerequisite policy after workflow resolution; skip automatic selection for taskless ad hoc prompts |
 | `--id` | string | — | alias for --task-id |
 | `--image-selection` | string | — | optional image reference for a named placement |

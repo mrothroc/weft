@@ -32,6 +32,12 @@ type LeaseRootCorrelation struct {
 	RunID       string `json:"run_id"`
 	ExecutionID string `json:"execution_id"`
 	TaskID      string `json:"task_id"`
+	// Taskless distinguishes a host-bound ad hoc run from a missing task binding.
+	Taskless bool `json:"taskless,omitempty"`
+}
+
+func (c LeaseRootCorrelation) Valid() bool {
+	return c.RunID != "" && c.ExecutionID != "" && (c.TaskID == "") == c.Taskless
 }
 
 type LeaseRootContext struct {
@@ -43,7 +49,7 @@ type LeaseRootContext struct {
 }
 
 func (c LeaseRootContext) Validate() error {
-	if c.Version != 1 || !leaseRootRandomValid(c.Reference) || !leaseRootRandomValid(c.HostIncarnation) || c.Audience == "" || c.RunID == "" || c.ExecutionID == "" || c.TaskID == "" {
+	if c.Version != 1 || !leaseRootRandomValid(c.Reference) || !leaseRootRandomValid(c.HostIncarnation) || c.Audience == "" || !c.Valid() {
 		return errors.New("lease_root_context_invalid")
 	}
 	return nil

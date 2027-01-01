@@ -8,6 +8,7 @@ import (
 
 	"wefthq.dev/weft/internal/daemon/adhoclease"
 	"wefthq.dev/weft/internal/daemon/escalation"
+	"wefthq.dev/weft/internal/daemon/escalation/inboxschema"
 	"wefthq.dev/weft/internal/daemon/sqliteuri"
 	"wefthq.dev/weft/internal/sqliteguard"
 )
@@ -70,12 +71,11 @@ func retainWALReader(ctx context.Context, path string) (func() error, error) {
 		return nil, errors.Join(err, db.Close())
 	}
 	closeReader := func() error { return errors.Join(tx.Rollback(), db.Close()) }
-	var mode string
-	if err = tx.QueryRowContext(ctx, "PRAGMA main.journal_mode").Scan(&mode); err != nil || mode != "wal" {
+	if err = inboxschema.CheckCatalog(ctx, tx); err != nil {
 		return nil, errors.Join(err, closeReader())
 	}
-	var version int
-	if err = tx.QueryRowContext(ctx, "PRAGMA main.schema_version").Scan(&version); err != nil {
+	var mode string
+	if err = tx.QueryRowContext(ctx, "PRAGMA main.journal_mode").Scan(&mode); err != nil || mode != "wal" {
 		return nil, errors.Join(err, closeReader())
 	}
 	return closeReader, nil

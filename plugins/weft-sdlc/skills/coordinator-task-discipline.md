@@ -97,16 +97,16 @@ retained engine failure using the saved ID. The coordinator reviews the output
 and reruns the acceptance checks independently. Check task completion and any
 gate verdict separately from run success.
 
-### The quiet-mirror interim rule
+### The private ad hoc store
 
-Until the external-effect write-boundary redesign lands, dispatch ad hoc runs on
-an active repository from an enrolled clone whose origin is a local mirror that
-nobody else pushes to. Refresh the mirror before dispatch, never during a run.
-The core external-effect guard observes the run's remotes, so any concurrent
-push to a shared remote ends the run with `EXTERNAL_EFFECT_RECOVERY_REQUIRED`
-attribution `attribution_unavailable`. The rule comes from the core guard, so it
-applies to OSS users too. See KB fab55071, and KB 3a20cf96 for the operating
-practice.
+Ad hoc dispatch always provisions a private Git store for the lease, so users no longer need a separate clone whose origin is a local mirror
+refreshed before dispatch. Enrollment (`weft adhoc enroll`) is still required. The store isolates configured remote destinations under cooperative
+execution; it provides no network confinement. Runs never push, and the result
+still lands on a local branch `weft/lease/<id>` in the source repository. See
+[ad hoc private-store behavior](https://github.com/mrothroc/weft/blob/main/docs/architecture/adhoc-private-store.md).
+Hosts older than the first weft release containing the private store still need
+the historical quiet-mirror setup: an enrolled clone whose origin is a local
+mirror nobody else pushes to, refreshed before dispatch and never during a run.
 
 ## Operator decisions
 
@@ -282,11 +282,25 @@ That is how shipped code stays invisible to the release lifecycle.
 ## Track Release Size After Each Merge
 
 After each merge, add a tracked checklist item for the release-size check.
-Compare the release's related files and diff bytes with the provider's measured
-per-call capacity. Read that capacity from the covered list in an `INCOMPLETE`
-result using `plan-breakdown` § "Size Each Release For One Review". Record the
-merged commit, measurements, and comparison in the item before checking it off.
-Use `agent-dispatch-burndown` § "Keep The Release Reviewable" for the diff
+Compare the cumulative release diff with the limits named in your review
+provider's most recent size report or refusal, using
+`git diff <base> HEAD | wc -c` for the byte count and
+`git diff --name-only <base> HEAD | wc -l` for the file count. Compare the
+release's related files and diff bytes with the provider's measured per-call
+capacity: read that capacity from the covered list in an `INCOMPLETE` result
+using `plan-breakdown` § "Size Each Release For One Review". Take those limits
+from the provider itself, never from a number copied into a doc. Move the
+remaining unstarted tasks to a follow-up release with an explicit dependency
+before crossing them, and say so in both release descriptions. A range-scoped
+review counts every first-parent commit in its window, including interleaved
+commits from other releases. Record the merged commit, measurements, and
+comparison in the item before checking it off.
+
+Split a release before its tasks merge. Never move a completed (merged) task
+between releases: change evidence is bound to the release named at review time
+and cannot be renewed after main passes the squash. If a merged release is too
+big, keep its tasks together and bring the size decision to the operator. Use
+`agent-dispatch-burndown` § "Keep The Release Reviewable" for the diff
 commands and what to do when the release approaches capacity.
 
 ## Replacing a refuted premise

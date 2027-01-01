@@ -12,6 +12,7 @@ import (
 	"time"
 
 	gomcp "github.com/mark3labs/mcp-go/mcp"
+	coreexecutor "wefthq.dev/weft/core/executor"
 	coreplugin "wefthq.dev/weft/core/plugin"
 	public "wefthq.dev/weft/core/plugin/daemonproto"
 	"wefthq.dev/weft/internal/authconfig"
@@ -526,5 +527,43 @@ func TestPinnedLocalInboxRecoveryLookup(t *testing.T) {
 	}
 	if len(inbox.requests) != 3 || inbox.requests[0].TaskID != "" || inbox.requests[1].TaskID != "" || inbox.requests[2].TaskID != "task" {
 		t.Fatalf("unexpected provider lookups=%+v", inbox.requests)
+	}
+}
+
+func TestAdhocClaimReportingFollowsDaemonCapability(t *testing.T) {
+	for _, tc := range []struct {
+		name            string
+		remote, reports bool
+	}{{"local", false, true}, {"hosted", true, true}, {"older", true, false}} {
+		t.Run(tc.name, func(t *testing.T) {
+			root := characterizationAppIsolation(t)
+			pm, router, tr := bindingFixture(t, root, tc.remote)
+			if tc.reports {
+				owner, _ := pm.GetPlugin(tr.tag)
+				daemon := owner.Discovered.Manifest.Components.Get("daemon")
+				daemon.Capabilities = append(daemon.Capabilities, plugin.CapabilityDecl{Name: public.CapabilityAdhocClaim, Trust: daemon.Capabilities[0].Trust})
+			}
+			b := resolveBindingFixture(t, root, router)
+			if b.Deps.Adhoc.ClaimReporting != tc.reports {
+				t.Fatalf("claim reporting=%t, want %t", b.Deps.Adhoc.ClaimReporting, tc.reports)
+			}
+		})
+	}
+}
+
+func TestAdhocGateAuditFollowsDaemonCapability(t *testing.T) {
+	for _, declared := range []bool{false, true} {
+		root := characterizationAppIsolation(t)
+		pm, router, tr := bindingFixture(t, root, true)
+		if declared {
+			owner, _ := pm.GetPlugin(tr.tag)
+			component := owner.Discovered.Manifest.Components.Get("daemon")
+			component.Capabilities = append(component.Capabilities, plugin.CapabilityDecl{Name: public.CapabilityGateEvaluationV2, Trust: component.Capabilities[0].Trust})
+		}
+		b := resolveBindingFixture(t, root, router)
+		audit, err := b.Deps.Adhoc.GateAudit.Project(coreexecutor.GateEvaluationRecord{SchemaVersion: 2, Effort: "high"})
+		if (err == nil) != declared || declared && audit.Effort != "high" {
+			t.Fatalf("declared=%v audit=%+v err=%v", declared, audit, err)
+		}
 	}
 }

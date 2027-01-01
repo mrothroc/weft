@@ -69,7 +69,8 @@ func (r Receipt) validIdentity(raw json.RawMessage) bool {
 		return raw == nil
 	}
 	id := r.Environment
-	if r.Version != 2 || id == nil || len(raw) > 1024 || (r.Build == nil && len(r.Commands) == 0) || (len(id.Present) == 0 && len(id.Tools) == 0 && id.Image == "") {
+	validVersion := r.Version == 2 || (r.Version == 3 && r.Build != nil)
+	if !validVersion || id == nil || len(raw) > 1024 || (r.Build == nil && len(r.Commands) == 0) || (len(id.Present) == 0 && len(id.Tools) == 0 && id.Image == "") {
 		return false
 	}
 	// Optional fields are absent when unused. Reject nulls and empty

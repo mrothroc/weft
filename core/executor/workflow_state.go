@@ -14,11 +14,13 @@ type WorkflowStateReporter interface {
 
 // ReportWorkflowState waits for acknowledgment before execution may advance.
 // Missing support and unknown failures are unavailable, never implicit success.
-func ReportWorkflowState(ctx context.Context, source TaskSource, token, from, state string) error {
+func ReportWorkflowState(ctx context.Context, source TaskSource, token, from, state string) (result error) {
+	ctx, finish := terminalCall(ctx, "state")
+	defer func() { finish(result) }()
 	if loss := LeaseLossFromContext(ctx); loss != nil {
 		return loss
 	}
-	if err := ctx.Err(); err != nil {
+	if err := terminalContextError(ctx); err != nil {
 		if loss := leaseLossCause(ctx, err); loss != nil {
 			return loss
 		}

@@ -46,6 +46,11 @@ Full docs:
 - **`weft gate run` imports no plugin code** and passes only on an explicit
   provider `passed`; its exit contract is pinned in `test/e2e/runtime/gate_test.go`.
   Do not hand-copy evidence help text into tests.
+- **A new call on the dispatch path must be classified.** The functions behind
+  `weft tasks dispatch` are listed in `dispatchIngressCalls` in
+  `internal/daemon/dispatch_ingress_test.go`, which fails on any call it has not
+  classified. Add the call there with a comment saying why it has no effect, or route
+  the effect through `dispatch.Service`.
 - **`weft workflow show` and dispatch share one loader**
   (`core/process.LoadProjectWorkflowFile`) and one tier-1 body check
   (`core/process.RejectUnsupportedProjectGateBodies`), and `workflow show` validates
@@ -66,12 +71,21 @@ Full docs:
 file into this package raced a parallel scanner of the real tree and failed
 `make check`; copy what you need into `t.TempDir()` and probe the copy.
 
+**Both dispatch placements pin the local-commit prompt line.**
+`TestAdhocPromptIncludesLocalCommitRule` covers ad hoc, and
+`TestPoolNoWorkflowPromptIncludesLocalCommitRule` dispatches a no-workflow pool
+lease through the shared worker engine factory so an ad hoc-only injection
+cannot pass. Keep both assertions against the literal rule and preamble.
+
 **This package uses `GO_TEST_TIMEOUT` (10m by default).** Use the `default` key
 from `make print-test-timeouts` to see its configured limit. Put enrollment tests
-in `internal/cli/enrolltest` and workspace recovery tests in
-`internal/cli/recoverytest`. Keep the CLI re-exec entry and direct private-state
-checks here. Put other new tests that spawn `weft` subprocesses in
-`internal/cli/processtest`. All three use `internal/testutil/cliartifact`.
+in `internal/cli/enrolltest`, workspace recovery tests in
+`internal/cli/recoverytest` and foreground dispatch workflow and land ingress
+tests in `internal/cli/foregroundtest`. Keep foreground fixtures serial within
+their package because they replace the invoker and mutate Cobra and environment
+state. Keep the CLI re-exec entry and direct private-state checks here. Put other
+new tests that spawn `weft` subprocesses in `internal/cli/processtest`. Use
+`internal/testutil/cliartifact` for the shared CLI driver.
 When the timeout fires, the test it names was only the one still running:
 [e2e-harness.md § Known intermittent tests](../../docs/architecture/e2e-harness.md#known-intermittent-tests).
 

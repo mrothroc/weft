@@ -41,7 +41,7 @@ func TestRunnerRuntimeAggregateVerdictAudit(t *testing.T) {
 					t.Errorf("invalid or reused evaluation identity %q", record.EvaluationID)
 				}
 				ids[record.EvaluationID] = true
-				if record.SchemaVersion != 1 || record.TaskID != f.lease.TaskID || record.Engine != f.lease.RequiredEngine || record.Model != f.lease.Contract.Model || record.Attempt != i+1 || record.FromState != "gate" || record.ToState != "accept" {
+				if record.SchemaVersion != 2 || record.TaskID != f.lease.TaskID || record.Engine != f.lease.RequiredEngine || record.Model != f.lease.Contract.Model || record.Attempt != i+1 || record.FromState != "gate" || record.ToState != "accept" {
 					t.Errorf("aggregate identity mismatch: %+v", record)
 				}
 				wantName := "first,unattempted"

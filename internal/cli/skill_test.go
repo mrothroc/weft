@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -278,5 +279,113 @@ func TestSkillGenerateCmd_HasOutputFlag(t *testing.T) {
 	}
 	if flag.Shorthand != "o" {
 		t.Errorf("--output shorthand should be 'o', got %q", flag.Shorthand)
+	}
+}
+
+func TestSkillListShowsManagedSkillsWithHash(t *testing.T) {
+	tmpDir := t.TempDir()
+	markProjectFixture(t, tmpDir)
+	t.Chdir(tmpDir)
+	bindProcessProject(t)
+	t.Setenv("HOME", t.TempDir())
+	t.Setenv("WEFT_BUNDLED_PLUGIN_CACHE", t.TempDir())
+
+	pluginDir := filepath.Join(tmpDir, ".weft", "plugins", "fixture-plugin")
+	if err := os.MkdirAll(filepath.Join(pluginDir, "skills"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	manifest := `name: fixture-plugin
+version: 1.0.0
+description: Fixture plugin
+transport: stdio
+binary: fixture-bin
+components:
+  gates:
+    enabled: true
+bundle:
+  skills:
+    - id: fixture-skill
+      path: skills/fixture-skill.md
+      description: Fixture skill
+`
+	if err := os.WriteFile(filepath.Join(pluginDir, "plugin.yaml"), []byte(manifest), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	skillPath := filepath.Join(pluginDir, "skills", "fixture-skill.md")
+	writeSkill := func(body string) {
+		t.Helper()
+		content := "---\nname: fixture-skill\ndescription: Fixture skill\n---\n" + body
+		if err := os.WriteFile(skillPath, []byte(content), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	writeSkill("# Fixture\n\nOriginal body.\n")
+
+	list := func(jsonFormat bool) string {
+		t.Helper()
+		if err := skillListCmd.Flags().Set("output", "text"); err != nil {
+			t.Fatal(err)
+		}
+		if err := skillListCmd.Flags().Set("output-format", ""); err != nil {
+			t.Fatal(err)
+		}
+		if jsonFormat {
+			if err := skillListCmd.Flags().Set("output-format", "json"); err != nil {
+				t.Fatal(err)
+			}
+		}
+		var runErr error
+		out := captureStdout(t, func() {
+			runErr = skillListCmd.RunE(skillListCmd, nil)
+		})
+		if runErr != nil {
+			t.Fatalf("skill list: %v", runErr)
+		}
+		return out
+	}
+
+	findTextRow := func(out string) managedSkillRow {
+		t.Helper()
+		for _, line := range strings.Split(out, "\n") {
+			fields := strings.Fields(line)
+			if len(fields) == 4 && fields[0] == "fixture-plugin" && fields[1] == "fixture-skill" {
+				return managedSkillRow{Plugin: fields[0], Stem: fields[1], Source: fields[2], Hash: fields[3]}
+			}
+		}
+		t.Fatalf("text output has no fixture-plugin/fixture-skill row:\n%s", out)
+		return managedSkillRow{}
+	}
+	findJSONRow := func(out string) managedSkillRow {
+		t.Helper()
+		var rows []managedSkillRow
+		if err := json.Unmarshal([]byte(out), &rows); err != nil {
+			t.Fatalf("parse JSON output: %v\n%s", err, out)
+		}
+		for _, row := range rows {
+			if row.Plugin == "fixture-plugin" && row.Stem == "fixture-skill" {
+				return row
+			}
+		}
+		t.Fatalf("JSON output has no fixture-plugin/fixture-skill row: %s", out)
+		return managedSkillRow{}
+	}
+
+	textRow := findTextRow(list(false))
+	jsonRow := findJSONRow(list(true))
+	if textRow != jsonRow {
+		t.Fatalf("text row %+v differs from JSON row %+v", textRow, jsonRow)
+	}
+	const wantSource = "fixture-plugin/fixture-skill"
+	if textRow.Source != wantSource {
+		t.Fatalf("source = %q, want %q", textRow.Source, wantSource)
+	}
+	if !strings.HasPrefix(textRow.Hash, "sha256:") || len(textRow.Hash) != len("sha256:")+12 {
+		t.Fatalf("hash = %q, want weft-managed header short sha256", textRow.Hash)
+	}
+
+	writeSkill("# Fixture\n\nEdited body.\n")
+	edited := findJSONRow(list(true))
+	if edited.Hash == jsonRow.Hash {
+		t.Fatalf("editing the skill did not change listed hash %q", jsonRow.Hash)
 	}
 }

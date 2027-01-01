@@ -29,22 +29,6 @@ import (
 	"wefthq.dev/weft/internal/worker/runtimepath"
 )
 
-// DispatchInput selects the same dispatch use case's placement. Ad hoc prompts
-// are opaque execution input and never create a task.
-type DispatchInput struct {
-	// Foreground hands final publication to the CLI renderer. It never changes admission identity.
-	Foreground bool `json:"-"`
-	EnqueueInput
-	Placement      string
-	StageRange     *worker.WorkflowRange `json:",omitempty"`
-	ImageSelection string                `json:",omitempty"`
-	// RunTimeout is the wall-clock budget for one ad hoc execution. Nil derives
-	// one from the selected gate limits. It is host-only, never enqueued to a pool provider.
-	RunTimeout *time.Duration `json:",omitempty"`
-	// CommitIdentity is an explicit ad hoc override. Config defaults stay out of admission digests.
-	CommitIdentity config.CommitIdentity `json:",omitzero"`
-}
-
 // AdhocDeps contains host execution capabilities. TaskCall is optional and is
 // never invoked by a taskless run. Constructors perform no plugin/storage boot.
 type RunCapabilities interface {
@@ -53,6 +37,9 @@ type RunCapabilities interface {
 	Workflow(executor.TaskSource, worker.EngineFactory, executor.Provisioner) *worker.WorkflowRunner
 }
 type AdhocDeps struct {
+	GateAudit                daemonproto.GateAuditProfile
+	FixRounds                bool
+	ClaimReporting           bool
 	Continuation             bool
 	RuntimeInputs            runtimepath.Inputs
 	ExecutionSettingsVersion int
@@ -69,6 +56,7 @@ type AdhocDeps struct {
 	Provisioner        func(string, runtimepath.Layout) (executor.Provisioner, error)
 	WorkflowBuilder    func(executor.TaskSource, worker.EngineFactory, executor.Provisioner) *worker.WorkflowRunner
 	TaskCall           taskcoord.Call
+	OpenRecovery       RecoveryOpener
 	AuthorityCall      func(*adhoclease.Store, taskcoord.Call, string) taskcoord.Call
 	TaskOwner          string
 	ReferenceBootstrap func(context.Context, *adhoclease.Store) (daemonproto.AdhocIssuerBootstrap, error)
@@ -82,8 +70,10 @@ type RunOnceFunc func(context.Context, worker.RunInput) (worker.RunObservation, 
 // DispatchOutcome exposes correlation and frozen observation, never grant tokens.
 // Result names the retained local branch and head; dispatch never pushes it.
 type DispatchOutcome struct {
+	ClaimReport
 	DetachedWarning *DetachedWarning `json:"detached_process_warning,omitempty"`
 	EnqueueResult
+	previousStatus  string
 	publisher       *outcomeWriter
 	RangeCompletion *RangeCompletion       `json:"range_completion,omitempty"`
 	Placement       string                 `json:"placement"`
@@ -122,6 +112,7 @@ type ResultReference struct {
 // PreparedDispatch freezes preparation, with submission ownership only for the
 // newly admitted invocation. A replay cannot acquire another attempt or engine.
 type PreparedDispatch struct {
+	fix                   *fixPlan
 	parked                *continuation
 	maintenanceContext    context.Context
 	maintenanceFinish     func() error
@@ -145,6 +136,7 @@ type PreparedDispatch struct {
 	commitIdentity        config.CommitIdentity
 	dispatchTimeout       time.Duration
 	dispatchTimeoutSource executor.TimeoutSource
+	previousStatus        string
 	runTimeout            adhocRunTimeout
 	rangePlan             *worker.WorkflowRangePlan
 	rangePosition         *daemonproto.TaskRangePosition
@@ -185,6 +177,9 @@ func (s *Service) Dispatch(ctx context.Context, input DispatchInput) (DispatchOu
 		return DispatchOutcome{}, err
 	}
 	p, err := s.PrepareDispatch(ctx, input, cfg)
+	if err != nil && input.Reconcile != nil && !errors.Is(err, ErrAdmissionUnconfirmed) {
+		return DispatchOutcome{}, &PreparationRefusal{Cause: err}
+	}
 	if err != nil {
 		return DispatchOutcome{}, err
 	}
@@ -192,18 +187,11 @@ func (s *Service) Dispatch(ctx context.Context, input DispatchInput) (DispatchOu
 	return p.Submit(ctx)
 }
 func (s *Service) PrepareDispatch(ctx context.Context, input DispatchInput, cfg ConfigSnapshot) (*PreparedDispatch, error) {
-	if input.RunTimeout != nil {
-		if input.Placement != "adhoc" {
-			return nil, RefuseInput(ReasonFlagUnsupported, errors.New("--timeout requires --placement adhoc"))
-		}
-		duration := *input.RunTimeout
-		if duration <= 0 {
-			return nil, RefuseInput(ReasonTimeoutInvalid, errors.New("--timeout must be positive"))
-		}
-		input.RunTimeout = &duration
+	if input.FixBase != "" && continuing(ctx) != nil {
+		return nil, fixError("FIX_RESUME_UNSUPPORTED")
 	}
-	if input.CommitIdentity != (config.CommitIdentity{}) && input.Placement != "adhoc" {
-		return nil, RefuseInput(ReasonFlagUnsupported, errors.New("commit_identity requires placement adhoc"))
+	if err := input.prepareOverrides(); err != nil {
+		return nil, err
 	}
 	named, err := s.resolveNamedPlacement(ctx, input.Placement)
 	if err != nil {
@@ -225,7 +213,11 @@ func (s *Service) PrepareDispatch(ctx context.Context, input DispatchInput, cfg 
 	}
 	prepared, err := prepareAttempt(s, ctx, func(ctx context.Context) (*PreparedDispatch, error) { return s.prepareDispatch(ctx, input, cfg, named) })
 	if err != nil {
-		return nil, errors.Join(err, finish())
+		cleanup := finish()
+		if input.Reconcile != nil && cleanup != nil {
+			return nil, errors.Join(ErrAdmissionUnconfirmed, err, cleanup)
+		}
+		return nil, errors.Join(err, cleanup)
 	}
 	prepared.maintenanceContext = ctx
 	prepared.maintenanceFinish = finish
@@ -305,6 +297,20 @@ func (s *Service) prepareDispatch(ctx context.Context, input DispatchInput, cfg 
 	}
 	p.input.Root = root
 	p.storeRoot = resolved.StoreRoot
+	if input.FixBase != "" && input.AdmissionKey != "" {
+		c, e := s.admissionIdentity("enqueue", "adhoc", input.AdmissionKey, input, cfg)
+		if e != nil {
+			return nil, e
+		}
+		r, e := s.journalAt(p.storeRoot).Lookup(ctx, c.Scope, c.Kind, c.Key, c.Digest)
+		if e == nil {
+			p.admission = r
+			return p, nil
+		}
+		if !errors.Is(e, admissionstore.ErrNotFound) {
+			return nil, e
+		}
+	}
 	if input.TaskID == "" && input.Prompt == "" {
 		return nil, errors.New("task_id or prompt is required")
 	}
@@ -334,12 +340,20 @@ func (s *Service) prepareDispatch(ctx context.Context, input DispatchInput, cfg 
 		if a.TaskCall == nil || a.TaskOwner == "" || s.deps.Hydration == nil || s.deps.Hydration.Hydrator == nil || s.deps.Hydration.Lifecycle == nil || s.deps.PrerequisitePolicy == nil {
 			return nil, errors.New("task-backed ad hoc policy unavailable")
 		}
+		if input.ClaimHandoff.Valid() && !a.ClaimReporting {
+			return nil, RefuseInput("CLAIM_HANDOFF_UNSUPPORTED", errors.New("provider cannot acknowledge a claim handoff"))
+		}
 		task, err := s.deps.Hydration.Lifecycle.Get(ctx, input.TaskID)
 		if err != nil {
 			return nil, err
 		}
 		if task == nil {
 			return nil, errors.New("task not found")
+		}
+		// Recovery advice may refer to the provider's original status only
+		// for ordinary dispatch. A fix or continuation has its own entry rules.
+		if input.FixBase == "" && p.parked == nil && input.StageRange == nil {
+			p.previousStatus = task.Status
 		}
 		name, spec, processName, err := s.resolveRequiredTaskWorkflow(ctx, input.TaskID, input.Workflow)
 		if collectInputs && (missingEngine != nil || err != nil) {
@@ -388,7 +402,11 @@ func (s *Service) prepareDispatch(ctx context.Context, input DispatchInput, cfg 
 		if err != nil {
 			return nil, err
 		}
-		if p.workflow != nil {
+		if input.FixBase != "" {
+			if err = p.prepareFix(ctx, contract, quest); err != nil {
+				return nil, err
+			}
+		} else if p.workflow != nil {
 			if s.deps.WorkflowStartStateResolver == nil {
 				return nil, errors.New("task-backed workflow start-state resolver unavailable")
 			}
@@ -444,6 +462,12 @@ func (s *Service) prepareDispatch(ctx context.Context, input DispatchInput, cfg 
 		digestConfig.ExecutorDefaults = nil
 	}
 	identityInput := any(input)
+	if input.Reconcile != nil {
+		identityInput, err = p.reconcileIdentity(input)
+		if err != nil {
+			return nil, err
+		}
+	}
 	if p.rangePlan != nil {
 		rangedInput := p.input
 		rangedInput.AdmissionKey = ""
@@ -460,12 +484,18 @@ func (s *Service) prepareDispatch(ctx context.Context, input DispatchInput, cfg 
 		return nil, err
 	}
 	candidate.Placement = "adhoc"
+	if p.fix != nil {
+		candidate.PredecessorRunID = p.fix.Condition.Position.RunID
+	}
 	if p.parked != nil {
 		candidate.PredecessorRunID = p.parked.start.SourceRunID
 	}
 	if p.rangePredecessor != nil {
 		candidate.PredecessorRunID = p.rangePredecessor.RunID
 	}
+	// The digest above binds the handoff. Continuations must never inherit it.
+	frozenInput := p.input
+	frozenInput.ClaimHandoff = daemonproto.ClaimHandoff{}
 	candidate.FrozenRequest, err = json.Marshal(struct {
 		Input                    DispatchInput
 		Spec                     json.RawMessage
@@ -475,8 +505,9 @@ func (s *Service) prepareDispatch(ctx context.Context, input DispatchInput, cfg 
 		RangePosition            *daemonproto.TaskRangePosition `json:",omitempty"`
 		Predecessor              *runstate.RangeHandoff         `json:",omitempty"`
 		DispatchEffectiveTimeout time.Duration
+		Fix                      *fixPlan `json:",omitempty"`
 		DispatchTimeoutSource    string
-	}{p.input, p.spec, p.workflow, p.frozenExecutionContract(), p.rangePlan, p.rangePosition, p.rangePredecessor, p.dispatchTimeout, string(p.dispatchTimeoutSource)})
+	}{frozenInput, p.spec, p.workflow, p.frozenExecutionContract(), p.rangePlan, p.rangePosition, p.rangePredecessor, p.dispatchTimeout, p.fix, string(p.dispatchTimeoutSource)})
 	if err != nil {
 		return nil, err
 	}
@@ -502,21 +533,12 @@ func (s *Service) prepareDispatch(ctx context.Context, input DispatchInput, cfg 
 			return nil, err
 		}
 	} else {
+		if input.Reconcile != nil {
+			return nil, errors.Join(ErrAdmissionUnconfirmed, lookupErr)
+		}
 		return nil, lookupErr
 	}
-	// Only now create the keyed store directory and its source marker: the
-	// preflight above must be able to refuse without any effect, and the marker
-	// must exist before the admission journal writes into the same store.
-	ensured, err := adhocstate.Ensure(ctx, a.RuntimeInputs, p.input.Root)
-	if err != nil {
-		return nil, err
-	}
-	p.storeRoot = ensured.StoreRoot
-	p.admission, p.owner, err = s.journalAt(p.storeRoot).Resolve(ctx, candidate, s.mintRunID)
-	if err != nil {
-		return nil, err
-	}
-	return p, nil
+	return p.admitAdhoc(ctx, candidate)
 }
 
 // Freeze the attempt baseline independently of the invocation budget.
@@ -622,8 +644,14 @@ func (p *PreparedDispatch) Submit(ctx context.Context) (out DispatchOutcome, err
 	}
 	out = DispatchOutcome{Placement: "adhoc", AdmissionKey: p.admission.Key, RunID: p.admission.Run.RunID, TaskID: p.input.TaskID, DispatchedAt: p.admission.Run.DispatchedAt}
 	out.EngineProvenance = p.engineProvenance()
+	out.previousStatus = p.previousStatus
 	out.RunTimeout = p.runTimeout.report()
 	if !p.owner {
+		if p.input.TaskID != "" {
+			if e := p.reconcileReplay(ctx, out.RunID); e != nil {
+				return out, e
+			}
+		}
 		return out, ErrDispatchReplay
 	}
 	writer, err := p.beginOutcome(cohortCtx, out.RunID)
@@ -671,11 +699,21 @@ func (p *PreparedDispatch) Submit(ctx context.Context) (out DispatchOutcome, err
 			return out, checkErr
 		}
 		if retained != nil {
-			return out, adhoclease.TaskBindingRetainedFailure(*retained)
+			read := lateRead{inputs: a.RuntimeInputs, source: p.input.Root, store: p.storeRoot, id: retained.Run, prepared: p, authority: authority, binding: retained.ID}
+			if e := read.run(ctx); e != nil {
+				return out, e
+			}
+			retained, checkErr = authority.RetainedTaskBinding(ctx, p.input.Root, a.TaskOwner, p.storeID, p.input.TaskID)
+			if checkErr != nil {
+				return out, checkErr
+			}
+			if retained != nil {
+				return out, adhoclease.TaskBindingRetainedFailure(*retained)
+			}
 		}
 	}
 	ttl, cadence := p.leaseTiming.TTL, p.leaseTiming.RenewalCadence
-	grant, err := authority.Acquire(ctx, adhoclease.GrantRequest{Admission: run, SourceRoot: p.input.Root, TaskRef: p.input.TaskID, TTL: ttl, Cadence: cadence})
+	grant, relinquish, err := authority.AcquireForDispatch(ctx, adhoclease.GrantRequest{Admission: run, SourceRoot: p.input.Root, TaskRef: p.input.TaskID, TTL: ttl, Cadence: cadence})
 	if err != nil {
 		return out, err
 	}
@@ -687,6 +725,7 @@ func (p *PreparedDispatch) Submit(ctx context.Context) (out DispatchOutcome, err
 	defer func() {
 		cleanup, cancel := DetachedCleanupContext(ctx)
 		defer cancel()
+		runErr := err
 		if coordination != nil {
 			err = errors.Join(err, authority.RequestRevocation(cleanup, grant))
 			err = errors.Join(err, coordination.ResolveOutstanding(cleanup))
@@ -715,6 +754,13 @@ func (p *PreparedDispatch) Submit(ctx context.Context) (out DispatchOutcome, err
 				}
 			}
 			err = errors.Join(err, e)
+		}
+		if coordination != nil && scoped == nil && out.Observation != nil {
+			terminal := out.Observation.Terminal
+			if terminal.Attempted && !terminal.Confirmed && terminal.Kind == executor.TerminalReportComplete {
+				veto := out.ArtifactRecovery != nil || out.Observation.UncommittedSnapshot != nil || !onlyCompleteFailure(runErr, taskBinding.ID)
+				err = errors.Join(err, relinquish(cleanup, *taskBinding, veto))
+			}
 		}
 		if _, code := ClassifyOutcome(out, err); code != 0 {
 			inspect, stop := DetachedCleanupContext(ctx)
@@ -747,17 +793,12 @@ func (p *PreparedDispatch) Submit(ctx context.Context) (out DispatchOutcome, err
 			return out, e
 		}
 		taskBinding = &binding
-		coordination = &taskcoord.Adapter{Authority: authority, Grant: grant, Binding: binding, Bootstrap: bootstrap, Call: call}
-		command := daemonproto.TaskAdhocCommand{}
-		if p.rangePosition != nil {
-			command.ExpectedUpdatedAt = &p.rangePosition.UpdatedAt
-			command.RangePrecondition = &daemonproto.TaskRangePrecondition{Entry: p.rangePlan.Range.Entry, Position: *p.rangePosition}
-		}
-		reserve, e := coordination.Request("reserve", command)
-		if e != nil {
+		coordination = &taskcoord.Adapter{GateAudit: a.GateAudit, Authority: authority, Grant: grant, Binding: binding, Bootstrap: bootstrap, Call: call}
+		if e = p.checkFix(ctx); e != nil {
 			return out, e
 		}
-		if _, e = coordination.Execute(ctx, reserve); e != nil {
+		out.ClaimReport, e = p.reserveTask(ctx, coordination)
+		if e != nil {
 			return out, e
 		}
 		if e = coordination.Activate(ctx); e != nil {
@@ -771,6 +812,9 @@ func (p *PreparedDispatch) Submit(ctx context.Context) (out DispatchOutcome, err
 	if p.rangePlan != nil {
 		scoped = &rangeReporter{TaskSource: reporter, authority: authority, grant: grant, binding: *taskBinding, plan: *p.rangePlan}
 		reporter = scoped
+	}
+	if err := p.checkFix(ctx); err != nil {
+		return out, err
 	}
 	if err := p.confirmRangeSource(ctx); err != nil {
 		return out, err
@@ -793,6 +837,12 @@ func (p *PreparedDispatch) Submit(ctx context.Context) (out DispatchOutcome, err
 		builder = a.Capabilities.Workflow
 	}
 	workflow := builder(reporter, a.EngineFactory, provisioner)
+	if p.fix != nil {
+		if workflow == nil {
+			return out, fixError("FIX_PROVIDER_UNSUPPORTED")
+		}
+		workflow.SetInitialWork(p.initialWork())
+	}
 	if p.rangePlan != nil {
 		if workflow == nil {
 			return out, errors.New("range workflow runner unavailable")
@@ -941,58 +991,4 @@ func (p *PreparedDispatch) engineProvenance() *executor.EngineProvenance {
 		Provider: iexecutor.ModelProvider(stage.Adapter, stage.Model),
 		Model:    stage.Model,
 	}
-}
-
-func (p *PreparedDispatch) provisioner(layout runtimepath.Layout) (executor.Provisioner, error) {
-	var provider executor.Provisioner
-	var err error
-	if p.service.deps.Adhoc.Provisioner != nil {
-		if p.rangePredecessor != nil {
-			return nil, errors.New("certified range continuation requires checked managed provisioning")
-		}
-		provider, err = p.service.deps.Adhoc.Provisioner(p.input.Root, layout)
-	} else {
-		config := executor.ManagedWorktreeConfig{BaseDir: layout.Workspaces(), SourceRoot: p.input.Root}
-		if p.rangePredecessor != nil {
-			config.StartCommit = p.rangePredecessor.Result.HeadCommit
-			config.StartResult = &p.rangePredecessor.Result
-		}
-		provider, err = executor.NewManagedWorktreeProvisioner(config)
-	}
-	if err != nil {
-		return nil, err
-	}
-	managed, ok := provider.(executor.LeaseWorkspaceProvisioner)
-	if !ok {
-		return nil, errors.New("ad hoc execution requires a managed per-lease provisioner")
-	}
-	return runtimepath.OwnManagedProvisioner(layout, managed), nil
-}
-
-func (p *PreparedDispatch) executionContract() (executor.TaskContract, error) {
-	var def *process.ProcessDefinition
-	if p.workflow != nil && p.workflow.ProcessYAML != "" {
-		parsed, err := p.workflow.EffectiveDefinition()
-		if err != nil {
-			return executor.TaskContract{}, err
-		}
-		def = parsed
-	}
-	contract := executionSettingsContract(p.workflow, def, p.input.Executor, p.input.ExecutorOptions, p.config.ExecutorDefaults)
-	needsSettings := contract.ExecutionSettingsVersion != 0
-	_, err := executor.ExecutionModeForPlacement("adhoc", def, contract)
-	if err != nil {
-		return contract, err
-	}
-	if needsSettings && p.service.deps.Adhoc.ExecutionSettingsVersion != executor.ExecutionSettingsVersion {
-		return contract, &executor.ExecutionPlacementError{Reason: executor.ExecutionContractUnsupported, Placement: "adhoc", Capability: "execution_settings_v1"}
-	}
-	return contract, nil
-}
-func (p *PreparedDispatch) frozenExecutionContract() *executor.TaskContract {
-	contract, _ := p.executionContract()
-	if contract.ExecutionSettingsVersion == 0 {
-		return nil
-	}
-	return &contract
 }

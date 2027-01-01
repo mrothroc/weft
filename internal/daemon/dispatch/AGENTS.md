@@ -10,7 +10,8 @@ placement) and [ADR 0021](../../../docs/adr/0021-run-event-log-and-resume.md)
 - **One execution path.** MCP enqueue, the daemon scheduler's frontier and
   `weft tasks dispatch --placement adhoc` all compose `Service`; the scheduler submits
   a dispatch and no longer runs a workflow in-process. Never build a second path that
-  calls an executor directly (structural guards in `internal/daemon` refuse one).
+  calls an executor directly. `internal/daemon/dispatch_ingress_test.go` refuses one: it
+  type-checks the CLI and MCP ingress and fails on any call it has not classified.
 - **Ad hoc and pool share one runner.** Engines, prompt extraction, gates and the
   finalizer come from `internal/daemon/runcomposition`, so a behaviour change in one
   placement reaches the other. Prove both with a test.

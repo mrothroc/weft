@@ -15,6 +15,7 @@ import (
 	coreexecutor "wefthq.dev/weft/core/executor"
 	"wefthq.dev/weft/internal/config"
 	"wefthq.dev/weft/internal/install"
+	"wefthq.dev/weft/internal/worker/runtimepath"
 )
 
 // UnsafeWritableRootError refuses a managed invocation whose writable path
@@ -60,7 +61,7 @@ func resolveManagedWorkspace(ctx context.Context, workspace, sandbox string) (*m
 	if err != nil {
 		return nil, err
 	}
-	roots, err := managedGitRoots(*facts, home)
+	roots, err := managedGitRoots(ctx, *facts, home)
 	if err != nil {
 		return nil, fmt.Errorf("managed Git writable roots: %w", err)
 	}
@@ -121,11 +122,18 @@ func docsOnlyMCPOverrideArgs() ([]string, error) {
 	}, nil
 }
 
-func managedGitRoots(facts coreexecutor.ManagedWorkspaceGit, home string) ([]string, error) {
-	userState := config.ConfigDir(home)
-	protected, err := coreexecutor.CanonicalWorktreePath(userState)
-	if err != nil {
-		return nil, err
+func managedGitRoots(ctx context.Context, facts coreexecutor.ManagedWorkspaceGit, home string) ([]string, error) {
+	// Only a verified private execution clone in the enrolled workspace
+	// area may have writable children under the default user state.
+	var workspaceRoot string
+	if layout, ok := runtimepath.AdhocLayoutFromContext(ctx); ok && facts.PrivateStore && !layout.Overridden {
+		root, err := coreexecutor.CanonicalWorktreePath(layout.Workspaces())
+		if err != nil {
+			return nil, err
+		}
+		if pathContains(root, facts.CommonDir) && facts.CommonDir == filepath.Join(filepath.Dir(facts.RootDir), "execution.git") {
+			workspaceRoot = root
+		}
 	}
 	branch := filepath.FromSlash(facts.Branch)
 	roots := []string{facts.GitDir, filepath.Join(facts.CommonDir, "objects"), filepath.Dir(filepath.Join(facts.CommonDir, branch)), filepath.Dir(filepath.Join(facts.CommonDir, "logs", branch))}
@@ -142,16 +150,14 @@ func managedGitRoots(facts coreexecutor.ManagedWorkspaceGit, home string) ([]str
 		if pathContains(root, facts.SourceRoot) {
 			return nil, errors.New("git writable root overlaps a protected location")
 		}
-		for _, location := range []string{userState, protected} {
-			if pathContains(root, location) || pathContains(location, root) {
-				return nil, errors.New("git writable root overlaps a protected location")
-			}
-		}
 		for _, prior := range roots[:i] {
 			if pathContains(prior, root) || pathContains(root, prior) {
 				return nil, errors.New("git writable roots overlap")
 			}
 		}
+	}
+	if err := protectLogin(config.ConfigDir(home), roots, workspaceRoot); err != nil {
+		return nil, err
 	}
 	return roots, nil
 }

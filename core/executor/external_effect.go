@@ -16,7 +16,13 @@ const (
 	// ExternalEffectScopeAttested is the scope string for the v2 attested
 	// profile. It covers every ref the run's bound channel could update, not
 	// only refs visible in a read advertisement.
-	ExternalEffectScopeAttested          = "configured_git_refs_v2"
+	ExternalEffectScopeAttested = "configured_git_refs_v2"
+	// These defaults bound every observation phase, including baseline ref
+	// advertisement reads. Tests that want a tight postcheck deadline must not
+	// lower EndpointTimeout when baseline setup runs under the same budget: a
+	// 2s endpoint timeout can expire during the baseline read under host load.
+	// Prefer proving the phase under test from observed outcomes and strict-read
+	// logs rather than from an artificial deadline.
 	DefaultExternalEffectCheckTimeout    = 30 * time.Second
 	DefaultExternalEffectEndpointTimeout = 10 * time.Second
 )
@@ -208,6 +214,16 @@ func ExecuteObserved(runCtx, attemptCtx context.Context, engine RuntimeEngine, l
 	observationWorkspace.ManagedIdentity = &identity
 	ws = &observationWorkspace
 	e := effectEvidence(lease, ws, invocation)
+	precheckStarted := time.Now().UTC()
+	precheckRecorded := false
+	recordPrecheck := func() {
+		if precheckRecorded {
+			return
+		}
+		precheckRecorded = true
+		RecordStepTiming(runCtx, "external_effect_precheck", "precheck", invocation.Stage, invocation.Visit, precheckStarted, time.Now().UTC())
+	}
+	defer recordPrecheck()
 	if err := CheckRunAuthority(runCtx, nil); err != nil {
 		return gate.StageOutput{}, err
 	}
@@ -217,6 +233,9 @@ func ExecuteObserved(runCtx, attemptCtx context.Context, engine RuntimeEngine, l
 	options := effectOptions(runCtx)
 	baselineCtx, cancelBaseline := context.WithTimeout(runCtx, options.Timeout)
 	defer cancelBaseline()
+	if identity.privateStore {
+		baselineCtx = context.WithValue(baselineCtx, privateObservationKey{}, &identity)
+	}
 	before, err := newEffectSnapshot(baselineCtx, ws.RootDir, options)
 	if err != nil {
 		e.Reason = "baseline_unreadable"
@@ -251,6 +270,9 @@ func ExecuteObserved(runCtx, attemptCtx context.Context, engine RuntimeEngine, l
 	footprint, previousDigest, err := loadEffectFootprint(baselineCtx, reader, ws, lease)
 	if err != nil {
 		e.Reason = "baseline_unreadable"
+		if errors.Is(err, errEffectStorePlatformUnsupported) {
+			e.Reason = "platform_unsupported"
+		}
 		e.setObservationFailure("baseline", nil, err)
 		warnEffectCommandFailures(err, e.Reason)
 		return gate.StageOutput{}, &ExternalEffectCheckError{Evidence: e, Err: err}
@@ -317,6 +339,7 @@ func ExecuteObserved(runCtx, attemptCtx context.Context, engine RuntimeEngine, l
 	if err := CheckRunAuthority(runCtx, nil); err != nil {
 		return gate.StageOutput{}, err
 	}
+	recordPrecheck()
 	output, engineErr := executeAttempt(runCtx, attemptCtx, engine, lease, engineWorkspace)
 	// A pending invocation must be accounted for even when the work clock
 	// expired during execution. Keep the lease fence and phase limit.
@@ -357,9 +380,22 @@ func ExecuteObserved(runCtx, attemptCtx context.Context, engine RuntimeEngine, l
 		observeEffect(runCtx, e, "unchanged")
 		return output, engineErr
 	}
+	postcheckStarted := time.Now().UTC()
+	postcheckRecorded := false
+	recordPostcheck := func() {
+		if postcheckRecorded {
+			return
+		}
+		postcheckRecorded = true
+		RecordStepTiming(runCtx, "external_effect_postcheck", "postcheck", invocation.Stage, invocation.Visit, postcheckStarted, time.Now().UTC())
+	}
+	defer recordPostcheck()
 	pendingErr := validatePendingEffectManifest(ws, ref, marker)
 	postCtx, cancelPost := context.WithTimeout(runCtx, options.Timeout)
 	defer cancelPost()
+	if identity.privateStore {
+		postCtx = context.WithValue(postCtx, privateObservationKey{}, &identity)
+	}
 	after, postErr := before.postcheck(postCtx, ws.RootDir, options)
 	configuration, _, configErr := effectDestinations(postCtx, before.git, ws.RootDir)
 	deltas := effectChanges(before.refs, after)
@@ -482,6 +518,18 @@ func ExecuteObserved(runCtx, attemptCtx context.Context, engine RuntimeEngine, l
 	observeEffect(runCtx, e, status)
 	if violation != nil {
 		return gate.StageOutput{}, violation
+	}
+	if identity.privateStore {
+		// Gate snapshots, park and failed-run evidence all name source refs.
+		// Only a settled observation can advance one from this private checkout.
+		// Retain the inspected commit even on a process observation failure.
+		// Propagate that failure so the workspace and capacity stay held.
+		if identity.syncTip == nil || (AttemptDrainFromContext(runCtx).Unknown() && ProcessObservationFailure(engineErr) == nil) {
+			return gate.StageOutput{}, errors.Join(ErrInvalidRunBinding, engineErr)
+		}
+		if err := identity.syncTip(runCtx); err != nil {
+			return gate.StageOutput{}, &WorkspaceResultRecoveryError{RootDir: ws.RootDir, Err: errors.Join(err, engineErr)}
+		}
 	}
 	return output, engineErr
 }

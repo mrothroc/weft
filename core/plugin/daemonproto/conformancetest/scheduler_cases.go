@@ -112,7 +112,7 @@ func RunScheduler(t *testing.T, factory SchedulerFactory) {
 				}
 				schedulerMustInvoke(t, f, daemonproto.MethodSchedulerExtend, daemonproto.SchedulerExtendParams{Version: 1, Acquisition: a.Acquisition, By: time.Second})
 				schedulerSession(t, f, a.Acquisition)
-				record := executor.GateEvaluationRecord{SchemaVersion: 1, EvaluationID: "evaluation", TaskID: a.Item.Key, GateName: "fixture", Outcome: executor.GateEvaluationOutcomePassed, PolicyAction: "none", Attempt: 1, Passed: true}
+				record := executor.GateEvaluationRecord{SchemaVersion: executor.GateEvaluationSchemaVersion, Effort: "high", EvaluationID: "evaluation", TaskID: a.Item.Key, GateName: "fixture", Outcome: executor.GateEvaluationOutcomePassed, PolicyAction: "none", Attempt: 1, Passed: true}
 				schedulerMustInvoke(t, f, daemonproto.MethodSchedulerLifecycleApply, schedulerCommand(t, a.Acquisition, daemonproto.SchedulerLifecycleCommand{Kind: "gate_evaluation", Record: &record}, "positive-gate"))
 				before := schedulerSnapshot(t, f)
 				n, notes := 42, "current progress"

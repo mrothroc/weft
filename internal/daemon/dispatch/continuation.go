@@ -51,6 +51,7 @@ func readFrozenRun(r admissionstore.Record) (DispatchInput, *executor.WorkflowSp
 		return DispatchInput{}, nil, executor.TaskContract{}, err
 	}
 	input, w := frozen.Input, frozen.Workflow
+	input.FixBase = ""
 	contract := frozen.Execution
 	if r.Run.Placement == "pool" {
 		q := frozen.Request

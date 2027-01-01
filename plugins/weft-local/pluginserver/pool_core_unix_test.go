@@ -18,6 +18,7 @@ import (
 
 	"github.com/google/uuid"
 	"wefthq.dev/weft/core/executor"
+	"wefthq.dev/weft/core/plugin/daemonproto"
 	coord "wefthq.dev/weft/core/plugin/poolcoordproto"
 	"wefthq.dev/weft/core/timefmt"
 	"wefthq.dev/weft/core/worker"
@@ -83,7 +84,8 @@ func newCorePoolFixtureWithAdhoc(t *testing.T, adhoc *coordFixture, workflow ...
 			StoreID: id, AuthorityID: authority, AuthorityEpoch: epoch}
 		f.trust = poolCoordinationTrust{scope: scope, keyID: "pool-fixture", key: public, now: h.clock.read}
 		f.coordination = &poolbackend.Coordination{Store: f.store, Scope: scope, KeyID: f.trust.keyID,
-			Key: private, Invoke: f.session()}
+			Key: private}
+		f.coordination.Invoke = f.session()
 		return poolbackend.Submission{SubmissionProvider: q, Coordination: f.coordination, Target: "local",
 			Executors: func() []string { return []string{poolFixtureEngine} }}
 	})
@@ -111,6 +113,7 @@ func (f *corePoolFixture) session() func(context.Context, string, json.RawMessag
 	registry := NewRegistry()
 	registerPoolCoordination(registry, f.provider, &f.trust)
 	router := f.framedRouter(registry)
+	f.coordination.GateAudit = daemonproto.GateAuditFor(router.Binding("daemon").Capabilities)
 	return func(ctx context.Context, method string, raw json.RawMessage) (json.RawMessage, error) {
 		response, err := router.RouteDaemon(ctx, &plugin.Request{Type: plugin.TypeRequest, Method: method, Params: raw, RequestID: uuid.NewString()})
 		if err != nil {
@@ -711,5 +714,56 @@ func TestPoolAdoptionResolvesAcceptanceReceiptAcrossLedgerRebuild(t *testing.T) 
 	poolFixtureOK(t, "complete after rebuild", w.Complete(leaseCtx, lease.LeaseToken, executor.RunResult{Success: true}))
 	if snap := f.Inspect(d.TaskID, lease.LeaseToken); snap.QueueState != "completed" || snap.LockHolder != "" {
 		t.Fatalf("lifecycle after ledger rebuild: %+v", snap)
+	}
+}
+
+func TestCoordinatedWorker_GateAuditProfileBeforeDigest(t *testing.T) {
+	for _, tc := range []struct {
+		name, effort string
+		legacy       bool
+		version      int
+	}{
+		{"current", "high", false, 2}, {"unset", "", false, 2}, {"legacy", "", true, 1}, {"incompatible", "high", true, 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newCorePoolFixture(t)
+			if tc.legacy {
+				f.coordination.GateAudit = daemonproto.GateAuditProfile{}
+			}
+			d := f.Dispatch()
+			w, lease, ctx := f.acquire("owner")
+			poolFixtureOK(t, "lock", w.LockTask(ctx, d.TaskID, w.Identity.WorkerID))
+			poolFixtureOK(t, "ack", w.AckTask(ctx, lease.LeaseToken))
+			calls := 0
+			var sent *executor.GateEvaluationRecord
+			invoke := f.coordination.Invoke
+			f.coordination.Invoke = func(ctx context.Context, method string, raw json.RawMessage) (json.RawMessage, error) {
+				calls++
+				if method == coord.MethodPoolTaskApply {
+					req, err := coord.DecodeApply(raw)
+					if err != nil {
+						return nil, err
+					}
+					sent = req.Command.Progress.Gate
+					digest, err := coord.CommandDigest(req.Command)
+					if err != nil || digest != req.Command.Ref.Digest {
+						t.Fatal("projected digest mismatch", err)
+					}
+				}
+				return invoke(ctx, method, raw)
+			}
+			record := executor.GateEvaluationRecord{TaskID: d.TaskID, SchemaVersion: 2, Effort: tc.effort, GateName: "check", EvaluationID: "audit", Attempt: 1, Outcome: "passed", Passed: true, PolicyAction: "none"}
+			err := executor.PersistGateEvaluation(ctx, w.TaskSource, record, nil)
+			if tc.version == 0 {
+				var recovery *executor.GateEvaluationRecoveryError
+				if calls != 0 || !errors.As(err, &recovery) || !strings.Contains(err.Error(), daemonproto.CapabilityGateEvaluationV2) {
+					t.Fatalf("calls=%d error=%v", calls, err)
+				}
+				return
+			}
+			if err != nil || sent == nil || sent.SchemaVersion != tc.version || sent.Effort != tc.effort {
+				t.Fatalf("sent=%+v err=%v", sent, err)
+			}
+		})
 	}
 }

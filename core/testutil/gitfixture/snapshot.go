@@ -31,6 +31,28 @@ func ReadManagedSnapshot(t *testing.T, source, path string) ManagedSnapshot {
 	return snapshot
 }
 
+// ReadPrivateManagedSnapshot derives the expected clone from the independently
+// captured working directory. The checkout and clone are gone after settlement.
+func ReadPrivateManagedSnapshot(t *testing.T, source, path string) ManagedSnapshot {
+	t.Helper()
+	cwd, err := os.ReadFile(strings.TrimSuffix(path, ".git") + ".cwd")
+	if err != nil {
+		t.Fatal(err)
+	}
+	tree := strings.TrimSuffix(string(cwd), "\n")
+	common := filepath.Join(filepath.Dir(tree), "execution.git")
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	snapshot, err := parseManagedSnapshot(source, common, string(data))
+	if err != nil || snapshot.Workspace != tree || filepath.Base(tree) != "tree" || snapshot.GitDir != filepath.Join(common, "worktrees", "tree") {
+		t.Fatalf("invalid private Git snapshot for %q: %+v (%v)", tree, snapshot, err)
+	}
+	Run(t, source, "show-ref", "--verify", snapshot.Branch)
+	return snapshot
+}
+
 func parseManagedSnapshot(source, common, data string) (ManagedSnapshot, error) {
 	fields := strings.Split(strings.TrimSuffix(data, "\n"), "\n")
 	if len(fields) != 4 {

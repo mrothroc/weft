@@ -670,7 +670,7 @@ func TestRecoveryPrintedCommands(t *testing.T) {
 			if err != nil || json.Unmarshal([]byte(raw), &result) != nil {
 				t.Fatal(raw)
 			}
-			want := "The run's hold is clear. In the original checkout, check `weft tasks get --task-id '" + f.task + "'`. If a claim remains, run `weft tasks release --task-id '" + f.task + "' --agent-id YOUR_ID` with your own ID and follow its guidance."
+			want := "The run's hold is clear. In the original checkout, check `weft tasks get --task-id '" + f.task + "'`. If a claim remains, release it with `weft tasks release --task-id '" + f.task + "' --agent-id YOUR_ID --reason \"<why>\"` now that the run is settled. If that release is refused, an operator with live tenant_admin can run `weft tasks release --task-id '" + f.task + "' --agent-id YOUR_ID --override-by <operator> --override-reason \"<why>\"`."
 			if !strings.HasPrefix(result.NextPolicy, want) || !strings.HasSuffix(text, result.NextPolicy+"\n") {
 				t.Fatalf("missing neutral instructions: %s / %s", text, result.NextPolicy)
 			}
@@ -690,7 +690,7 @@ func TestRecoveryPrintedCommands(t *testing.T) {
 				return list
 			}
 			steps := commands(result.NextPolicy)
-			if len(steps) != 3 || !slices.Equal(steps[2], []string{"tasks", "dispatch", "--task-id", f.task, "--placement", "adhoc", "--executor", "codex", "--workflow", "software-engineering", "--model", "fixture"}) {
+			if len(steps) != 4 || !slices.Equal(steps[3], []string{"tasks", "dispatch", "--task-id", f.task, "--placement", "adhoc", "--executor", "codex", "--workflow", "software-engineering", "--model", "fixture"}) {
 				t.Fatal(result.NextPolicy)
 			}
 			if out, e := run(steps[0]...); e != nil || !strings.Contains(out, f.adapter.Binding.ActorID) {
@@ -735,7 +735,7 @@ func TestRecoveryPrintedCommands(t *testing.T) {
 				t.Fatalf("entry=%+v %v", task, e)
 			}
 			// The fake fails after admission. Observe the new durable reservation.
-			out, _ := run(steps[2]...)
+			out, _ := run(steps[3]...)
 			var actor string
 			e = f.store.DB().QueryRow(`SELECT json_extract(CAST(receipt AS TEXT),'$.actor_id') FROM adhoc_effect_consumptions WHERE effect_kind='reserve' AND outcome='receipt' AND effect_phase='reserved' AND binding_id<>?`, f.adapter.Binding.ID).Scan(&actor)
 			if e != nil || actor == "" || actor == f.adapter.Binding.ActorID || !strings.Contains(out, `state="`+entry+`"`) {

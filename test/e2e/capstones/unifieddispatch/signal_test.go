@@ -123,8 +123,17 @@ func shippedSIGINT(t *testing.T, binaries tools) {
 	if err := json.Unmarshal(raw, &record); err != nil || "refs/heads/"+record.Branch != committed.Branch || record.TaskID != task || !strings.Contains(out, fmt.Sprintf("run=%q", record.RunID)) {
 		t.Fatalf("interrupted run/branch record mismatch: %+v %v", record, err)
 	}
-	if got := f.pub.Git("rev-parse", "--verify", committed.Branch); got != committed.Head {
-		t.Fatalf("interrupted result branch=%s want=%s", got, committed.Head)
+	// SIGINT interrupts the first observation before delivery. The commit
+	// remains inspectable in the private tree, with the source ref at base.
+	if !record.PrivateStore || record.ExternalEffect == nil || record.ExternalEffect.Status != "pending" ||
+		record.RecoveryDisposition != executor.WorktreeRecoveryUnsettled {
+		t.Fatalf("missing interrupted private workspace evidence: %+v", record)
+	}
+	if got := f.pub.Git("-C", committed.CWD, "rev-parse", "--verify", committed.Branch); got != committed.Head {
+		t.Fatalf("interrupted private branch=%s want=%s", got, committed.Head)
+	}
+	if got := f.pub.Git("rev-parse", "--verify", committed.Branch); got != f.base {
+		t.Fatalf("interrupted source branch=%s want=%s", got, f.base)
 	}
 	if got := len(f.barrier.Snapshot()); got != 2 {
 		t.Fatalf("engine advanced after first-state interruption: %d", got)

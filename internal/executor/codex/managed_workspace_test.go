@@ -139,12 +139,33 @@ func TestCodexManagedWorkspaceExplicitSandbox(t *testing.T) {
 }
 
 func TestManagedGitRootsBounds(t *testing.T) {
-	for _, change := range []string{"valid", "source", "common", "unrelated", "home", "symlink", "component-prefix", "nonutf8"} {
+	for _, change := range []string{"valid", "source", "common", "unrelated", "home", "unbound", "private-home", "private-runtime", "symlink", "component-prefix", "nonutf8"} {
 		t.Run(change, func(t *testing.T) {
-			root := t.TempDir()
+			root, err := filepath.EvalSymlinks(t.TempDir())
+			if err != nil {
+				t.Fatal(err)
+			}
 			common := filepath.Join(root, "git")
 			facts := coreexecutor.ManagedWorkspaceGit{CommonDir: common, GitDir: filepath.Join(common, "worktrees", "tree"), SourceRoot: filepath.Join(root, "source"), Branch: "refs/heads/weft/lease/fixture"}
 			home := filepath.Join(root, "home")
+			ctx := t.Context()
+			if change == "private-runtime" || change == "private-home" || change == "unbound" {
+				layout, err := runtimepath.Resolve("", home)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if change != "unbound" {
+					ctx = runtimepath.WithAdhocLayout(ctx, layout)
+				}
+				slot := filepath.Join(layout.Workspaces(), "project", "fixture")
+				if change == "private-home" {
+					slot = filepath.Join(home, ".weft", "other")
+				}
+				facts.PrivateStore = true
+				facts.RootDir = filepath.Join(slot, "tree")
+				facts.CommonDir = filepath.Join(slot, "execution.git")
+				facts.GitDir = filepath.Join(facts.CommonDir, "worktrees", "tree")
+			}
 			if change == "home" {
 				facts.CommonDir = filepath.Join(home, ".weft", "git")
 				facts.GitDir = filepath.Join(facts.CommonDir, "worktrees", "tree")
@@ -170,8 +191,8 @@ func TestManagedGitRootsBounds(t *testing.T) {
 			case "component-prefix":
 				facts.SourceRoot = facts.GitDir + "-other"
 			}
-			got, err := managedGitRoots(facts, home)
-			valid := change == "valid" || change == "component-prefix"
+			got, err := managedGitRoots(ctx, facts, home)
+			valid := change == "valid" || change == "private-runtime" || change == "component-prefix"
 			if valid && (err != nil || len(got) != 4) {
 				t.Fatalf("valid roots refused: %q %v", got, err)
 			}

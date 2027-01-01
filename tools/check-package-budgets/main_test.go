@@ -509,19 +509,14 @@ func TestCommittedLedgerIsValid(t *testing.T) {
 	if len(l.Entries) == 0 {
 		t.Fatal("committed ledger has no entries")
 	}
-	for _, e := range l.Entries {
-		if e.Package == "internal/cli" && e.HostClass == "m5" {
-			t.Fatal("internal/cli's maintainer entry must wait for the supervisor")
-		}
-	}
 }
 
 // TestCommittedLedgerBasesMatchSources validates the recorded timeout bases
 // against the sources that set them: the CI class against ci-check's exports,
 // and the m5/m4 maintainer classes against the Makefile's default. It also
 // pins the per-class evidence shape (CI is measured-gate-only, maintainers
-// carry alone measurements, and an over-budget m4 entry names its remediation
-// task).
+// carry alone measurements, measured m5 gates cite both runs, and an
+// over-budget m4 entry names its remediation task).
 func TestCommittedLedgerBasesMatchSources(t *testing.T) {
 	ciCheck, err := os.ReadFile("../../.github/scripts/ci-check")
 	if err != nil {
@@ -596,14 +591,8 @@ func TestCommittedLedgerBasesMatchSources(t *testing.T) {
 			if *e.TimeoutSeconds != int64(m5Timeout/time.Second) {
 				t.Errorf("m5 entry %s basis=%ds, want Makefile default %s", e.Package, *e.TimeoutSeconds, m5Timeout)
 			}
-			if e.MeasuredAloneWallSeconds == nil {
-				t.Errorf("m5 entry %s must carry an alone measurement", e.Package)
-			}
-			if e.MeasuredGateWallSeconds != nil {
-				t.Errorf("m5 entry %s must leave the gate measurement to the supervisor", e.Package)
-			}
-			if e.GOMAXPROCS == nil {
-				t.Errorf("m5 entry %s must record GOMAXPROCS", e.Package)
+			if err := checkM5Evidence(e); err != nil {
+				t.Errorf("m5 entry %s: %v", e.Package, err)
 			}
 		case "m4":
 			if *e.TimeoutSeconds != int64(m5Timeout/time.Second) {
@@ -792,5 +781,81 @@ func TestCLIAbsentBudget(t *testing.T) {
 		if code != 0 || !strings.Contains(stdout, "UNBUDGETED "+pkg+" on other") {
 			t.Fatalf("missing class: code=%d stdout=%q stderr=%q", code, stdout, stderr)
 		}
+	}
+}
+
+// Committed maintainer rows can start with an isolated baseline. Once a
+// gate wall is recorded, keep both runs attributable independently.
+func checkM5Evidence(e entry) error {
+	if e.MeasuredAloneWallSeconds == nil || *e.MeasuredAloneWallSeconds <= 0 || strings.TrimSpace(e.MeasurementCommand) == "" || e.GOMAXPROCS == nil || *e.GOMAXPROCS <= 0 {
+		return fmt.Errorf("missing standalone measurement, command or CPU count")
+	}
+	if len(e.Measurements) != 0 {
+		return fmt.Errorf("unexpected CI measurements")
+	}
+	var alone, gate string
+	for _, citation := range e.Evidence {
+		fields := strings.Fields(citation)
+		if len(fields) < 2 {
+			return fmt.Errorf("incomplete run citation %q", citation)
+		}
+		switch fields[0] {
+		case "alone":
+			alone = fields[1]
+		case "gate":
+			gate = fields[1]
+		default:
+			return fmt.Errorf("unknown run kind %q", fields[0])
+		}
+	}
+	if e.MeasuredGateWallSeconds == nil {
+		if e.GateGOMAXPROCS != nil || gate != "" {
+			return fmt.Errorf("gate metadata without a wall")
+		}
+		return nil
+	}
+	if *e.MeasuredGateWallSeconds <= 0 || e.GateGOMAXPROCS == nil || *e.GateGOMAXPROCS <= 0 || *e.GateGOMAXPROCS > *e.GOMAXPROCS {
+		return fmt.Errorf("invalid gate wall or gate CPU count")
+	}
+	if alone == "" || gate == "" || alone == gate {
+		return fmt.Errorf("need distinct alone and gate run citations")
+	}
+	return nil
+}
+
+func TestCommittedM5Evidence(t *testing.T) {
+	wall, zero, cpus, limit := 12.3, 0.0, 18, 8
+	baseline := entry{MeasuredAloneWallSeconds: &wall, MeasurementCommand: "go test ./example", GOMAXPROCS: &cpus}
+	measured := baseline
+	measured.MeasuredGateWallSeconds = &wall
+	measured.GateGOMAXPROCS = &limit
+	measured.Evidence = []string{"alone run1", "gate run2"}
+	for _, e := range []entry{baseline, measured} {
+		if err := checkM5Evidence(e); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for name, change := range map[string]func(*entry){
+		"missing alone":          func(e *entry) { e.MeasuredAloneWallSeconds = nil },
+		"zero alone":             func(e *entry) { e.MeasuredAloneWallSeconds = &zero },
+		"blank command":          func(e *entry) { e.MeasurementCommand = " " },
+		"no CPUs":                func(e *entry) { e.GOMAXPROCS = nil },
+		"no gate CPUs":           func(e *entry) { e.GateGOMAXPROCS = nil },
+		"too many CPUs":          func(e *entry) { e.GOMAXPROCS, e.GateGOMAXPROCS = &limit, &cpus },
+		"zero gate":              func(e *entry) { e.MeasuredGateWallSeconds = &zero },
+		"orphan gate":            func(e *entry) { e.MeasuredGateWallSeconds = nil; e.GateGOMAXPROCS = nil },
+		"missing gate evidence":  func(e *entry) { e.Evidence = e.Evidence[:1] },
+		"missing alone evidence": func(e *entry) { e.Evidence = e.Evidence[1:] },
+		"blank id":               func(e *entry) { e.Evidence = []string{"alone run1", "gate "} },
+		"same id":                func(e *entry) { e.Evidence = []string{"alone run1", "gate run1"} },
+		"CI formula":             func(e *entry) { e.Measurements = []measurement{{}} },
+	} {
+		t.Run(name, func(t *testing.T) {
+			e := measured
+			change(&e)
+			if checkM5Evidence(e) == nil {
+				t.Fatal("accepted incomplete evidence")
+			}
+		})
 	}
 }

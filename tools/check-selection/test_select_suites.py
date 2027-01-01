@@ -226,7 +226,7 @@ class GateGraphTests(GitFixture):
         self.assertTrue(LIVE_CHECKS.keys() <= set(default["test"].edges()))
 
     def test_cli_families_select_budget_gate(self):
-        for package in ("enrolltest", "recoverytest"):
+        for package in ("enrolltest", "foregroundtest", "recoverytest"):
             with self.subTest(package=package):
                 source = self.write(f"internal/cli/{package}/family_test.go", "package fixture\n")
                 self.assertIn("check-package-budgets", self.graph("check-impl"))

@@ -40,6 +40,8 @@ a rebuild plus `weft docs get`. Mechanism:
   `plugins/weft-local/internal/storage/sqlite/schema.go` and bump it on every DDL change.
   The two core-owned stores version independently (`internal/quest/schema.go` and the
   `internal/daemon/escalation` store). A version quoted in a doc was once six behind the code.
+- **Handle pre-v0.10.0 escalation databases manually.** The operator will migrate
+  any remaining copies by hand because automated migration is no longer planned.
 - **Timestamps in lexically-ordered SQLite columns go through `core/timefmt.Format`, never
   `time.RFC3339Nano`**, which is variable-width, so `.1Z` sorts after `.12Z`. A `rowid`
   tiebreak does not fix it. Wire encodings may keep `RFC3339Nano`:
@@ -88,6 +90,59 @@ a rebuild plus `weft docs get`. Mechanism:
   it is still production-active" has been the wrong call before:
   [v9-entity-vertical-pattern.md](architecture/v9-entity-vertical-pattern.md).
 
+## Hand-migrating legacy escalation tables
+
+If Weft reports that `.weft/daemon.db` predates v0.10.0, **stop all
+writers and readers**, including workers, daemons, MCP sessions and older
+clients. Confirm that every process has released the store. Keep old binaries
+offline permanently. They can recreate a second history.
+
+1. Preserve the original database and its matching `-wal`, `-shm` and
+   `-journal` files, if present, together in a private offline backup. Never
+   delete a WAL to get past an open failure. From a working copy of that set,
+   use SQLite's `.backup` to produce a standalone migration copy. Work on
+   that copy only. The database also holds unrelated run and lease records.
+2. Inspect `SELECT type,name,tbl_name,sql FROM sqlite_master ORDER BY name`,
+   `PRAGMA integrity_check` and `PRAGMA foreign_key_check`. Compare the
+   physical tables with [the historical schema](../internal/daemon/escalation/testdata/schema_v0.sql)
+   and [current inbox](../internal/daemon/escalation/store.go). Record IDs,
+   pending and resolved counts, timestamps, payloads, metadata and unrelated
+   table counts. Old names that are views contain no history and need no
+   action. Stop for maintainer reconciliation on corruption, mixed current
+   and historical tables, unexpected dependencies, incompatible columns,
+   unknown versions or any maintenance in progress. If only metadata survives,
+   first recover the missing history or independently confirm it was empty.
+3. In SQLite run `BEGIN IMMEDIATE`. For a previously stamped owner layout,
+   first verify the ordinary owner state and compare the three triggers
+   `escalation_maintenance_INSERT`, `escalation_maintenance_UPDATE` and
+   `escalation_maintenance_DELETE` against the
+   [owner definitions](../internal/daemon/escalation/owner_migration.go)
+   with the historical table name. Drop only verified matching triggers on
+   the source within this transaction. Current initialization recreates them.
+   Preserve control rows, receipts and metadata. Execute only the applicable
+   statements below, each with a physical source and an absent destination.
+
+   ```sql
+   ALTER TABLE escalations RENAME TO decision_inbox;
+   ALTER TABLE _escalation_meta RENAME TO _decision_inbox_meta;
+   ```
+
+   Drop `idx_escalations_task` and `idx_escalations_pending` only if they
+   match the historical definitions on the renamed history. Check the catalog
+   and rows again. Use `ROLLBACK` on any discrepancy, otherwise `COMMIT`.
+4. In an isolated copy of the project, open that copy with the current
+   `weft worker escalations` command. Ordinary initialization completes
+   current indexes, columns, triggers and timestamp normalization. Verify
+   both inbox tables, owner fences, pending and resolved records including
+   equivalent timestamp instants, other table counts, integrity and foreign
+   keys. Close and reopen to check repeatability.
+5. After closing all clients, make a fresh standalone SQLite backup of the
+   verified result. With services still stopped, move the original set aside
+   together and install the verified database with its original ownership and
+   permissions and no stale sidecars. Restart current clients only. If checks
+   fail, stop again, set the failed files aside and restore the whole original
+   set together. Leave it offline until reconciled.
+
 ## Proportionate verification
 
 Size the proof to the decision it supports. These rules come from the 2026-11-28
@@ -96,9 +151,6 @@ branches and re-measuring failures that were already understood (KB 202d85fe).
 
 - **Three gate scopes, each with one use.** A hand-back or a merge runs the scoped checks:
   the tests and targets the change can reach, plus the guards over the files it touches.
-  Run `make lint-m0-source-inventory` when a change touches an input in the
-  [M0 source inventory manifest](../internal/daemon/escalation/testdata/m0-source-inputs.txt).
-  The pre-push hook runs the same target on each relevant outgoing head.
   `make check` is the cheaper whole-tree gate, for a change whose reach is too wide to
   scope. It runs the product tests and the guards and lints outside `CHECK_FULL_ONLY_GATES`.
   It leaves out suites registered in `tools/check-selection/suites.json` unless their own
@@ -353,16 +405,23 @@ module and `plugins/weft-local` import `core` freely; `core` never imports back.
   an incompatible host change. The first cut uses the [publication runbook](publication-cutover.md).
 - **After publication, a PR that changes a nested module ships its own version.**
   `make refresh-publication-sums` refuses to rewrite a published version, so the PR
-  pins the next unpublished one. Every PR that changes `sdlc-contract/` needs its own
-  version, including one that edits only its embedded `docs/*.md`. When two such PRs
-  are split for review, each takes its own version, in merge order. Order of work:
+  pins the next unpublished one. The author changes the module; the merger assigns
+  the version. Whoever authors the change, a person or an engine, leaves the root
+  module pins, `go.sum` and `tools/wirecompat/breaks.json` alone and says in the
+  hand-back that a version bump is needed. The number is decidable only at merge:
+  PRs merge one at a time, and engines that picked "the next version" at run time
+  chose versions that another PR took first or that were already published. Every
+  PR that changes `sdlc-contract/` needs its own version, including one that edits
+  only its embedded `docs/*.md`. When two such PRs are split for review, each takes
+  its own version, in merge order. Order of work:
   - Review first, then tag the reviewed head. Before pushing the tag, check that the
     tag is absent, that it is the next version after the latest published one, that the
     PR branch on the remote still points at that head, and that the module's diff from
     the previous tag is exactly the reviewed files. After pushing, check that the
     public module hash matches the PR's `go.sum` line.
-  - Expect the PR's first CI run to fail with `unknown revision` until the tag exists.
-    Rerun it after tagging, and merge only on that green run.
+  - A CI run that fetches modules before the tag exists fails with `unknown revision`.
+    Rerun it after tagging, and merge only on a green run that started after the tag
+    was pushed. A run that starts after the tag passes on its first attempt.
   - Versions are cumulative. A PR that bumps a module merges `main` first, so that
     its tree contains the previous version. When two PRs both want the next number,
     the first one reviewed and gated takes it, and the other re-bumps after merging
@@ -452,6 +511,50 @@ releases, `--all-statuses`; the report does not alter normal list filters.
 
 **Note:** this report reads only weft-local's store. Another installed storage
 provider's rows are outside its reach.
+
+## Sandboxed Codex lane brief
+
+For managed ad hoc Codex or a manual workspace-write lane, use a fresh
+session token before launch. An in-sandbox refresh cannot save credentials.
+Warm the host's plugin cache and check a known task with `weft tasks get`.
+Keep claims and status changes with the executing lane or runner outside
+the engine by convention. The engine may read tasks and write declared outputs.
+
+1. Use the default `~/.weft/runtime` or select an absolute, physical, owned
+   0700 `WEFT_RUNTIME_DIR` outside the project, Git metadata and Codex login
+   directories before starting the host. Keep the same runtime for the entire
+   lane. For the manual commands below, set `WEFT_RUNTIME_DIR` to the physical
+   runtime path even when using the default.
+2. The managed launcher prepares the journal automatically. For manual
+   launches, before configuring Codex create the direct child with
+   `mkdir -m 0700 "$WEFT_RUNTIME_DIR/maintenance"` if absent. Verify both
+   new and existing directories are real, owned by the lane user, mode 0700
+   and canonical. Refuse symlinks, redirected credentials and overlaps.
+   Only that child gains journal write access. Never grant the runtime,
+   workers, `~/.weft` itself, `~/.weft/auth.json`, `~/.codex` or `CODEX_HOME`.
+   Keep all grants separate from credentials and issuer material.
+3. For manual `codex exec` and every `codex exec resume`, allocate a new
+   private 0700 scratch directory and set both `TMPDIR` and `GOTMPDIR` to it.
+   Pass `-c 'approval_policy="never"'`, `-c 'sandbox_mode="workspace-write"'`,
+   `-c sandbox_workspace_write.exclude_slash_tmp=true` and
+   `-c sandbox_workspace_write.exclude_tmpdir_env_var=true`. These prevent
+   implicit grants from exposing a runtime under a temporary directory.
+   In **one** `-c sandbox_workspace_write.writable_roots=...` JSON array
+   retain only the verified Git and build paths, the exact scratch leaf
+   replacing implicit temporary access and the absolute maintenance child.
+   Use a JSON encoder for paths. Pass `-c shell_environment_policy.set.NAME=...`
+   for each of `WEFT_RUNTIME_DIR`, `TMPDIR` and `GOTMPDIR` with its JSON-quoted
+   value. Retire scratch only after confirmed drain.
+4. Before relying on a CLI version, check fresh and resumed shell commands
+   in an isolated fixture with a runtime under a normally writable temporary
+   root. Verify the selected runtime, task read, journal replacement and
+   scratch write. Require denied writes to an existing workers sibling and
+   fake login file. Include the supported minimum 0.172.0 and 0.179.0 in
+   macOS verification. The version probe alone cannot prove Seatbelt behavior.
+   If confinement cannot be verified, keep enrolled commands outside the
+   sandbox until verified.
+
+See [stage settings](architecture/stage-execution-settings.md#journal-access-in-a-workspace-write-lane).
 
 ## Working with weft's own task tools
 
@@ -593,13 +696,6 @@ commit in the hold, and lift it explicitly.
   into B with `git merge -s ours`, confirm the result's tree equals the gated tree, push it
   as a fast-forward, and merge. Never resolve such conflicts by hand after the gate ran:
   the hand-resolved tree is not the one you verified.
-- **Resolve an M0 inventory conflict three-way, never as a union.**
-  `internal/daemon/escalation/testdata/m0-source-reviewed.json` conflicts whenever two
-  branches touch tracked sources. Taking both sides restores entries that the other
-  side deliberately removed, and `lint-m0-source-inventory` then fails. Merge against
-  the merge base: keep each side's additions and removals. Then run
-  `make refresh-m0-source-inventory`, and `lint-m0-source-inventory` must pass before
-  you push.
 - **Do not run `git switch` (or anything else that writes `.git/config`) in several worktrees
   at once.** The worktrees share one config file. One collision left a worktree with the new
   branch's files staged and its HEAD unmoved, which looks like an uncommitted change.

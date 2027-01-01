@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"time"
 
 	"wefthq.dev/weft/core/executor"
 	"wefthq.dev/weft/core/plugin/daemonproto"
@@ -46,12 +47,26 @@ func (a *Adapter) retainAfterTransportFailure(ctx context.Context, p daemonproto
 	if a.SettlementBudget > 0 {
 		budget = min(budget, a.SettlementBudget)
 	}
-	cleanup, cancel := context.WithTimeout(context.WithoutCancel(ctx), budget)
+	_, scheduled := executor.TerminalPreparationDeadline(ctx)
+	deadline := time.Now().Add(budget)
+	if limit, ok := ctx.Deadline(); ok && scheduled && limit.Before(deadline) {
+		deadline = limit
+	}
+	failure := &TaskBindingRecoveryError{BindingID: a.Binding.ID, OperationID: p.Operation.OperationID, Owner: a.Binding.PluginOwner, publicError: publicError, Err: cause}
+	if scheduled && !time.Now().Before(deadline) {
+		a.deferredHold.Store(failure)
+		return failure
+	}
+	cleanup, cancel := context.WithDeadline(context.WithoutCancel(ctx), deadline)
 	defer cancel()
 	// Deny new effects without waiting for a plugin's native gate. An effect
 	// already admitted may settle, but neither its uncertainty nor a timed-out
 	// hold permits replay or release. Hard fencing remains a recovery operation.
 	revoked := a.Authority.RequestRevocation(cleanup, a.Grant)
 	held := a.Authority.HoldTaskBinding(cleanup, a.Grant, a.Binding, cause.Error())
-	return &TaskBindingRecoveryError{BindingID: a.Binding.ID, OperationID: p.Operation.OperationID, Owner: a.Binding.PluginOwner, publicError: publicError, Err: errors.Join(cause, sanitizeDiagnostic(revoked), sanitizeDiagnostic(held))}
+	failure.Err = errors.Join(cause, sanitizeDiagnostic(revoked), sanitizeDiagnostic(held))
+	if scheduled && held != nil && cleanup.Err() != nil {
+		a.deferredHold.Store(failure)
+	}
+	return failure
 }

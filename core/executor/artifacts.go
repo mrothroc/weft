@@ -16,6 +16,16 @@ const MaxArtifactBytes = 64 * 1024
 const MaxArtifactBundleBytes = 192 * 1024
 const MaxArtifactWireBytes = 768 * 1024
 
+// ArtifactReviewRequest carries only the display fields of a confirmed
+// publication refusal. SessionID is a public reference.
+type ArtifactReviewRequest struct {
+	Question  string
+	Options   []string
+	SessionID string
+}
+
+func (*ArtifactReviewRequest) Error() string { return "artifact review requires a human decision" }
+
 // ArtifactVerdictRefusal is the cause of an invalid verdict error only after
 // the provider refusal and its journal entry have both been confirmed.
 type ArtifactVerdictRefusal struct {

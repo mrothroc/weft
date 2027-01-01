@@ -73,37 +73,30 @@ func contains(parent, child string) bool {
 	return err != nil || filepath.IsLocal(rel)
 }
 
-func prepare(ctx context.Context, root *os.Root, name string, limit int64) (Paths, error) {
-	if err := ctx.Err(); err != nil {
-		return Paths{}, err
-	}
-	if runtimepath.EnsurePrivateChild(root, name) != nil {
-		return Paths{}, errUnsafe
-	}
-	cache, err := root.OpenRoot(name)
-	if err != nil {
-		return Paths{}, errUnsafe
-	}
-	defer cache.Close()
+func measure(ctx context.Context, cache *os.Root, limit int64, identities map[string]fs.FileInfo) (*budgetError, error) {
 	// An admission limit, not a quota. Concurrent builds can grow the pair.
 	var total, build int64
-	identities := make(map[string]fs.FileInfo)
+	parent, err := cache.Stat(".")
+	if err != nil {
+		return nil, errUnsafe
+	}
 	for _, leaf := range []string{"build", "mod"} {
 		if runtimepath.EnsurePrivateChild(cache, leaf) != nil {
-			return Paths{}, errUnsafe
+			return nil, errUnsafe
 		}
 		info, err := cache.Lstat(leaf)
 		if err != nil || !info.IsDir() {
-			return Paths{}, errUnsafe
+			return nil, errUnsafe
+		}
+		if old := identities[leaf]; old != nil && !os.SameFile(old, info) {
+			return nil, errUnsafe
 		}
 		identities[leaf] = info
 		err = fs.WalkDir(cache.FS(), leaf, func(path string, d fs.DirEntry, err error) error {
 			if ctx.Err() != nil {
 				return ctx.Err()
 			}
-			if err == nil && d.IsDir() {
-				return nil
-			}
+
 			var entry fs.FileInfo
 			if err == nil {
 				entry, err = d.Info()
@@ -112,7 +105,13 @@ func prepare(ctx context.Context, root *os.Root, name string, limit int64) (Path
 			if path != leaf && errors.Is(err, fs.ErrNotExist) {
 				return nil
 			}
-			if err != nil || !entry.Mode().IsRegular() {
+			if err != nil || !sameDevice(parent, entry) {
+				return errUnsafe
+			}
+			if entry.IsDir() {
+				return nil
+			}
+			if !entry.Mode().IsRegular() {
 				return errUnsafe
 			}
 			if entry.Size() > math.MaxInt64-total {
@@ -125,25 +124,22 @@ func prepare(ctx context.Context, root *os.Root, name string, limit int64) (Path
 			return nil
 		})
 		if err != nil {
-			return Paths{}, err
+			return nil, err
 		}
 	}
 	// Recheck the names passed to Go after the potentially long size walk.
-	parent, err := cache.Stat(".")
+
 	current, statErr := os.Lstat(cache.Name())
-	if err != nil || statErr != nil || !os.SameFile(parent, current) || current.Mode().Perm() != 0700 {
-		return Paths{}, errUnsafe
+	if os.SameFile(identities["build"], identities["mod"]) || statErr != nil || !os.SameFile(parent, current) || current.Mode().Perm() != 0700 {
+		return nil, errUnsafe
 	}
 	for leaf, original := range identities {
 		now, err := cache.Lstat(leaf)
 		if err != nil || !os.SameFile(original, now) || now.Mode().Perm() != 0700 {
-			return Paths{}, errUnsafe
+			return nil, errUnsafe
 		}
 	}
-	if total >= limit {
-		return Paths{}, &budgetError{dir: cache.Name(), build: build, mod: total - build, limit: limit}
-	}
-	return Paths{filepath.Join(cache.Name(), "build"), filepath.Join(cache.Name(), "mod")}, nil
+	return &budgetError{dir: cache.Name(), build: build, mod: total - build, limit: limit}, ctx.Err()
 }
 
 type budgetError struct {
