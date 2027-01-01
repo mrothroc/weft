@@ -41,7 +41,7 @@ func (a *App) Reconcile(ctx context.Context, req reconcile.Request, source recon
 	for _, c := range d.Capabilities {
 		switch c.Name {
 		case daemonproto.CapabilityReconcileActions:
-			actions = c.Trust == "local"
+			actions = c.Trust == "local" || c.Trust == "cloud"
 		case daemonproto.CapabilityReconcile:
 			base = true
 		case daemonproto.CapabilityReconcileRuntime:
@@ -75,12 +75,15 @@ func (a *App) Reconcile(ctx context.Context, req reconcile.Request, source recon
 	if submit == nil {
 		return &reconciliation.Result{Report: report}, nil
 	}
-	mode, e := ResolveDaemonOwner(router, source.Root)
-	if e != nil {
-		return nil, refused(e)
+	// Validate the owner, but worker routing does not select placement.
+	// Reconciliation always dispatches ad hoc on the calling host.
+	if _, err := ResolveDaemonOwner(router, source.Root); err != nil {
+		return nil, refused(err)
 	}
-	if !actions || !runtime || !mode.LocalLifecycle || mode.RemoteEnqueue {
-		return nil, &reconcile.Refusal{Reason: "actions_unsupported", Diagnostic: "--apply requires a local daemon and storage owner with runtime reconciliation and " + daemonproto.CapabilityReconcileActions + ". The weft-local owner implements both."}
+	if !actions || !runtime {
+		return nil, &reconcile.Refusal{Reason: "actions_unsupported", Diagnostic: "--apply requires one daemon and storage owner with " +
+			daemonproto.CapabilityReconcileRuntime + " and " + daemonproto.CapabilityReconcileActions +
+			". Select a local owner such as weft-local or an authenticated cloud-trusted owner with both capabilities, or omit --apply for a report."}
 	}
 	res, err := inquiry.Apply(ctx, report, submit)
 	if e := check(); e != nil {

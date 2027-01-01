@@ -698,10 +698,13 @@ Weft supports declarative process definitions that control task state machines, 
 ### Dispatch and placement
 
 `weft reconcile --kind release --id RID --target deployed` is report-only.
-An explicit `--apply` requests weft-local's typed decisions for the unfinished
-members of an in-progress release over the negotiated action protocol.
+An explicit `--apply` requests typed decisions from the plugin that owns both
+daemon and storage. A local owner such as weft-local or an authenticated
+cloud-trusted owner can declare actions with runtime reconciliation support.
+For example, weft-local selects ready tasks from an in-progress release.
 The host preserves the gate report, preflights the batch and dispatches stored
-subjects synchronously through the same ad hoc Service below. The admission
+subjects synchronously on the calling host through the same ad hoc Service
+below, even when the owner supports remote enqueue. The admission
 key covers the observed revision and subject. A signed reserve condition
 checks readiness inside the claim transaction. Replays require settled
 completion evidence. See [ADR 0029](adr/0029-owner-declared-reconciliation-actions.md)
