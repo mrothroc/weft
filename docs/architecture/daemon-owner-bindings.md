@@ -68,6 +68,18 @@ field could replace the worker lister with a different owner's. Each of those
 answered for an owner the operator had not selected. Credentials now configure the
 selected provider's auth; they never select ownership.
 
+## One-shot reconciliation
+
+`App.Reconcile` requires the pinned daemon owner to also own storage.
+For [explicit apply](../adr/0029-owner-declared-reconciliation-actions.md)
+the owner must declare `daemon:reconcile-v1`, `daemon:reconcile-runtime-v1`
+and `daemon:reconcile-actions-v1`. The host accepts actions at `local` trust
+(including weft-local) or `cloud` trust from an authenticated cloud owner.
+The owner authorizes the caller and checks the signed condition at claim.
+Neither `LocalLifecycle` nor `RemoteEnqueue` gates `--apply`. The host
+dispatches synchronously through ad hoc placement on the calling machine
+and never submits these actions to the owner's queue.
+
 ## Pinned bindings and the restart latch
 
 `ResolveDaemonRouting` pins the daemon owners once per plugin manager
