@@ -10,9 +10,11 @@ import (
 
 	"wefthq.dev/weft/core/executor"
 	"wefthq.dev/weft/core/gate"
+	"wefthq.dev/weft/core/timefmt"
 	"wefthq.dev/weft/internal/daemon/daemonproto"
 	weftlocal "wefthq.dev/weft/plugins/weft-local"
 	"wefthq.dev/weft/plugins/weft-local/internal/model"
+	"wefthq.dev/weft/plugins/weft-local/internal/storage"
 )
 
 func TestDaemonMetrics_ServesHandComputedOmega(t *testing.T) {
@@ -151,5 +153,56 @@ func TestDaemonMetrics_EffortSelector(t *testing.T) {
 		} else if s.Effort != "high" || s.SampleSize != 1 || len(s.Groups) != 0 {
 			t.Fatalf("high %s", out)
 		}
+	}
+}
+
+func TestDaemonMetrics_ScorecardSinceWindowAndUnknownProject(t *testing.T) {
+	ctx := t.Context()
+	_, svc, store, project := newSchedulerGateEvalBackend(t)
+	p, err := weftlocal.New("", weftlocal.WithStore(store), weftlocal.WithProjectRoot(t.TempDir()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = p.Close() })
+	reg := NewRegistry()
+	if _, err := RegisterDaemonDispatchMCPHandlers(reg, p); err != nil {
+		t.Fatal(err)
+	}
+	task := newSchedulerGateEvalTask(t, ctx, svc, project, "scorecard-window", "owner")
+	for i, id := range []string{"old", "new"} {
+		if err := svc.RecordGateEvaluation(ctx, task, "owner", executor.GateEvaluationRecord{
+			SchemaVersion: 2, TaskID: task, EvaluationID: id, Engine: "engine", Model: "m", Effort: "high",
+			GateName: "g", Attempt: 1, Outcome: "rejected", Violations: []gate.Violation{{Type: id}},
+		}); err != nil {
+			t.Fatalf("record %d: %v", i, err)
+		}
+	}
+	rows, err := store.ListTaskProgress(ctx, storage.TaskProgressFilter{TaskID: task})
+	if err != nil || len(rows) < 2 {
+		t.Fatalf("progress rows = %v err=%v", rows, err)
+	}
+	oldStamp := timefmt.Format(time.Now().Add(-72 * time.Hour))
+	if _, err := store.DB().Exec(`UPDATE task_progress SET logged_at=? WHERE id=?`, oldStamp, rows[0].ID); err != nil {
+		t.Fatal(err)
+	}
+	params, _ := json.Marshal(map[string]any{"project_id": project, "since": "24h"})
+	out, err := reg.HandleRequest(ctx, "test", "daemon", "metrics", params)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var scores map[string]daemonproto.EngineMetrics
+	if err := json.Unmarshal(out, &scores); err != nil {
+		t.Fatal(err)
+	}
+	groups := scores["engine"].Groups
+	if len(groups) != 1 || groups[0].VerdictCount != 1 || groups[0].Effort != "high" || groups[0].Model != "m" || groups[0].GateName != "g" {
+		t.Fatalf("windowed groups = %+v; raw=%s", groups, out)
+	}
+	if _, err := reg.HandleRequest(ctx, "test", "daemon", "metrics", json.RawMessage(`{"since":"garbage"}`)); err == nil {
+		t.Fatal("malformed since accepted")
+	}
+	unknown, _ := json.Marshal(map[string]any{"project_id": "missing-project"})
+	if _, err := reg.HandleRequest(ctx, "test", "daemon", "metrics", unknown); err == nil || !strings.Contains(err.Error(), "project missing-project not found") {
+		t.Fatalf("unknown project err = %v", err)
 	}
 }

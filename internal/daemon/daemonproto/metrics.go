@@ -27,6 +27,9 @@ type MetricsParams struct {
 const CapabilityScopedOmega = "daemon:omega-by-model-gate-v1"
 
 // OmegaScore describes a single population. A nil rate means no first attempts.
+// It deliberately carries no engine field: the engine name is the map key of
+// the OmegaScore map returned by the metrics method, and each EngineMetrics
+// group inherits its enclosing engine.
 type OmegaScore struct {
 	Effort               string   `json:"effort,omitempty"`
 	ProjectID            string   `json:"project_id,omitempty"`

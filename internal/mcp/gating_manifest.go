@@ -143,6 +143,9 @@ func buildCapabilityGatingManifest(vocab *plugin.PluginVocabularyMetadata) map[s
 		"daemon.redispatch":       capLocal,
 		"daemon.worker_liveness":  capLocal,
 
+		// engines — host-owned engine performance observations
+		"engines.scorecard": capLocal,
+
 		// docs — always available
 		"docs.list": capLocal,
 		"docs.get":  capLocal,
