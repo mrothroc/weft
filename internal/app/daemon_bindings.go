@@ -237,6 +237,7 @@ func ResolveDaemonBindings(projectRoot string, registry *executor.ExecutorRegist
 		// (local SQLite queue) and the cloud SDLC plugin (C2 queue). See
 		// docs/architecture/daemon-stdio-protocol.md.
 		invoke := newDaemonInvoke(componentRouter)
+		deps.DaemonInvoke = invoke
 		pluginEnqueuer := mcp.NewProtocolEnqueuer(invoke, registry.RegisteredNames).
 			WithExecutorInventory(registry.InventoryNames).
 			WithProviderName(componentRouter.DaemonProviderName).

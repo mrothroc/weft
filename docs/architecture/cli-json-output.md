@@ -154,6 +154,8 @@ multiple-object JSONL output on commands such as `doc-regions verify`, are also
 unchanged in ordinary passthrough. A future opt-in envelope flag for
 array/scalar provenance is out of scope.
 
+`weft engines scorecard --project-id <id> --output-format json` emits one host-owned JSON array of rows ordered by engine, model, effort and gate. Each row carries `engine`, `model`, `effort`, `gate`, `evaluations`, `first_attempt_pass_rate`, `omega` and `stable` from the active daemon provider's omega computation. Records without effort appear with `effort:""`; an empty store emits `[]`. Text output renders the same ordered rows, or an explicit no-data line and exit 0 when empty. `--since` accepts RFC3339, a positive duration or whole days and rejects malformed values as a usage error.
+
 The host reserves the top-level `_meta` key in object passthrough. A plugin object
 already containing that key, even null or empty, is refused with
 `PLUGIN_RESULT_META_COLLISION` and a nonzero exit status. Nested `_meta` keys are
