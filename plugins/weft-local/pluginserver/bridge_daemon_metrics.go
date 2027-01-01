@@ -3,11 +3,14 @@ package pluginserver
 import (
 	"context"
 	"encoding/json"
+	"errors"
+	"fmt"
 	"strconv"
 	"strings"
 	"time"
 
 	"wefthq.dev/weft/internal/daemon/daemonproto"
+	"wefthq.dev/weft/plugins/weft-local/internal/model"
 	"wefthq.dev/weft/plugins/weft-local/internal/service"
 )
 
@@ -41,6 +44,9 @@ func (b *daemonDispatchMCPBackend) handleMetrics(ctx context.Context, params jso
 	}
 	scores, err := b.taskSvc.EngineOmega(ctx, q, since, now)
 	if err != nil {
+		if errors.Is(err, model.ErrNotFound) && q.ProjectID != "" {
+			return nil, workerProtocolError("NOT_FOUND", fmt.Sprintf("project %s not found", q.ProjectID))
+		}
 		return nil, workerProtocolError("INTERNAL", "gate evaluation metrics unavailable")
 	}
 	return daemonproto.MarshalResult(scores, "metrics")

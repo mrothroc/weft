@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"maps"
 	"slices"
@@ -13,6 +14,7 @@ import (
 	"wefthq.dev/weft/core/executor"
 	"wefthq.dev/weft/core/gate"
 	"wefthq.dev/weft/internal/daemon/daemonproto"
+	"wefthq.dev/weft/plugins/weft-local/internal/model"
 	"wefthq.dev/weft/plugins/weft-local/internal/storage"
 )
 
@@ -156,6 +158,14 @@ func (k omegaKey) population(project string) *omegaPopulation {
 func (s *TaskService) EngineOmega(ctx context.Context, q daemonproto.MetricsParams, since, now time.Time) (map[string]daemonproto.EngineMetrics, error) {
 	if s.deps.Audit.Progress == nil {
 		return nil, fmt.Errorf("gate evaluation audit store unavailable")
+	}
+	if q.ProjectID != "" && s.deps.Process.ProjectStore != nil {
+		if _, err := s.deps.Process.ProjectStore.GetProject(ctx, q.ProjectID); err != nil {
+			if errors.Is(err, model.ErrNotFound) {
+				return nil, fmt.Errorf("project %s not found: %w", q.ProjectID, model.ErrNotFound)
+			}
+			return nil, fmt.Errorf("load project %s: %w", q.ProjectID, err)
+		}
 	}
 	groups := map[omegaKey]*omegaPopulation{}
 	// Keep a separate scalar for readers that cannot enumerate groups. Never
