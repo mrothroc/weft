@@ -21,6 +21,22 @@ func TestFirstUseDocsCLI(t *testing.T) {
 	runFirstUseJourney(t, dir, run)
 }
 
+// Exercise the published YAML against the same plugin that serves the guide.
+func TestFirstWorkflowDocsCLI(t *testing.T) {
+	dir := t.TempDir()
+	run := firstUseCLI(t, dir)
+	guide := run("docs", "get", "--topic", "first-workflow")
+	process, _, _ := strings.Cut(guide, "Create `.weft/daemon.yaml`")
+	definition := firstUseDocFence(t, process, "yaml")
+	if err := os.WriteFile(filepath.Join(dir, ".weft", "process.yaml"), []byte(definition), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	shown := run("workflow", "show")
+	if !strings.Contains(shown, "first-workflow") || !strings.Contains(shown, "gate: verification") {
+		t.Fatalf("expected first-workflow with a verification binding, got %s", shown)
+	}
+}
+
 // firstUseVerificationHeading is the stable pointer to the minimal
 // verification.commands example in the first-use-recipes topic.
 const firstUseVerificationHeading = "### Declare a repository verification command"
@@ -129,6 +145,24 @@ func runFirstUseJourney(t *testing.T, dir string, run func(...string) string) {
 			projectID = e2eutil.ExtractID(t, out)
 		case "tasks create":
 			taskID = e2eutil.ExtractID(t, out)
+		case "tasks complete":
+			// The first-use path skips optional workspace binding. Its suggested
+			// next command must still work for this project without extra setup.
+			var response struct {
+				Guidance struct {
+					Actions []struct {
+						Command string `json:"command"`
+					} `json:"required_actions"`
+				} `json:"pattern_guidance"`
+			}
+			if err := json.Unmarshal([]byte(out), &response); err != nil || len(response.Guidance.Actions) == 0 {
+				t.Fatalf("missing completion guidance: %v\n%s", err, out)
+			}
+			next, err := shlex.Split(response.Guidance.Actions[0].Command)
+			if err != nil || len(next) < 3 || !slices.Equal(next[:3], []string{"weft", "tasks", "list"}) {
+				t.Fatalf("expected task list after completion, got %q: %v", next, err)
+			}
+			run(next[1:]...)
 		case "tasks get":
 			var task struct {
 				ID     string `json:"id"`

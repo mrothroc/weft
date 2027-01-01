@@ -618,7 +618,7 @@ func (p *Plugin) registerTaskLifecycleHandlers() {
 		if err != nil {
 			return HandlerResult{}, err
 		}
-		return guidedResult(task, guide.CompletionGuidance(task.ID, task.Title, req.Summary, req.AgentID)), nil
+		return guidedResult(task, guide.CompletionGuidance(task.ProjectID, task.Title, req.Summary, req.AgentID)), nil
 	})
 }
 
