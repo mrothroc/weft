@@ -26,9 +26,12 @@ var reconcileCmd = &cobra.Command{
 	Short: "Show gates and runtime gaps (report-only by default)",
 	Long: `Show the next transition's gates and runtime gaps (report-only by default).
 By default changes no entity, run or lease. Advice is never executed.
-With --apply, weft-local dispatches ready tasks in an in-progress release
-through synchronous ad hoc placement. Inspect each run ID and admission key.
-Example: weft reconcile --kind release --id RID --target deployed --apply
+With --apply, one plugin must own daemon and storage and support runtime
+reconciliation and actions. A local owner such as weft-local or an authenticated
+cloud-trusted owner can declare ready tasks. Dispatch runs synchronously
+on the calling host through ad hoc placement, even with remote enqueue.
+Inspect each run ID and admission key. For an in-progress weft-local release, run
+  weft reconcile --kind release --id RID --target deployed --apply
 Apply exits 0 for all performed or empty, 2 for skips including confirmed
 replays, 1 for any failure. Independent placement failures do not stop the batch.
 Report-only exits:

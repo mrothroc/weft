@@ -26,6 +26,15 @@ and excluded from JSON. The action transport must negotiate support separately,
 use strict request and response codecs and prove compatibility before use.
 Old providers continue to supply observations and display advice.
 
+For explicit `--apply`, the same active plugin must own daemon and storage
+and declare `daemon:reconcile-v1` and `daemon:reconcile-runtime-v1`.
+Accept `daemon:reconcile-actions-v1` at exactly `local` trust (including
+weft-local) or `cloud` trust for an authenticated cloud owner. Both can
+authorize the subject and enforce the signed condition at claim. The trust
+declaration alone grants no access. Worker lifecycle and remote enqueue
+capabilities do not determine eligibility. Dispatch always runs synchronously
+on the calling host through ad hoc placement.
+
 ## What qualifies
 
 The declaration gives a supported typed operation, an opaque subject reference
