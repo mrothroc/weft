@@ -26,7 +26,7 @@ func AssertAFGateAudit(t *testing.T, env *LocalWorkerEnv, taskID string, expecte
 			t.Errorf("unexpected gate audit: %s", notes)
 			continue
 		}
-		if r.SchemaVersion != 1 || r.EvaluationID == "" {
+		if r.SchemaVersion != 2 || r.EvaluationID == "" {
 			t.Errorf("invalid audit identity: %s", notes)
 		}
 		if want == "passed" {

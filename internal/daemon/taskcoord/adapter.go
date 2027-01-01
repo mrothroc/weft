@@ -35,6 +35,7 @@ func (e *completionRefusal) TerminalReportRejectionReason() string { return e.re
 
 type Call func(context.Context, string, json.RawMessage) (json.RawMessage, error)
 type Adapter struct {
+	GateAudit        daemonproto.GateAuditProfile
 	Authority        *adhoclease.Store
 	Grant            adhoclease.Grant
 	Binding          adhoclease.TaskBinding

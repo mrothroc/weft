@@ -282,6 +282,10 @@ components:
         category: worker
         trust: local
         label: Report release run applicability
+      - name: daemon:gate-evaluation-v2
+        category: worker
+        trust: local
+        label: Record gate evaluations with stage effort
       - name: daemon:omega-by-model-gate-v1
         category: worker
         trust: local

@@ -133,7 +133,7 @@ func TestRunnerRuntimeVerdictsPublicRead(t *testing.T) {
 					t.Fatalf("missing/reused durable receipt: %+v", row)
 				}
 				seenReceipts[row.ProgressID] = true
-				if row.SchemaVersion != 1 || row.TaskID != task || row.Engine != "claude" || row.Model != "audit-model" || row.Attempt != i+1 || row.GateName != strings.Join(tc.names, ",") || row.FromState != "gate" || row.ToState != "accept" {
+				if row.SchemaVersion != 2 || row.TaskID != task || row.Engine != "claude" || row.Model != "audit-model" || row.Attempt != i+1 || row.GateName != strings.Join(tc.names, ",") || row.FromState != "gate" || row.ToState != "accept" {
 					t.Fatalf("public runtime attribution mismatch: %+v", row)
 				}
 				if row.Outcome != tc.outcomes[i] || row.Passed != (tc.outcomes[i] == "passed") || row.PolicyAction != "none" || row.Diagnostic != "" || row.ErrorClass != "" || row.UnavailabilityClass != "" || row.UnavailableReason != "" {

@@ -73,7 +73,7 @@ func decodeGateAudit(row model.TaskProgress, taskID string) (*GateEvaluationAudi
 	if record.TaskID != "" && record.TaskID != taskID {
 		return nil, fmt.Errorf("gate evaluation progress %s: conflicting task_id", row.ID)
 	}
-	if record.SchemaVersion != 0 && record.SchemaVersion != 1 {
+	if record.SchemaVersion != 0 && record.SchemaVersion != 1 && record.SchemaVersion != executor.GateEvaluationSchemaVersion {
 		return nil, fmt.Errorf("gate evaluation progress %s: unsupported schema_version %d", row.ID, record.SchemaVersion)
 	}
 	return &GateEvaluationAudit{GateEvaluationRecord: record, ProgressID: row.ID, LoggedAt: row.LoggedAt}, nil

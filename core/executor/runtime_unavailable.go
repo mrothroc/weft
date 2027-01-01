@@ -95,11 +95,24 @@ func (r *RunnerRuntime) failGate(ctx context.Context, reason string) error {
 
 func (r *RunnerRuntime) gateEvaluationRecord(attempt int) GateEvaluationRecord {
 	return GateEvaluationRecord{
-		SchemaVersion: 1, EvaluationID: uuid.NewString(), TaskID: r.lease.TaskID,
+		SchemaVersion: GateEvaluationSchemaVersion, Effort: r.flatEffort(), EvaluationID: uuid.NewString(), TaskID: r.lease.TaskID,
 		Engine: r.lease.RequiredEngine, Model: r.lease.Contract.Model,
 		FromState: string(StateGate), ToState: string(StateAccept),
 		// RunGates exposes no structural attribution. This is one evaluation of the
 		// bound set, not fabricated evaluations of gates the runner never attempted.
 		GateName: strings.Join(r.lease.Contract.GateNames, ","), Attempt: attempt + 1,
 	}
+}
+
+func (r *RunnerRuntime) flatEffort() string {
+	l := r.lease
+	if l.StageExecution != nil {
+		return l.StageEffort()
+	}
+	if l.Contract.ExecutorDefaults != nil {
+		if stage, err := ResolveExecution(l, nil); err == nil {
+			return stage.Options["effort"]
+		}
+	}
+	return l.Contract.ExecutorOptions["effort"]
 }

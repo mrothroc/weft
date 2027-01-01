@@ -77,7 +77,7 @@ func TestListGateEvaluations(t *testing.T) {
 }
 
 func TestListGateEvaluationsErrors(t *testing.T) {
-	for _, record := range []string{`null`, `[]`, `"text"`, `{"attempt":"bad"}`, `{"error_class":42}`, `{"diagnostic":[]}`, `{"task_id":"other"}`, `{"schema_version":2}`} {
+	for _, record := range []string{`null`, `[]`, `"text"`, `{"attempt":"bad"}`, `{"error_class":42}`, `{"diagnostic":[]}`, `{"task_id":"other"}`, `{"schema_version":3}`} {
 		t.Run(record, func(t *testing.T) {
 			store := &gateAuditReadStore{rows: []model.TaskProgress{{ID: "bad-row", Notes: `{"kind":"gate_evaluation","record":` + record + `}`}}}
 			_, err := NewTaskService(DepsFromFullStore(store)).ListGateEvaluations(context.Background(), "task")

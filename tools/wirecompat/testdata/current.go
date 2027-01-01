@@ -38,7 +38,7 @@ func main() {
 	}
 	const name = "fixture"
 	audit := executor.GateEvaluationRecord{
-		SchemaVersion: 1, EvaluationID: "evaluation", TaskID: "task", GateName: name,
+		SchemaVersion: executor.GateEvaluationSchemaVersion, EvaluationID: "evaluation", TaskID: "task", GateName: name,
 		FromState: "work", ToState: "done", Engine: "engine", Model: "model", Attempt: 1,
 		ReviewedHead: strings.Repeat("a", 40),
 	}
@@ -46,6 +46,19 @@ func main() {
 		Accepted: true, Reason: "approved", Violations: []gate.Violation{},
 		Results: []gate.GateResult{{Passed: true, GateName: name, Provider: "reviewer"}},
 	})
+	profile := daemonproto.GateAuditFor(nil)
+	if len(os.Args) == 2 && os.Args[1] == "effort" {
+		audit.Effort = "high"
+		if _, err := profile.Project(audit); err == nil {
+			log.Fatal("undeclared peer accepted effort")
+		}
+		profile = daemonproto.GateAuditFor([]coreplugin.CapabilityDecl{{Name: daemonproto.CapabilityGateEvaluationV2}})
+	}
+	audit, err := profile.Project(audit)
+	must(err)
+	if audit.Effort == "" && audit.SchemaVersion != 1 {
+		log.Fatal("legacy audit not projected")
+	}
 	command := marshal(daemonproto.TaskAdhocCommand{Gate: &audit})
 	cmd, err := daemonproto.DecodeTaskAdhocCommand(command)
 	must(err)
@@ -69,6 +82,15 @@ func main() {
 	must(err)
 
 	checkAudit(params.Record)
+	if len(os.Args) == 2 && os.Args[1] == "effort" {
+		for _, r := range []executor.GateEvaluationRecord{*cmd.Gate, params.Record} {
+			if r.Effort != "high" || r.SchemaVersion != 2 {
+				log.Fatal("current decoder dropped effort")
+			}
+		}
+		must(json.NewEncoder(os.Stdout).Encode(map[string]json.RawMessage{"TaskAdhocCommand": command, host.MethodWorkerGateEvaluation: worker}))
+		return
+	}
 	if params.Record.Provider != "" || params.Run == nil || params.Lease == nil {
 		log.Fatal("invalid worker fixture")
 	}

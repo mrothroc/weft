@@ -45,14 +45,20 @@ Both runtimes were drained to zero plugin imports.
 Weft-local declares `daemon:omega-by-model-gate-v1`. The `metrics` request
 accepts optional `since` (RFC3339, positive duration or whole days such as
 `7d`), `project_id` and `engine`. Supply `model` and `gate_name` together with
-an engine for an exact score. Omitting the project spans the provider store.
-Results remain keyed by engine and echo supplied project, model and gate
-selectors in each value. See [runner scoring](runner-contract.md#weak_engine-on-work-gate-rejection).
+an engine. The optional `effort` selector matches exactly, including when
+the model is unknown. Omitted project scope spans the provider store.
+Explicit blank or null selectors are invalid.
 
-Workflow lookups obtain scope from `task_get` on the same pinned provider.
-Providers without the declaration receive the legacy empty request and
-control their own window and stability. The reader prefers a matching engine
-entry, then the highest omega among legacy `engine:model` keys.
+Results are keyed by engine. The scalar score echoes the requested project,
+model, effort and gate. Without an effort selector the scalar uses only
+empty-effort evidence. Without a model it combines models and gates at
+that effort. Broader reads (omitted model or effort) also return observed
+`groups` sorted by model, effort and gate within each engine. A group carries
+its actual dimensions. The scalar is a separate view of the same evidence.
+
+Workflow lookups resolve scope via `task_get` on the pinned provider. Missing
+capability or a mismatched echo leaves retry policy in control. See
+[runner scoring](runner-contract.md#weak_engine-on-work-gate-rejection).
 
 ## Protocol surface (component `daemon`)
 
@@ -1460,14 +1466,14 @@ Complete operation DTOs are decoded before extracting lease authority. Open
 request fragments retain their owner-defined schemas and validate original
 bytes before exact-key selection.
 
-`GateEvaluationRecord` keeps schema version 1. Its optional verdict explanation
-is `GateReason string` with JSON tag `gate_reason,omitempty`. The worker,
-scheduler and ad hoc command decoders share the record type. A missing field
-decodes as empty, and encoding omits an empty string. Older strict providers
-refuse the field when present, before audit storage. Ship the host and bundled
-provider together and keep the existing required audit failure behavior.
-Out-of-tree providers update their own pins and persistence projections before
-claiming reason retention. Local history without the field remains readable.
+`GateEvaluationRecord` schema version 2 adds `effort,omitempty` alongside
+the existing `gate_reason,omitempty`. Weft-local reads prior records with
+missing effort as an empty string. Worker, scheduler, direct pool and
+task-backed ad hoc delivery select version 2 for a daemon declaring
+`daemon:gate-evaluation-v2`. With an older provider the host projects an
+empty-effort record to version 1 before forming the command. A populated
+effort requires a provider upgrade and follows required audit recovery on
+refusal. Frozen operations keep their original bytes and digest.
 
 ### Dispatch gate lines and MCP task status
 

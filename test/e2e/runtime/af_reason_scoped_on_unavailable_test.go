@@ -97,7 +97,7 @@ func runAFReasonScoped(t *testing.T, declared bool) {
 		notes := fmt.Sprintf("%+v", entry)
 		seen[r.GateName] = true
 		t.Logf("task_progress.notes=%s", notes)
-		if r.SchemaVersion != 1 || r.EvaluationID == "" {
+		if r.SchemaVersion != 2 || r.EvaluationID == "" {
 			t.Errorf("invalid audit identity: %s", notes)
 		}
 		switch r.GateName {
