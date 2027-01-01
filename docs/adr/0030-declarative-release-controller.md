@@ -44,7 +44,7 @@ controller would duplicate reconciliation's owner checks and admission path.
 | Layer | Responsibility |
 | --- | --- |
 | Core | Neutral reconciliation and action types, the prerequisite evidence protocol and `ManagedWorktreeConfig.StartCommit`. |
-| Host | Watch loop, quiet-mirror lock and refresh, Git ancestry proof, base pinning, backoff, quarantine, quotas and reporting. |
+| Host | Watch loop, historical quiet-mirror lock and refresh (superseded by the [ad hoc private store](../architecture/adhoc-private-store.md)), Git ancestry proof, base pinning, backoff, quarantine, quotas and reporting. |
 | weft-local plugin | Actionable subjects, task dependency closure, completion evidence and the claim-time recheck. |
 
 Core keeps entity kinds and subjects opaque in `core/reconcile` and
@@ -71,7 +71,7 @@ On 2026-12-31 storage marked the dependency-refusal fix complete about an
 hour before PR #286 merged. Its dependent could have run without the fix.
 Even after merge the dispatch clone could be one commit behind.
 
-The host enforces the [quiet-mirror rule](../../internal/mcp/docs/executor-adapters.md).
+The host enforces the historical [quiet-mirror rule](../../internal/mcp/docs/executor-adapters.md), superseded by the [ad hoc private store](../architecture/adhoc-private-store.md).
 Never refresh during a run. Lock the private mirror and enrolled clone
 exclusively. Verify all runs have drained, including manual runs, even
 after a crash. Fetch the authoritative default branch into
