@@ -118,3 +118,16 @@ func TestReconcileUnconfirmedAdmissionStopsBatch(t *testing.T) {
 		}
 	}
 }
+
+func TestActionRequestZeroValueCompatible(t *testing.T) {
+	q, r, p := actionFixture(t, "A")
+	got, err := q.applyPlan(t.Context(), r, *p, func(_ context.Context, in dispatch.DispatchInput) (dispatch.DispatchOutcome, error) {
+		if in.TaskID != "A" || in.Placement != "adhoc" || in.Executor != "" || in.Model != "" || in.RunTimeout != nil || in.Reconcile == nil || in.CheckReconcile == nil {
+			t.Fatalf("unexpected action input %+v", in)
+		}
+		return completed(in), nil
+	}, func(context.Context, dispatch.DispatchOutcome) error { return nil })
+	if err != nil || got == nil || len(*got.Actions) != 1 || (*got.Actions)[0].Status != reconcile.Performed {
+		t.Fatalf("apply: %+v %v", got, err)
+	}
+}

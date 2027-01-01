@@ -52,6 +52,9 @@ func init() {
 	f.String("target", "", "target process state")
 	f.String("output-format", "text", "text or json")
 	f.Bool("apply", false, "dispatch owner-declared ready subjects through ad hoc placement")
+	f.String("executor", "", "executor for each --apply run. "+dispatch.LocalExecutorSelectionHelp)
+	f.String("model", "", "override the selected engine's model for --apply, including when using the default executor")
+	f.String("timeout", "", "wall-clock limit per --apply run across stages, attempts and gates (positive duration, e.g. 45m)")
 	f.Bool("json", false, "shorthand for --output-format json")
 	rootCmd.AddCommand(reconcileCmd)
 }
@@ -97,24 +100,63 @@ func runReconcile(cmd *cobra.Command, inputs runtimepath.Inputs) error {
 	if format != "text" && format != "json" || f.Changed("output-format") && format == "text" && reconcileJSON(cmd) {
 		return errors.New("choose text or json")
 	}
+	submit, err := reconcileSubmitter(cmd, submitReconcile)
+	if err != nil {
+		return err
+	}
 	req := reconcile.Request{Entity: entity.Ref{Kind: entity.Kind(get("kind")), ID: get("id")}, Target: get("target")}
 	source := reconciliation.Source{Root: projectRoot(), Inputs: inputs, Now: time.Now}
 	if err := validateIssuerJournalScope(source.JournalPath()); err != nil {
 		return err
 	}
-	var submit reconciliation.Submit
 	ctx := cmd.Context()
-	if apply, _ := f.GetBool("apply"); apply {
+	if submit != nil {
 		var cancel context.CancelFunc
 		ctx, cancel = signal.NotifyContext(ctx, os.Interrupt)
 		defer cancel()
-		submit = submitReconcile
 	}
 	report, actionErr := cliApp.Reconcile(ctx, req, source, submit)
 	if report == nil {
 		return actionErr
 	}
 	return renderReconciliation(cmd, report, actionErr)
+}
+
+// A nil submitter keeps observation read-only. For apply, bind only the
+// requested overrides and leave default selection to each dispatch.
+func reconcileSubmitter(cmd *cobra.Command, submit reconciliation.Submit) (reconciliation.Submit, error) {
+	f := cmd.Flags()
+	if apply, _ := f.GetBool("apply"); !apply {
+		for _, name := range []string{"executor", "model", "timeout"} {
+			if f.Changed(name) {
+				return nil, &reconcile.Refusal{Reason: "invalid_request", Diagnostic: "--" + name + " requires --apply"}
+			}
+		}
+		return nil, nil
+	}
+	engine, _ := f.GetString("executor")
+	model, _ := f.GetString("model")
+	engine, model = strings.TrimSpace(engine), strings.TrimSpace(model)
+	timeout, err := runTimeoutFromFlags(f)
+	if err != nil {
+		return nil, &reconcile.Refusal{Reason: "invalid_request", Diagnostic: err.Error()}
+	}
+	if engine == "" && model == "" && timeout == nil {
+		return submit, nil
+	}
+	return func(ctx context.Context, in dispatch.DispatchInput) (dispatch.DispatchOutcome, error) {
+		if engine != "" {
+			in.Executor = engine
+		}
+		if model != "" {
+			in.Model = model
+		}
+		if timeout != nil {
+			d := *timeout
+			in.RunTimeout = &d
+		}
+		return submit(ctx, in)
+	}, nil
 }
 
 func submitReconcile(ctx context.Context, input dispatch.DispatchInput) (dispatch.DispatchOutcome, error) {
