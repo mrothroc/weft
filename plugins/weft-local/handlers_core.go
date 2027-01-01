@@ -720,6 +720,7 @@ func (req updateReleaseParams) transitionIntent() (service.ReleaseTransitionInte
 
 func (p *Plugin) registerReleaseHandlers() {
 	p.registerReleaseCRUDHandlers()
+	p.registerReleaseSuggest()
 	p.registerReleaseArchiveHandlers()
 }
 

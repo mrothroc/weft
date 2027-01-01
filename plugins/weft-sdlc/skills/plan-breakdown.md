@@ -216,6 +216,11 @@ or pulling it into a release. Use `weft docs get --topic agent-supervision`
 the commit or PR that fixed it on the task and leave the task out of the release.
 Include the stale premise in that record.
 
+With weft-local, run `weft releases suggest --project-id <project_id>` to
+preview the ranked roster. Use `--max-tasks N` to set a positive task cap.
+Review blocked groups and unscored work before adopting the proposal. The
+command leaves assignments unchanged and does not check premises.
+
 Rank the remaining candidates by WSJF (`weft docs get --topic release-planning`
 § "WSJF Prioritization"), respect dependencies, and take from the top until the
 release reaches the size cap in § "Release Size". A task already sitting in a
