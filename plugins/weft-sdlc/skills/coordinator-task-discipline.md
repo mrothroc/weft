@@ -99,9 +99,8 @@ gate verdict separately from run success.
 
 ### The private ad hoc store
 
-Ad hoc dispatch always provisions a private Git store for the lease, so users no
-longer need to set up an enrolled clone or a local mirror to refresh before
-dispatch. The store isolates configured remote destinations under cooperative
+Ad hoc dispatch always provisions a private Git store for the lease, so users no longer need a separate clone whose origin is a local mirror
+refreshed before dispatch. Enrollment (`weft adhoc enroll`) is still required. The store isolates configured remote destinations under cooperative
 execution; it provides no network confinement. Runs never push, and the result
 still lands on a local branch `weft/lease/<id>` in the source repository. See
 [ad hoc private-store behavior](https://github.com/mrothroc/weft/blob/main/docs/architecture/adhoc-private-store.md).
