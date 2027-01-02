@@ -23,6 +23,8 @@ func TestExecutorAdaptersDocumentsReadinessPreflight(t *testing.T) {
 		"exit 2",
 		"codex login status",
 		"claude auth status",
+		"pig auth check --model MODEL --json --no-refresh",
+		"OPENROUTER_API_KEY",
 	} {
 		if !strings.Contains(text, want) {
 			t.Errorf("executor-adapters.md must document %q for the readiness preflight", want)

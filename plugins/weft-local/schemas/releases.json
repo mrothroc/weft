@@ -237,6 +237,7 @@
         "remove_dep",
         "list_deps",
         "review",
+        "suggest",
         "review_train",
         "review_status",
         "health"
@@ -244,6 +245,26 @@
     }
   },
   "oneOf": [
+    {
+      "properties": {
+        "action": {
+          "const": "suggest"
+        },
+        "project_id": {
+          "type": "string",
+          "description": "Project whose backlog and planned releases to consider"
+        },
+        "max_tasks": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "Maximum tasks including prerequisites. Defaults to one below the plan size advisory."
+        }
+      },
+      "required": [
+        "action",
+        "project_id"
+      ]
+    },
     {
       "properties": {
         "action": {
@@ -763,6 +784,11 @@
       "project_id",
       "status",
       "train_label"
+    ],
+    "suggest": [
+      "action",
+      "max_tasks",
+      "project_id"
     ],
     "unarchive": [
       "action",

@@ -45,6 +45,7 @@ var acceptedReleaseFieldDrift = []driftAllowance{
 	{Check: checkMCPNotInModel, Field: "all_statuses", Reason: "list filter toggle, not a Release field"},
 	{Check: checkMCPNotInModel, Field: "label", Reason: "single-label list filter (exact-match), not a Release field"},
 	{Check: checkMCPNotInModel, Field: "limit", Reason: "pagination argument"},
+	{Check: checkMCPNotInModel, Field: "max_tasks", Reason: "size limit for a suggested roster"},
 	{Check: checkMCPNotInModel, Field: "offset", Reason: "pagination argument"},
 	{Check: checkMCPNotInModel, Field: "release_id", Reason: "canonical entity-qualified id flag for the release's own id (model field `id`, get/update/delete/archive/review) AND the related-resource foreign key for dependency/health operations; the id-flag convention renames the bare `id` property to release_id and accepts `id` as an alias"},
 	{Check: checkMCPNotInModel, Field: "session_id", Reason: "review-session identifier for async status polling"},
