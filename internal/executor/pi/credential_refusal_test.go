@@ -15,7 +15,7 @@ import (
 
 // TestPiCredentialRefusalBeforeAnyRequest pins that pi refusing to start
 // because it has no provider credential is typed as an authentication failure.
-// That refusal arrives on stderr before any stream record, so without this
+// That refusal arrives on stderr before any provider response, so without this
 // classification it reached the operator as ENGINE_CRASH evidence_unavailable.
 func TestPiCredentialRefusalBeforeAnyRequest(t *testing.T) {
 	const unauthenticated = "ENGINE_UNAUTHENTICATED"

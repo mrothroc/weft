@@ -21,11 +21,14 @@ func (s *Service) readinessProbeTimeout() time.Duration {
 	return iexecutor.DefaultReadinessProbeTimeout
 }
 
+type readinessKey struct{ engine, model string }
+
 // probeEngineReadiness runs an optional, bounded, pre-effect readiness probe for
 // the selected engine. It never executes the engine and never contacts a model:
 // an adapter without a probe, or one reporting Unknown or an error, proceeds.
 // Only a proven unavailable credential refuses, before any admission effect.
-func (s *Service) probeEngineReadiness(ctx context.Context, engine string) error {
+func (s *Service) probeEngineReadiness(ctx context.Context, name string, stage *executor.StageExecution, seen map[readinessKey]bool) error {
+	engine := stage.Engine
 	if s.deps.Registry == nil || engine == "" {
 		return nil
 	}
@@ -38,15 +41,27 @@ func (s *Service) probeEngineReadiness(ctx context.Context, engine string) error
 	if !ok {
 		return nil
 	}
+	key := readinessKey{engine: engine}
+	check := probe.ProbeReadiness
+	if byModel, ok := probe.(iexecutor.ModelReadinessProbe); ok {
+		key.model = stage.Model
+		check = func(ctx context.Context) (iexecutor.Readiness, error) {
+			return byModel.ProbeReadinessForModel(ctx, stage.Model)
+		}
+	}
+	if seen[key] {
+		return nil
+	}
+	seen[key] = true
 	probeCtx, cancel := context.WithTimeout(ctx, s.readinessProbeTimeout())
 	defer cancel()
-	state, err := probe.ProbeReadiness(probeCtx)
+	state, err := check(probeCtx)
 	if err != nil {
 		slog.WarnContext(ctx, "engine readiness probe failed; proceeding", "engine", engine, "error", err)
 		return nil
 	}
 	if state == iexecutor.ReadinessUnavailable {
-		return &iexecutor.EngineAuthUnavailableError{Engine: engine}
+		return &iexecutor.EngineAuthUnavailableError{Engine: engine, Stage: name, Adapter: stage.Adapter}
 	}
 	return nil
 }
@@ -59,21 +74,37 @@ func (p *PreparedDispatch) probeAdhocReadiness(ctx context.Context, contract exe
 	if s.deps.Registry == nil {
 		return nil
 	}
-	engines, err := p.readinessEngines(contract)
+	stages, err := p.readinessStages(contract)
 	if err != nil {
 		return err
 	}
-	for _, engine := range engines {
-		if err := s.probeEngineReadiness(ctx, engine); err != nil {
+	// Mirror the lease's run-level model and use the same precedence as the
+	// runner. Legacy flat requests have no frozen execution catalogue.
+	contract.Model = p.input.Model
+	if len(contract.ExecutorDefaults) == 0 {
+		contract.ExecutorDefaults = p.config.ExecutorDefaults
+		if len(contract.ExecutorDefaults) == 0 {
+			contract.ExecutorDefaults = s.deps.Registry.ExecutionDefaults()
+		}
+	}
+	base := executor.TaskLease{RequiredEngine: p.input.Executor, Contract: contract}
+	seen := make(map[readinessKey]bool)
+	for _, target := range stages {
+		stage, err := executor.ResolveExecution(base, target.Execution)
+		if err != nil {
+			// Selection errors belong to the engine resolver.
+			continue
+		}
+		if err := s.probeEngineReadiness(ctx, target.Name, stage, seen); err != nil {
 			return err
 		}
 	}
 	return nil
 }
 
-func (p *PreparedDispatch) readinessEngines(contract executor.TaskContract) ([]string, error) {
+func (p *PreparedDispatch) readinessStages(contract executor.TaskContract) ([]worker.ExecutableStage, error) {
 	if p.workflow == nil {
-		return []string{p.input.Executor}, nil
+		return []worker.ExecutableStage{{}}, nil
 	}
 
 	def, err := p.workflow.EffectiveDefinition()
@@ -93,19 +124,7 @@ func (p *PreparedDispatch) readinessEngines(contract executor.TaskContract) ([]s
 		stages = artifactReadinessStages(def, entry, target, p.rangePlan)
 	}
 
-	var engines []string
-	seen := make(map[string]bool)
-	for _, stage := range stages {
-		engine := p.input.Executor
-		if stage.Execution != nil && stage.Execution.Engine != "" {
-			engine = stage.Execution.Engine
-		}
-		if !seen[engine] {
-			seen[engine] = true
-			engines = append(engines, engine)
-		}
-	}
-	return engines, nil
+	return stages, nil
 }
 
 // An artifact receipt can choose a successor at runtime. Cover possible

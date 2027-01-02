@@ -24,13 +24,19 @@ const (
 	ReadinessUnavailable
 )
 
-// ReadinessProbe is an optional adapter capability. An implementation runs one
-// bounded, local auth-status subcommand and reports its result. It MUST NOT
-// start a model turn or contact a model endpoint: the probe is a credential
-// status check, not an execution. Adapters that do not implement it report
-// ReadinessUnknown and dispatch proceeds.
+// ReadinessProbe is an optional adapter capability. An implementation performs a
+// bounded local check with at most one auth-status subcommand. It MUST NOT
+// start a model turn or contact a model endpoint. Without a probe, dispatch
+// proceeds as for ReadinessUnknown.
 type ReadinessProbe interface {
 	ProbeReadiness(ctx context.Context) (Readiness, error)
+}
+
+// ModelReadinessProbe checks the effective stage model without mutating the
+// shared adapter. An empty model means the CLI selects its own default.
+type ModelReadinessProbe interface {
+	ReadinessProbe
+	ProbeReadinessForModel(ctx context.Context, model string) (Readiness, error)
 }
 
 // EngineAuthUnavailable is the typed refusal reason for a pre-effect engine-auth
@@ -45,12 +51,16 @@ const EngineAuthUnavailable = "ENGINE_AUTH_UNAVAILABLE"
 type EngineAuthUnavailableError struct {
 	Engine  string
 	Adapter string
+	Stage   string
 }
 
 func (e *EngineAuthUnavailableError) Error() string {
 	engine := e.Engine
 	if engine == "" {
 		engine = "the selected engine"
+	}
+	if e.Stage != "" {
+		engine = fmt.Sprintf("stage %q engine %q", e.Stage, engine)
 	}
 	return fmt.Sprintf("%s: %s has no usable model-provider credential", EngineAuthUnavailable, engine)
 }
