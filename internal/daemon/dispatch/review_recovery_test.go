@@ -8,8 +8,8 @@ import (
 	"strings"
 	"testing"
 
-	"wefthq.dev/weft/core/executor"
 	"wefthq.dev/weft/core/execproc"
+	"wefthq.dev/weft/core/executor"
 	"wefthq.dev/weft/internal/daemon/dispatch"
 	"wefthq.dev/weft/internal/daemon/dispatch/adhoctest"
 	"wefthq.dev/weft/internal/executor/executortest"
