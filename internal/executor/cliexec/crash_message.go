@@ -17,7 +17,7 @@ func warningsOnly(stderr string) bool {
 			continue
 		}
 		level, _, ok := strings.Cut(line, ":")
-		if !ok || !(strings.EqualFold(level, "warning") || strings.EqualFold(level, "warn")) {
+		if !ok || (!strings.EqualFold(level, "warning") && !strings.EqualFold(level, "warn")) {
 			return false
 		}
 	}
