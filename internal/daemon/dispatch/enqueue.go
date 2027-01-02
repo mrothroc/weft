@@ -252,9 +252,7 @@ func (s *Service) prepareEnqueue(ctx context.Context, input EnqueueInput, dispat
 	// reservation. The worker resolves stages from this frozen contract, so the
 	// rule holds for every queue.
 	if frozenWorkflow != nil && workflowErr == nil {
-		staged := settings
-		staged.Model = resolvedModelName
-		if err := checkStageModels(frozenWorkflow, execName, staged); err != nil {
+		if err := s.checkPoolStages(frozenWorkflow, execName, resolvedModelName, settings); err != nil {
 			return nil, err
 		}
 	}
@@ -346,7 +344,7 @@ func (s *Service) prepareEnqueue(ctx context.Context, input EnqueueInput, dispat
 		executionTimeout, _ := dispatchCfg.executorExecutionTimeout(execName)
 		contract := withExecutionSettings(daemonproto.EnqueueContract{
 			ExecutionTimeout: ExecutionTimeoutContractStringFor(executionTimeout),
-			RevisionBudget:   10,
+			RevisionBudget:   poolRevisionBudget,
 			WorkspaceMode:    "worktree",
 			Model:            resolvedModelName,
 			ProviderOptions:  providerOptions,

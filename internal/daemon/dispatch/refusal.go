@@ -121,11 +121,17 @@ func (e *admissionPolicyDiagnostic) Error() string {
 	return daemonproto.ErrorKindAdmissionPolicyRefused + " (" + e.reason + "): " + guidance[e.reason].Cause
 }
 
-// DiagnoseAdmissionPolicy classifies the typed pre-admission refusals a provider
-// returns: an admission-policy refusal or one of the closed guarded-dispatch
-// refusals. Each is a definite rejection with a dedicated remedy, so the
-// dispatch ingress renders them through the same pool-refusal path.
+// DiagnoseAdmissionPolicy renders definite pre-admission refusals from the
+// host's audit check and the provider's admission and guarded-dispatch policies.
 func DiagnoseAdmissionPolicy(err error) *AdhocDiagnostic {
+	var audit *GateAuditCapabilityRequiredError
+	if errors.As(err, &audit) {
+		return &AdhocDiagnostic{
+			ErrorKind: audit.ReasonCode(), ReasonCode: audit.ReasonCode(), Message: audit.Error(),
+			Cause:    "The bound daemon cannot store gate evaluation effort.",
+			NextStep: "Upgrade the daemon provider and restart, or remove the effective effort setting for the named stage.",
+		}
+	}
 	var policy *admissionPolicyDiagnostic
 	if !errors.As(err, &policy) {
 		return DiagnoseGuardedRefusal(err)

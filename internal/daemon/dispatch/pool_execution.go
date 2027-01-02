@@ -9,6 +9,19 @@ import (
 	"wefthq.dev/weft/core/process"
 )
 
+const poolRevisionBudget = 10
+
+// Both fresh enqueue and redispatch validate the same staged invocation
+// before creating a task or reserving a work session.
+func (s *Service) checkPoolStages(wf *WorkflowEnqueueSpec, engine, model string, settings executor.TaskContract) error {
+	settings.Model = model
+	settings.RevisionBudget = poolRevisionBudget
+	if err := checkStageModels(wf, engine, settings); err != nil {
+		return err
+	}
+	return s.checkGateAudit(wf, "pool", engine, settings, nil)
+}
+
 // ExecutionContractProvider validates the selected provider's actual execution
 // support, separately from run identity and submission-dedup guarantees.
 type ExecutionContractProvider interface {
