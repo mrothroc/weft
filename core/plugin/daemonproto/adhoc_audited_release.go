@@ -65,6 +65,9 @@ func DecodeAdhocOperationCommand(op AdhocEffectOperation) (TaskAdhocCommand, err
 		if err != nil {
 			return cmd, err
 		}
+		if !cmd.validStageRecovery(op) {
+			return TaskAdhocCommand{}, AdhocReferenceFailure("adhoc_reference_invalid")
+		}
 		if cmd.ArtifactEscalationVersion != 0 {
 			b := cmd.Artifact.Binding
 			if op.Kind != "artifact" || op.Run.Placement != "adhoc" || op.OperationID != cmd.Artifact.OperationKey ||

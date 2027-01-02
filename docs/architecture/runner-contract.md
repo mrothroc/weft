@@ -1792,3 +1792,43 @@ operation ID if shown, and the exact refusal on the operator's task. Preserve
 the retained evidence. Never hand-edit the host journal. The
 [issuer rotation procedure](adhoc-issuer-context.md#rotation) verifies whether
 the retired binding's epoch can now drain.
+
+## Ad hoc recovery after an independent review crash
+
+With weft-local, fix the cause of an engine crash and repeat
+`weft tasks dispatch <id> --placement adhoc`. The failed run stays closed.
+A new dispatch can start at `design_ready` once for the same pending design.
+An immediate retry inside the failed run would leave no opportunity to repair
+the reviewer environment. No manual status change or authorship waiver is
+required. An ordinary blocked task or an unreviewed draft alone is insufficient.
+
+The daemon advertises `daemon:adhoc-stage-recovery-v1` alongside the fresh
+ad hoc entry capability. On a negotiated request weft-local correlates the
+author publication, independent preparation, typed engine failure and release.
+It maps that recorded stage against the active workflow. The shared
+`workflowstate` case is `start-adhoc-review-crash-resume`. The host verifies
+the original issuance and closed binding. Reserve rechecks the task version,
+revision, author, workflow and unconsumed failure inside the claim transaction.
+The approved implementation claim must match the designer.
+
+The new run verifies the predecessor’s author record and imports the certified
+output for the independent reviewer. A second crash reviewing
+the same input ends with `STAGE_ENGINE_CRASH_REPEATED`. The original reserve
+has consumed recovery, so another dispatch cannot repeat it.
+
+### Start-state consumers
+
+- CLI and MCP enter the dispatch service through daemon bindings. The
+  pluginruntime resolver negotiates the request. The weft-local daemon
+  bridge resolves the process and owns the mapping under ADRs 0009 and 0015.
+- Only fresh, full ad hoc task dispatch in `prepareDispatch` requests this
+  recovery. Pool enqueue, scheduler policy, provider submission rechecks,
+  named placement, escalation redispatch, parked continuation, fix and
+  reconciliation retain their existing entry rules.
+- Range preparation and reserve both verify the range position.
+  `plugins/weft-local/pluginserver/bridge_task_adhoc.go` wires `RangeStart`
+  and `internal/service/task_adhoc.go` in that plugin rechecks it in
+  `AdhocTaskCoordinator.step`. Neither selects crash recovery.
+- The chosen cursor continues through workflow attachment, queue and worker
+  context, execution and model bounds, gate scope and the runner's initial
+  transition. Explicit recorded cursors keep their existing precedence.

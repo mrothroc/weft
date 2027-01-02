@@ -84,6 +84,7 @@ func (w *WorkflowRunner) resolveStage(ctx context.Context, lease *executor.TaskL
 	if err != nil {
 		return nil, ctx, nil, 0, err
 	}
+	w.recovered = state.Recovery
 	base := w.stageBaseline
 	settings := def.States[name].Execution
 	stage, err := resolvedStageSettings(base, settings)

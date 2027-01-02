@@ -193,6 +193,24 @@ func (c *AdhocTaskCoordinator) applyWithStep(ctx context.Context, p daemonproto.
 					receipt.ClaimResult.Assessment = &daemonproto.ClaimAssessment{Outcome: a.Outcome, Reason: a.Reason}
 				}
 			}
+			receipt.Crash = command.Crash
+			receipt.RecoverFailure = command.RecoverFailure
+			if p.Operation.Kind == "release" {
+				ok, e := sqlite.ReleasedCrash(scoped, tx, receipt.IssuerID, p.Operation.BindingID)
+				if e != nil {
+					return e
+				}
+				if ok {
+					task, e := tx.GetTask(scoped, p.Operation.Scope.TaskRef)
+					if e != nil {
+						return e
+					}
+					receipt.ReleasedVersion = &task.UpdatedAt
+				}
+			}
+			if p.Operation.Kind == "state" && claim.Authorship != nil {
+				receipt.Implementation = &daemonproto.ClaimAssessment{Outcome: claim.Authorship.Outcome, Reason: claim.Authorship.Reason}
+			}
 			receipt.Artifact = ack
 			if p.Operation.Kind == "escalate" {
 				receipt.Event = command.Event
@@ -286,6 +304,26 @@ func (c *AdhocTaskCoordinator) step(ctx context.Context, tx storage.Store, p dae
 		if err != nil {
 			return "", err
 		}
+		if cmd.RecoverFailure != "" {
+			if svc.workflowDefinitions == nil || cmd.ExpectedUpdatedAt == nil {
+				return "", model.ErrConflict
+			}
+			def, e := svc.workflowDefinitions.ProcessDefinitionForTask(ctx, task)
+			if e != nil {
+				return "", e
+			}
+			r, e := ReviewRecovery(ctx, tx, task, def)
+			if e != nil {
+				return "", e
+			}
+			if r == nil || executor.ArtifactDigest(r) != cmd.RecoveryDigest || r.FailureID != cmd.RecoverFailure || !r.Updated.Equal(*cmd.ExpectedUpdatedAt) || r.Scope != i.Scope || r.Publication.Binding.Actor != i.ActorID || r.Publication.Binding.RunID != i.Run.PredecessorRunID {
+				return "", model.ErrConflict
+			}
+			task, err = svc.TransitionTask(ctx, taskID, TaskTransitionCommand{Status: model.TaskStatusTodo, ExpectedUpdatedAt: &task.UpdatedAt, ChangedBy: i.ActorID, RequireAudit: true, Reason: "resume review after " + r.FailureID})
+			if err != nil {
+				return "", err
+			}
+		}
 		var waiver ClaimWaiver
 		if policy := cmd.ClaimPolicy; policy != nil && policy.Handoff != nil {
 			if task.ClaimedBy == i.ActorID {
@@ -310,6 +348,12 @@ func (c *AdhocTaskCoordinator) step(ctx context.Context, tx storage.Store, p dae
 		}
 		if task.ClaimedBy != i.ActorID {
 			return "", adhocClaimFailure(ctx, svc, task, i.ActorID, model.ErrConflict)
+		}
+		if cmd.RecoverFailure != "" {
+			task, err = svc.TransitionTask(ctx, taskID, TaskTransitionCommand{Status: model.TaskStatusNeedsDesign, ExpectedUpdatedAt: &task.UpdatedAt, ChangedBy: i.ActorID, RequireAudit: true, Reason: "restore stored design for independent review"})
+			if err != nil {
+				return "", err
+			}
 		}
 		if _, err := svc.UpdateData(ctx, taskID, TaskDataUpdate{ExpectedUpdatedAt: &task.UpdatedAt, Fields: TaskDataFields{LockedBy: &i.ActorID}}); err != nil {
 			return "", err
@@ -350,6 +394,22 @@ func (c *AdhocTaskCoordinator) step(ctx context.Context, tx storage.Store, p dae
 	case "progress":
 		_, err = svc.LogProgress(ctx, taskID, i.ActorID, cmd.Percentage, cmd.Message)
 	case "state":
+		if cmd.From == "design_resume" && cmd.State == "design_claimed" && i.Run.PredecessorRunID != "" {
+			ok, e := sqlite.RecoveredReserve(ctx, tx, i.BindingID)
+			if e != nil {
+				return "", e
+			}
+			if ok {
+				a, e := svc.evaluateClaimAuthorship(ctx, task, i.ActorID, ClaimWaiver{})
+				if e != nil {
+					return "", e
+				}
+				if a.Outcome != string(authorship.OutcomeMatch) {
+					return "", model.ErrConflict
+				}
+				claim.Authorship = &ClaimAuthorshipSummary{Outcome: a.Outcome, Reason: a.Reason}
+			}
+		}
 		err = svc.EnterWorkflowState(ctx, taskID, i.ActorID, cmd.From, cmd.State)
 	case "gate":
 		if cmd.Gate == nil {

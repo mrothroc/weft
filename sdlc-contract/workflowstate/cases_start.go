@@ -41,6 +41,9 @@ func startCases() []Case {
 	late := pluginTests + "bridge_workflow_start_state_late_test.go :: "
 	integration := pluginTests + "bridge_workflow_start_state_late_integration_test.go :: "
 	cases := []Case{startCase("start-design", base+"TestMapWorkflowStartState_RealBundledSoftwareEngineering", stock(), "needs_design", "needs_design", nil, "needs_design", "status_match", "")}
+	recovery := startCase("start-adhoc-review-crash-resume", pluginTests+"independent_design_dispatch_test.go :: TestAdhocReviewResumeCrashLimit/review-crash-repeat", stock(), "blocked", "blocked", nil, "design_ready", "provider_resume", "")
+	recovery.Scenario.Operations[0].Producer = "adhoc_review_crash"
+	cases = append(cases, recovery)
 	for _, status := range []string{"verified", "reviewing", "completed", "cancelled"} {
 		source := integration + "TestDaemonWorkflowStartState_LateStageDeclined/" + status
 		if status == "completed" || status == "cancelled" {

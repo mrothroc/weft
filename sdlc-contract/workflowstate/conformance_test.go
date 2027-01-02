@@ -127,7 +127,7 @@ func TestCaseInventoryAndFreshNestedData(t *testing.T) {
 	if err := json.Unmarshal(raw, &before); err != nil {
 		t.Fatal(err)
 	}
-	const existingCases = 85
+	const existingCases = 86
 	want := existingCases + len(releaseAdmissionCases())
 	if len(before) != want || len(ExpectedVerdicts()) != want {
 		t.Fatalf("inventory has %d cases and %d verdicts, want %d", len(before), len(ExpectedVerdicts()), want)

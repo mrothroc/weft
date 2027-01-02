@@ -7,7 +7,7 @@ import "testing"
 // and the run state record). An unauthenticated engine is one of them: its tail
 // names the provider that refused.
 func TestEngineExitReasonsCarryTheirDiagnostic(t *testing.T) {
-	for _, reason := range []string{"ENGINE_CRASH", "ENGINE_RATE_LIMITED", "ENGINE_UNAUTHENTICATED"} {
+	for _, reason := range []string{"ENGINE_CRASH", "STAGE_ENGINE_CRASH_REPEATED", "ENGINE_RATE_LIMITED", "ENGINE_UNAUTHENTICATED"} {
 		if !IsEngineExitReason(reason) {
 			t.Errorf("IsEngineExitReason(%q) = false, want true", reason)
 		}

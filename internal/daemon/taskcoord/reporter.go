@@ -30,7 +30,10 @@ func (r *Reporter) report(ctx context.Context, token, kind string, command any) 
 	if err != nil {
 		return err
 	}
-	_, err = r.adapter.Execute(ctx, p)
+	receipt, err := r.adapter.Execute(ctx, p)
+	if err == nil && receipt.Implementation != nil {
+		r.adapter.Implementation.Store(receipt.Implementation)
+	}
 	return err
 }
 func (r *Reporter) AckTask(ctx context.Context, token string) error {
@@ -43,7 +46,11 @@ func (r *Reporter) Complete(ctx context.Context, token string, result executor.R
 	return r.report(ctx, token, "complete", map[string]any{"message": result.Output, "result": result})
 }
 func (r *Reporter) Fail(ctx context.Context, token, reason string) error {
-	return r.report(ctx, token, "fail", map[string]any{"message": reason})
+	cmd := daemonproto.TaskAdhocCommand{Message: reason}
+	if r.adapter.CrashEvidence != nil {
+		cmd.Crash = r.adapter.CrashEvidence(ctx)
+	}
+	return r.report(ctx, token, "fail", cmd)
 }
 func (r *Reporter) Escalate(ctx context.Context, token string, event executor.EscalationEvent) error {
 	if event.TaskID == "" {

@@ -2,6 +2,7 @@ package dispatch
 
 import (
 	"context"
+	"crypto/sha256"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -9,9 +10,10 @@ import (
 	"sort"
 	"strings"
 	"time"
-	"wefthq.dev/weft/core/plugin/daemonproto"
 
+	coreexecutor "wefthq.dev/weft/core/executor"
 	"wefthq.dev/weft/core/knowledge"
+	"wefthq.dev/weft/core/plugin/daemonproto"
 	"wefthq.dev/weft/internal/executor"
 )
 
@@ -316,10 +318,14 @@ func (s *Service) ResolveWorkflowSpec(workflowName string) (*WorkflowEnqueueSpec
 // principle resolve to something else, which is the two-resolution defect class
 // this check exists to close.
 func (s *Service) ApplyPluginStartState(ctx context.Context, spec *WorkflowEnqueueSpec, enqueuedProcess, taskID, status string, recordedState *string) error {
-	return s.applyPluginStartState(ctx, spec, enqueuedProcess, taskID, status, recordedState, false)
+	return s.applyPluginStartState(ctx, spec, enqueuedProcess, taskID, status, recordedState, nil)
 }
 
-func (s *Service) applyPluginStartState(ctx context.Context, spec *WorkflowEnqueueSpec, enqueuedProcess, taskID, status string, recordedState *string, freshAdhoc bool) error {
+func (s *Service) applyPluginStartState(ctx context.Context, spec *WorkflowEnqueueSpec, enqueuedProcess, taskID, status string, recordedState *string, p *PreparedDispatch) error {
+	freshAdhoc := p != nil && p.parked == nil
+	allow := freshAdhoc && recordedState == nil && SchedulerSelectionFromContext(ctx) == nil &&
+		p.input.Reconcile == nil && !p.input.ClaimHandoff.Valid() && s.deps.Adhoc != nil &&
+		s.deps.Adhoc.ExecutionSettingsVersion == coreexecutor.ExecutionSettingsVersion && s.deps.Adhoc.ClaimReporting
 	if s.deps.WorkflowStartStateResolver == nil {
 		// This host cannot ask. Do NOT refuse, do NOT match the status: leave
 		// the definition initial and DISCLOSE that no ask was made.
@@ -330,6 +336,7 @@ func (s *Service) applyPluginStartState(ctx context.Context, spec *WorkflowEnque
 
 	answer, err := retryWorkflowStartState(ctx, s.deps.WorkflowStartStateResolver, WorkflowStartStateRequest{
 		FreshAdhoc:    freshAdhoc,
+		AllowRecovery: allow,
 		Scheduler:     SchedulerSelectionFromContext(ctx),
 		TaskID:        taskID,
 		Status:        &status,
@@ -367,6 +374,31 @@ func (s *Service) applyPluginStartState(ctx context.Context, spec *WorkflowEnque
 		if state, ok := def.States[answer.StartState]; !ok || state.Terminal {
 			return fmt.Errorf("invalid ad hoc workflow entry %q", answer.StartState)
 		}
+	}
+	if allow && answer.RecoveryEnabled {
+		p.recoverable = true
+		if r := answer.Recovery; r != nil {
+			a := r.Publication
+			def, e := spec.EffectiveDefinition()
+			if e != nil {
+				return e
+			}
+			st := def.States[answer.StartState]
+			if !answer.EntryChecked || answer.Source != daemonproto.WorkflowStartSourceProviderResume || r.Updated.IsZero() ||
+				r.Scope.TaskRef != taskID || r.Scope.StoreID != p.storeID || r.Scope.SourceRoot != p.input.Root || r.Scope.Audience != s.deps.Adhoc.TaskOwner ||
+				r.FailureID == "" || a.Binding.TaskRef != taskID || a.Binding.Actor == "" || a.Binding.RunID == "" ||
+				a.Binding.WorkflowDigest != fmt.Sprintf("%x", sha256.Sum256([]byte(spec.ProcessYAML))) ||
+				st.Execution == nil || st.Execution.IndependentOf != a.Binding.Stage ||
+				r.Crash.Stage != answer.StartState || r.Crash.Anchor != a.Binding.Stage || def.States[a.Binding.Stage].ArtifactHook == nil {
+				return coreexecutor.ErrContinuityBindingMismatch
+			}
+			if err := checkSourceOverrides(ctx, s.journalAt(p.storeRoot), a.Binding.RunID, spec); err != nil {
+				return err
+			}
+			p.recovery = r
+		}
+	} else if answer.Recovery != nil {
+		return coreexecutor.ErrContinuityBindingMismatch
 	}
 	spec.StartState = answer.StartState
 	slog.InfoContext(ctx, "workflow_start_state resolved",

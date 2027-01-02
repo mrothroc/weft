@@ -161,13 +161,27 @@ func assertDesignResumeRefusal(t *testing.T, outcome dispatch.DispatchOutcome, r
 	}
 }
 
+type designDispatchCase struct {
+	name                                                       string
+	revise, unavailable, collision, stale, exhausted, repeated bool
+	invalidAt                                                  int
+}
+
+func TestAdhocReviewResumeRejectsChangedDraft(t *testing.T) {
+	runDesignDispatchCases(t, []designDispatchCase{{name: "review-crash-drift"}})
+}
+
+func TestAdhocReviewResumeCrashLimit(t *testing.T) {
+	runDesignDispatchCases(t, []designDispatchCase{{name: "review-crash-repeat"}})
+}
 func TestIndependentDesignDispatchRunState(t *testing.T) {
+	runDesignDispatchCases(t, []designDispatchCase{{name: "rewrite-revision", revise: true, invalidAt: 1}, {name: "rewrite-repeated", repeated: true, invalidAt: 2}, {name: "approved"}, {name: "revision", revise: true}, {name: "unavailable", unavailable: true}, {name: "collision", collision: true}, {name: "stale", stale: true}, {name: "budget", exhausted: true}, {name: "repeated", repeated: true}, {name: "resume-rejected"}, {name: "approved-reset"}, {name: "implement-failed"}, {name: "missing-design"}, {name: "concurrent-revision"}})
+}
+
+func runDesignDispatchCases(t *testing.T, cases []designDispatchCase) {
 	slots := make(chan struct{}, 4)
-	for _, tc := range []struct {
-		name                                                       string
-		revise, unavailable, collision, stale, exhausted, repeated bool
-		invalidAt                                                  int
-	}{{name: "rewrite-revision", revise: true, invalidAt: 1}, {name: "rewrite-repeated", repeated: true, invalidAt: 2}, {name: "approved"}, {name: "revision", revise: true}, {name: "unavailable", unavailable: true}, {name: "collision", collision: true}, {name: "stale", stale: true}, {name: "budget", exhausted: true}, {name: "repeated", repeated: true}, {name: "resume-rejected"}, {name: "approved-reset"}, {name: "implement-failed"}, {name: "missing-design"}, {name: "concurrent-revision"}} {
+	for _, tc := range cases {
+		repeatCrash := strings.HasPrefix(tc.name, "review-crash-repeat")
 		revise := tc.revise
 		extraReview := 0
 		if tc.invalidAt != 0 {
@@ -187,12 +201,6 @@ func TestIndependentDesignDispatchRunState(t *testing.T) {
 			if err := f.host.AbandonUnadmitted(t.Context(), f.adapter.Grant, f.adapter.Binding, taskcoord.Operation(old)); err != nil {
 				t.Fatal(err)
 			}
-			if err := os.Remove(filepath.Join(f.root, ".weft", "process.yaml")); err != nil {
-				t.Fatal(err)
-			}
-			if err := os.MkdirAll(filepath.Join(f.root, ".weft", "workflows"), 0700); err != nil {
-				t.Fatal(err)
-			}
 			workflowYAML := string(sdlccontract.MustRead("software-engineering"))
 			if tc.invalidAt == 1 {
 				workflowYAML = strings.Replace(workflowYAML, "max_revision_rounds: 5", "max_revision_rounds: 2", 1)
@@ -200,11 +208,7 @@ func TestIndependentDesignDispatchRunState(t *testing.T) {
 			if tc.exhausted {
 				workflowYAML = strings.Replace(workflowYAML, ", max_revision_rounds: 5", "", 1)
 			}
-			for _, name := range []string{"default", "coordination-fixture"} {
-				if err := os.WriteFile(filepath.Join(f.root, ".weft", "workflows", name+".yaml"), []byte(workflowYAML), 0600); err != nil {
-					t.Fatal(err)
-				}
-			}
+			installDesignWorkflow(t, f, workflowYAML)
 			svc := newArtifactTaskService(f.store, f.root)
 			if _, err := svc.TransitionTask(t.Context(), f.task, service.TaskTransitionCommand{Status: model.TaskStatusNeedsDesign, Force: true, SkipAudit: tc.name != "missing-design"}); err != nil {
 				t.Fatal(err)
@@ -263,6 +267,9 @@ func TestIndependentDesignDispatchRunState(t *testing.T) {
 					implementation := strings.Contains(string(lease.TaskSpec), "Commit your changes locally") || strings.Contains(string(lease.TaskSpec), "Complete the task in the assigned workspace")
 					if review {
 						reviewCalls++
+						if strings.HasPrefix(tc.name, "review-crash") && (reviewCalls == 1 || repeatCrash) {
+							return nil, &executor.EngineExitError{Diagnostic: executor.FailureDiagnostic{Reason: executor.EscalationReasonEngineCrash}}
+						}
 						if tc.unavailable {
 							return nil, &os.PathError{Op: "fork/exec", Path: "reviewer", Err: os.ErrNotExist}
 						}
@@ -425,7 +432,7 @@ func TestIndependentDesignDispatchRunState(t *testing.T) {
 			caps := runcomposition.Capabilities{Gates: attestationGates{rejectDesign: rejectResume}, Prompts: attestationPrompts{workflow.NewPromptContextExtractor()}, ArtifactContract: func(context.Context) error { return nil }}
 			deps := dispatch.Deps{ProjectRoot: f.root, ProcessResolver: resolver, WorkflowStartStateResolver: reads, Hydration: &dispatch.DispatchDeps{Lifecycle: reads, Hydrator: reads}, PrerequisitePolicy: func(context.Context, dispatch.DispatchTask, bool) (dispatch.PrerequisiteResult, error) {
 				return dispatch.PrerequisiteResult{MayBegin: true}, nil
-			}, BootConfig: dispatch.ConfigSnapshot{ExecutorDefaults: executor.ExecutionSettingsSnapshot{"fixture": {Adapter: "codex", Model: "fixture-model"}}}, Adhoc: &dispatch.AdhocDeps{RuntimeInputs: f.runtimeInputs(t), ExecutionSettingsVersion: 1, Capabilities: caps, EngineFactory: factory, TaskOwner: "weft-local", TaskCall: call, ReferenceBootstrap: func(context.Context, *adhoclease.Store) (daemonproto.AdhocIssuerBootstrap, error) {
+			}, BootConfig: dispatch.ConfigSnapshot{ExecutorDefaults: executor.ExecutionSettingsSnapshot{"fixture": {Adapter: "codex", Model: "fixture-model"}}}, Adhoc: &dispatch.AdhocDeps{ClaimReporting: true, RuntimeInputs: f.runtimeInputs(t), ExecutionSettingsVersion: 1, Capabilities: caps, EngineFactory: factory, TaskOwner: "weft-local", TaskCall: call, ReferenceBootstrap: func(context.Context, *adhoclease.Store) (daemonproto.AdhocIssuerBootstrap, error) {
 				return f.adapter.Bootstrap, nil
 			}}}
 			input := dispatch.DispatchInput{Placement: "adhoc", EnqueueInput: dispatch.EnqueueInput{TaskID: f.task, Executor: "fixture"}}
@@ -438,6 +445,41 @@ func TestIndependentDesignDispatchRunState(t *testing.T) {
 			}
 			runner := dispatch.NewService(deps)
 			outcome, err := runner.Dispatch(t.Context(), input)
+			if strings.HasPrefix(tc.name, "review-crash") {
+				if err == nil || !strings.Contains(err.Error(), executor.EscalationReasonEngineCrash) || reviewCalls != 1 || authorCalls != 1 || outcome.Observation == nil || !outcome.Observation.Terminal.Confirmed {
+					t.Fatalf("first dispatch: %+v %v", outcome, err)
+				}
+				assertProjectedPublicTaskReads(t, plugin, f.task, model.TaskStatusBlocked)
+				if tc.name == "review-crash-drift" {
+					ctx := t.Context()
+					prepared, e := runner.PrepareDispatch(ctx, input, deps.BootConfig)
+					if e != nil {
+						t.Fatal(e)
+					}
+					defer prepared.FinalizeSession(ctx)
+					d, e := f.store.GetDesignByTaskID(ctx, f.task)
+					if e != nil {
+						t.Fatal(e)
+					}
+					content := d.Content + "\nChanged after preparation."
+					if _, e = service.NewDesignService(f.store).Update(ctx, d.ID, model.UpdateDesign{Content: &content, ExpectedUpdatedAt: &d.UpdatedAt}); e != nil {
+						t.Fatal(e)
+					}
+					if _, e = prepared.Submit(ctx); e == nil || reviewCalls != 1 || authorCalls != 1 || implementCalls != 0 {
+						t.Fatalf("changed draft was admitted: %v", e)
+					}
+					assertProjectedPublicTaskReads(t, plugin, f.task, model.TaskStatusBlocked)
+					return
+				}
+				outcome, err = dispatch.NewService(deps).Dispatch(t.Context(), input)
+				if err == nil || !strings.Contains(err.Error(), "STAGE_ENGINE_CRASH_REPEATED") || outcome.Observation == nil || !outcome.Observation.Terminal.Confirmed || outcome.Observation.Terminal.Kind != executor.TerminalReportFail || implementCalls != 0 {
+					t.Fatalf("second crash: %v", err)
+				}
+				if _, e := runner.Dispatch(t.Context(), input); e == nil || reviewCalls != 2 || authorCalls != 1 {
+					t.Fatalf("third run: %v", e)
+				}
+				return
+			}
 			if rejectResume {
 				if authorCalls != 1 || reviewCalls != 1 || implementCalls != 0 {
 					t.Fatalf("expected one author and one reviewer visit, got %d/%d/%d: %v", authorCalls, reviewCalls, implementCalls, err)
@@ -651,4 +693,19 @@ func storageFilter(id string) storage.ReviewResultFilter {
 }
 func serviceRevision(d *model.Design) string {
 	return executor.ArtifactDigest([]string{d.ID, timefmt.Format(d.UpdatedAt), d.Content, d.Author, d.Status})
+}
+
+func installDesignWorkflow(t *testing.T, f *coordFixture, workflowYAML string) {
+	t.Helper()
+	if err := os.Remove(filepath.Join(f.root, ".weft", "process.yaml")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(f.root, ".weft", "workflows"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"default", "coordination-fixture"} {
+		if err := os.WriteFile(filepath.Join(f.root, ".weft", "workflows", name+".yaml"), []byte(workflowYAML), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
 }

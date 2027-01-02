@@ -41,6 +41,7 @@ const DefaultOmegaEscalationThreshold = 0.5
 const WorkflowTerminalFailureReason = "WORKFLOW_TERMINAL_FAILURE"
 
 type WorkflowRunner struct {
+	recovered                  *executor.RecoveredStage
 	initialWork                *InitialWork
 	gateContextValidator       GateContextValidator
 	gateContextChecks          []func(context.Context) error

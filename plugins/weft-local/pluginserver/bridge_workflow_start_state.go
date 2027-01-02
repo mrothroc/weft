@@ -76,6 +76,22 @@ func (b *daemonDispatchMCPBackend) handleWorkflowStartState(ctx context.Context,
 			return nil, workflowStartDefinitionFailure(ctx, p.TaskID, processName, err)
 		}
 
+		if p.StageRecoveryVersion != 0 {
+			if p.StageRecoveryVersion != 1 || p.AdhocEntryVersion == 0 || p.RecordedState != nil {
+				return nil, workerProtocolError("INVALID_PARAMS", "invalid recovery version")
+			}
+			recovery, e := service.ReviewRecovery(ctx, store, task, def.DefinitionCopy())
+			if e != nil {
+				return nil, daemonproto.EncodeWorkflowStartStateError(e)
+			}
+			if recovery != nil {
+				mapped, decline := mapWorkflowStartState(def, status, &recovery.Crash.Stage)
+				if decline != nil {
+					return nil, decline
+				}
+				return marshalWorkerResult(daemonproto.WorkflowStartStateResult{StageRecoveryVersion: 1, AdhocEntryVersion: p.AdhocEntryVersion, Recovery: recovery, StartState: mapped.StartState, Source: daemonproto.WorkflowStartSourceProviderResume, ProcessName: def.Name()})
+			}
+		}
 		mapping, decline := mapWorkflowStartState(def, status, p.RecordedState)
 		if decline != nil {
 			return nil, decline
@@ -90,9 +106,9 @@ func (b *daemonDispatchMCPBackend) handleWorkflowStartState(ctx context.Context,
 			}
 		}
 		return marshalWorkerResult(daemonproto.WorkflowStartStateResult{
-			AdhocEntryVersion: p.AdhocEntryVersion,
-			StartState:        mapping.StartState,
-			Source:            mapping.Source,
+			StageRecoveryVersion: p.StageRecoveryVersion, AdhocEntryVersion: p.AdhocEntryVersion,
+			StartState: mapping.StartState,
+			Source:     mapping.Source,
 			// The identity of the definition the mapping was made against. The
 			// caller compares it with the workflow it is enqueuing so the two ends
 			// cannot disagree silently; def.Name is the RESOLVED name, which the

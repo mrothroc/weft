@@ -7,9 +7,12 @@ import (
 
 	"wefthq.dev/weft/core/plugin/daemonproto"
 	"wefthq.dev/weft/core/process"
+	"wefthq.dev/weft/core/timefmt"
 	"wefthq.dev/weft/plugins/weft-local/internal/designapproval"
 	"wefthq.dev/weft/plugins/weft-local/internal/model"
+	pluginreview "wefthq.dev/weft/plugins/weft-local/internal/review"
 	"wefthq.dev/weft/plugins/weft-local/internal/storage"
+	"wefthq.dev/weft/plugins/weft-local/internal/storage/sqlite"
 )
 
 // AdhocWorkflowEntry checks the mapped design path in the caller's read snapshot.
@@ -154,4 +157,73 @@ func (s *TaskService) failAdhocTask(ctx context.Context, task *model.Task, c Tas
 	m := fixedClaimClear(model.TaskStatusReadyForImplementation, c)
 	m.writeHistory = true
 	return s.mutateTask(ctx, task.ID, m)
+}
+
+// ReviewRecovery is shared by the read snapshot and the reserve savepoint.
+func ReviewRecovery(ctx context.Context, tx storage.Store, t *model.Task, def *process.ProcessDefinition) (*daemonproto.StageRecovery, error) {
+	if t.Status != model.TaskStatusBlocked || t.ClaimedBy != "" || t.LockedBy != "" || !hasDesignStage(def) {
+		return nil, nil
+	}
+	d, err := tx.GetDesignByTaskID(ctx, t.ID)
+	if errors.Is(err, model.ErrNotFound) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	if d.Status != string(model.DesignStatusDraft) || d.Author == "" {
+		return nil, nil
+	}
+	r, err := sqlite.ReviewRecovery(ctx, tx, t, d, designArtifactRevision(d))
+	if err != nil || r == nil {
+		return nil, err
+	}
+	review := def.States["design_ready"]
+	work := def.States["implement_design"]
+	if review.Execution == nil || review.Execution.IndependentOf != "needs_design" || review.ExecutorAction != "design_review" || review.ArtifactHook == nil || review.ArtifactHook.Handler != "design.attest" ||
+		review.ArtifactHook.Params["execution.source_stage"] != "needs_design" || review.ArtifactHook.Params["execution.requires_capability"] != "review:design-attestation-v1" ||
+		!supportsReviewRecovery(def) || work.ExecutorAction != "implement" || work.Execution == nil || work.Execution.SessionAffinity != "needs_design" || !claimsForAdhoc(def, "todo") || !slices.Contains(MatchingPreconditionChecks(def.Preconditions, "design_claimed", "implement_design"), designapproval.RequiredCheckName) {
+		return nil, noAdhocEntry()
+	}
+	reader, ok := tx.(storage.DesignAttestationContextReader)
+	if !ok {
+		return nil, noAdhocEntry()
+	}
+	receipt, err := reader.GetLatestStructuralDesignReview(ctx, d.ID, model.DesignRevision{ContentSHA: pluginreview.DesignContentSHA(d.Content), DesignUpdatedAt: timefmt.Format(d.UpdatedAt)})
+	if err != nil || receipt == nil || receipt.Verdict != model.ReviewVerdictStructuralPreconditionPassed || receipt.ID != r.Publication.Receipt {
+		return nil, noAdhocEntry()
+	}
+	r.DefinitionDigest, err = daemonproto.WorkflowDefinitionFingerprint(def)
+	return r, err
+}
+
+// A compatible project copy must preserve the independent verdict, claim and
+// approval checks, including their normal order and storage projections.
+func supportsReviewRecovery(def *process.ProcessDefinition) bool {
+	intents, err := workflowStateIntents(def)
+	terminals := def.TerminalStates()
+	author := def.States["needs_design"].Execution
+	if err != nil || len(terminals) == 0 || author == nil || author.SessionAffinity != "needs_design" || def.States["design_resume"].ClaimTarget != "design_claimed" {
+		return false
+	}
+	sm := process.NewStateMachine(def)
+	from := "needs_design"
+	status := model.TaskStatusNeedsDesign
+	for _, state := range []string{"design_ready", "design_resume", "design_claimed", "implement_design"} {
+		next, ok := process.FirstValidTarget(def, sm, from, terminals[0])
+		if !ok || next != state {
+			return false
+		}
+		changed, allowed := workflowStateDisposition(status, intents[state])
+		if !allowed {
+			return false
+		}
+		if changed {
+			status = intents[state]
+		}
+		from = state
+	}
+	return status == model.TaskStatusInProgress && slices.ContainsFunc(def.GateBindings, func(g process.GateBinding) bool {
+		return g.From == "design_ready" && g.To == "design_resume" && g.Gate == "design_review" && g.Auto
+	})
 }

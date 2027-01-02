@@ -5,6 +5,7 @@ import (
 	"errors"
 	"strings"
 
+	"wefthq.dev/weft/core/executor"
 	"wefthq.dev/weft/core/plugin/daemonproto"
 	"wefthq.dev/weft/core/plugin/transport"
 	"wefthq.dev/weft/internal/daemon/taskcoord"
@@ -37,6 +38,11 @@ func (p *PreparedDispatch) reserveTask(ctx context.Context, coordination *taskco
 		if handoff := p.input.ClaimHandoff; handoff.Valid() {
 			command.ClaimPolicy.Handoff = &handoff
 		}
+	}
+	if r := p.recovery; r != nil {
+		command.RecoverFailure = r.FailureID
+		command.RecoveryDigest = executor.ArtifactDigest(r)
+		command.ExpectedUpdatedAt = &r.Updated
 	}
 	if p.fix != nil {
 		command.Fix = &p.fix.Condition

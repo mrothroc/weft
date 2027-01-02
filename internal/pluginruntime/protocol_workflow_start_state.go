@@ -59,11 +59,16 @@ func (p *protocolWorkflowStartStateResolver) ResolveWorkflowStartState(ctx conte
 			return mcp.WorkflowStartStateAnswer{}, err
 		}
 		for _, capability := range binding.Capabilities {
+			if req.AllowRecovery && capability.Name == daemonproto.StageRecoveryCapability {
+				params.StageRecoveryVersion = 1
+			}
 			if capability.Name == daemonproto.AdhocEntryCapability {
 				params.AdhocEntryVersion = daemonproto.AdhocEntryVersion
-				break
 			}
 		}
+	}
+	if params.AdhocEntryVersion == 0 {
+		params.StageRecoveryVersion = 0
 	}
 	if params.AdhocEntryVersion != 0 {
 		var raw json.RawMessage
@@ -73,11 +78,17 @@ func (p *protocolWorkflowStartStateResolver) ResolveWorkflowStartState(ctx conte
 		if err := daemonproto.DecodeClosed(raw, &out); err != nil {
 			return mcp.WorkflowStartStateAnswer{}, err
 		}
+		if out.StageRecoveryVersion != params.StageRecoveryVersion || out.Recovery != nil && (params.StageRecoveryVersion != 1 || out.Source != daemonproto.WorkflowStartSourceProviderResume) {
+			return mcp.WorkflowStartStateAnswer{}, fmt.Errorf("invalid recovery reply")
+		}
 		if out.AdhocEntryVersion != params.AdhocEntryVersion || (out.Source != daemonproto.WorkflowStartSourceStatusMatch && out.Source != daemonproto.WorkflowStartSourceInitial && out.Source != daemonproto.WorkflowStartSourceProviderResume) {
 			return mcp.WorkflowStartStateAnswer{}, fmt.Errorf("provider did not confirm ad hoc workflow entry")
 		}
 	} else if err := routeSchedulerPolicy(ctx, p.router, req.Scheduler, daemonproto.MethodWorkflowStartState, params, &out); err != nil {
 		return mcp.WorkflowStartStateAnswer{}, err
+	}
+	if params.StageRecoveryVersion == 0 && (out.Recovery != nil || out.StageRecoveryVersion != 0) {
+		return mcp.WorkflowStartStateAnswer{}, fmt.Errorf("unsolicited recovery reply")
 	}
 	if out.StartState == "" {
 		return mcp.WorkflowStartStateAnswer{}, &plugin.ProtocolError{
@@ -86,5 +97,5 @@ func (p *protocolWorkflowStartStateResolver) ResolveWorkflowStartState(ctx conte
 			Details: map[string]any{daemonproto.ErrorKindDetailKey: daemonproto.ErrorKindWorkflowStartDeclined},
 		}
 	}
-	return mcp.WorkflowStartStateAnswer{EntryChecked: params.AdhocEntryVersion != 0, StartState: out.StartState, Source: out.Source, ProcessName: out.ProcessName}, nil
+	return mcp.WorkflowStartStateAnswer{Recovery: out.Recovery, RecoveryEnabled: out.StageRecoveryVersion == 1, EntryChecked: params.AdhocEntryVersion != 0, StartState: out.StartState, Source: out.Source, ProcessName: out.ProcessName}, nil
 }

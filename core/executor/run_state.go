@@ -62,6 +62,7 @@ const RunStateTerminationReasonLimit = 512
 // RunStateTermination records interrupted execution during terminal preparation,
 // not confirmation that a terminal provider accepted the outcome.
 type RunStateTermination struct {
+	EngineExit       string             `json:"engine_exit,omitempty"`
 	Message          string             `json:"message,omitempty"`
 	MessageTruncated bool               `json:"message_truncated,omitempty"`
 	Kind             TerminalReportKind `json:"kind"`
@@ -103,9 +104,15 @@ type ImportedOutput struct {
 	Artifact           RunStateArtifact
 }
 
+// RecoveredStage pins the interrupted input independently of the native session.
+type RecoveredStage struct {
+	Stage, StoredRef, Revision string
+}
+
 // RunState is retained independently of checkpoints and workspaces. An
 // in-flight/unknown visit is inspection evidence, never permission to replay.
 type RunState struct {
+	Recovery          *RecoveredStage            `json:"recovery,omitempty"`
 	ImportedOutputs   []ImportedOutput           `json:"imported_outputs,omitempty"`
 	SchemaVersion     int                        `json:"schema_version"`
 	RunID             string                     `json:"run_id"`

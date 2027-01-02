@@ -64,7 +64,11 @@ func (p adhocReadPorts) ResolveWorkflowStartState(ctx context.Context, payload d
 	if payload.FreshAdhoc {
 		version = daemonproto.AdhocEntryVersion
 	}
-	raw, err := json.Marshal(daemonproto.WorkflowStartStateParams{AdhocEntryVersion: version, TaskID: payload.TaskID, Status: payload.Status, RecordedState: payload.RecordedState})
+	recovery := 0
+	if payload.AllowRecovery {
+		recovery = 1
+	}
+	raw, err := json.Marshal(daemonproto.WorkflowStartStateParams{StageRecoveryVersion: recovery, AdhocEntryVersion: version, TaskID: payload.TaskID, Status: payload.Status, RecordedState: payload.RecordedState})
 	if err != nil {
 		return dispatch.WorkflowStartStateAnswer{}, err
 	}
@@ -79,7 +83,7 @@ func (p adhocReadPorts) ResolveWorkflowStartState(ctx context.Context, payload d
 	if answer.AdhocEntryVersion != version {
 		return dispatch.WorkflowStartStateAnswer{}, errors.New("missing entry confirmation")
 	}
-	return dispatch.WorkflowStartStateAnswer{EntryChecked: version != 0, StartState: answer.StartState, Source: answer.Source, ProcessName: answer.ProcessName}, nil
+	return dispatch.WorkflowStartStateAnswer{Recovery: answer.Recovery, RecoveryEnabled: answer.StageRecoveryVersion == 1, EntryChecked: version != 0, StartState: answer.StartState, Source: answer.Source, ProcessName: answer.ProcessName}, nil
 }
 func (p adhocReadPorts) ProjectProcessNameForTask(ctx context.Context, id string) (string, error) {
 	return p.backend.taskSvc.ProjectProcessNameForTask(ctx, id)
