@@ -626,7 +626,8 @@ bundle:
       worker_context: {"supported":true}
     - name: acceptance_check
       type: deterministic
-      evidence_help: "Checks for a nonempty diff and overlap with named paths. With workspace changes and no eligible paths, the deterministic check reports not_applicable (AC not evaluated) and supplies no pass evidence."
+      evidence_help: "Checks for a nonempty diff and overlap with named paths. Runs local go test packages and exact TestName checks in the admitted workspace with a shared five-minute budget. This executes repository code. Unsupported commands are labeled not_applicable. With changes and no applicable checks, reports not_applicable (AC not evaluated) without pass evidence."
+      evaluation_timeout: 5m0s
       worker_context: {"supported":true}
     - name: plan_structure
       type: deterministic
