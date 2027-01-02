@@ -520,12 +520,8 @@ func (s *Service) prepareDispatch(ctx context.Context, input DispatchInput, cfg 
 	if _, lookupErr := s.journalAt(p.storeRoot).Lookup(ctx, candidate.Scope, candidate.Kind, candidate.Key, candidate.Digest); lookupErr == nil {
 		// already admitted
 	} else if errors.Is(lookupErr, admissionstore.ErrNotFound) {
-		if input.TaskID != "" {
-			executionContract.Model = p.input.Model
-			executionContract.RevisionBudget = adhocRevisionBudget
-			if err := s.checkGateAudit(p.workflow, "adhoc", p.input.Executor, executionContract, p.rangePlan); err != nil {
-				return nil, err
-			}
+		if err := s.checkAdhocGateAudit(p, &executionContract); err != nil {
+			return nil, err
 		}
 		// Resolve against the physical source, which can differ from the state store.
 		resolvedConfig, err := config.Resolve(root)
