@@ -1,6 +1,7 @@
 package controllerstore
 
 import (
+	"database/sql"
 	"os"
 	"path/filepath"
 	"testing"
@@ -71,20 +72,22 @@ func TestOpenEmptyAndExistingDaemonDBIdempotently(t *testing.T) {
 func TestOpenPreservesExistingRunStateIdentity(t *testing.T) {
 	// Frozen output of runstate.New(path).Initialize on an empty database.
 	// Reinitializing run state could mask a dropped and recreated store.
-	data, err := os.ReadFile("testdata/daemon.db")
+	schemaSQL, err := os.ReadFile("testdata/daemon.sql")
 	if err != nil {
 		t.Fatal(err)
 	}
-	root, err := os.OpenRoot(t.TempDir())
+	path := filepath.Join(t.TempDir(), "daemon.db")
+	db, err := sql.Open("sqlite", path)
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer func() { _ = root.Close() }()
-	const name = "daemon.db"
-	if err := root.WriteFile(name, data, 0600); err != nil {
+	if _, err := db.ExecContext(t.Context(), string(schemaSQL)); err != nil {
+		_ = db.Close()
 		t.Fatal(err)
 	}
-	path := filepath.Join(root.Name(), name)
+	if err := db.Close(); err != nil {
+		t.Fatal(err)
+	}
 	for range 2 {
 		s := openStore(t, path)
 		var id string
