@@ -57,6 +57,11 @@ func (e capturedCrash) Execute(context.Context, coreexecutor.TaskLease, *coreexe
 }
 
 func TestRunInspectRedactsEngineCrashStreams(t *testing.T) {
+	// The stdout token ends in the first byte of an inventory credential.
+	// Exercise that overlap independently of credentials admitted by earlier tests.
+	if err := redaction.Issued.Admit("overlapping-fixture-credential"); err != nil {
+		t.Fatal(err)
+	}
 	const secret = "sk-1234567890abcdefghijkl"
 	const other = "sk-9876543210zyxwvutsrqpo"
 	for _, tc := range []struct{ name, stderr, want string }{
@@ -71,13 +76,16 @@ func TestRunInspectRedactsEngineCrashStreams(t *testing.T) {
 			}}
 			line, views, d := dispatchAndInspectCrash(t, func(string) (coreexecutor.RuntimeEngine, error) { return engine, nil })
 			want := "exit=3 " + tc.want
-			if d.Message != want || line != `engine_failure reason="ENGINE_CRASH" stderr_tail="`+want+`" stderr_truncated=false` {
-				t.Fatal("incorrect terminal line or retained message")
-			}
 			for _, view := range views {
 				if strings.Contains(view, "abcdefghijkl") || strings.Contains(view, "zyxwvutsrqpo") {
 					t.Fatal("credential leaked")
 				}
+			}
+			if d.Message != want {
+				t.Errorf("retained message = %q, want %q", d.Message, want)
+			}
+			if line != `engine_failure reason="ENGINE_CRASH" stderr_tail="`+want+`" stderr_truncated=false` {
+				t.Errorf("incorrect terminal line %q", line)
 			}
 		})
 	}

@@ -69,6 +69,7 @@ func TestEngineCrashLineBounds(t *testing.T) {
 }
 
 func TestEngineCrashLineRedactsBothStreams(t *testing.T) {
+	t.Setenv("WEFT_API_KEY", "Y-overlapping-inventory-credential")
 	key := "sk-" + strings.Repeat("X", 24)
 	other := "sk-" + strings.Repeat("Y", 24)
 	d := crashDiagnostic(t, "Warning: "+key, "rejected "+other)
