@@ -105,6 +105,7 @@ tools:
       - remove_dep
       - list_deps
       - review
+      - suggest
       - review_train
       - review_status
       - health
@@ -444,6 +445,7 @@ bundle:
       releases.remove_dep: ""
       releases.list_deps: ""
       releases.review: ""
+      releases.suggest: ""
       releases.review_train: ""
       releases.review_status: ""
       releases.health: ""

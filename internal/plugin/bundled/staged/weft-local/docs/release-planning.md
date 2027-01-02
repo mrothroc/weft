@@ -250,6 +250,31 @@ appear last. Task and release reads calculate the score to two decimal places
 from the four saved factors. To remove a scorecard, update the task with
 `clear_wsjf=true`.
 
+### Suggest the next release
+
+With weft-local, preview a roster across the backlog and all planned releases.
+
+```
+{{invoke "releases" "suggest" "project_id" "\"<project_id>\""}}
+```
+
+The proposal includes scored `todo` and `needs_design` tasks. It leaves every
+assignment unchanged. The returned `cap` defaults to one below the release size
+advisory. Override it with a positive `max_tasks` (CLI `--max-tasks`), counting
+prerequisites too.
+
+Read `suggested` in order. Each row shows the current `release_id` (empty for
+backlog). Higher WSJF wins, with task ID breaking ties. A prerequisite appears
+before its dependent, with `pulled_in_for` naming the task that brought it in.
+If a group cannot fit, `blocked` reports `cap_exceeded` for the deferred group
+and selection continues with smaller groups.
+
+Check `unscored` for tasks to score. Only completed prerequisites are satisfied.
+In `blocked`, inspect `blocked_by` for unavailable work
+(`non_candidate_prerequisite`, `unscored_prerequisite` or `blocked_prerequisite`)
+and `prerequisite_cycle` for circular dependencies. Check each premise before
+using the proposal to create a release.
+
 ### Operator decisions
 
 For unresolved scope, priority or release train choices, follow this procedure.
