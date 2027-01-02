@@ -141,6 +141,7 @@ func PlanContinuation(ctx context.Context, root string, src daemonproto.Continua
 	start.SourceRevision = p.SourceRevision
 	start.Result = ref
 	start.AuthorizationDigest, err = daemonproto.ContinuationPlanDigest(p)
+	input.StartCommit = "" // A continuation starts from its certified parked result.
 	input.Placement = dest
 	input.Workflow = w.ProcessName
 	input.Prompt = ""
