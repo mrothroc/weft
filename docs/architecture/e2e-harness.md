@@ -252,6 +252,15 @@ that identifies it:
   `driver busy wait not reached`, from a wall-clock poll under load.
 - `internal/cli/enrolltest` `TestAdhocEnrollConcurrent`: `neither concurrent enrollment
   completed` under load.
+- `internal/daemon/dispatch/adhoctest` `TestAdhocPrivateStoreForeignPush/control`:
+  `recovery_required` (exit 7) instead of `escalated` (exit 3), with `workspace renewal
+  record stale; retrying next renewal ... lease is settling a terminal report` in the log.
+  A product race, not a test defect: a renewal reply that lands after settlement begins
+  is refused, and that refusal reaches the recovery disposition write. The fix is tracked.
+- `capstones/` `TestASCapstone/m_scheduler_and_worker_single_dispatch`: `the worker never
+  ran the redispatched task: runs=2 want >2`. A test defect: the arm reads its run
+  baseline after the redispatch, so a worker that starts the task first is already
+  counted. The fix is tracked.
 - `internal/cli` as a package: under heavy load it can reach `go test`'s
   package timeout, which names whichever test happened to be running
   (often `TestStorageReadCLI`). That test is not the cause; see

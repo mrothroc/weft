@@ -244,23 +244,23 @@ changes or breaks what the assistant runs. After pulling and rebuilding, run
 
 ### From release binaries
 
-Install the `weft-<TAG>-<os>-<arch>` asset for your platform; it already includes the bundled weft-local provider. The examples below use [v0.21.0](https://github.com/mrothroc/weft/releases/tag/v0.21.0). For a newer [release](https://github.com/mrothroc/weft/releases/latest), substitute its tag in the commands.
+Install the `weft-<TAG>-<os>-<arch>` asset for your platform; it already includes the bundled weft-local provider. The examples below use [v0.22.0](https://github.com/mrothroc/weft/releases/tag/v0.22.0). For a newer [release](https://github.com/mrothroc/weft/releases/latest), substitute its tag in the commands.
 
 | Platform | Asset |
 |---|---|
-| macOS, Apple silicon | `weft-v0.21.0-darwin-arm64` |
-| macOS, Intel | `weft-v0.21.0-darwin-amd64` |
-| Linux x86-64 | `weft-v0.21.0-linux-amd64` |
-| Linux ARM64 | `weft-v0.21.0-linux-arm64` |
-| Windows x64 | `weft-v0.21.0-windows-amd64.exe` |
-| Windows ARM64 | `weft-v0.21.0-windows-arm64.exe` |
+| macOS, Apple silicon | `weft-v0.22.0-darwin-arm64` |
+| macOS, Intel | `weft-v0.22.0-darwin-amd64` |
+| Linux x86-64 | `weft-v0.22.0-linux-amd64` |
+| Linux ARM64 | `weft-v0.22.0-linux-arm64` |
+| Windows x64 | `weft-v0.22.0-windows-amd64.exe` |
+| Windows ARM64 | `weft-v0.22.0-windows-arm64.exe` |
 
 The `weft-local-<TAG>-*` assets are the same bundled plugin binary published on its own; you do not need them to install or use weft. They exist so the bundled provider can be inspected or checksummed separately.
 
 #### macOS and Linux
 
 ```sh
-VERSION=v0.21.0
+VERSION=v0.22.0
 ASSET="weft-${VERSION}-$(uname -s | tr '[:upper:]' '[:lower:]')-$(uname -m | sed -e 's/x86_64/amd64/' -e 's/aarch64/arm64/')"
 cd "$(mktemp -d)"
 curl -fsSLO "https://github.com/mrothroc/weft/releases/download/${VERSION}/${ASSET}"
@@ -273,7 +273,7 @@ export PATH="$HOME/.local/bin:$PATH"
 weft --version
 ```
 
-The checksum check prints `<asset>: OK`, and `weft --version` prints `weft version v0.21.0`. The install step runs only when the checksum check passes, so a `FAILED` line (or no matching line) leaves nothing installed. `ASSET` resolves to one of the names in the table above, so you can confirm it with `echo "$ASSET"`; set `VERSION` to any release tag.
+The checksum check prints `<asset>: OK`, and `weft --version` prints `weft version v0.22.0`. The install step runs only when the checksum check passes, so a `FAILED` line (or no matching line) leaves nothing installed. `ASSET` resolves to one of the names in the table above, so you can confirm it with `echo "$ASSET"`; set `VERSION` to any release tag.
 
 Keep weft on PATH:
 
@@ -291,7 +291,7 @@ A macOS binary downloaded with a web browser is quarantined and Gatekeeper refus
 #### Windows (PowerShell)
 
 ```powershell
-$Version = 'v0.21.0'
+$Version = 'v0.22.0'
 $Asset = "weft-$Version-windows-amd64.exe"   # on Windows on ARM: "weft-$Version-windows-arm64.exe"
 $Dir = Join-Path $env:LOCALAPPDATA 'Programs\weft'
 New-Item -ItemType Directory -Force -Path $Dir | Out-Null
