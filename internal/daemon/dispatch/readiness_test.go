@@ -27,9 +27,9 @@ transitions:
 		name, entry, end string
 		want             []string
 	}{
-		{"deduplicate", "a", "", []string{"other", "base"}},
-		{"mapped entry", "c", "", []string{"base"}},
-		{"arrival only", "a", "c", []string{"other"}},
+		{"all stages", "a", "", []string{"a", "b", "c"}},
+		{"mapped entry", "c", "", []string{"c"}},
+		{"arrival only", "a", "c", []string{"a", "b"}},
 		{"no work", "done", "", nil},
 		{"invalid entry", "missing", "", nil},
 	} {
@@ -53,9 +53,13 @@ transitions:
 						t.Fatal(err)
 					}
 				}
-				got, err := p.readinessEngines(executor.TaskContract{ExecutionSettingsVersion: executor.ExecutionSettingsVersion})
+				stages, err := p.readinessStages(executor.TaskContract{ExecutionSettingsVersion: executor.ExecutionSettingsVersion})
+				var got []string
+				for _, stage := range stages {
+					got = append(got, stage.Name)
+				}
 				if (err != nil) != (tc.entry == "missing") || !slices.Equal(got, tc.want) {
-					t.Fatalf("engines=%v err=%v, want %v", got, err, tc.want)
+					t.Fatalf("stages=%v err=%v, want %v", got, err, tc.want)
 				}
 			})
 		}
