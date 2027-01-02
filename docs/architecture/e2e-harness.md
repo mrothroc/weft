@@ -252,7 +252,8 @@ that identifies it:
   `driver busy wait not reached`, from a wall-clock poll under load.
 - `internal/cli/enrolltest` `TestAdhocEnrollConcurrent`: `neither concurrent enrollment
   completed` under load.
-- `internal/daemon/dispatch/adhoctest` `TestAdhocPrivateStoreForeignPush/control`:
+- `internal/daemon/dispatch/adhoctest` `TestAdhocPrivateStoreForeignPush/control`, and
+  `internal/daemon/dispatch` `TestAdhocFixRoundRemoteRefChangeRequiresRecovery/false`:
   `recovery_required` (exit 7) instead of `escalated` (exit 3), with `workspace renewal
   record stale; retrying next renewal ... lease is settling a terminal report` in the log.
   A product race, not a test defect: a renewal reply that lands after settlement begins
