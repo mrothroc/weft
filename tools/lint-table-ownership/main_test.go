@@ -415,6 +415,20 @@ func TestAdhocAuthorityOwnershipRejectsForeignTable(t *testing.T) {
 	}
 }
 
+func TestControllerSchemaOwnership(t *testing.T) {
+	for _, spec := range contexts {
+		if spec.dir == "internal/daemon/controllerstore" {
+			_, meta := spec.allowed["_controller_meta"]
+			_, admissions := spec.allowed["controller_admissions"]
+			if spec.owner != "core" || spec.db != "daemon.db" || !meta || !admissions {
+				t.Fatal(spec)
+			}
+			return
+		}
+	}
+	t.Fatal("controller schema is not registered")
+}
+
 func TestRunStateSchemaOwnership(t *testing.T) {
 	for _, spec := range contexts {
 		if spec.dir == "internal/daemon/runstate" {

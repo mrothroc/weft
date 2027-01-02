@@ -99,8 +99,8 @@ nor denominator when unevaluated.
 
 ### Managed verification caches
 
-For managed workspaces, the weft-local stdio gates `verification` and
-`docs_current` place Go builds in `<runtime>/host-go-cache/build` and
+For managed workspaces, the weft-local stdio gates `verification`,
+`acceptance_check` (when running Go checks) and `docs_current` place Go builds in `<runtime>/host-go-cache/build` and
 modules in `<runtime>/host-go-cache/mod`. Both are writable by verification.
 Neither is shared with the engine by default. Use separate runtime roots
 for unrelated trust domains. Gate commands execute repository code as the

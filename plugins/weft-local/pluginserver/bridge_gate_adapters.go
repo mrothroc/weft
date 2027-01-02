@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"path/filepath"
 	"strings"
 	"time"
 
@@ -14,12 +15,15 @@ import (
 	"wefthq.dev/weft/core/plugin/transport"
 	coreworker "wefthq.dev/weft/core/worker"
 	"wefthq.dev/weft/internal/procidentity"
+	"wefthq.dev/weft/internal/worker/runtimepath"
 	"wefthq.dev/weft/plugins/weft-local/internal/gatecache"
 	"wefthq.dev/weft/plugins/weft-local/internal/gatecatalog"
 	"wefthq.dev/weft/plugins/weft-local/internal/gates"
 	"wefthq.dev/weft/plugins/weft-local/internal/gates/remedy"
 	"wefthq.dev/weft/plugins/weft-local/internal/gates/runevidence"
+	criteria "wefthq.dev/weft/plugins/weft-local/internal/verification"
 	"wefthq.dev/weft/plugins/weft-local/internal/verificationbudget"
+	"wefthq.dev/weft/plugins/weft-local/runtimegates"
 	"wefthq.dev/weft/plugins/weft-local/workflow"
 )
 
@@ -117,11 +121,13 @@ type localGateRunner interface {
 // path stays deterministic + offline, matching the host's default gate wiring
 // when no stochastic verifier is configured.
 type runtimeGateAdapter struct {
-	name        string
-	projectRoot string
-	runner      localGateRunner
-	roots       gateRootContext
-	verifier    coreplugin.LeaseRootBootstrap
+	name          string
+	projectRoot   string
+	runner        localGateRunner
+	cache         gatecache.Provider
+	runtimeInputs []runtimepath.Inputs
+	roots         gateRootContext
+	verifier      coreplugin.LeaseRootBootstrap
 }
 
 func (g *runtimeGateAdapter) Name() string        { return g.name }
@@ -141,16 +147,32 @@ func (g *runtimeGateAdapter) Check(ctx context.Context, output gate.StageOutput)
 	if err != nil {
 		return gate.GateResult{}, malformedGateEvidence(err)
 	}
-	managed := input.WorkspaceManaged && g.name == gatecatalog.Verification
+	runner := g.runner
+	limit := verificationbudget.Maximum
+	acceptanceGo := false
+	if g.name == gatecatalog.AcceptanceCheck {
+		plan := criteria.ParseAcceptanceChecks(input.Acceptance)
+		acceptanceGo = plan.Invalid == "" && len(plan.Go)+len(plan.Names) > 0
+		limit = verificationbudget.Command
+	}
+	managed := input.WorkspaceManaged && (g.name == gatecatalog.Verification || acceptanceGo)
 	if managed {
-		if err := checkGateAdmission(ctx, verificationbudget.Maximum); err != nil {
+		if err := checkGateAdmission(ctx, limit); err != nil {
 			return gate.GateResult{}, err
 		}
 		ctx = verificationbudget.WithStart(ctx)
 	}
 	var permit *coreplugin.LeaseRootPermit
-	if g.roots != nil {
-		ctx, input.Root, permit, err = admitGateRoot(ctx, g.roots, g.verifier, input.Root, input.TaskID)
+	if g.name == gatecatalog.AcceptanceCheck && !acceptanceGo {
+		if input.Root == "" {
+			input.Root = g.projectRoot
+		}
+	} else if g.roots != nil {
+		if acceptanceGo && managed && input.WorkspaceSnapshot.CheckoutCommonDir != "" && coreplugin.IncomingLeaseRootContext(ctx) == nil {
+			err = g.admitPrivateAcceptance(ctx, input)
+		} else {
+			ctx, input.Root, permit, err = admitGateRoot(ctx, g.roots, g.verifier, input.Root, input.TaskID)
+		}
 		if err != nil {
 			return gate.GateResult{}, malformedGateEvidence(err)
 		}
@@ -161,24 +183,30 @@ func (g *runtimeGateAdapter) Check(ctx context.Context, output gate.StageOutput)
 			}
 		}
 	}
+	if acceptanceGo && g.roots != nil {
+		runner = runtimegates.NewAcceptanceCheckGateRunner(input.Root).WithManagedCache(g.cache)
+	}
 	run := ctx
 	var scope *gatecache.Scope
 	drained := false
 	if managed {
 		var cancel context.CancelFunc
-		run, cancel = context.WithDeadline(ctx, verificationbudget.Start(ctx).Add(verificationbudget.Maximum))
+		run, cancel = context.WithDeadline(ctx, verificationbudget.Start(ctx).Add(limit))
 		defer cancel()
 		run, scope = managedCacheContext(run)
 		defer func() { scope.Finish(run, drained) }()
 	}
-	result, err := g.runner.RunLocal(run, g.name, gate.StageOutput{Stage: g.name, Data: input})
+	result, err := runner.RunLocal(run, g.name, gate.StageOutput{Stage: g.name, Data: input})
 	drained = managed && !executor.AttemptDrainFromContext(run).Unknown() && executor.ProcessObservationFailure(err) == nil
 	if managed && !drained {
-		return gate.GateResult{}, &transport.ProtocolError{Code: transport.ProtocolCodeForbidden, Message: "verification process drain unconfirmed", Details: map[string]any{"error_kind": transport.GateDrainUnconfirmed}}
+		return gate.GateResult{}, &transport.ProtocolError{Code: transport.ProtocolCodeForbidden, Message: g.name + " process drain unconfirmed", Details: map[string]any{"error_kind": transport.GateDrainUnconfirmed}}
 	}
 	if managed && ctx.Err() == nil && run.Err() == context.DeadlineExceeded {
-		message := fmt.Sprintf("Verification evaluation timed out after %s", verificationbudget.Maximum)
-		result = &gate.GateResult{Diagnostic: "verification timed out", Reason: message, Violations: []gate.Violation{{Type: "environment", Severity: "INFO", Description: message, Remedy: remedy.DefaultForGate(g.Name())}}, Annotations: []any{workflow.ViolationPolicy{ActionClass: workflow.ActionHumanDecision}}}
+		message := fmt.Sprintf("Verification evaluation timed out after %s", limit)
+		if acceptanceGo {
+			message = "Acceptance evaluation timed out after " + limit.String()
+		}
+		result = &gate.GateResult{Diagnostic: g.name + " timed out", Reason: message, Violations: []gate.Violation{{Type: "environment", Severity: "INFO", Description: message, Remedy: remedy.DefaultForGate(g.Name())}}, Annotations: []any{workflow.ViolationPolicy{ActionClass: workflow.ActionHumanDecision}}}
 		err = nil
 	}
 	if err != nil {
@@ -215,6 +243,31 @@ func (g *runtimeGateAdapter) decodeInput(data any) (coreworker.WorkflowGateInput
 		input.Root = g.projectRoot
 	}
 	return input, nil
+}
+
+// Private worktrees share no Git common directory with the project. Bind
+// execution to the host inventory, never to a caller-supplied directory alone.
+func (g *runtimeGateAdapter) admitPrivateAcceptance(ctx context.Context, input coreworker.WorkflowGateInput) error {
+	layout, err := runtimepath.Current(g.runtimeInputs...)
+	if err != nil {
+		return err
+	}
+	entries, err := executor.InspectManagedWorktrees(ctx, layout.Workspaces(), g.projectRoot)
+	if err != nil {
+		return err
+	}
+	ref := input.WorkspaceSnapshot.ResultRef
+	for _, entry := range entries {
+		r := entry.Record
+		if entry.Err != nil || r == nil || !r.PrivateStore || r.State != "ready" || r.RootDir != input.Root || r.TaskID != input.TaskID || r.CommonDir != ref.RepositoryCommonDir || "refs/heads/"+r.Branch != ref.Branch || r.BaseCommit != ref.BaseCommit {
+			continue
+		}
+		root, err := filepath.EvalSymlinks(input.Root)
+		if err == nil && root == input.Root && input.WorkspaceSnapshot.CheckoutCommonDir == filepath.Join(filepath.Dir(root), "execution.git") {
+			return nil
+		}
+	}
+	return errors.New("unregistered private acceptance workspace")
 }
 
 func gateBusy(reason string) error {

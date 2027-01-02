@@ -18,6 +18,8 @@ import (
 // DispatchInput selects the same dispatch use case's placement. Ad hoc prompts
 // are opaque execution input and never create a task.
 type DispatchInput struct {
+	// StartCommit pins an ad hoc workspace to an agreed full Git commit ID.
+	StartCommit    string                          `json:",omitempty"`
 	Reconcile      *daemonproto.ReconcileCondition `json:"reconcile,omitempty"`
 	CheckReconcile func(context.Context) error     `json:"-"`
 	FixBase        string                          `json:",omitempty"`
@@ -39,6 +41,9 @@ type DispatchInput struct {
 
 // prepareOverrides validates and freezes caller-supplied ad hoc options before admission.
 func (input *DispatchInput) prepareOverrides() error {
+	if input.StartCommit != "" && input.Placement != "adhoc" {
+		return RefuseInput(ReasonFlagUnsupported, errors.New("start commit requires ad hoc placement"))
+	}
 	if input.Reconcile != nil && (input.Placement != "adhoc" || input.CheckReconcile == nil ||
 		input.TaskID == "" || input.AdmissionKey == "" || input.Force || input.FixBase != "" ||
 		input.StageRange != nil || input.Prompt != "" || input.ClaimHandoff != (daemonproto.ClaimHandoff{})) {

@@ -14,10 +14,12 @@ import (
 	"testing/synctest"
 	"time"
 
+	"wefthq.dev/weft/core/execproc"
 	"wefthq.dev/weft/core/executor"
 	"wefthq.dev/weft/core/gate"
 	"wefthq.dev/weft/core/plugin/transport"
 	coreworker "wefthq.dev/weft/core/worker"
+	"wefthq.dev/weft/internal/daemon/dispatch/adhoctest"
 	"wefthq.dev/weft/internal/plugin"
 	"wefthq.dev/weft/internal/pluginruntime"
 	"wefthq.dev/weft/internal/process"
@@ -265,6 +267,28 @@ func runEvidenceManagedAtPlacement(t *testing.T, placement, name, artifact strin
 
 func runEvidenceManagedWithSource(t *testing.T, placement, name, artifact string, change bool, setup func(string), acceptance ...string) (*runEvidenceProtocolRunner, error) {
 	t.Helper()
+	return runEvidenceStore(t, placement, name, artifact, change, setup, false, acceptance...)
+}
+
+type privateEvidenceProvisioner struct {
+	executor.LeaseWorkspaceProvisioner
+}
+
+func (p privateEvidenceProvisioner) Provision(ctx context.Context, opts executor.ProvisionOpts) (*executor.Workspace, error) {
+	ws, err := p.LeaseWorkspaceProvisioner.Provision(ctx, opts)
+	if err == nil {
+		ws.BindPrivateDelivery(func(ctx context.Context, deliver func(context.Context) error) error {
+			if err := ctx.Err(); err != nil {
+				return err
+			}
+			return deliver(ctx)
+		})
+	}
+	return ws, err
+}
+
+func runEvidenceStore(t *testing.T, placement, name, artifact string, change bool, setup func(string), private bool, acceptance ...string) (*runEvidenceProtocolRunner, error) {
+	t.Helper()
 	source := runEvidenceSource(t)
 	if setup != nil {
 		setup(source)
@@ -276,15 +300,36 @@ func runEvidenceManagedWithSource(t *testing.T, placement, name, artifact string
 	if err := os.Chmod(baseDir, 0700); err != nil {
 		t.Fatal(err)
 	}
+	plugin := gatePlugin(t, source)
+	if private {
+		layout, err := plugin.RuntimeInputs().Layout()
+		if err != nil {
+			t.Fatal(err)
+		}
+		baseDir = layout.Workspaces()
+	}
 	provider, err := executor.NewManagedWorktreeProvisioner(executor.ManagedWorktreeConfig{
-		BaseDir: baseDir, SourceRoot: source,
+		PrivateStore: private,
+		BaseDir:      baseDir, SourceRoot: source,
 		Lease: &executor.ManagedWorktreeLease{Ref: ref, HeartbeatInterval: time.Minute, ServerTime: time.Now().UTC()},
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
+	if private {
+		provider = privateEvidenceProvisioner{provider.(executor.LeaseWorkspaceProvisioner)}
+	}
 	engine := &runEvidenceEngine{t: t, base: base, artifact: artifact, change: change}
-	protocol := &runEvidenceProtocolRunner{handler: gateEvaluateHandler(t, source)}
+	registry := pluginserver.NewRegistry()
+	pluginserver.RegisterGateHandlers(registry, plugin)
+	protocol := &runEvidenceProtocolRunner{handler: func(ctx context.Context, params json.RawMessage) (json.RawMessage, error) {
+		if private {
+			// This fixture exercises workspace and evidence binding. Native process
+			// census is covered by the verification gate fixtures.
+			ctx = execproc.WithProcessIdentityProbe(ctx, adhoctest.SnapshotDrainProbe{})
+		}
+		return registry.HandleRequest(ctx, "run-evidence-fixture", "gates", "evaluate", params)
+	}}
 	lease := &executor.TaskLease{
 		Run:    executor.RunBinding{RunID: "fixture-run", Attempt: 1, Placement: placement, DispatchedAt: time.Now().UTC(), Lease: ref},
 		TaskID: "fixture-entity", LeaseToken: ref.Token, LeaseGeneration: ref.Generation, RequiredEngine: "fixture",
@@ -315,6 +360,9 @@ gate_bindings:
 		runner.SetPromptContextExtractor(workflow.NewPromptContextExtractor())
 	}
 	ctx := runEvidenceWorkflowContext(t)
+	if private {
+		ctx = executor.WithAttemptDrain(execproc.WithProcessIdentityProbe(ctx, adhoctest.SnapshotDrainProbe{}))
+	}
 	runErr := runner.RunWorkflow(withEvidenceFixtureGrant(ctx, lease), lease)
 	if protocol.calls != 1 {
 		t.Fatalf("gate fixture did not evaluate exactly once: calls=%d runErr=%v", protocol.calls, runErr)

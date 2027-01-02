@@ -1,7 +1,10 @@
 package dispatch
 
 import (
+	"context"
 	"errors"
+	"fmt"
+	"time"
 
 	"wefthq.dev/weft/core/executor"
 	"wefthq.dev/weft/core/process"
@@ -21,17 +24,23 @@ func (p *PreparedDispatch) provisioner(layout runtimepath.Layout) (executor.Prov
 		provider, err = p.service.deps.Adhoc.Provisioner(p.input.Root, layout)
 	} else {
 		config := executor.ManagedWorktreeConfig{
+			StartCommit:  p.input.StartCommit,
 			PrivateStore: true, BaseDir: layout.Workspaces(), SourceRoot: p.input.Root,
 			PrivateCommitName: p.commitIdentity.Name(), PrivateCommitEmail: p.commitIdentity.Email(),
 		}
 		if p.fix != nil {
-			config.StartCommit = p.fix.Result.HeadCommit
 			config.StartResult = &p.fix.Result
 			config.ExpectedSourceHead = p.fix.SourceHead
 		}
 		if p.rangePredecessor != nil {
-			config.StartCommit = p.rangePredecessor.Result.HeadCommit
 			config.StartResult = &p.rangePredecessor.Result
+		}
+		if config.StartResult != nil {
+			head := config.StartResult.HeadCommit
+			if config.StartCommit != "" && config.StartCommit != head {
+				return nil, fmt.Errorf("predecessor head %s differs from start commit %s", head, config.StartCommit)
+			}
+			config.StartCommit = head
 		}
 		provider, err = executor.NewManagedWorktreeProvisioner(config)
 	}
@@ -42,7 +51,58 @@ func (p *PreparedDispatch) provisioner(layout runtimepath.Layout) (executor.Prov
 	if !ok {
 		return nil, errors.New("ad hoc execution requires a managed per-lease provisioner")
 	}
-	return runtimepath.OwnManagedProvisioner(layout, managed), nil
+	managed = runtimepath.OwnManagedProvisioner(layout, managed)
+	if p.input.StartCommit != "" {
+		managed = pinStart(managed, p.input.StartCommit)
+	}
+	return managed, nil
+}
+
+// Check the actual allocation, including those from injected providers. Keep
+// snapshot support across lease scoping so the normal finalizer still owns it.
+func pinStart(provider executor.LeaseWorkspaceProvisioner, commit string) executor.LeaseWorkspaceProvisioner {
+	pinned := pinnedProvisioner{provider, commit}
+	if writer, ok := provider.(executor.WorkspaceSnapshotWriter); ok {
+		return struct {
+			pinnedProvisioner
+			executor.WorkspaceSnapshotWriter
+		}{pinned, writer}
+	}
+	return pinned
+}
+
+type pinnedProvisioner struct {
+	executor.LeaseWorkspaceProvisioner
+	commit string
+}
+
+func (p pinnedProvisioner) ScopeManagedLease(ref executor.LeaseRef, cadence time.Duration, anchor time.Time) (executor.LeaseWorkspaceProvisioner, error) {
+	scoped, err := p.LeaseWorkspaceProvisioner.ScopeManagedLease(ref, cadence, anchor)
+	if err != nil {
+		return nil, err
+	}
+	return pinStart(scoped, p.commit), nil
+}
+
+func (p pinnedProvisioner) Provision(ctx context.Context, opts executor.ProvisionOpts) (*executor.Workspace, error) {
+	ws, err := p.LeaseWorkspaceProvisioner.Provision(ctx, opts)
+	if err != nil {
+		return ws, err
+	}
+	if ws == nil || ws.ManagedIdentity == nil || ws.RootDir == "" {
+		return ws, fmt.Errorf("cannot verify managed worktree for start commit %s", p.commit)
+	}
+	if base := ws.ManagedIdentity.BaseCommit; base != p.commit {
+		return ws, fmt.Errorf("worktree base %s differs from start commit %s", base, p.commit)
+	}
+	head, err := executor.ResolveManagedSourceHead(ctx, ws.RootDir)
+	if err != nil {
+		return ws, fmt.Errorf("verify initial HEAD for start commit %s: %w", p.commit, err)
+	}
+	if head != p.commit {
+		return ws, fmt.Errorf("initial HEAD %s differs from start commit %s", head, p.commit)
+	}
+	return ws, nil
 }
 
 func (p *PreparedDispatch) executionContract() (executor.TaskContract, error) {

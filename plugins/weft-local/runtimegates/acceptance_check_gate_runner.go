@@ -2,19 +2,25 @@ package runtimegates
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
+	"strings"
 	"time"
 
+	"wefthq.dev/weft/core/execproc"
 	"wefthq.dev/weft/core/executor"
 	coreGate "wefthq.dev/weft/core/gate"
 	coreresult "wefthq.dev/weft/core/result"
 	"wefthq.dev/weft/internal/process"
+	"wefthq.dev/weft/plugins/weft-local/internal/gatecache"
 	"wefthq.dev/weft/plugins/weft-local/internal/gatecatalog"
 	acceptancegate "wefthq.dev/weft/plugins/weft-local/internal/gates/acceptance"
 	"wefthq.dev/weft/plugins/weft-local/internal/gates/remedy"
 	"wefthq.dev/weft/plugins/weft-local/internal/gates/runevidence"
+	verify "wefthq.dev/weft/plugins/weft-local/internal/gates/verification"
 	internalreview "wefthq.dev/weft/plugins/weft-local/internal/review"
+	criteria "wefthq.dev/weft/plugins/weft-local/internal/verification"
 	"wefthq.dev/weft/plugins/weft-local/review"
 	"wefthq.dev/weft/plugins/weft-local/workflow"
 )
@@ -32,6 +38,7 @@ type AcceptanceCheckGateRunner struct {
 	// projectRoot is the fallback workspace root used when the gate
 	// payload doesn't carry one. It mirrors VerificationGateRunner.
 	projectRoot string
+	cache       gatecache.Provider
 
 	// stochasticVerifier is the optional LLM-based AC verifier. When
 	// nil, the runner behaves deterministic only.
@@ -49,6 +56,75 @@ type AcceptanceCheckGateRunner struct {
 // enable the LLM escalation path.
 func NewAcceptanceCheckGateRunner(projectRoot string) *AcceptanceCheckGateRunner {
 	return &AcceptanceCheckGateRunner{projectRoot: projectRoot}
+}
+
+// WithManagedCache supplies the cache only after registry root admission.
+func (r *AcceptanceCheckGateRunner) WithManagedCache(cache gatecache.Provider) *AcceptanceCheckGateRunner {
+	r.cache = cache
+	return r
+}
+
+func (r *AcceptanceCheckGateRunner) checkPlan(ctx context.Context, root string, d runevidence.Decision, p criteria.AcceptanceChecks, e acceptanceEvaluation) (acceptanceEvaluation, error) {
+	if len(p.Unsupported) > 0 {
+		e.unsupported = "not_applicable (unsupported command) " + strings.Join(p.Unsupported, ", ")
+	}
+	reject := func(message, action string) (acceptanceEvaluation, error) {
+		e.behavior = message
+		e.skipped = false
+		e.verdict = "NEEDS_REVISION"
+		e.findings = append(e.findings, review.Finding{Category: "acceptance_check", Severity: "HIGH", Message: message, ActionClass: action, Recommendation: new("")})
+		return e, nil
+	}
+	if p.Invalid != "" {
+		return reject(p.Invalid, workflow.ActionHumanDecision)
+	}
+	if len(p.Go)+len(p.Names) == 0 {
+		return e, nil
+	}
+	var labels []string
+	labels = append(labels, p.Names...)
+	for _, c := range p.Go {
+		labels = append(labels, c.Names...)
+		if c.Filter != "" {
+			labels = append(labels, c.Filter)
+		}
+		labels = append(labels, c.Packages...)
+	}
+	scope := fmt.Sprintf("%.1536s", strings.Join(labels, ", "))
+	if e.skipped && !e.noNamedPaths {
+		return reject(scope+" requires workspace inspection", workflow.ActionHumanDecision)
+	}
+	if r.projectRoot == "" || root != r.projectRoot {
+		return reject("unapproved acceptance workspace", workflow.ActionHumanDecision)
+	}
+	input := verify.VerificationInput{Root: root}
+	if d.Managed {
+		if r.cache == nil {
+			return reject("managed acceptance requires cache admission", workflow.ActionHumanDecision)
+		}
+		input.PrepareCache = r.cache
+		input.ResultRef = &d.Input.WorkspaceSnapshot.ResultRef
+		input.CheckoutCommonDir = d.Input.WorkspaceSnapshot.CheckoutCommonDir
+	}
+	summary, err := verify.RunAcceptanceGo(ctx, input, p)
+	if err != nil {
+		if ctx.Err() != nil || executor.ProcessObservationFailure(err) != nil || execproc.HasProcessEvidenceCollector(ctx) && executor.AttemptDrainFromContext(ctx) != nil && executor.AttemptDrainFromContext(ctx).Unknown() {
+			return e, err
+		}
+		action := workflow.ActionAutoFix
+		var env *verify.EnvironmentError
+		if errors.As(err, &env) || errors.Is(err, context.DeadlineExceeded) {
+			action = workflow.ActionHumanDecision
+		}
+		return reject(fmt.Sprintf("%.512s (%s)", strings.Join(strings.Fields(err.Error()), " "), scope), action)
+	}
+	e.behavior = summary + " for " + scope + "."
+	if e.comparedPaths > 0 {
+		e.behavior += " Named paths matched."
+	}
+	e.skipped = false
+	e.verdict = "APPROVED"
+	return e, nil
 }
 
 // WithStochasticVerifier returns the same runner with the stochastic
@@ -177,11 +253,15 @@ func (r *AcceptanceCheckGateRunner) RunLocal(ctx context.Context, gateName strin
 // (acceptancegate.AcceptanceCheckGate.Check) and stochastic verifier
 // (acceptancegate.Verifier.Verify) both produce []review.Finding
 // directly, so no conversion happens here.
-func (r *AcceptanceCheckGateRunner) runChecks(ctx context.Context, root, ac, taskID, taskTitle string, ref *executor.WorkspaceResultRef) (acceptanceEvaluation, error) {
+func (r *AcceptanceCheckGateRunner) runChecks(ctx context.Context, root, ac, taskID, taskTitle string, decision runevidence.Decision, plan criteria.AcceptanceChecks) (acceptanceEvaluation, error) {
+	var ref *executor.WorkspaceResultRef
+	if decision.Managed {
+		ref = &decision.Input.WorkspaceSnapshot.ResultRef
+	}
 	g := &acceptancegate.AcceptanceCheckGate{}
-	det, err := g.Evaluate(ctx, acceptancegate.AcceptanceInput{Root: root, AcceptanceCriteria: ac, ResultRef: ref})
+	det, err := g.Evaluate(ctx, acceptancegate.AcceptanceInput{Root: root, AcceptanceCriteria: plan.Text, ResultRef: ref})
 	if err != nil {
-		if ref != nil {
+		if ref != nil || len(plan.Go)+len(plan.Names) > 0 || plan.Invalid != "" {
 			return acceptanceEvaluation{}, err
 		}
 		// Same fail-open semantics as the deterministic gate uses for
@@ -219,6 +299,9 @@ func (r *AcceptanceCheckGateRunner) runChecks(ctx context.Context, root, ac, tas
 		return evaluation, nil
 	}
 
+	if plan.Invalid != "" || len(plan.Go)+len(plan.Names)+len(plan.Unsupported) > 0 {
+		return r.checkPlan(ctx, root, decision, plan, evaluation)
+	}
 	// Stochastic is opt-in. Bail out cleanly when disabled.
 	if !r.stochasticEnabled || r.stochasticVerifier == nil {
 		return evaluation, nil
@@ -305,6 +388,13 @@ func hasBlocking(findings []review.Finding) bool {
 const noNamedPathsReason = "No file paths named in acceptance criteria; nothing checked by the path check. Workspace changes were confirmed."
 
 func (e acceptanceEvaluation) notApplicableReason(managed bool) string {
+	if e.unsupported != "" && e.skipped && !hasBlocking(e.findings) {
+		reason := "AC not evaluated. " + e.unsupported
+		if !managed {
+			reason += " " + gatecatalog.StandaloneVerdictLabel
+		}
+		return reason
+	}
 	if !e.noNamedPaths || !e.skipped {
 		return ""
 	}
@@ -316,6 +406,12 @@ func (e acceptanceEvaluation) notApplicableReason(managed bool) string {
 }
 
 func (e acceptanceEvaluation) summary(passed bool) string {
+	if e.behavior != "" {
+		return strings.TrimSpace(e.behavior + " " + e.unsupported)
+	}
+	if e.unsupported != "" {
+		return "Named paths matched. " + e.unsupported
+	}
 	if e.noNamedPaths {
 		return "Behavioral acceptance criteria were evaluated. " + noNamedPathsReason
 	}
@@ -376,13 +472,14 @@ func emitTelemetry(taskID string, stochasticInvoked bool, verdict, disposition s
 }
 
 type acceptanceEvaluation struct {
-	findings          []review.Finding
-	comparedPaths     int
-	noNamedPaths      bool
-	skipped           bool
-	stochasticInvoked bool
-	verdict           string
-	latency           time.Duration
+	behavior, unsupported string
+	findings              []review.Finding
+	comparedPaths         int
+	noNamedPaths          bool
+	skipped               bool
+	stochasticInvoked     bool
+	verdict               string
+	latency               time.Duration
 }
 
 func (r *AcceptanceCheckGateRunner) checkEvidence(ctx context.Context, data any, root, ac, taskID, taskTitle string) (acceptanceEvaluation, runevidence.Decision, error) {
@@ -394,14 +491,15 @@ func (r *AcceptanceCheckGateRunner) checkEvidence(ctx context.Context, data any,
 		v := runevidence.MissingViolation(decision)
 		return acceptanceEvaluation{findings: []review.Finding{{Category: v.Type, Message: v.Description, Severity: v.Severity, Recommendation: new(""), ActionClass: workflow.ActionAutoFix, Remedy: v.Remedy}}, verdict: "NEEDS_REVISION"}, decision, nil
 	}
+	plan := criteria.ParseAcceptanceChecks(ac)
 	if decision.Managed && decision.Unchanged {
+		if len(plan.Go)+len(plan.Names)+len(plan.Unsupported) > 0 || plan.Invalid != "" {
+			e, err := r.checkPlan(ctx, root, decision, plan, acceptanceEvaluation{skipped: true, verdict: "NOT_EVALUATED", noNamedPaths: true})
+			return e, decision, err
+		}
 		return acceptanceEvaluation{findings: []review.Finding{{Category: "no_change_declared", Message: noChangeFindingMessage(decision.NoChange), Severity: "INFO", Recommendation: new("")}}, verdict: "APPROVED"}, decision, nil
 	}
-	var ref *executor.WorkspaceResultRef
-	if decision.Managed {
-		ref = &decision.Input.WorkspaceSnapshot.ResultRef
-	}
-	evaluation, err := r.runChecks(ctx, root, ac, taskID, taskTitle, ref)
+	evaluation, err := r.runChecks(ctx, root, ac, taskID, taskTitle, decision, plan)
 	if err == nil && evaluation.noNamedPaths && evaluation.stochasticInvoked {
 		evaluation.findings = append(evaluation.findings, review.Finding{
 			Category: "acceptance_paths_not_evaluated", Severity: "INFO",
