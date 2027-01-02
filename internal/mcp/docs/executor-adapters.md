@@ -226,7 +226,13 @@ saved ID and run this from the source checkout used for dispatch:
 weft run inspect --run-id "$run_id" --root "$PWD"
 ```
 
-Inspection returns the retained diagnostic as JSON when one exists. A nonzero
+Inspection returns the retained diagnostic as JSON when one exists.
+For `ENGINE_CRASH`, the `engine_failure` line shows the engine's exit status
+and recent redacted stderr lines in `stderr_tail`. If stderr is blank or
+every nonblank line begins with `Warning:` or `Warn:` (case insensitive,
+ignoring leading whitespace), the message also includes recent captured
+stdout when available. The truncation flag applies to the combined message.
+A nonzero
 engine exit whose adapter classifies it retains an engine-exit diagnostic: pi's
 provider `401`/`403`/`429` stream errors and claude's classified stream failures
 are the built-in examples. Runs that

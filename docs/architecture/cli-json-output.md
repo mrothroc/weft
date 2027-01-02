@@ -30,8 +30,10 @@ confirmed adapter-classified credential failure; the latter's diagnostic carries
 `reason_code="ENGINE_UNAUTHENTICATED"` and a login remedy in `next_step`. Exit
 code 5 is shared with `failed` and `execution_timeout` because it represents the
 execution failure family.
-A confirmed engine exit can include an `engine_failure` line with a quoted,
-redacted stderr tail and a truncation flag.
+A confirmed engine exit can include an `engine_failure` line. For
+`ENGINE_CRASH`, the quoted `stderr_tail` includes the process exit status,
+redacted stderr and, for empty or warning-only stderr, a labelled stdout
+excerpt when available. `stderr_truncated` covers the whole diagnostic.
 
 The completed run's object also carries the gate roster that actually ran as
 `gates`: one entry per gate with its `name` and, when the runner evaluated that
