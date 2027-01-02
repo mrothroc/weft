@@ -93,7 +93,10 @@ type From struct {
 }
 
 // Operation.Kind is start, entry, progress, approve, transition, complete, or complete_dependency. Producer is
-// service, worker, or lifecycle for entry. approve seeds a real approved review;
+// service, worker, or lifecycle for entry. For start, adhoc_review_crash
+// seeds a settled review crash after pending publication and requests fresh
+// ad hoc recovery on the unchanged block without a caller-supplied cursor.
+// approve seeds a real approved review;
 // it is fixture setup between observations, not a simulated review engine.
 type Operation struct {
 	Kind            string

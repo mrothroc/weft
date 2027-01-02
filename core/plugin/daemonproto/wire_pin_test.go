@@ -66,6 +66,7 @@ func TestPublicWireLiterals(t *testing.T) {
 		{ArtifactStageActorsExtension, "stage-actors-v1"},
 		{ArtifactInputsExtension, "artifact-inputs-v1"},
 		{ArtifactRevisionRoutingExtension, "revision-routing-v1"},
+		{StageRecoveryCapability, "daemon:adhoc-stage-recovery-v1"},
 		{ArtifactHookCapability, "execution:artifact-hooks-v1"},
 		{DispatchLifecycleContract, "dispatch-lifecycle-receipts-v1"},
 		{MethodDispatchLifecycleContract, "dispatch_lifecycle_contract"},
@@ -209,18 +210,18 @@ func TestPublicWireKeys(t *testing.T) {
 		})
 		assertKeys(t, WorkSessionBeginResult{Resumed: new(false)}, []string{"session_id", "resumed"})
 		assertKeys(t, WorkSessionEndParams{}, []string{"session_id", "status"})
-		assertKeys(t, WorkflowStartStateParams{
+		assertKeys(t, WorkflowStartStateParams{StageRecoveryVersion: 1,
 			TaskID:            "task",
 			Status:            &status,
 			RecordedState:     &recorded,
 			AdhocEntryVersion: 1,
-		}, []string{"task_id", "status", "recorded_state", "adhoc_entry_version"})
-		assertKeys(t, WorkflowStartStateResult{
+		}, []string{"task_id", "status", "recorded_state", "adhoc_entry_version", "stage_recovery_version"})
+		assertKeys(t, WorkflowStartStateResult{StageRecoveryVersion: 1, Recovery: &StageRecovery{},
 			StartState:        "working",
 			Source:            WorkflowStartSourceStatusMatch,
 			ProcessName:       "widget-delivery",
 			AdhocEntryVersion: 1,
-		}, []string{"start_state", "source", "process_name", "adhoc_entry_version"})
+		}, []string{"start_state", "source", "process_name", "adhoc_entry_version", "stage_recovery_version", "stage_recovery"})
 		assertKeys(t, LifecycleWorkflowStateParams{ID: "item", From: from, State: "working"}, []string{"id", "from", "state"})
 		assertKeys(t, WorkflowStateResult{State: "working"}, []string{"state"})
 		assertKeys(t, WorkerWorkflowStateParams{From: from, LeaseToken: "token", State: "working"}, []string{"from", "lease_token", "state"})

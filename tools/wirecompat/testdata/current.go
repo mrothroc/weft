@@ -32,6 +32,19 @@ func marshal(v any) json.RawMessage {
 }
 
 func main() {
+	if len(os.Args) == 2 && os.Args[1] == "stage-recovery" {
+		cmd := daemonproto.TaskAdhocCommand{Message: "engine failed"}
+		plain := marshal(cmd)
+		cmd.Crash = &daemonproto.StageCrash{PublicationKey: "publication", Stage: "review", Anchor: "create", Visit: 2, Revision: 7, Engine: "native", SessionHash: strings.Repeat("a", 64), DescriptorHash: strings.Repeat("b", 64)}
+		selected := marshal(cmd)
+		op := daemonproto.AdhocEffectOperation{Command: selected}
+		op.Kind = "fail"
+		op.Run.Placement = "adhoc"
+		_, err := daemonproto.DecodeAdhocOperationCommand(op)
+		must(err)
+		must(json.NewEncoder(os.Stdout).Encode(map[string]any{"plain": plain, "selected": selected}))
+		return
+	}
 	if len(os.Args) == 2 && os.Args[1] == "artifact" {
 		artifactPeers()
 		return

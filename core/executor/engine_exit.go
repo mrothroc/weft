@@ -5,6 +5,9 @@ import (
 	"strings"
 )
 
+// RepeatedStageCrash stops recovery when the same stage crashes on the same input.
+const RepeatedStageCrash = "STAGE_ENGINE_CRASH_REPEATED"
+
 const EngineRateLimited = "ENGINE_RATE_LIMITED"
 
 // EngineUnauthenticated is an engine exit the adapter attributes to its model
@@ -34,7 +37,7 @@ func (e *EngineExitError) Error() string {
 }
 
 func IsEngineExitReason(reason string) bool {
-	return reason == EscalationReasonEngineCrash || reason == EngineRateLimited || reason == EngineUnauthenticated
+	return reason == RepeatedStageCrash || reason == EscalationReasonEngineCrash || reason == EngineRateLimited || reason == EngineUnauthenticated
 }
 
 const engineExitTailLabel = ": stderr_tail"

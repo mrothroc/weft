@@ -327,6 +327,11 @@ func (w *WorkflowRunner) executeWorkAttempt(
 		}
 		var engineExit *executor.EngineExitError
 		if errors.As(err, &engineExit) {
+			if r := w.recovered; r != nil && r.Stage == workState && len(plan.Inputs) == 1 && plan.Inputs[0].StoredRef == r.StoredRef && plan.Inputs[0].Revision == r.Revision && engineExit.Diagnostic.Reason == executor.EscalationReasonEngineCrash {
+				repeated := *engineExit
+				repeated.Diagnostic.Reason = executor.RepeatedStageCrash
+				engineExit = &repeated
+			}
 			return gate.StageOutput{}, w.finalizer.FinalizeEngineExit(ctx, engineExit, true)
 		}
 		// Only a concrete launch failure on an independent stage is an unavailable

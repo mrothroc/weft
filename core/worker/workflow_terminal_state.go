@@ -57,15 +57,19 @@ func (w *WorkflowRunner) prepareTerminalRunState(ctx context.Context, lease *exe
 				reason = "ENGINE_EXECUTION_FAILED"
 			}
 		}
+		var engineExit string
 		if diagnostic := request.Diagnostic; diagnostic != nil {
 			message, truncated = diagnostic.Message, diagnostic.MessageTruncated
 			if payload.Kind == executor.TerminalReportFail && payload.Reason != "" && executor.IsEngineExitReason(diagnostic.Reason) {
+				if lease.CaptureStageRecovery {
+					engineExit = diagnostic.Reason
+				}
 				reason, _ = boundedtext.Normalize(payload.Reason, executor.RunStateTerminationReasonLimit)
 			} else {
 				reason = diagnostic.Reason
 			}
 		}
-		_, err = w.runStates.Apply(ctx, state.Revision, executor.RunStateMutation{Kind: "prepare_terminal", Visit: open, Termination: &executor.RunStateTermination{Kind: payload.Kind, Reason: reason, Message: message, MessageTruncated: truncated}})
+		_, err = w.runStates.Apply(ctx, state.Revision, executor.RunStateMutation{Kind: "prepare_terminal", Visit: open, Termination: &executor.RunStateTermination{EngineExit: engineExit, Kind: payload.Kind, Reason: reason, Message: message, MessageTruncated: truncated}})
 		return err
 	}
 	if err := prepare(); err != nil {

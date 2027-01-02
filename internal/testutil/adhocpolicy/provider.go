@@ -138,10 +138,20 @@ func (p *Provider) Call(ctx context.Context, method string, raw json.RawMessage)
 		if err != nil {
 			return nil, err
 		}
-		if cmd.Fix != nil {
+		receipt.RecoverFailure = cmd.RecoverFailure
+		if cmd.ClaimPolicy != nil || cmd.Fix != nil {
 			receipt.ClaimResult = &daemonproto.AdhocClaimResult{Version: 1, Performed: true, Assessment: &daemonproto.ClaimAssessment{Outcome: "NOT_APPLICABLE", Reason: "fixture"}}
+		}
+		if cmd.Fix != nil {
 			receipt.Fix = &daemonproto.FixAck{Version: 1, History: "history"}
 		}
+	}
+	if c.Kind == "fail" && effectErr == nil {
+		command, e := daemonproto.DecodeAdhocOperationCommand(request.Operation)
+		if e != nil {
+			return nil, e
+		}
+		receipt.Crash = command.Crash
 	}
 	if c.Kind == "artifact" && p.Artifact != nil {
 		if err = p.Artifact(request, &receipt); err != nil {

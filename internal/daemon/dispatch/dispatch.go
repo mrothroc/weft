@@ -112,6 +112,8 @@ type ResultReference struct {
 // PreparedDispatch freezes preparation, with submission ownership only for the
 // newly admitted invocation. A replay cannot acquire another attempt or engine.
 type PreparedDispatch struct {
+	recovery              *daemonproto.StageRecovery
+	recoverable           bool
 	fix                   *fixPlan
 	parked                *continuation
 	maintenanceContext    context.Context
@@ -415,7 +417,7 @@ func (s *Service) prepareDispatch(ctx context.Context, input DispatchInput, cfg 
 				if err := p.applyRangePosition(ctx, &wf, *position); err != nil {
 					return nil, err
 				}
-			} else if err := s.applyPluginStartState(ctx, &wf, p.workflow.ProcessName, input.TaskID, task.Status, recordedCursor(ctx), p.parked == nil); err != nil {
+			} else if err := s.applyPluginStartState(ctx, &wf, p.workflow.ProcessName, input.TaskID, task.Status, recordedCursor(ctx), p); err != nil {
 				return nil, err
 			}
 			p.workflow = &wf
@@ -479,11 +481,20 @@ func (s *Service) prepareDispatch(ctx context.Context, input DispatchInput, cfg 
 			Predecessor *runstate.RangeHandoff `json:",omitempty"`
 		}{rangedInput, p.workflow, p.rangePlan, p.rangePosition, p.rangePredecessor}
 	}
+	if p.recovery != nil {
+		identityInput = struct {
+			Input    DispatchInput
+			Recovery *daemonproto.StageRecovery
+		}{input, p.recovery}
+	}
 	candidate, err := s.admissionIdentity("enqueue", "adhoc", input.AdmissionKey, identityInput, digestConfig)
 	if err != nil {
 		return nil, err
 	}
 	candidate.Placement = "adhoc"
+	if p.recovery != nil {
+		candidate.PredecessorRunID = p.recovery.Publication.Binding.RunID
+	}
 	if p.fix != nil {
 		candidate.PredecessorRunID = p.fix.Condition.Position.RunID
 	}
@@ -497,6 +508,7 @@ func (s *Service) prepareDispatch(ctx context.Context, input DispatchInput, cfg 
 	frozenInput := p.input
 	frozenInput.ClaimHandoff = daemonproto.ClaimHandoff{}
 	candidate.FrozenRequest, err = json.Marshal(struct {
+		Recovery                 *daemonproto.StageRecovery `json:",omitempty"`
 		Input                    DispatchInput
 		Spec                     json.RawMessage
 		Workflow                 *executor.WorkflowSpec
@@ -507,7 +519,7 @@ func (s *Service) prepareDispatch(ctx context.Context, input DispatchInput, cfg 
 		DispatchEffectiveTimeout time.Duration
 		Fix                      *fixPlan `json:",omitempty"`
 		DispatchTimeoutSource    string
-	}{frozenInput, p.spec, p.workflow, p.frozenExecutionContract(), p.rangePlan, p.rangePosition, p.rangePredecessor, p.dispatchTimeout, p.fix, string(p.dispatchTimeoutSource)})
+	}{p.recovery, frozenInput, p.spec, p.workflow, p.frozenExecutionContract(), p.rangePlan, p.rangePosition, p.rangePredecessor, p.dispatchTimeout, p.fix, string(p.dispatchTimeoutSource)})
 	if err != nil {
 		return nil, err
 	}
@@ -690,6 +702,11 @@ func (p *PreparedDispatch) Submit(ctx context.Context) (out DispatchOutcome, err
 	}
 	defer func() { err = errors.Join(err, authority.Close()) }()
 	a := p.service.deps.Adhoc
+	if p.recovery != nil {
+		if err := authority.CheckStageRecovery(ctx, *p.recovery); err != nil {
+			return out, err
+		}
+	}
 	// Refuse a fresh task-backed dispatch before Acquire mints any grant, run,
 	// binding, lease or claim. A retained binding for this task would otherwise
 	// collide with the unresolved-task unique index after the grant exists.
@@ -785,6 +802,9 @@ func (p *PreparedDispatch) Submit(ctx context.Context) (out DispatchOutcome, err
 			return out, e
 		}
 		actor := p.rangeAuthor(grant.OwnerID)
+		if p.recovery != nil {
+			actor = p.recovery.Publication.Binding.Actor
+		}
 		if p.parked != nil {
 			actor = ContinuationActor(p.parked.start, grant.Run.RunID)
 		}
@@ -881,6 +901,22 @@ func (p *PreparedDispatch) Submit(ctx context.Context) (out DispatchOutcome, err
 		}
 		writer.SetEngineProvenance(out.EngineProvenance)
 		config.RunStates = writer
+		if p.recoverable && coordination != nil {
+			coordination.CrashEvidence = func(ctx context.Context) *daemonproto.StageCrash {
+				state, err := writer.Load(ctx, grant.Run.RunID)
+				if err != nil {
+					return nil
+				}
+				return daemonproto.CrashEvidence(state)
+			}
+			if p.recovery != nil {
+				r := p.recovery
+				e := writer.ImportCrash(executor.WithLeaseBinding(ctx, grant.Binding()), *r, *def.States[r.Crash.Anchor].ArtifactHook)
+				if e != nil {
+					return out, e
+				}
+			}
+		}
 		if p.parked != nil {
 			config.RunStates = runstate.ParkedWriter{Writer: writer, Plan: p.parked.plan, Start: p.parked.start}
 		}
@@ -905,7 +941,7 @@ func (p *PreparedDispatch) Submit(ctx context.Context) (out DispatchOutcome, err
 		}
 		config.Artifacts = hooks
 	}
-	lease := executor.TaskLease{CapturePark: a.Continuation && p.input.TaskID != "" && p.rangePlan == nil, Run: grant.Run, LeaseToken: grant.Run.Lease.Token, LeaseGeneration: grant.Run.Lease.Generation, ExecutionID: grant.OwnerID, TaskID: p.input.TaskID, TaskSpec: p.spec, RequiredEngine: p.input.Executor, LeaseTimeout: ttl, Workflow: p.workflow, Contract: executor.TaskContract{ExecutionSettingsVersion: execution.ExecutionSettingsVersion, ExecutorOptions: execution.ExecutorOptions, ExecutorDefaults: execution.ExecutorDefaults, ExecutionTimeout: timeout, RevisionBudget: adhocRevisionBudget, GateNames: append([]string(nil), a.GateNames...), WorkspaceMode: "worktree", Model: p.input.Model}}
+	lease := executor.TaskLease{CaptureStageRecovery: p.recoverable, CapturePark: a.Continuation && p.input.TaskID != "" && p.rangePlan == nil, Run: grant.Run, LeaseToken: grant.Run.Lease.Token, LeaseGeneration: grant.Run.Lease.Generation, ExecutionID: grant.OwnerID, TaskID: p.input.TaskID, TaskSpec: p.spec, RequiredEngine: p.input.Executor, LeaseTimeout: ttl, Workflow: p.workflow, Contract: executor.TaskContract{ExecutionSettingsVersion: execution.ExecutionSettingsVersion, ExecutorOptions: execution.ExecutorOptions, ExecutorDefaults: execution.ExecutorDefaults, ExecutionTimeout: timeout, RevisionBudget: adhocRevisionBudget, GateNames: append([]string(nil), a.GateNames...), WorkspaceMode: "worktree", Model: p.input.Model}}
 	if p.parked != nil {
 		lease.ParkedStart = &p.parked.start
 		lease.ResumeDecisions = []executor.ResumeDecision{p.parked.decision}
@@ -926,6 +962,11 @@ func (p *PreparedDispatch) Submit(ctx context.Context) (out DispatchOutcome, err
 	})
 	ctx, checkDetached = observeDetached(ctx)
 	observation, err := runOnce(ctx, worker.RunInput{RunTimeout: p.runTimeout.effective, Lease: lease, Authority: authority.Authority(grant), HostAdhoc: true, RenewalCadence: cadence, NextSequence: 1, ResultExpectation: "workspace_result"})
+	if p.recovery != nil && coordination != nil {
+		if assessment := coordination.Implementation.Load(); assessment != nil {
+			out.Authorship = assessment
+		}
+	}
 	out.Observation = &observation
 	for _, receipt := range observation.Events {
 		if receipt.Event != nil && receipt.Event.Kind == "terminal_outcome" {

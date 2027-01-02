@@ -64,6 +64,7 @@ const (
 // WorkflowStartStateParams is the request. Both status and recorded_state are
 // opaque strings: the host never learns status or state names from this call.
 type WorkflowStartStateParams struct {
+	StageRecoveryVersion int `json:"stage_recovery_version,omitempty"`
 	// TaskID identifies the task being dispatched. REQUIRED.
 	TaskID string `json:"task_id"`
 
@@ -87,6 +88,8 @@ type WorkflowStartStateParams struct {
 // answer is still visibly a successful response rather than an absent one; the
 // host refuses an empty StartState instead of guessing.
 type WorkflowStartStateResult struct {
+	StageRecoveryVersion int            `json:"stage_recovery_version,omitempty"`
+	Recovery             *StageRecovery `json:"stage_recovery,omitempty"`
 	// StartState is the state the workflow should start in. Opaque to the host.
 	StartState string `json:"start_state"`
 

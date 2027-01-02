@@ -299,6 +299,10 @@ components:
         category: worker
         trust: local
         label: "Report the ad hoc reservation claim and accept an audited handoff"
+      - name: daemon:adhoc-stage-recovery-v1
+        category: worker
+        trust: local
+        label: Resume an interrupted independent review once
       - name: daemon:adhoc-entry-v1
         category: worker
         trust: local

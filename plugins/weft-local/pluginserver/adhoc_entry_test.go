@@ -181,3 +181,25 @@ transitions:
 		})
 	}
 }
+
+func TestAdhocReviewResumeNoStoredDesign(t *testing.T) {
+	ctx := t.Context()
+	f := newCoordFixture(t)
+	installDesignWorkflow(t, f, string(sdlccontract.MustRead("software-engineering")))
+	backend, err := newDaemonDispatchMCPBackend(f.plugin)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, status := range []model.TaskStatus{model.TaskStatusTodo, model.TaskStatusNeedsDesign} {
+		if status == model.TaskStatusNeedsDesign {
+			if _, err := newArtifactTaskService(f.store, f.root).TransitionTask(ctx, f.task, service.TaskTransitionCommand{Status: status, Force: true}); err != nil {
+				t.Fatal(err)
+			}
+		}
+		raw := string(status)
+		got, err := (adhocReadPorts{backend}).ResolveWorkflowStartState(ctx, dispatch.WorkflowStartStateRequest{TaskID: f.task, Status: &raw, FreshAdhoc: true, AllowRecovery: true})
+		if err != nil || !got.RecoveryEnabled || got.Recovery != nil || got.StartState != raw {
+			t.Errorf("status %s got %+v: %v", status, got, err)
+		}
+	}
+}

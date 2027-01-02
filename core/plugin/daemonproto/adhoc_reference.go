@@ -149,6 +149,10 @@ type AdhocEffectTrust struct {
 }
 
 type AdhocEffectReceipt struct {
+	ReleasedVersion       *time.Time        `json:"released_version,omitempty"`
+	Implementation        *ClaimAssessment  `json:"implementation,omitempty"`
+	Crash                 *StageCrash       `json:"stage_crash,omitempty"`
+	RecoverFailure        string            `json:"recover_failure,omitempty"`
 	Fix                   *FixAck           `json:"fix_ack,omitempty"`
 	ClaimResult           *AdhocClaimResult `json:"claim_result,omitempty"`
 	Version               int               `json:"version"`

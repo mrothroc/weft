@@ -74,9 +74,10 @@ type ResumeDecision struct {
 
 // TaskLease represents an exclusive lease on a task assigned to a worker.
 type TaskLease struct {
-	// CapturePark and ParkedStart come from trusted placement composition only.
-	CapturePark bool         `json:"-"`
-	ParkedStart *ParkedStart `json:"-"`
+	// Recovery and parking controls come from trusted placement composition only.
+	CaptureStageRecovery bool         `json:"-"`
+	CapturePark          bool         `json:"-"`
+	ParkedStart          *ParkedStart `json:"-"`
 	// Run is supplied by admission and acquisition, never resolved by a runner.
 	// Its Lease must equal this lease's LeaseToken and LeaseGeneration.
 	// Zero is an unresolved legacy value and cannot enter the run-once seam.

@@ -49,6 +49,16 @@ func validAdhocReceipt(r AdhocEffectReceipt, p AdhocEffectParams) bool {
 		return false
 	}
 	command, err := DecodeAdhocOperationCommand(p.Operation)
+	if r.Phase == "refused" {
+		if r.Crash != nil || r.RecoverFailure != "" || r.Implementation != nil || r.ReleasedVersion != nil {
+			return false
+		}
+	} else if r.RecoverFailure != command.RecoverFailure ||
+		(r.Crash == nil) != (command.Crash == nil) || r.Crash != nil && *r.Crash != *command.Crash ||
+		r.ReleasedVersion != nil && (r.Kind != "release" || r.ReleasedVersion.IsZero()) ||
+		r.Implementation != nil && (r.Kind != "state" || r.Run.PredecessorRunID == "" || strings.TrimSpace(r.Implementation.Outcome) == "" || strings.TrimSpace(r.Implementation.Reason) == "") {
+		return false
+	}
 	if command.Fix != nil && r.Phase != "refused" {
 		if r.Phase != "reserved" || r.Fix == nil || r.Fix.Version != 1 || !adhocID(r.Fix.History) || r.ClaimResult == nil || !r.ClaimResult.Performed {
 			return false

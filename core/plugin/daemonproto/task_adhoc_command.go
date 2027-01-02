@@ -10,6 +10,9 @@ import (
 // TaskAdhocCommand carries opaque policy input, never lease permission. Event is
 // additive: older message-only escalation commands retain their original shape.
 type TaskAdhocCommand struct {
+	RecoveryDigest            string                         `json:"recovery_digest,omitempty"`
+	Crash                     *StageCrash                    `json:"stage_crash,omitempty"`
+	RecoverFailure            string                         `json:"recover_failure,omitempty"`
 	Reconcile                 *ReconcileCondition            `json:"reconcile,omitempty"`
 	Fix                       *FixPrecondition               `json:"fix_precondition,omitempty"`
 	ArtifactEscalationVersion int                            `json:"artifact_escalation_version,omitempty"`

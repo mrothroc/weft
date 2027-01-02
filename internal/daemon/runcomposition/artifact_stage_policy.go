@@ -72,6 +72,9 @@ func (p ArtifactStagePolicy) PlanArtifactStage(ctx context.Context, s process.St
 	if err = executor.ValidateArtifactAck(r, read); err != nil {
 		return plan, err
 	}
+	if recovery := record.Recovery; recovery != nil && recovery.Stage == s.Name && a.StoredRef == recovery.StoredRef && a.Revision == recovery.Revision && read.Receipt != a.Receipt {
+		return fail("ARTIFACT_REVISION_CONFLICT")
+	}
 	total := 0
 	for _, f := range read.Files {
 		sum := sha256.Sum256(f.Content)

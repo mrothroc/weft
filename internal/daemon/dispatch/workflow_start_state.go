@@ -29,6 +29,7 @@ import (
 //   - RecordedState nil -> the enqueue path; no prior escalation state.
 //   - RecordedState ""  -> a redispatch whose stored state was empty.
 type WorkflowStartStateRequest struct {
+	AllowRecovery bool
 	FreshAdhoc    bool
 	Scheduler     *daemonproto.SchedulerDispatchSelection
 	TaskID        string
@@ -49,9 +50,11 @@ type WorkflowStartStateRequest struct {
 // project file, or a provider entry whose declared name differs from its key,
 // makes the requested name an unreliable proxy for what was resolved.
 type WorkflowStartStateAnswer struct {
-	EntryChecked bool
-	StartState   string
-	Source       string
+	Recovery        *daemonproto.StageRecovery
+	RecoveryEnabled bool
+	EntryChecked    bool
+	StartState      string
+	Source          string
 
 	// ProcessName is the resolved definition's name (ProcessDefinition.Name).
 	// Empty means the plugin reported no identity, which the host refuses:

@@ -271,3 +271,36 @@ func TestWorkflowStartAdhocEntryNegotiation(t *testing.T) {
 		})
 	}
 }
+
+func TestWorkflowStartRecoveryNegotiation(t *testing.T) {
+	for _, tc := range []struct {
+		name              string
+		enabled, declared bool
+		echo              int
+		fail              bool
+	}{
+		{"legacy", true, false, 0, false}, {"unselected", false, true, 0, false}, {"both", true, true, 1, false}, {"unsolicited", false, true, 1, true}, {"missing", true, true, 0, true}, {"unknown", true, true, 2, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			want := tc.enabled && tc.declared
+			router, _ := newProtocolTestRouter(t, "daemon", func(req *plugin.Request) (json.RawMessage, *plugin.ProtocolError, error) {
+				var p daemonproto.WorkflowStartStateParams
+				if err := daemonproto.DecodeClosed(req.Params, &p); err != nil || (p.StageRecoveryVersion == 1) != want || p.AdhocEntryVersion != 1 {
+					t.Fatalf("unexpected request %s: %v", req.Params, err)
+				}
+				return marshalTestResult(t, daemonproto.WorkflowStartStateResult{ProcessName: "pipeline", StartState: "open", Source: "initial", AdhocEntryVersion: 1, StageRecoveryVersion: tc.echo}), nil, nil
+			})
+			caps := []plugin.CapabilityDecl{{Name: daemonproto.AdhocEntryCapability}}
+			if tc.declared {
+				caps = append(caps, plugin.CapabilityDecl{Name: daemonproto.StageRecoveryCapability})
+			}
+			router.Manager().AllPlugins()[0].Discovered.Manifest.Components = plugin.NewComponentMap(map[string]*plugin.Component{"daemon": {Enabled: true, Capabilities: caps}})
+			router = plugin.NewPinnedComponentRouter(router, []plugin.ComponentBinding{router.Binding("daemon")}, func(string) error { return nil })
+			status := "pending"
+			answer, err := NewProtocolWorkflowStartStateResolver(router).ResolveWorkflowStartState(t.Context(), dispatch.WorkflowStartStateRequest{TaskID: "item", Status: &status, FreshAdhoc: true, AllowRecovery: tc.enabled})
+			if (err != nil) != tc.fail || err == nil && answer.RecoveryEnabled != want {
+				t.Fatalf("answer %+v: %v", answer, err)
+			}
+		})
+	}
+}

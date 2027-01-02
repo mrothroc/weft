@@ -64,7 +64,7 @@ func (localWorkflowAdapter) Observe(ct workflowstate.ConformanceT, s workflowsta
 			t.Fatal(err)
 		}
 		acquisition = &a
-	} else {
+	} else if s.Operations[0].Producer != "adhoc_review_crash" {
 		binding = bindWorkflowConformance(t, h, id)
 	}
 	if s.Definition.Inline != nil {
@@ -370,7 +370,13 @@ func observeWorkflowOperation(t *testing.T, h daemonStdioSession, svc *service.T
 		}
 		return workflowWireResult(h.Call("worker_progress", map[string]any{"lease_token": binding.Lease.Token, "execution_id": binding.ExecutionID, "lease": binding.Lease, "percentage": 10, "message": "ordinary progress"}))
 	case "start":
-		response := h.Call(daemonproto.MethodWorkflowStartState, daemonproto.WorkflowStartStateParams{TaskID: id, Status: &op.Status, RecordedState: op.RecordedState})
+		params := daemonproto.WorkflowStartStateParams{TaskID: id, Status: &op.Status, RecordedState: op.RecordedState}
+		if op.Producer == "adhoc_review_crash" {
+			seedReviewCrash(t, h, id)
+			params.AdhocEntryVersion = daemonproto.AdhocEntryVersion
+			params.StageRecoveryVersion = 1
+		}
+		response := h.Call(daemonproto.MethodWorkflowStartState, params)
 		result := workflowWireResult(response)
 		if response.Error == nil {
 			var mapped daemonproto.WorkflowStartStateResult

@@ -5,9 +5,11 @@ import (
 	"context"
 	"crypto/ed25519"
 	"crypto/rand"
+	"crypto/sha256"
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"os"
 	"path/filepath"
@@ -442,6 +444,16 @@ func (s *Store) issueTaskEffect(ctx context.Context, g Grant, b TaskBinding, req
 			if e != nil {
 				return daemonproto.AdhocReferenceFailure("adhoc_reference_invalid")
 			}
+			if crash := command.Crash; crash != nil {
+				if req.ReadStage == nil {
+					return executor.ErrContinuityBindingMismatch
+				}
+				state, err := req.ReadStage(ctx, c, executor.ArtifactRequest{Binding: executor.ArtifactBinding{RunID: g.Run.RunID}})
+				actual := daemonproto.CrashEvidence(state)
+				if err != nil || actual == nil || *actual != *crash || state.Context.AuthorRef != b.ActorID || state.Context.ExecutionID != g.OwnerID || state.Context.Subject.TaskRef != g.TaskRef || state.StageVisits[len(state.StageVisits)-1].GrantFingerprint != fmt.Sprintf("%x", sha256.Sum256([]byte(g.Run.Lease.Token))) {
+					return executor.ErrContinuityBindingMismatch
+				}
+			}
 			if command.Artifact != nil && command.Artifact.Binding.Actor != b.ActorID {
 				if req.ReadStage == nil {
 					return executor.ArtifactFailure("ARTIFACT_IDENTITY_MISMATCH", nil)
@@ -768,4 +780,33 @@ func issuerDrainCounts(ctx context.Context, q rowReader, epoch string, all bool)
 	}
 	err = q.QueryRowContext(ctx, query, args...).Scan(&grants, &bindings, &references)
 	return
+}
+
+// CheckStageRecovery verifies the provider answer against our own settled
+// acquisition. Session loss may be tolerated, loss of issuance evidence cannot.
+func (s *Store) CheckStageRecovery(ctx context.Context, r daemonproto.StageRecovery) error {
+	a := r.Publication
+	var fail, publish []byte
+	err := s.db.QueryRowContext(ctx, `SELECT x.outcome,y.outcome
+ FROM adhoc_operations f
+ JOIN adhoc_grants g USING(lease_token)
+ JOIN adhoc_task_bindings b USING(lease_token)
+ JOIN adhoc_operations l USING(lease_token)
+ JOIN adhoc_issued_references x ON x.binding_id=b.binding_id AND x.operation_id=f.operation_id
+ JOIN adhoc_issued_references y ON y.binding_id=b.binding_id AND y.operation_id=?
+ WHERE f.operation_id=? AND f.kind='fail' AND f.state='confirmed'
+ AND l.kind='release' AND l.state='confirmed' AND b.phase='closed'
+ AND g.run_id=? AND g.attempt=? AND g.generation=? AND g.state IN ('terminal','revoked')
+ AND b.actor_id=? AND b.task_ref=? AND x.outcome_kind='receipt' AND y.outcome_kind='receipt'`,
+		a.OperationKey, r.FailureID, a.Binding.RunID, a.Binding.Attempt, a.Binding.Generation, a.Binding.Actor, r.Scope.TaskRef).Scan(&fail, &publish)
+	if err != nil {
+		return errors.Join(executor.ErrContinuityBindingMismatch, err)
+	}
+	var f, p daemonproto.AdhocEffectReceipt
+	if r.Crash.PublicationKey != a.OperationKey || daemonproto.DecodeClosed(fail, &f) != nil || daemonproto.DecodeClosed(publish, &p) != nil ||
+		f.Phase != "closing" || p.Phase != "active" || f.Scope != r.Scope || p.Scope != r.Scope || f.Crash == nil || *f.Crash != r.Crash ||
+		p.Artifact == nil || executor.ArtifactDigest(*p.Artifact) != executor.ArtifactDigest(a) {
+		return executor.ErrContinuityBindingMismatch
+	}
+	return nil
 }
