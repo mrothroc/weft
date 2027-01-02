@@ -15,20 +15,41 @@ import (
 	"wefthq.dev/weft/plugins/weft-local/internal/taskworkflow"
 )
 
-// taskReviewRun joins the latest status transition (which names the Git
-// result) to the signed effect (which names the actor and run attempt).
-// Never infer either fact from engine output or a cleared live claim.
 func (s *TaskService) taskReviewRun(ctx context.Context, root string, task *model.Task, runID string, e releasecode.TaskEvidence, stop bool) (releasecode.TaskRun, error) {
-	var empty releasecode.TaskRun
-	missing := codeAttestRefusal("completion_unavailable", "require the current unlocked successful task completion and its signed result receipt", model.ErrConflict)
-	tx := s.inTransaction
-	if task.ClaimedBy != "" || task.ClaimedAt != nil || task.LockedBy != "" {
-		return empty, missing
-	}
 	if stop {
+		if task.ClaimedBy != "" || task.ClaimedAt != nil || task.LockedBy != "" {
+			return releasecode.TaskRun{}, unavailableCompletion()
+		}
 		return s.reviewStopRun(ctx, root, task, runID, e)
 	}
-	if task.CompletedAt == nil {
+	completion, err := s.signedTaskCompletion(ctx, root, task)
+	if err != nil {
+		return releasecode.TaskRun{}, err
+	}
+	run := completion.Result
+	if run.RunID != runID || run.ResultBaseCommit != e.Base || run.ResultHeadCommit != e.Commit {
+		return releasecode.TaskRun{}, unavailableCompletion()
+	}
+	return completion.Review, nil
+}
+
+type signedCompletion struct {
+	Result taskaudit.RunCompletion
+	Review releasecode.TaskRun
+}
+
+func unavailableCompletion() error {
+	return codeAttestRefusal("completion_unavailable", "require the current unlocked successful task completion and its signed result receipt", model.ErrConflict)
+}
+
+// signedTaskCompletion joins the latest status transition (which names the Git
+// result) to the signed effect (which names the actor and run attempt).
+// Never infer either fact from engine output or a cleared live claim.
+func (s *TaskService) signedTaskCompletion(ctx context.Context, root string, task *model.Task) (signedCompletion, error) {
+	var empty signedCompletion
+	missing := unavailableCompletion()
+	tx := s.inTransaction
+	if task.ClaimedBy != "" || task.ClaimedAt != nil || task.LockedBy != "" || task.CompletedAt == nil {
 		return empty, missing
 	}
 	lock, err := sqlite.ReadCompletionLock(ctx, tx, task.ID)
@@ -58,7 +79,8 @@ func (s *TaskService) taskReviewRun(ctx context.Context, root string, task *mode
 		return empty, missing
 	}
 	run := h.ActionAudit.Run
-	if run.RunID != runID || run.ResultBranch == "" || run.ResultBaseCommit != e.Base || run.ResultHeadCommit != e.Commit {
+	runID := run.RunID
+	if strings.TrimSpace(runID) == "" || run.ResultBranch == "" {
 		return empty, missing
 	}
 	receipt, err := sqlite.TaskCompletionReceipt(ctx, tx, task.ID, runID)
@@ -74,7 +96,7 @@ func (s *TaskService) taskReviewRun(ctx context.Context, root string, task *mode
 		sqlite.CheckAdhocTaskScope(ctx, tx, receipt.Scope) != nil {
 		return empty, missing
 	}
-	return releasecode.TaskRun{HistoryID: h.ID, RunID: runID, Attempt: receipt.Run.Attempt, OperationID: receipt.OperationID, Scope: receipt.Scope, Actor: receipt.ActorID, Ref: run.ResultBranch}, nil
+	return signedCompletion{Result: *run, Review: releasecode.TaskRun{HistoryID: h.ID, RunID: runID, Attempt: receipt.Run.Attempt, OperationID: receipt.OperationID, Scope: receipt.Scope, Actor: receipt.ActorID, Ref: run.ResultBranch}}, nil
 }
 
 func checkTaskReviewRefs(ctx context.Context, e releasecode.TaskEvidence, run releasecode.TaskRun) error {
