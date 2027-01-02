@@ -75,10 +75,16 @@ func TestOpenPreservesExistingRunStateIdentity(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	path := filepath.Join(t.TempDir(), "daemon.db")
-	if err := os.WriteFile(path, data, 0600); err != nil {
+	root, err := os.OpenRoot(t.TempDir())
+	if err != nil {
 		t.Fatal(err)
 	}
+	defer func() { _ = root.Close() }()
+	const name = "daemon.db"
+	if err := root.WriteFile(name, data, 0600); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(root.Name(), name)
 	for range 2 {
 		s := openStore(t, path)
 		var id string
