@@ -92,7 +92,7 @@ var requestOrders = func() map[handlerKey]orderExtractor {
 	add("projects", globalOrder, "list", "get", "create", "update", "delete")
 	add("epics", globalOrder, "list", "get", "create", "update", "delete")
 	add("journeys", globalOrder, "list", "get", "create", "update", "delete")
-	add("releases", globalOrder, "list", "get", "create", "update", "delete", "archive", "unarchive", "add_dep", "remove_dep", "list_deps", "review", "review_train")
+	add("releases", globalOrder, "list", "get", "create", "update", "delete", "archive", "unarchive", "add_dep", "remove_dep", "list_deps", "review", "suggest", "review_train")
 	add("designs", globalOrder, "list", "get", "get_by_task", "create", "store", "update", "delete", "review", "status")
 	add("decisions", globalOrder, "list", "get", "create", "search", "request")
 	add("decisions", decisionToolOrder, "await", "answer", "cancel")

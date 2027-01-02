@@ -6,7 +6,7 @@ import "strings"
 // IsRead classifies read actions. Unknown actions and get-or-create actions
 // retain write resolution.
 func IsRead(action string) bool {
-	if action == "await" {
+	if action == "await" || action == "suggest" {
 		return true
 	}
 	if strings.HasPrefix(action, "get_or_create") || strings.HasPrefix(action, "get-or-create") {

@@ -140,7 +140,7 @@ func embeddedToolCatalog() map[string][]string {
 		},
 		"releases": {
 			"list", "get", "create", "update", "delete", "archive", "unarchive",
-			"add_dep", "remove_dep", "list_deps", "review", "review_train",
+			"add_dep", "remove_dep", "list_deps", "review", "suggest", "review_train",
 		},
 		"epics": {
 			"list", "get", "create", "update", "delete",

@@ -466,6 +466,11 @@
     "status": true,
     "train_label": true
   },
+  "releases.suggest": {
+    "action": true,
+    "max_tasks": true,
+    "project_id": true
+  },
   "releases.unarchive": {
     "action": true,
     "id": true,
