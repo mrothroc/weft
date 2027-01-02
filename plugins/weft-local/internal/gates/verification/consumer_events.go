@@ -10,12 +10,11 @@ import (
 // Consume the entire stream independently of the process capture limit.
 // Bound both an unfinished line and the set of distinct test names.
 type consumerEvents struct {
-	line    []byte
+	eventLines
 	pkg     string
 	filters []*regexp.Regexp
 	tests   map[string]bool
 	ended   bool
-	reason  string
 	passed  int
 }
 
@@ -27,7 +26,16 @@ func newConsumerEvents(filter string) *consumerEvents {
 	return e
 }
 
+type eventLines struct {
+	line   []byte
+	reason string
+}
+
 func (e *consumerEvents) Write(p []byte) (int, error) {
+	return e.consume(p, e.record)
+}
+
+func (e *eventLines) consume(p []byte, record func() string) (int, error) {
 	n := len(p)
 	for len(p) > 0 && e.reason == "" {
 		part, rest, complete := bytes.Cut(p, []byte{'\n'})
@@ -37,7 +45,7 @@ func (e *consumerEvents) Write(p []byte) (int, error) {
 		}
 		e.line = append(e.line, part...)
 		if complete {
-			e.reason = e.record()
+			e.reason = record()
 			e.line = e.line[:0]
 		}
 		p = rest

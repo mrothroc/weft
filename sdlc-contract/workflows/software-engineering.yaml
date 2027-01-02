@@ -493,10 +493,8 @@ hints:
     that the diff touches at least one named file. When no file paths are
     named, the path check supplies no completion evidence.
   acceptance_check.needs_revision: >
-    Acceptance check rejected the completion: the workspace shows no
-    changes (empty patch) or does not touch files referenced by the task
-    acceptance criteria. Make the actual changes the task requires
-    before retrying.
+    Read the acceptance gate reason. Check the workspace changes, named
+    paths and any requested tests. Resolve the reported failure before retrying.
   review_clean.approved: >
     Code review is clean. Complete the task:
     tasks action=complete task_id={task_id} agent_id="<agent_id>" summary="<what was done>".

@@ -87,8 +87,8 @@
     },
     {
       "path": "staged/weft-local/plugin.yaml",
-      "size_bytes": 26899,
-      "sha256": "327ca65b5cb9cbd80b368b60738158fb0d922116f57c08d78fff4901246f51e4"
+      "size_bytes": 27085,
+      "sha256": "1b51867ffa8f6df8ec9c51692995d3cd6c6ffbb264d11e50f990c1d4f8b8ae52"
     },
     {
       "path": "staged/weft-local/schemas/code.json",
@@ -192,9 +192,9 @@
     },
     {
       "path": "staged/weft-local/workflows/software-engineering.yaml",
-      "size_bytes": 26139,
-      "sha256": "7200862fc78bf4199a6a190e47e4f3ca7fc40d79aab1ca3a1728528ec8076a18"
+      "size_bytes": 26062,
+      "sha256": "7a37a0f6f2cc976d1f9a9efe5c885c2ecc368c5063167471ea255afbcc7e1bcd"
     }
   ],
-  "aggregate_size_bytes": 488450
+  "aggregate_size_bytes": 488559
 }

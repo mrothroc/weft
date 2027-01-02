@@ -89,7 +89,7 @@ func evaluateGate(ctx context.Context, registry map[string]gate.Gate, params jso
 		return nil, err
 	}
 	var annotations []any
-	if g.Name() == gatecatalog.Verification {
+	if g.Name() == gatecatalog.Verification || g.Name() == gatecatalog.AcceptanceCheck {
 		annotations = result.Annotations
 	}
 	return json.Marshal(gateEvaluateResponse{
@@ -121,7 +121,7 @@ func registeredGateNames(registry map[string]gate.Gate) []string {
 // GateRegistry returns the gates p serves over gates.evaluate and
 // workflows.transition, rooted at p's project and lease-root allowlist.
 func GateRegistry(p *weftlocal.Plugin) map[string]gate.Gate {
-	return buildGateRegistry(p.DaemonCapabilities(), gatecache.New(p.RuntimeInputs(), p.DaemonCapabilities().ProjectRoot()))
+	return buildGateRegistry(p.DaemonCapabilities(), gatecache.New(p.RuntimeInputs(), p.DaemonCapabilities().ProjectRoot()), p.RuntimeInputs())
 }
 
 func RegisterGateHandlers(r *Registry, p *weftlocal.Plugin) []string {

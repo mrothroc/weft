@@ -38,7 +38,7 @@ verification: {commands: [[test, -s, result.txt]]}`, 1)
 					args = append(append(args[:2:2], args[3:]...), "--prompt", "Record the fixture result")
 				} else {
 					f.must(t, "tasks", "update", "--task-id", f.task, "--update-fields",
-						`{"acceptance_criteria":"strutil.Reverse reverses by rune. TestReverse covers multi-byte inputs. go test ./... exits 0."}`)
+						`{"acceptance_criteria":"strutil.Reverse reverses multi-byte inputs by rune."}`)
 				}
 				out, stderr, code := f.run(t, append(args, "--output-format", format)...)
 				if code != scenario.exit {

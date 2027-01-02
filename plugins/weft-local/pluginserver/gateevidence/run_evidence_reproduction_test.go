@@ -27,7 +27,7 @@ func TestAcceptanceCheckManagedRunEvidence(t *testing.T) {
 	runEvidenceFourArms(t, gatecatalog.AcceptanceCheck)
 	t.Run("real_committed_change_with_no_named_paths", func(t *testing.T) {
 		observed, runErr := runEvidenceManaged(t, gatecatalog.AcceptanceCheck, "Committed the requested result locally.", true,
-			"strutil.Reverse reverses by rune. TestReverse covers multi-byte inputs. go test ./... exits 0.")
+			"strutil.Reverse reverses multi-byte inputs by rune.")
 		if len(observed.evaluations) != 1 {
 			t.Fatalf("want one acknowledged acceptance evaluation, got %+v", observed.evaluations)
 		}
@@ -46,6 +46,23 @@ func TestAcceptanceCheckManagedRunEvidence(t *testing.T) {
 			t.Fatalf("want %s after the acceptance-only edge continued, got %v", executor.EscalationReasonNoEvaluatedGatePass, runErr)
 		}
 	})
+}
+
+func TestAcceptanceCheckManagedGoEvidence(t *testing.T) {
+	runEvidenceEnvironment(t)
+	for _, name := range []string{"TestAnswer", "TestReverse"} {
+		t.Run(name, func(t *testing.T) {
+			observed, err := runEvidenceStore(t, "adhoc", gatecatalog.AcceptanceCheck, "Committed the requested result locally.", true, nil, true, name+" covers multi-byte inputs. go test ./... exits 0.")
+			if observed.err != nil || len(observed.evaluations) != 1 {
+				t.Fatalf("gate before verdict: %v, %v", observed.err, err)
+			}
+			row := observed.evaluations[0]
+			want := name == "TestAnswer"
+			if row.Passed != want || row.Outcome == executor.GateEvaluationOutcomeNotApplicable || !strings.Contains(row.GateReason, name) || want && (err != nil || row.EvaluatedPass == nil || !*row.EvaluatedPass) {
+				t.Fatalf("unexpected acceptance audit: %+v, %v", row, err)
+			}
+		})
+	}
 }
 
 func TestAcceptanceCheckAdhocNoChange(t *testing.T) {

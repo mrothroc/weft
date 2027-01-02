@@ -471,6 +471,30 @@ a gate; it cannot silently become a non-managed call.
 The gate snapshot supplies the base and head for inspecting a result. Durable
 replay and terminal delivery use their own records.
 
+## Go test evidence in weft-local acceptance
+
+The worker supplies the task's acceptance text. For a direct check supply
+`acceptance` and an admitted `root`. Use only trusted repositories. Binding
+`acceptance_check` can execute repository tests as the gate user, including
+on an edge without verification. The stock software engineering workflow runs
+verification first. Acceptance runs its own selected Go tests so a passing
+build or an unrelated package cannot stand in for a missing test.
+
+Name local packages explicitly, for example
+`go test -count=1 -run '^TestAnswer$' ./calc/...`. A literal top-level
+test name in prose also requires an observed pass. Without package selectors
+a bare name searches local Go workspace modules. Prefer explicit selectors to
+keep the run small. The gate serializes execution, disables result caching
+and uses offline module resolution. Make dependencies available ahead of time.
+It accepts verbose output, count one, package and test parallelism one and
+a single literal test filter. More complex flags and shell expressions are
+unsupported. The gate does not invoke the project's verification wrapper.
+
+The reason distinguishes unsupported commands from evaluated checks.
+With both path references and tests, a path overlap and passing checks are
+required. For valid no-change evidence the diff check drops out and named
+tests still apply. An evaluated pass covers only the checks reported.
+
 ## Documentation: one source, generated into most places
 
 `gendocregions` derives the managed evidence region in the weft-local topic from
