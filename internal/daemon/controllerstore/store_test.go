@@ -1,6 +1,7 @@
 package controllerstore
 
 import (
+	"os"
 	"path/filepath"
 	"testing"
 	"time"
@@ -62,6 +63,32 @@ func TestOpenEmptyAndExistingDaemonDBIdempotently(t *testing.T) {
 		}
 		openStore(t, path)
 		if err := runstate.New(path).Initialize(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+func TestOpenPreservesExistingRunStateIdentity(t *testing.T) {
+	// Frozen output of runstate.New(path).Initialize on an empty database.
+	// Reinitializing run state could mask a dropped and recreated store.
+	data, err := os.ReadFile("testdata/daemon.db")
+	if err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(t.TempDir(), "daemon.db")
+	if err := os.WriteFile(path, data, 0600); err != nil {
+		t.Fatal(err)
+	}
+	for range 2 {
+		s := openStore(t, path)
+		var id string
+		if err := s.db.QueryRowContext(t.Context(), "SELECT value FROM _run_state_meta WHERE key='store_id'").Scan(&id); err != nil {
+			t.Fatal(err)
+		}
+		if id != "dd5deb84-96ce-4366-bed7-06b971d29cb5" {
+			t.Fatalf("controller open changed run-state store ID to %q", id)
+		}
+		if err := s.Close(); err != nil {
 			t.Fatal(err)
 		}
 	}
