@@ -189,6 +189,16 @@ func TestStreamRecordPolicyPreservesPhysicalLines(t *testing.T) {
 	}
 }
 
+func TestReplaceWithPolicyTokenEndsWithInventoryPrefix(t *testing.T) {
+	m := New("overlapping-credential")
+	// A single missing byte takes the first token below the policy minimum.
+	for _, token := range []string{"sk-123456789abcdefo", "sk-9876543210zyxwvutsrqpo"} {
+		if got := m.ReplaceWithPolicy("denied " + token); got != "denied "+Marker {
+			t.Error("credential was not fully masked at the end of the field")
+		}
+	}
+}
+
 func TestMatcherPolicyReplacementAllocationBudget(t *testing.T) {
 	m := New("aaaaaaaa")
 	input := strings.Repeat("a", 8<<20)

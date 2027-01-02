@@ -346,9 +346,12 @@ a `401`/`403` `api_error_status` (`internal/executor/claude/failure.go`). Only
 the adapter recipe classifies engine output; the host never parses the retained
 diagnostic text to select the typed terminal outcome.
 
-The CLI executor redacts stderr before keeping its final 4 KiB. The finalizer
-freezes that tail and its truncation flag in the engine failure diagnostic.
-The Fail reason carries the safe tail through legacy reporters. An open stage
+The CLI executor masks both captured streams before selecting excerpts.
+For `ENGINE_CRASH`, it includes the process exit status and the last few
+stderr lines. Empty or warning-only stderr also admits a labelled stdout
+excerpt. Other engine exits keep the redacted stderr tail. The finalizer
+freezes the bounded message and its truncation flag in the diagnostic.
+The Fail reason carries the same message through legacy reporters. An open stage
 visit keeps the readable Fail reason within its 512-byte limit and stores the
 4 KiB diagnostic separately in its termination message.
 

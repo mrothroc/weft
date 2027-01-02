@@ -25,11 +25,8 @@ func (e *CLIExecutor) exitFailure(taskID string, diagnostic Diagnostic, result e
 	return e.formatExitFailure(taskID, diagnostic, result, nil)
 }
 
-// redactExitFailure masks credentials across a drained result's streams and
-// replaces stderr with its bounded, trimmed tail. It is the single redaction
-// and tail policy shared by every recipe that retains an engine failure, so a
-// credential that crosses the retention boundary is matched before it is cut.
-func redactExitFailure(result execproc.Result) (execproc.Result, bool) {
+// Mask complete streams before any retention cut can split a credential.
+func redactExitFailure(result execproc.Result) execproc.Result {
 	inventory, err := redaction.Environment(os.Environ())
 	if err != nil {
 		result.Stdout = ""
@@ -38,26 +35,41 @@ func redactExitFailure(result execproc.Result) (execproc.Result, bool) {
 		result.Stdout = strings.ToValidUTF8(inventory.ReplaceWithPolicy(result.Stdout), "?")
 		result.Stderr = strings.ToValidUTF8(inventory.ReplaceWithPolicy(result.Stderr), "?")
 	}
-	stderr, truncated := failureTail(result.Stderr)
-	result.Stderr = strings.TrimSpace(stderr)
-	return result, truncated
+	return result
 }
 
 // BuildEngineExit assembles the retained EngineExitError for a drained nonzero
 // exit and returns it alongside the redacted result it was built from. reason
 // is the adapter's failure classification (ENGINE_CRASH when it has none), code
 // the observed neutral evidence classification, and legacyRetry the retry
-// classification. The streaming CLIExecutor recipe and in-process adapters that
-// map their own terminal result (codex) both call it, so run inspect sees the
-// same retained diagnostic on either surface.
+// classification. Streaming recipes share the same assembly with an optional classifier.
 func BuildEngineExit(diagnostic Diagnostic, result execproc.Result, reason, code string, legacyRetry bool) (*executor.EngineExitError, execproc.Result) {
-	result, truncated := redactExitFailure(result)
+	return buildEngineExit(diagnostic, result, reason, code, legacyRetry, nil)
+}
+
+func buildEngineExit(diagnostic Diagnostic, result execproc.Result, reason, code string, legacyRetry bool, classify func(string, string) string) (*executor.EngineExitError, execproc.Result) {
+	result = redactExitFailure(result)
+	fullStderr := result.Stderr
+	stderr, truncated := failureTail(fullStderr, executor.FailureMessageLimit)
+	result.Stderr = strings.TrimSpace(stderr)
+	if classify != nil {
+		stdout, _ := failureTail(result.Stdout, executor.FailureMessageLimit)
+		if class := classify(stdout, result.Stderr); class != "" {
+			reason = class
+		}
+	}
+	message := result.Stderr
+	if reason == executor.EscalationReasonEngineCrash {
+		var clipped bool
+		message, clipped = crashMessage(result, code, warningsOnly(fullStderr))
+		truncated = truncated || clipped
+	}
 	summary := fmt.Sprintf("%s exited with error: %v\nstderr: %s%s", diagnostic.Identity, diagnostic.Error(result.Err), result.Stderr, stdoutExcerptForFailure(result.Stdout))
 	if code != "" {
 		summary = code + ": " + summary
 	}
 	return &executor.EngineExitError{
-		Diagnostic:  executor.FailureDiagnostic{Reason: reason, Message: result.Stderr, MessageTruncated: truncated || result.StderrTruncated},
+		Diagnostic:  executor.FailureDiagnostic{Reason: reason, Message: message, MessageTruncated: truncated || result.StderrTruncated},
 		Summary:     summary,
 		LegacyRetry: legacyRetry,
 		FailureCode: code,
@@ -70,13 +82,12 @@ func (e *CLIExecutor) formatExitFailure(taskID string, diagnostic Diagnostic, re
 	if observed != nil {
 		reason, code = observed.Reason, observed.Code
 	}
-	exit, redacted := BuildEngineExit(diagnostic, result, reason, code, observed == nil && result.ExitCode > 0 && e.ClassifyExit == nil)
-	if observed == nil && result.ExitCode > 0 && e.ClassifyExit != nil {
-		stdout, _ := failureTail(redacted.Stdout)
-		if class := e.ClassifyExit(stdout, redacted.Stderr); class != "" {
-			exit.Diagnostic.Reason = class
-		}
+	var classify func(string, string) string
+	normalExit := observed == nil && result.ExitCode > 0
+	if normalExit {
+		classify = e.ClassifyExit
 	}
+	exit, redacted := buildEngineExit(diagnostic, result, reason, code, normalExit && classify == nil, classify)
 	return iexecutor.FailedEvent{
 		Action: iexecutor.ActionFailed, TaskID: taskID, Reason: exit.Summary, AttemptCount: 1,
 		Evidence: BuildEvidence(redacted, diagnostic.Identity),
@@ -84,12 +95,15 @@ func (e *CLIExecutor) formatExitFailure(taskID string, diagnostic Diagnostic, re
 	}
 }
 
-func failureTail(text string) (string, bool) {
-	if len(text) <= executor.FailureMessageLimit {
+func failureTail(text string, limit int) (string, bool) {
+	if limit <= 0 {
+		return "", text != ""
+	}
+	if len(text) <= limit {
 		return text, false
 	}
-	start := len(text) - executor.FailureMessageLimit
-	for !utf8.RuneStart(text[start]) {
+	start := len(text) - limit
+	for start < len(text) && !utf8.RuneStart(text[start]) {
 		start++
 	}
 	return text[start:], true
