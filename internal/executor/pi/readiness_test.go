@@ -95,8 +95,8 @@ printf '%s' '{"type":"session","version":3,"id":"01a2d3e5-fee1-7234-9b77-2dce70a
 printf '%s' 'No API key found for openrouter.
 
 Use /login to log into a provider via OAuth or API key. See:
-  /fixture/home/.pig/docs/bundle-79b4c26597c9682f/providers.md
-  /fixture/home/.pig/docs/bundle-79b4c26597c9682f/models.md
+  /fixture/.pig/docs/bundle-79b4c26597c9682f/providers.md
+  /fixture/.pig/docs/bundle-79b4c26597c9682f/models.md
 ' >&2
 exit 1
 `)
