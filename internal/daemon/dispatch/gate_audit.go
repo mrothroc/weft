@@ -124,3 +124,15 @@ func workGatePredicate(def *process.ProcessDefinition, plan *worker.WorkflowRang
 		return false
 	}
 }
+
+// checkAdhocGateAudit applies the admission-time gate audit check to a
+// task-backed ad hoc dispatch. It completes the contract's model and
+// revision budget first, as the check evaluates the contract the run will use.
+func (s *Service) checkAdhocGateAudit(p *PreparedDispatch, contract *executor.TaskContract) error {
+	if p.input.TaskID == "" {
+		return nil
+	}
+	contract.Model = p.input.Model
+	contract.RevisionBudget = adhocRevisionBudget
+	return s.checkGateAudit(p.workflow, "adhoc", p.input.Executor, *contract, p.rangePlan)
+}
