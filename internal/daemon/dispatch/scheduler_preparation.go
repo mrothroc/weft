@@ -102,6 +102,13 @@ func (s *Service) prepareSchedulerReplacement(ctx context.Context, r admissionst
 	if identity.Digest != r.Digest {
 		return nil, admissionstore.ErrConflict
 	}
+	spec, err := LocalQueueSpecFromRequest(frozen.Request)
+	if err != nil {
+		return nil, err
+	}
+	if err := s.checkGateAudit(spec.Workflow, "pool", spec.RequiredEngine, spec.Contract, nil); err != nil {
+		return nil, err
+	}
 	original, err := s.journal().SchedulerPreparation(ctx, r)
 	if err != nil {
 		return nil, err

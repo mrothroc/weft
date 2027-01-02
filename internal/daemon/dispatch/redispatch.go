@@ -142,9 +142,7 @@ func (s *Service) prepareRedispatch(ctx context.Context, input RedispatchInput, 
 			return nil, err
 		}
 		if wfSpec != nil {
-			staged := settings
-			staged.Model = resolvedModelName
-			if err := checkStageModels(wfSpec, execName, staged); err != nil {
+			if err := s.checkPoolStages(wfSpec, execName, resolvedModelName, settings); err != nil {
 				return nil, err
 			}
 		}
@@ -184,7 +182,7 @@ func (s *Service) prepareRedispatch(ctx context.Context, input RedispatchInput, 
 		executionTimeout, _ := dispatchCfg.executorExecutionTimeout(execName)
 		contract := withExecutionSettings(daemonproto.EnqueueContract{
 			ExecutionTimeout: ExecutionTimeoutContractStringFor(executionTimeout),
-			RevisionBudget:   10,
+			RevisionBudget:   poolRevisionBudget,
 			WorkspaceMode:    "worktree",
 			Model:            resolvedModelName,
 		}, settings)
