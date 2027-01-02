@@ -271,6 +271,10 @@ components:
         category: review
         trust: local
         label: "Independent attestation of design review verdicts"
+      - name: daemon:reconcile-prerequisites-v1
+        category: worker
+        trust: local
+        label: Report delivery evidence for release task prerequisites
       - name: daemon:reconcile-actions-v1
         category: worker
         trust: local

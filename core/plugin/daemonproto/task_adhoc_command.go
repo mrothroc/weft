@@ -30,7 +30,7 @@ type TaskAdhocCommand struct {
 func DecodeTaskAdhocCommand(raw json.RawMessage) (TaskAdhocCommand, error) {
 	command, err := DecodeLifecycle[TaskAdhocCommand](raw, func(value any) (bool, bool) { _, ok := value.(TaskAdhocCommand); return ok, ok })
 	if c := command.Reconcile; err == nil && c != nil {
-		if !c.Origin.valid() || c.Edge.From == "" || c.Edge.To == "" || c.Edge.From == c.Edge.To ||
+		if !c.Integration.valid() || !c.Origin.valid() || c.Edge.From == "" || c.Edge.To == "" || c.Edge.From == c.Edge.To ||
 			c.Actor == "" || !validReconcileRef(c.Identity.Entity) || !ValidLifecycleDigest(c.Identity.Revision) ||
 			!ValidLifecycleDigest(c.Identity.DefinitionSHA256) || !ValidLifecycleDigest(c.Scope) ||
 			!ValidLifecycleDigest(c.Evidence) || !ValidLifecycleDigest(c.Workflow) ||

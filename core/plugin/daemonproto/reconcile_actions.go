@@ -99,11 +99,12 @@ func DecodeReconcileActionsResult(raw json.RawMessage, p ReconcileActionsParams)
 
 // ReconcileCondition travels inside the signed reserve command.
 type ReconcileCondition struct {
-	Actor    string             `json:"actor"`
-	Origin   ActionOrigin       `json:"origin"`
-	Edge     reconcile.Edge     `json:"edge"`
-	Identity reconcile.Identity `json:"identity"`
-	Scope    string             `json:"scope"`
-	Evidence string             `json:"evidence"`
-	Workflow string             `json:"workflow"`
+	Integration *ReconcileIntegration `json:"integration,omitempty"`
+	Actor       string                `json:"actor"`
+	Origin      ActionOrigin          `json:"origin"`
+	Edge        reconcile.Edge        `json:"edge"`
+	Identity    reconcile.Identity    `json:"identity"`
+	Scope       string                `json:"scope"`
+	Evidence    string                `json:"evidence"`
+	Workflow    string                `json:"workflow"`
 }
