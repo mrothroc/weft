@@ -52,7 +52,7 @@ drain and terminal reporting may take additional time.
 
 Before any admission effect, foreground dispatch runs an optional, bounded
 engine readiness preflight. An adapter that implements
-`internal/executor.ReadinessProbe` runs one local auth-status subcommand under
+`internal/executor.ReadinessProbe` performs a local credential check under
 `DefaultReadinessProbeTimeout`; it never starts a model turn. A probe that
 reports `Unavailable` refuses before the admission row, lease, workspace, branch
 or task status changes. An adapter without a probe, or a probe reporting
@@ -60,8 +60,17 @@ or task status changes. An adapter without a probe, or a probe reporting
 claude adapters implement the probe: codex runs `codex login status` (exit 0 is
 Ready, exit 1 is Unavailable) and claude runs `claude auth status` (exit 0 with
 `"loggedIn": true` is Ready, exit 1 with `"loggedIn": false` is Unavailable).
-Every other result is Unknown. `pi` and `opencode` have no login-status command,
-so they proceed unprobed.
+Every other result is Unknown. For an explicit provider/model, the pi adapter
+uses `pig auth check --model MODEL --json --no-refresh` with a PiG binary named
+`pig` that supports this command. A matching `credentials_not_configured`
+response with exit 1 refuses the affected stage. With stock `pi`, only
+explicit OpenRouter models are checked. A missing `OPENROUTER_API_KEY`
+refuses when the standard agent directory is confirmed absent and no custom
+profile is selected. Existing native state without a key is inconclusive.
+Use native login or include the provider key in the named executor's
+`env_allowlist` along with required runtime names. Pi defaults pass no
+provider keys. Bare model patterns and other wrappers remain Unknown.
+OpenCode proceeds unprobed.
 
 To run a stored task in the foreground, set `task_id` to its ID and pass it in
 place of the prompt:
@@ -226,7 +235,13 @@ saved ID and run this from the source checkout used for dispatch:
 weft run inspect --run-id "$run_id" --root "$PWD"
 ```
 
-Inspection returns the retained diagnostic as JSON when one exists. A nonzero
+Inspection returns the retained diagnostic as JSON when one exists.
+For `ENGINE_CRASH`, the `engine_failure` line shows the engine's exit status
+and recent redacted stderr lines in `stderr_tail`. If stderr is blank or
+every nonblank line begins with `Warning:` or `Warn:` (case insensitive,
+ignoring leading whitespace), the message also includes recent captured
+stdout when available. The truncation flag applies to the combined message.
+A nonzero
 engine exit whose adapter classifies it retains an engine-exit diagnostic: pi's
 provider `401`/`403`/`429` stream errors and claude's classified stream failures
 are the built-in examples. Runs that

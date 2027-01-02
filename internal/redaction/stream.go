@@ -40,6 +40,10 @@ func NewStream(m *Matcher) *Stream { return &Stream{matcher: m} }
 // Push returns complete sanitized records in original order. Empty records do
 // not advance matching; repeated empty boundaries use a count, not growing state.
 func (s *Stream) Push(payload string) []string {
+	return s.push(payload, false)
+}
+
+func (s *Stream) push(payload string, completeField bool) []string {
 	end := len(s.raw) + len(payload)
 	if n := len(s.records); len(payload) == 0 && n > 0 && s.records[n-1].end == end {
 		s.records[n-1].copies++
@@ -58,6 +62,11 @@ func (s *Stream) Push(payload string) []string {
 		s.raw = append(s.raw, chunk...)
 		s.masked = append(s.masked, make([]bool, len(chunk))...)
 		s.maskLiterals()
+		// An atomic field has no continuation. Finish its last chunk before
+		// literal carry can split a policy token at a matching secret prefix.
+		if completeField && next == len(payload) {
+			return append(out, s.finish(false)...)
+		}
 		pending := max(s.literalPrefixLen(), s.matcher.pendingTokenLen(s.raw, tokenEdges{left: !s.insideToken}))
 		cut := len(s.raw) - pending
 		if s.policy != nil && s.policyRecords {
@@ -344,5 +353,5 @@ func (s *Stream) maskIntervals(edges tokenEdges, shortOnly bool) {
 // Matching, bounded scanning and emission still belong to the same Stream.
 func (m *Matcher) ReplaceWithPolicy(text string) string {
 	s := NewStreamWithOptions(m, StreamOptions{Patterns: true, PolicyRecords: true})
-	return strings.Join(append(s.Push(text), s.finish(false)...), "")
+	return strings.Join(s.push(text, true), "")
 }

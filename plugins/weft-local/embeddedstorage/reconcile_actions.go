@@ -103,3 +103,47 @@ func ReleaseActions(ctx context.Context, root string, raw json.RawMessage, read 
 	}
 	return json.Marshal(out)
 }
+
+func ReleasePrerequisites(ctx context.Context, root string, raw json.RawMessage, read func(context.Context, func(storage.Store) error) error) (json.RawMessage, error) {
+	p, err := daemonproto.DecodeReconcilePrerequisitesParams(raw)
+	if err != nil {
+		return nil, err
+	}
+	if p.Entity.Kind != "release" || p.Subject.Kind != "task" {
+		return nil, reconcileError("lifecycle_unsupported")
+	}
+	if _, ok := operator.Principal(os.Geteuid()); !ok {
+		return nil, reconcileError("access_denied")
+	}
+	out := daemonproto.ReconcilePrerequisitesResult{ReconcilePrerequisitesParams: p}
+	err = read(ctx, func(tx storage.Store) error {
+		view, err := releaseSnapshot(ctx, tx, p.Entity)
+		if err != nil {
+			return err
+		}
+		if view.snapshot.Identity != p.Identity {
+			return reconcileError("snapshot_mismatch")
+		}
+		rel, err := tx.GetRelease(ctx, p.Entity.ID)
+		if err != nil {
+			return err
+		}
+		task, err := tx.GetTask(ctx, p.Subject.ID)
+		if err != nil {
+			return err
+		}
+		decision, err := service.ReleaseDecision(ctx, tx, root, rel, task)
+		if err != nil {
+			return err
+		}
+		if decision.Kind != reconcile.Dispatch {
+			return reconcileError("snapshot_mismatch")
+		}
+		out.Prerequisites, err = service.ReleasePrerequisites(ctx, tx, root, rel, task)
+		return err
+	})
+	if err != nil {
+		return nil, err
+	}
+	return json.Marshal(out)
+}

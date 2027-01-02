@@ -184,6 +184,11 @@ func checkReconcileReserve(ctx context.Context, tx storage.Store, root, id strin
 	if err != nil {
 		return err
 	}
+	if c.Integration != nil {
+		if err := checkPrerequisites(ctx, tx, root, rel, t, c.Integration); err != nil {
+			return err
+		}
+	}
 	d, err := ReleaseDecision(ctx, tx, root, rel, t)
 	if err != nil {
 		return err

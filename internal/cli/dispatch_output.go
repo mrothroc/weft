@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"wefthq.dev/weft/core/executor"
+	"wefthq.dev/weft/internal/cli/dispatchtext"
 	"wefthq.dev/weft/internal/daemon/dispatch"
 )
 
@@ -479,7 +480,7 @@ func renderConfirmedEngineFailure(out io.Writer, events []executor.EventReceipt)
 			return dispatchWriteText(out, fmt.Sprintf("environment_problem kind=%q detail=%q\n", problem.Kind, problem.Detail))
 		}
 		if diagnostic := terminal.Diagnostic; diagnostic != nil && executor.IsEngineExitReason(diagnostic.Reason) {
-			return dispatchWriteText(out, fmt.Sprintf("engine_failure reason=%q stderr_tail=%q stderr_truncated=%t\n", diagnostic.Reason, diagnostic.Message, diagnostic.MessageTruncated))
+			return dispatchWriteText(out, dispatchtext.EngineFailureLine(*diagnostic))
 		}
 	}
 	return nil

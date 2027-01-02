@@ -35,7 +35,7 @@ keys at those tiers. See ADR 0004
 | Gate | Type | Purpose |
 |---|---|---|
 | `verification` | deterministic | Run repository build/test verification. |
-| `acceptance_check` | deterministic | Check for workspace changes and overlap with file paths named in acceptance criteria. |
+| `acceptance_check` | deterministic | Check workspace changes, named paths and Go tests in acceptance criteria. |
 | `plan_structure` | deterministic | Check plan document structure. |
 | `design_completeness` | deterministic | Check design document completeness. |
 | `docs_current` | deterministic | Verify every registered generated Markdown region. |

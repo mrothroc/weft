@@ -5,11 +5,12 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	coreplugin "wefthq.dev/weft/core/plugin"
 
 	"wefthq.dev/weft/core/executor"
 	"wefthq.dev/weft/core/gate"
+	coreplugin "wefthq.dev/weft/core/plugin"
 	"wefthq.dev/weft/core/plugin/transport"
+	"wefthq.dev/weft/internal/worker/runtimepath"
 	"wefthq.dev/weft/plugins/weft-local/internal/docregions"
 	"wefthq.dev/weft/plugins/weft-local/internal/gatecache"
 	"wefthq.dev/weft/plugins/weft-local/internal/gatecatalog"
@@ -26,7 +27,7 @@ type gateRootContext interface {
 // buildGateRegistry returns a private registry with plugin-owned root handling.
 // Runtime gates keep their project fallback; docs_current also admits supplied
 // workspace roots through the plugin's allowlist.
-func buildGateRegistry(roots gateRootContext, cache gatecache.Provider) map[string]gate.Gate {
+func buildGateRegistry(roots gateRootContext, cache gatecache.Provider, inputs ...runtimepath.Inputs) map[string]gate.Gate {
 	if cache == nil {
 		cache = func(context.Context, string, string) (gatecache.Paths, error) {
 			return gatecache.Paths{}, errors.New("missing managed Go cache provider")
@@ -48,9 +49,11 @@ func buildGateRegistry(roots gateRootContext, cache gatecache.Provider) map[stri
 		verifier:    verifier,
 	}
 	merged[gatecatalog.AcceptanceCheck] = &runtimeGateAdapter{
-		name:        gatecatalog.AcceptanceCheck,
-		projectRoot: projectRoot,
-		runner:      runtimegates.NewAcceptanceCheckGateRunner(projectRoot),
+		name:          gatecatalog.AcceptanceCheck,
+		projectRoot:   projectRoot,
+		runner:        runtimegates.NewAcceptanceCheckGateRunner(projectRoot),
+		runtimeInputs: inputs,
+		roots:         roots, verifier: verifier, cache: cache,
 	}
 	return merged
 }

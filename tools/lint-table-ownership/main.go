@@ -112,6 +112,7 @@ type contextSpec struct {
 var contexts = []contextSpec{
 	{dir: "internal/daemon/outcomefacts", owner: "core", db: "daemon.db", allowed: set("outside_decision_candidates", "outside_decision_facts")},
 	{dir: "internal/daemon/runstate", owner: "core", db: "daemon.db", allowed: set("_run_state_meta", "run_states")},
+	{dir: "internal/daemon/controllerstore", owner: "core", db: "daemon.db", allowed: set("_controller_meta", "controller_admissions")},
 	{
 		dir: "internal/daemon/poolstore", owner: "core", db: "daemon.db",
 		allowed: set("_pool_meta", "pool_runs", "pool_grants", "pool_operations", "pool_workers",

@@ -58,6 +58,9 @@ func RegisterPluginHandlers(r *Registry, p *weftlocal.Plugin) []string {
 		}
 	}
 
+	r.Register(daemonproto.ComponentDaemon, public.MethodReconcilePrerequisites, bridgeHandlerErrors(func(ctx context.Context, raw json.RawMessage) (json.RawMessage, error) {
+		return embeddedstorage.ReleasePrerequisites(ctx, p.DaemonCapabilities().ProjectRoot(), raw, p.ReadReconcile)
+	}))
 	r.Register(daemonproto.ComponentDaemon, public.MethodReconcileActions, bridgeHandlerErrors(func(ctx context.Context, raw json.RawMessage) (json.RawMessage, error) {
 		return embeddedstorage.ReleaseActions(ctx, p.DaemonCapabilities().ProjectRoot(), raw, p.ReadReconcile)
 	}))
