@@ -259,7 +259,7 @@ func TestLiveGuidance_TaskLifecycleResponses(t *testing.T) {
 		"summary":  "done",
 	})
 	completeGuidance := requireGuidanceContains(t, completeRaw, "Task 'Lifecycle Task' completed: done")
-	requireGuidanceAction(t, completeGuidance, "tasks action=list status=todo")
+	requireGuidanceAction(t, completeGuidance, "tasks action=list project_id="+projectID+" status=todo")
 	requireGuidanceAction(t, completeGuidance, "tasks action=claim task_id=<task_id> agent_id=agent-a")
 	if completeGuidance.NextStepRequired {
 		t.Fatalf("completion guidance NextStepRequired = true, want false")

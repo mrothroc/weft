@@ -131,10 +131,15 @@ func ProgressGuidance(taskID, taskName string, percentage int, agentID string) m
 }
 
 // CompletionGuidance creates pattern guidance after a task is completed.
-func CompletionGuidance(taskID, taskName, summary, agentID string) mcp.PatternGuidance {
-	actions := []mcp.ActionStep{
-		mcp.Step(taskCmd("list", "status=todo"), "Find an available task and use its ID in the claim command"),
-		mcp.Step(taskCmd("claim", "task_id=<task_id>", "agent_id="+agentID), "Claim the selected task"),
+func CompletionGuidance(projectID, taskName, summary, agentID string) mcp.PatternGuidance {
+	// A first task can finish before the user has bound a workspace. Never
+	// broaden a follow-up read to other projects if the task has no project.
+	var actions []mcp.ActionStep
+	if strings.TrimSpace(projectID) != "" {
+		actions = []mcp.ActionStep{
+			mcp.Step(taskCmd("list", "project_id="+projectID, "status=todo"), "Find an available task in this project and use its ID in the claim command"),
+			mcp.Step(taskCmd("claim", "task_id=<task_id>", "agent_id="+agentID), "Claim the selected task"),
+		}
 	}
 	return mcp.PatternGuidance{
 		NextStepRequired:       false,

@@ -1,44 +1,59 @@
 # weft
 
-**Customizable workflows, workers, and checks for your coding agents.**
+**Your agent and harness can change. Your rules still apply.**
 
-[Website](https://wefthq.dev) · [Examples](https://wefthq.dev/examples.html) · [Getting started](#first-useful-result)
+Weft is a tool for your coding agent. Tell your agent what you want and
+which checks must pass. It uses Weft to launch workers, track parallel
+changes and send work back for revision while you move on to something else.
 
-- You talk to your coding agent; it uses Weft to organize work, launch workers, and inspect results.
-- Reusable workflows define stages and checks, so the agent can follow an established process.
-- Start with the included software-development workflow, then ask your agent to customize its YAML.
-- The engine is generic and supports custom workflows and plugins.
-- Weft OSS runs locally, with local SQLite storage and no Weft account or Cloud dependency.
+`AGENTS.md` gives your agent instructions. Weft enforces the gates you
+define in YAML, even when different models handle different stages.
 
-## Where weft fits
+[Website](https://wefthq.dev) · [Examples](https://wefthq.dev/examples.html) · [Try it with your agent](#first-useful-result)
 
-Weft sits below a team tracker. Tickets in GitHub Issues, Linear, or Jira carry
-the feature, its benefit, and team triage; one ticket becomes one weft release
-(or epic), and that release is the implementation plan. Its tasks, ordering,
-acceptance criteria, gates, and evidence stay with the people and agents doing
-the work. Size the ticket first: one release, a release train, or a one-off job.
-Plan size and execution are separate choices; a one-off job or a release task
-can run through foreground ad hoc dispatch (`weft tasks dispatch --placement
-adhoc`), a pool worker, or your own agent. Choose the engine from what you have
-installed and logged in (`weft docs get --topic release-planning` § "Choose An
-Engine For Ad Hoc Dispatch") and run the § "Before Your First Ad Hoc Run"
-checklist before the first run. Weft does not import tickets as tasks or export
-tasks as tickets, and there is no tracker sync. Link the work back to its ticket
-with a `ticket:<system>:<id>` release label — for example
-`ticket:github:owner/repo#123` or `ticket:linear:ABC-123` — and find a ticket's
-releases with `weft releases list --label`.
+![Claude Code specifies three CSV columns. Codex reports success and the unit test passes, but a Weft gate catches the missing currency column. Codex fixes it, both checks pass, and Pi writes the docs without another prompt from you.](docs/demos/verification-gate.gif)
+
+The unit test passed. A separate check caught the missing currency column
+before the next agent wrote the docs. This local run used scripted agents.
+[See the transcript and workflow YAML](docs/demos/verification-gate.md).
 
 ## First useful result
 
-Complete one small task from the terminal first, then give the same flow to
-your existing coding agent and inspect the change and the checks it ran. No
-Weft account or hosted service is needed.
+Open your coding agent in a repository with tests. If it can run terminal
+commands, give it this request:
 
-1. [Install Weft](#installation), then open a terminal in your own repository:
-   the one you want to work on, not the weft clone. To practise on a
-   disposable repository first, create one outside the weft clone. The `-c`
-   options give the first commit an identity on a machine with no Git identity
-   configured; they change no Git configuration:
+```text
+Use Weft in this repo. Follow the first-use guide and document how to
+run one test in the README. Run the exact command you wrote. Only mark
+the task complete if it passes. Show me the diff, output and task history.
+```
+
+If Weft isn't installed, point your agent to the [release binary](#from-release-binaries)
+or install it yourself. The guide is available with `weft docs get --topic first-use`.
+Your agent runs the check and records the result in the local SQLite database.
+You don't need a Weft account, MCP setup or a separate worker.
+
+For the next task, stay in the same conversation. Try “Add a second example
+for a failing test and check that it fails for the reason we expect.”
+
+**Want to see Weft send work back?** On macOS or Linux with Go and a
+signed-in coding agent CLI, try this separate exercise. It uses your model account.
+
+```text
+Use Weft's first-workflow guide in a new disposable repository.
+Let the worker break the build and fix it without my help. Show me
+the failed gate, the revision and the passing verdict in order.
+```
+
+Your agent can read the exercise with `weft docs get --topic first-workflow`.
+Using v0.21.0? Give it the [two setup notes for that release](AGENTS.md#using-weft-for-the-first-time).
+
+### Try Weft from the terminal
+
+Prefer to run the commands yourself? Try a small task in a disposable repository.
+
+1. After [installation](#installation), create a practice repository outside
+   the Weft clone. The `-c` options set an identity for the first commit only.
 
    ```bash
    mkdir ~/weft-practice && cd ~/weft-practice && git init
@@ -74,33 +89,21 @@ Weft account or hosted service is needed.
    `in_progress` → `completed`, newest first; the completion row carries your
    summary as its `change_reason`.
 
-3. Next, connect your assistant to the same local store:
+### Connect your agent over MCP (optional)
 
-   ```bash
-   weft install --client claude-code --scope project --install-db "$PWD/.weft/sdlc.db"
-   # Codex uses user-scoped configuration:
-   # weft install --client codex --install-db "$PWD/.weft/sdlc.db"
-   ```
+To give your agent direct access to the same task history, run the command
+for your client from the repository root, then restart the client.
 
-   Restart your assistant, then ask:
+```bash
+# Claude Code (project scope)
+weft install --client claude-code --scope project --install-db "$PWD/.weft/sdlc.db"
 
-   > Use Weft for this repository. Read the first-use guide, create a project
-   > if one does not already match, and complete one small task with explicit
-   > acceptance criteria. Show me the result and the verification evidence.
+# Codex (user scope)
+weft install --client codex --install-db "$PWD/.weft/sdlc.db"
+```
 
-4. Inspect the change, passing acceptance command, and completed task record.
-
-Once weft is installed, run `weft docs get --topic first-use` for copyable CLI
-commands, expected results, and recovery steps. Through MCP, request the
-`first-use` docs topic for matching tool calls. The guide's source file in
-this repository contains rendering templates, so always read the served topic.
-Your current assistant can do the first task; you do not need to configure
-workers first.
-
-Once that works, try the next-step recipes with `weft docs get --topic
-first-use-recipes`: parallel tasks, decisions across sessions, a check that
-catches a failure, and choosing a different implementation model. Already
-joining an existing task? Read `weft docs get --topic agent-onboarding`.
+Ask your agent to show the most recent task in that project. For other clients,
+see [Set up with your AI assistant](#set-up-with-your-ai-assistant).
 
 `weft init` writes `.weft/.gitignore`, which keeps weft's databases,
 credentials and runtime state out of Git; commit that file. Do not commit what
@@ -110,6 +113,13 @@ state, and a committed copy without this machine's index is treated as
 user-authored, so later installs refuse to update it. A project-scope
 `weft install` ends by printing the exact `.gitignore` lines for what it wrote;
 add them to your `.gitignore` and run `weft install` on each machine.
+
+### What to try next
+
+Run `weft docs get --topic first-use-recipes` for parallel tasks, decisions
+across sessions, custom checks and model selection. For setup help, run
+`weft docs get --topic first-use` or request `first-use` through MCP.
+Already joining an assigned task? Read `weft docs get --topic agent-onboarding`.
 
 ### Run one local prompt
 
@@ -138,6 +148,24 @@ using it.
 
 Run `weft docs get --topic executor-adapters` for engine readiness, timeouts,
 the result fields and how to inspect a failed run.
+
+## Where weft fits
+
+Weft sits below a team tracker. Tickets in GitHub Issues, Linear, or Jira carry
+the feature, its benefit, and team triage; one ticket becomes one weft release
+(or epic), and that release is the implementation plan. Its tasks, ordering,
+acceptance criteria, gates, and evidence stay with the people and agents doing
+the work. Size the ticket first: one release, a release train, or a one-off job.
+Plan size and execution are separate choices; a one-off job or a release task
+can run through foreground ad hoc dispatch (`weft tasks dispatch --placement
+adhoc`), a pool worker, or your own agent. Choose the engine from what you have
+installed and logged in (`weft docs get --topic release-planning` § "Choose An
+Engine For Ad Hoc Dispatch") and run the § "Before Your First Ad Hoc Run"
+checklist before the first run. Weft does not import tickets as tasks or export
+tasks as tickets, and there is no tracker sync. Link the work back to its ticket
+with a `ticket:<system>:<id>` release label — for example
+`ticket:github:owner/repo#123` or `ticket:linear:ABC-123` — and find a ticket's
+releases with `weft releases list --label`.
 
 ## Features
 
@@ -216,23 +244,23 @@ changes or breaks what the assistant runs. After pulling and rebuilding, run
 
 ### From release binaries
 
-Install the `weft-<TAG>-<os>-<arch>` asset for your platform; it already includes the bundled weft-local provider. Download from the [Releases](https://github.com/mrothroc/weft/releases) page.
+Install the `weft-<TAG>-<os>-<arch>` asset for your platform; it already includes the bundled weft-local provider. The examples below use [v0.21.0](https://github.com/mrothroc/weft/releases/tag/v0.21.0). For a newer [release](https://github.com/mrothroc/weft/releases/latest), substitute its tag in the commands.
 
 | Platform | Asset |
 |---|---|
-| macOS, Apple silicon | `weft-v0.11.0-darwin-arm64` |
-| macOS, Intel | `weft-v0.11.0-darwin-amd64` |
-| Linux x86-64 | `weft-v0.11.0-linux-amd64` |
-| Linux ARM64 | `weft-v0.11.0-linux-arm64` |
-| Windows x64 | `weft-v0.11.0-windows-amd64.exe` |
-| Windows ARM64 | `weft-v0.11.0-windows-arm64.exe` |
+| macOS, Apple silicon | `weft-v0.21.0-darwin-arm64` |
+| macOS, Intel | `weft-v0.21.0-darwin-amd64` |
+| Linux x86-64 | `weft-v0.21.0-linux-amd64` |
+| Linux ARM64 | `weft-v0.21.0-linux-arm64` |
+| Windows x64 | `weft-v0.21.0-windows-amd64.exe` |
+| Windows ARM64 | `weft-v0.21.0-windows-arm64.exe` |
 
 The `weft-local-<TAG>-*` assets are the same bundled plugin binary published on its own; you do not need them to install or use weft. They exist so the bundled provider can be inspected or checksummed separately.
 
 #### macOS and Linux
 
 ```sh
-VERSION=v0.11.0
+VERSION=v0.21.0
 ASSET="weft-${VERSION}-$(uname -s | tr '[:upper:]' '[:lower:]')-$(uname -m | sed -e 's/x86_64/amd64/' -e 's/aarch64/arm64/')"
 cd "$(mktemp -d)"
 curl -fsSLO "https://github.com/mrothroc/weft/releases/download/${VERSION}/${ASSET}"
@@ -245,7 +273,7 @@ export PATH="$HOME/.local/bin:$PATH"
 weft --version
 ```
 
-The checksum check prints `<asset>: OK`, and `weft --version` prints `weft version v0.11.0`. The install step runs only when the checksum check passes, so a `FAILED` line (or no matching line) leaves nothing installed. `ASSET` resolves to one of the names in the table above, so you can confirm it with `echo "$ASSET"`; set `VERSION` to any release tag.
+The checksum check prints `<asset>: OK`, and `weft --version` prints `weft version v0.21.0`. The install step runs only when the checksum check passes, so a `FAILED` line (or no matching line) leaves nothing installed. `ASSET` resolves to one of the names in the table above, so you can confirm it with `echo "$ASSET"`; set `VERSION` to any release tag.
 
 Keep weft on PATH:
 
@@ -263,7 +291,7 @@ A macOS binary downloaded with a web browser is quarantined and Gatekeeper refus
 #### Windows (PowerShell)
 
 ```powershell
-$Version = 'v0.11.0'
+$Version = 'v0.21.0'
 $Asset = "weft-$Version-windows-amd64.exe"   # on Windows on ARM: "weft-$Version-windows-arm64.exe"
 $Dir = Join-Path $env:LOCALAPPDATA 'Programs\weft'
 New-Item -ItemType Directory -Force -Path $Dir | Out-Null
@@ -603,7 +631,7 @@ weft version
 
 ### Storage location
 
-The quickstart explicitly sets `--install-db` to the repository store so MCP and
+The optional MCP setup in the quickstart sets `--install-db` to the repository store so MCP and
 CLI agree. Without that flag, `weft install` writes a user-level store path
 (`~/.weft/sdlc.db`) into the MCP entry. That explicit setting overrides the
 normal CLI default described below.
