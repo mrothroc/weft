@@ -21,11 +21,11 @@ type ReconcilePrerequisitesParams struct {
 }
 
 // PrerequisiteEvidence names one reachable predecessor, even when its
-// delivery cannot be established. Commit is a full Git object name.
+// delivery cannot be established. DeliveredCommit is a full Git object name.
 type PrerequisiteEvidence struct {
-	Subject entity.Ref `json:"subject"`
-	Commit  string     `json:"commit,omitempty"`
-	Missing bool       `json:"missing,omitempty"`
+	Subject         entity.Ref `json:"subject"`
+	DeliveredCommit string     `json:"delivered_commit,omitempty"`
+	Missing         bool       `json:"missing,omitempty"`
 }
 
 type ReconcilePrerequisitesResult struct {
@@ -36,6 +36,7 @@ type ReconcilePrerequisitesResult struct {
 // ReconcileIntegration binds the host's ancestry check to the signed reserve.
 // An empty array proves an empty set. A missing array never does.
 type ReconcileIntegration struct {
+	Subject       entity.Ref             `json:"subject"`
 	StartCommit   string                 `json:"start_commit"`
 	Prerequisites []PrerequisiteEvidence `json:"prerequisites"`
 }
@@ -58,15 +59,34 @@ func DecodeReconcilePrerequisitesParams(raw json.RawMessage) (ReconcilePrerequis
 func DecodeReconcilePrerequisitesResult(raw json.RawMessage, p ReconcilePrerequisitesParams) (ReconcilePrerequisitesResult, error) {
 	var r ReconcilePrerequisitesResult
 	bad := &reconcile.Refusal{Reason: "snapshot_mismatch", Diagnostic: "refresh the prerequisite inquiry"}
-	if jsonstrict.Decode(raw, &r) != nil || r.ReconcilePrerequisitesParams != p || !r.ObserveOnly || r.Prerequisites == nil {
+	if jsonstrict.Decode(raw, &r) != nil || r.ReconcilePrerequisitesParams != p || !r.ObserveOnly || !validPrerequisites(p.Subject, r.Prerequisites, true) {
 		return r, bad
 	}
-	seen := map[entity.Ref]bool{p.Subject: true}
-	for _, e := range r.Prerequisites {
-		if !validReconcileRef(e.Subject) || seen[e.Subject] || e.Missing && e.Commit != "" || !e.Missing && !ValidReconcileCommit(e.Commit) {
-			return r, bad
+	return r, nil
+}
+
+func (proof *ReconcileIntegration) valid() bool {
+	return proof == nil || ValidReconcileCommit(proof.StartCommit) && validPrerequisites(proof.Subject, proof.Prerequisites, false)
+}
+
+// An observation can report missing evidence. A reserve must prove every delivery.
+func validPrerequisites(subject entity.Ref, entries []PrerequisiteEvidence, allowMissing bool) bool {
+	if !validReconcileRef(subject) || entries == nil {
+		return false
+	}
+	seen := map[entity.Ref]bool{subject: true}
+	for _, e := range entries {
+		if !validReconcileRef(e.Subject) || seen[e.Subject] {
+			return false
 		}
 		seen[e.Subject] = true
+		if e.Missing {
+			if !allowMissing || e.DeliveredCommit != "" {
+				return false
+			}
+		} else if !ValidReconcileCommit(e.DeliveredCommit) {
+			return false
+		}
 	}
-	return r, nil
+	return true
 }

@@ -43,6 +43,7 @@ func TestReconcilePrerequisitesSignedDeliveryAndMissingEvidence(t *testing.T) {
 	}
 	b := dependent("B", a.ID)
 	c := dependent("C", b)
+	d := dependent("D", a.ID)
 	sqlitetest.ForceTaskStatus(t, f.store.(*sqlite.SQLiteStore), b, "completed", "")
 	read := func(ctx context.Context, fn func(storage.Store) error) error { return storage.ReadTx(ctx, f.store, fn) }
 	req := daemonproto.ReconcileSnapshotParams{Entity: entity.Ref{Kind: "release", ID: rel.ID}}
@@ -55,7 +56,25 @@ func TestReconcilePrerequisitesSignedDeliveryAndMissingEvidence(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for id, want := range map[string]map[string]string{b: {a.ID: head}, c: {a.ID: head, b: ""}} {
+	t.Run("worker credential refused before storage", func(t *testing.T) {
+		t.Setenv("WEFT_WORKER_CREDENTIAL", "worker")
+		query, err := json.Marshal(daemonproto.ReconcilePrerequisitesParams{Identity: snap.Identity, Subject: entity.Ref{Kind: "task", ID: d}, ObserveOnly: true})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := embeddedstorage.ReleasePrerequisites(ctx, f.root, query, func(context.Context, func(storage.Store) error) error {
+			t.Fatal("unauthorized inquiry reached storage")
+			return nil
+		}); err == nil {
+			t.Fatal("accepted worker credential")
+		}
+	})
+	ineligible := daemonproto.ReconcilePrerequisitesParams{Identity: snap.Identity, Subject: entity.Ref{Kind: "task", ID: b}, ObserveOnly: true}
+	raw, _ = json.Marshal(ineligible)
+	if _, err := embeddedstorage.ReleasePrerequisites(ctx, f.root, raw, read); err == nil {
+		t.Error("accepted completed subject")
+	}
+	for id, want := range map[string]map[string]string{d: {a.ID: head}, c: {a.ID: head, b: ""}} {
 		p := daemonproto.ReconcilePrerequisitesParams{Identity: snap.Identity, Subject: entity.Ref{Kind: "task", ID: id}, ObserveOnly: true}
 		raw, _ = json.Marshal(p)
 		reply, err = embeddedstorage.ReleasePrerequisites(ctx, f.root, raw, read)
@@ -73,7 +92,7 @@ func TestReconcilePrerequisitesSignedDeliveryAndMissingEvidence(t *testing.T) {
 		}
 		for _, e := range got.Prerequisites {
 			commit, ok := want[e.Subject.ID]
-			if !ok || e.Commit != commit || e.Missing != (commit == "") {
+			if !ok || e.DeliveredCommit != commit || e.Missing != (commit == "") {
 				t.Fatalf("unexpected evidence %+v, want %v", e, want)
 			}
 			delete(want, e.Subject.ID)
