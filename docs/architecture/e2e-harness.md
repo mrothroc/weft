@@ -262,6 +262,8 @@ that identifies it:
   ran the redispatched task: runs=2 want >2`. A test defect: the arm reads its run
   baseline after the redispatch, so a worker that starts the task first is already
   counted. The fix is tracked.
+- `internal/cli` `TestWorkerLogCollectorPostExitPersistenceBackstop`: `collector survived
+  post-exit persistence backstop: <nil>` on a loaded CI runner. Cause not yet established.
 - `internal/cli` as a package: under heavy load it can reach `go test`'s
   package timeout, which names whichever test happened to be running
   (often `TestStorageReadCLI`). That test is not the cause; see
