@@ -14,6 +14,8 @@ import (
 	"wefthq.dev/weft/internal/daemon/dispatch"
 	"wefthq.dev/weft/internal/daemon/dispatch/adhoctest"
 	iexecutor "wefthq.dev/weft/internal/executor"
+	"wefthq.dev/weft/internal/executor/executortest"
+	"wefthq.dev/weft/internal/executor/pi"
 )
 
 const singleReadinessStage = `process: {name: adhoc-fixture}
@@ -51,6 +53,9 @@ func TestAdhocReadinessProbesEffectiveStageEngines(t *testing.T) {
 
 func TestAdhocReadinessProbesInheritedStageEngine(t *testing.T) {
 	workflow := strings.Replace(adhoctest.Workflow, "name: prepare,", "name: prepare, execution: {engine: codex},", 1)
+	t.Run("deduplicate inherited engine", func(t *testing.T) {
+		checkStageReadiness(t, stageReadinessCase{workflow: workflow, codexCalls: 1, wantRuns: []string{"codex", "codex"}})
+	})
 	t.Run("default unavailable", func(t *testing.T) {
 		// The worker orders its preflight by state name, so finish is checked first.
 		checkStageReadiness(t, stageReadinessCase{workflow: workflow, override: true, unavailable: "codex", refused: "codex", codexCalls: 1})
@@ -152,5 +157,98 @@ func checkStageReadiness(t *testing.T, tc stageReadinessCase) {
 		if len(engine.Roots()) != count {
 			t.Errorf("%s executions=%d, want %d", name, len(engine.Roots()), count)
 		}
+	}
+}
+
+func TestAdhocDispatchRefusesDesignReadyPiBeforeAnyEngineStarts(t *testing.T) {
+	for _, tc := range []struct {
+		name, binary string
+		ready        bool
+	}{
+		{"filtered", "pi", false}, {"admitted", "pi", true}, {"same executor different providers", "pig", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			root, first, gates, a, deps := adhoctest.New(t, true)
+			t.Setenv("HOME", t.TempDir())
+			t.Setenv("OPENROUTER_API_KEY", "fixture")
+			binary := filepath.Join(t.TempDir(), tc.binary)
+			executortest.WriteFakeEngine(t, binary, `#!/bin/sh
+if [ "${0##*/}" = pig ] && [ "$#" = 6 ] && [ "$1 $2 $3 $5 $6" = "auth check --model --json --no-refresh" ]; then
+ echo "$4" >> "$0.checked"
+ case "$4" in
+ openai/gpt-5) echo '{"status":"ready","provider":"openai","authType":"api_key"}'; exit 0;;
+ openrouter/deepseek/model:nitro) echo '{"status":"not_ready","provider":"openrouter","reason":"credentials_not_configured"}'; exit 1;;
+ esac
+fi
+echo started > "$0.started"
+exit 9
+`)
+			workflow := strings.NewReplacer("prepare", "author", "finish", "design_ready").Replace(adhoctest.Workflow)
+			workflow = strings.Replace(workflow, "name: design_ready,", `name: design_ready, execution: {engine: reviewer, model: "openrouter/deepseek/model:nitro"},`, 1)
+			if err := os.WriteFile(filepath.Join(root, ".weft/process.yaml"), []byte(workflow), 0600); err != nil {
+				t.Fatal(err)
+			}
+			adhoctest.Git(t, root, "commit", "-qam", "stage settings")
+			registry := iexecutor.NewExecutorRegistry()
+			registry.RegisterAdapter("pi", pi.NewAdapterFactory(nil))
+			registry.RegisterAdapter("fake", func(iexecutor.ExecutorConfig) (iexecutor.Executor, error) {
+				return &readinessAdapter{state: iexecutor.ReadinessReady}, nil
+			})
+			cfg := iexecutor.ExecutorConfig{Name: "reviewer", Adapter: "pi", Model: "openai/gpt-5", BinaryPath: binary, MaxConcurrent: 1}
+			if tc.ready {
+				cfg.EnvAllowlist = []string{"PATH", "OPENROUTER_API_KEY"}
+			}
+			if err := registry.LoadFromConfig([]iexecutor.ExecutorConfig{{Name: "fixture", Adapter: "fake", MaxConcurrent: 1}, cfg}); err != nil {
+				t.Fatal(err)
+			}
+			deps.Registry = registry
+			deps.BootConfig.ExecutorDefaults = registry.ExecutionDefaults()
+			a.ExecutionSettingsVersion = executor.ExecutionSettingsVersion
+			second := adhoctest.NewEngine(t)
+			a.EngineFactory = func(name string) (executor.RuntimeEngine, error) {
+				if name == "reviewer" {
+					return second, nil
+				}
+				return first, nil
+			}
+			input := adhoctest.Input()
+			if tc.binary == "pig" {
+				input.Executor = "reviewer"
+			}
+			if !tc.ready {
+				deps.MintRunID = func() string { t.Error("reached admission"); return "unexpected-run" }
+			}
+			before := adhoctest.Git(t, root, "worktree", "list", "--porcelain")
+			ctx := execproc.WithProcessIdentityProbe(t.Context(), adhoctest.SnapshotDrainProbe{})
+			out, err := dispatch.NewService(deps).Dispatch(ctx, input)
+			if _, statErr := os.Stat(binary + ".started"); !os.IsNotExist(statErr) {
+				t.Fatal("unexpected engine invocation")
+			}
+			if tc.ready {
+				if err != nil || out.Observation == nil || !out.Observation.Terminal.Confirmed || len(first.Roots()) != 1 || len(second.Roots()) != 1 {
+					t.Fatalf("ready workflow did not complete: %v", err)
+				}
+				return
+			}
+			var refusal *iexecutor.EngineAuthUnavailableError
+			if !errors.As(err, &refusal) || refusal.Engine != "reviewer" || refusal.ReasonCode() != iexecutor.EngineAuthUnavailable || !strings.Contains(err.Error(), "design_ready") {
+				t.Fatalf("want design_ready credential refusal, got %v", err)
+			}
+			if d := dispatch.DiagnoseAdhoc(out, err); d == nil || d.ErrorKind != iexecutor.EngineAuthUnavailable || !strings.Contains(d.Message, "design_ready") || !strings.Contains(d.Message, "credential") {
+				t.Fatalf("diagnostic = %+v", d)
+			}
+			if kind, code := dispatch.ClassifyOutcome(out, err); kind != "refused" || code != 2 {
+				t.Fatalf("outcome %s/%d", kind, code)
+			}
+			if out.RunID != "" || out.Observation != nil || len(first.Roots())+len(second.Roots())+len(gates.Inputs())+adhoctest.AdmissionRowCount(t, root) != 0 || adhoctest.LeaseRefs(t, root) != "" || before != adhoctest.Git(t, root, "worktree", "list", "--porcelain") {
+				t.Fatal("effects before refusal")
+			}
+			if tc.binary == "pig" {
+				got, err := os.ReadFile(binary + ".checked")
+				if err != nil || string(got) != "openai/gpt-5\nopenrouter/deepseek/model:nitro\n" {
+					t.Fatalf("checked %q %v", got, err)
+				}
+			}
+		})
 	}
 }
