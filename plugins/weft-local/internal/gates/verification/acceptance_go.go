@@ -192,6 +192,16 @@ func (r acceptanceRun) resolve(ctx context.Context, c ac.GoCheck) (acceptanceInv
 func RunAcceptanceGo(ctx context.Context, input VerificationInput, plan ac.AcceptanceChecks) (string, error) {
 	ctx, cancel := context.WithTimeout(ctx, commandTimeout)
 	defer cancel()
+	// Standalone callers can supply a logical project root (e.g. under
+	// macOS /var). Compare module and package directories to its physical
+	// path. Managed roots retain the exact identity admitted by the host.
+	if input.ResultRef == nil {
+		root, err := filepath.EvalSymlinks(input.Root)
+		if err != nil {
+			return "", &EnvironmentError{Kind: "acceptance_prerequisite", Item: "cannot resolve project root"}
+		}
+		input.Root = root
+	}
 	if err := input.prepareCache(ctx); err != nil {
 		return "", err
 	}

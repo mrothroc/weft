@@ -31,6 +31,12 @@ func TestSkipped(t *testing.T){t.Skip()}
 
 func TestAcceptanceGoPackagesAndNamedTests(t *testing.T) {
 	root := acceptanceModule(t)
+	// Exercise a symlinked ancestor like macOS /var even with a physical TMPDIR.
+	parent := filepath.Join(t.TempDir(), "alias")
+	if err := os.Symlink(filepath.Dir(root), parent); err != nil {
+		t.Fatal(err)
+	}
+	root = filepath.Join(parent, filepath.Base(root))
 	if err := os.Mkdir(filepath.Join(root, "other"), 0700); err != nil {
 		t.Fatal(err)
 	}

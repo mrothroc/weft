@@ -163,7 +163,11 @@ func (g *runtimeGateAdapter) Check(ctx context.Context, output gate.StageOutput)
 		ctx = verificationbudget.WithStart(ctx)
 	}
 	var permit *coreplugin.LeaseRootPermit
-	if g.roots != nil && (g.name != gatecatalog.AcceptanceCheck || acceptanceGo) {
+	if g.name == gatecatalog.AcceptanceCheck && !acceptanceGo {
+		if input.Root == "" {
+			input.Root = g.projectRoot
+		}
+	} else if g.roots != nil {
 		if acceptanceGo && managed && input.WorkspaceSnapshot.CheckoutCommonDir != "" && coreplugin.IncomingLeaseRootContext(ctx) == nil {
 			err = g.admitPrivateAcceptance(ctx, input)
 		} else {
